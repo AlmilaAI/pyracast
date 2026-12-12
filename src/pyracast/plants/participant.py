@@ -2,10 +2,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import TypedDict
 
 from django.contrib.auth.models import User
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import IntegrityError, transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import F, OuterRef, Subquery, TextField
+from django.db.models.functions import Cast, JSONObject
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -28,6 +31,16 @@ from pyracast.plants.regime import PCT_QUANTUM, PERCENT_RANGE, RegimeWarning, ra
 
 ENDS_BEFORE_INVALID = _("The end date must be after the start date.")
 ORGANIZATION_ID_POSITIVE = _("Enter a positive market organization ID.")
+
+
+class BalanceGroupRowJSON(TypedDict):
+    id: int
+    starts_on: str
+    ends_before: str | None
+    group_name: str | None
+    group_code: str | None
+    damping_pct: str | None
+    field_sources: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -90,9 +103,32 @@ def _aggregator_periods_for_tenant(tenant_id: int) -> list[tuple[date, date | No
     return periods
 
 
-def participant_snapshot(tenant_id: int) -> ParticipantSnapshot:
-    participant = MarketParticipant.objects.filter(tenant_id=tenant_id).first()
-    if participant is None:
+def participant_snapshot(tenant_id: int, *, include_warnings: bool = True) -> ParticipantSnapshot:
+    active_groups = (
+        BalanceGroupMembership.objects.filter(
+            participant_id=OuterRef("pk"),
+            revoked_at__isnull=True,
+        )
+        .order_by("starts_on", "id")
+        .values(
+            item=JSONObject(
+                id=F("pk"),
+                starts_on=F("starts_on"),
+                ends_before=F("ends_before"),
+                group_name=F("group_name"),
+                group_code=F("group_code"),
+                damping_pct=Cast("damping_pct", TextField()),
+                field_sources=F("field_sources"),
+            )
+        )
+    )
+    row = (
+        MarketParticipant.objects.filter(tenant_id=tenant_id)
+        .annotate(active_balance_groups=ArraySubquery(active_groups))
+        .values("revision", "organization_id", "name", "field_sources", "active_balance_groups")
+        .first()
+    )
+    if row is None:
         return ParticipantSnapshot(
             revision=0,
             organization_id=None,
@@ -100,43 +136,42 @@ def participant_snapshot(tenant_id: int) -> ParticipantSnapshot:
             field_sources={},
             balance_groups=(),
         )
-    memberships = list(
-        BalanceGroupMembership.objects.filter(
-            participant=participant, revoked_at__isnull=True
-        ).order_by("starts_on", "id")
+    raw_groups: list[BalanceGroupRowJSON] = row["active_balance_groups"]
+    aggregator_periods = (
+        _aggregator_periods_for_tenant(tenant_id) if include_warnings and raw_groups else []
     )
-    aggregator_periods = _aggregator_periods_for_tenant(tenant_id) if memberships else []
-    groups = tuple(
-        BalanceGroupSnapshot(
-            id=membership.pk,
-            starts_on=membership.starts_on,
-            ends_before=membership.ends_before,
-            group_name=membership.group_name,
-            group_code=membership.group_code,
-            damping_pct=membership.damping_pct,
-            field_sources=dict(membership.field_sources),
-            warnings=(
-                (RegimeWarning.AGGREGATOR_WITH_BALANCE_GROUP,)
-                if any(
-                    ranges_overlap(
-                        membership.starts_on,
-                        membership.ends_before,
-                        agg_start,
-                        agg_end,
-                    )
-                    for agg_start, agg_end in aggregator_periods
-                )
-                else ()
-            ),
+    groups: list[BalanceGroupSnapshot] = []
+    for item in raw_groups:
+        starts_on = date.fromisoformat(item["starts_on"])
+        ends_before = (
+            date.fromisoformat(item["ends_before"]) if item["ends_before"] is not None else None
         )
-        for membership in memberships
-    )
+        damping_pct = Decimal(item["damping_pct"]) if item["damping_pct"] is not None else None
+        groups.append(
+            BalanceGroupSnapshot(
+                id=item["id"],
+                starts_on=starts_on,
+                ends_before=ends_before,
+                group_name=item["group_name"],
+                group_code=item["group_code"],
+                damping_pct=damping_pct,
+                field_sources=dict(item["field_sources"]),
+                warnings=(
+                    (RegimeWarning.AGGREGATOR_WITH_BALANCE_GROUP,)
+                    if any(
+                        ranges_overlap(starts_on, ends_before, agg_start, agg_end)
+                        for agg_start, agg_end in aggregator_periods
+                    )
+                    else ()
+                ),
+            )
+        )
     return ParticipantSnapshot(
-        revision=participant.revision,
-        organization_id=participant.organization_id,
-        name=participant.name,
-        field_sources=dict(participant.field_sources),
-        balance_groups=groups,
+        revision=row["revision"],
+        organization_id=row["organization_id"],
+        name=row["name"],
+        field_sources=dict(row["field_sources"]),
+        balance_groups=tuple(groups),
     )
 
 
@@ -358,8 +393,6 @@ def save_balance_group_membership(
             ).first()
             if existing is None:
                 raise DomainError(ErrorCode.INVALID_REQUEST, field="membership_id")
-            if existing.revoked_at is not None:
-                raise MarketParticipantConflictError(participant_snapshot(tenant_id))
             n_start, n_end, n_name, n_code, n_damp = _normalize_balance_group_fields(
                 starts_on=starts_on,
                 ends_before=ends_before,
@@ -367,6 +400,26 @@ def save_balance_group_membership(
                 group_code=group_code,
                 damping_pct=damping_pct,
             )
+            if existing.revoked_at is not None:
+                if (
+                    participant is not None
+                    and current_rev == expected_revision + 1
+                    and existing.revoked_by_id == actor.pk
+                    and BalanceGroupMembership.objects.filter(
+                        participant=participant,
+                        revoked_at__isnull=True,
+                        pk__gt=existing.pk,
+                        recorded_at__gte=existing.revoked_at,
+                        recorded_by=actor,
+                        starts_on=n_start,
+                        ends_before=n_end,
+                        group_name=n_name,
+                        group_code=n_code,
+                        damping_pct=n_damp,
+                    ).exists()
+                ):
+                    return participant_snapshot(tenant_id)
+                raise MarketParticipantConflictError(participant_snapshot(tenant_id))
             if (
                 existing.starts_on,
                 existing.ends_before,

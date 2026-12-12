@@ -3,7 +3,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import access_of
+from pyracast.accounts.authorization import access_of, is_workspace_administrator
 from pyracast.api.errors import current_on_conflict
 from pyracast.plants.models import MarketParticipant
 from pyracast.plants.participant import (
@@ -23,8 +23,15 @@ from pyracast.plants.regime_api import (
 
 class MarketParticipantView(GenericAPIView[MarketParticipant]):
     @extend_schema(responses=MarketParticipantOutput)
-    def get(self, _request: Request, tenant_id: int) -> Response:
-        return Response(serialize_participant(participant_snapshot(tenant_id)))
+    def get(self, request: Request, tenant_id: int) -> Response:
+        return Response(
+            serialize_participant(
+                participant_snapshot(
+                    tenant_id,
+                    include_warnings=is_workspace_administrator(request._request),
+                )
+            )
+        )
 
     @extend_schema(
         request=MarketParticipantInput,

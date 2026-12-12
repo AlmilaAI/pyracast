@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import pairwise
@@ -1328,6 +1328,14 @@ def save_regime(
     return _hydrated_plant(plant.pk)
 
 
+def _with_declared_grid_level(row: RegimeRow, grid_level: str) -> RegimeRow:
+    return replace(
+        row,
+        grid_level=grid_level,
+        field_sources={**row.field_sources, "grid_level": ValueSource.DECLARED},
+    )
+
+
 def correct_unlicensed_grid_level(
     actor: User,
     plant_id: int,
@@ -1348,9 +1356,35 @@ def correct_unlicensed_grid_level(
             .get(pk=plant_id, region=region)
         )
         latest = latest_regime(plant.pk)
-        if latest is None or latest.revision != expected_revision:
+        if latest is None:
             raise RegimeConflictError(_hydrated_plant(plant.pk))
         rows = regime_rows(latest)
+        if latest.revision != expected_revision:
+            base_regime = (
+                PlantRegime.objects.filter(plant=plant, revision=expected_revision)
+                .prefetch_related("rows__consumption_sites")
+                .first()
+                if (
+                    latest.revision == expected_revision + 1
+                    and latest.origin == RegimeOrigin.PLATFORM
+                    and latest.actor_id == actor.pk
+                )
+                else None
+            )
+            if base_regime is not None:
+                base_rows = regime_rows(base_regime)
+                base_target = next((r for r in base_rows if r.entry == entry), None)
+                if (
+                    base_target is not None
+                    and base_target.licence_kind == LicenceKind.UNLICENSED
+                    and rows
+                    == tuple(
+                        _with_declared_grid_level(r, grid_level) if r.entry == entry else r
+                        for r in base_rows
+                    )
+                ):
+                    return False
+            raise RegimeConflictError(_hydrated_plant(plant.pk))
         target = next((r for r in rows if r.entry == entry), None)
         if target is None:
             raise DomainError(ErrorCode.INVALID_REQUEST, field="entry")
@@ -1361,37 +1395,7 @@ def correct_unlicensed_grid_level(
             and target.field_sources.get("grid_level") == ValueSource.DECLARED
         ):
             return False
-        updated_sources = {**target.field_sources, "grid_level": ValueSource.DECLARED}
-        updated_row = RegimeRow(
-            entry=target.entry,
-            first_day=target.first_day,
-            licence_kind=target.licence_kind,
-            seller=target.seller,
-            licence_power_mwe=target.licence_power_mwe,
-            licence_power_mwm=target.licence_power_mwm,
-            connection_power_mw=target.connection_power_mw,
-            aggregator_name=target.aggregator_name,
-            aggregator_code=target.aggregator_code,
-            seller_other=target.seller_other,
-            imbalance_cost_share_pct=target.imbalance_cost_share_pct,
-            seller_fee_per_mwh=target.seller_fee_per_mwh,
-            seller_fee_currency=target.seller_fee_currency,
-            scheme=target.scheme,
-            scheme_other=target.scheme_other,
-            scheme_version=target.scheme_version,
-            has_scheme_addition=target.has_scheme_addition,
-            scheme_addition=target.scheme_addition,
-            scheme_ends_on=target.scheme_ends_on,
-            call_letter_reference=target.call_letter_reference,
-            call_letter_date=target.call_letter_date,
-            connection_agreement_date=target.connection_agreement_date,
-            acceptance_date=target.acceptance_date,
-            purchase_start=target.purchase_start,
-            grid_level=grid_level,
-            feeds_consumer_at_connection_point=target.feeds_consumer_at_connection_point,
-            consumption_sites=target.consumption_sites,
-            field_sources=updated_sources,
-        )
+        updated_row = _with_declared_grid_level(target, grid_level)
         new_rows = [updated_row if r.entry == entry else r for r in rows]
         new_revision = latest.revision + 1
         now = timezone.now()

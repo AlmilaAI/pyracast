@@ -1531,3 +1531,281 @@ def test_regime_and_participant_routes_enforce_isolation_roles_visits_and_suspen
     )
     assert suspended_resp.status_code == 400
     assert suspended_resp.json()["code"] == "plant_edit_blocked"
+
+
+def test_participant_get_redacts_warnings_for_viewer_while_keeping_details() -> None:
+    system = make_system()
+    admin_client = _client_for(system.member)
+    viewer = User.objects.create_user(username="participant-viewer")
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = _client_for(viewer)
+    day = (plant_today() - timedelta(days=5)).isoformat()
+
+    created = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        _site_payload(licence_kind="licensed", seller="aggregator", production_start=day),
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    bg = admin_client.post(
+        _balance_groups_url(system.tenant.pk),
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": day,
+            "ends_before": None,
+            "group_name": "Shared DSG",
+            "group_code": "DSG-7",
+            "damping_pct": "4.9000",
+        },
+        content_type="application/json",
+    )
+    assert bg.status_code == 200, bg.content
+
+    admin_data = admin_client.get(_participant_url(system.tenant.pk)).json()
+    assert admin_data["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
+    assert admin_data["balance_groups"][0]["group_name"] == "Shared DSG"
+    assert admin_data["balance_groups"][0]["group_code"] == "DSG-7"
+    assert admin_data["balance_groups"][0]["damping_pct"] == "4.9000"
+
+    viewer_data = viewer_client.get(_participant_url(system.tenant.pk)).json()
+    assert viewer_data["balance_groups"][0]["warnings"] == []
+    assert viewer_data["balance_groups"][0]["group_name"] == "Shared DSG"
+    assert viewer_data["balance_groups"][0]["group_code"] == "DSG-7"
+    assert viewer_data["balance_groups"][0]["damping_pct"] == "4.9000"
+
+    visit_client, visit = operator_in_visit(system.tenant)
+    visit_data = visit_client.get(
+        _participant_url(system.tenant.pk), headers=support_headers(visit_client, visit)
+    ).json()
+    assert visit_data["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
+
+
+def test_exact_retries_of_balance_group_and_console_grid_corrections_are_idempotent() -> None:
+    from pyracast.plants.models import BalanceGroupMembership, PlantRegime
+
+    system = make_system()
+    admin_client = _client_for(system.member)
+    bg_url = _balance_groups_url(system.tenant.pk)
+
+    added = admin_client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 0,
+            "starts_on": "2026-01-01",
+            "ends_before": "2026-06-01",
+            "group_name": "Alpha DSG",
+            "damping_pct": "3.0000",
+        },
+        content_type="application/json",
+    )
+    assert added.status_code == 200, added.content
+    orig_id = added.json()["balance_groups"][0]["id"]
+
+    # 1. Original balance-group correction commits (rev 1 -> 2, orig_id revoked, new_id inserted).
+    correct_payload = {
+        "operation": "correct",
+        "expected_revision": 1,
+        "membership_id": orig_id,
+        "starts_on": "2026-01-01",
+        "ends_before": "2026-07-01",
+        "group_name": "Alpha DSG",
+        "group_code": "DSG-1",
+        "damping_pct": "4.5000",
+    }
+    first = admin_client.post(bg_url, correct_payload, content_type="application/json")
+    assert first.status_code == 200, first.content
+    assert first.json()["revision"] == 2
+    new_id = first.json()["balance_groups"][0]["id"]
+    assert new_id != orig_id
+    rows_after_first = BalanceGroupMembership.objects.filter(tenant=system.tenant).count()
+
+    # Exact retry with original ID and revision returns 200 with no new revision or row.
+    retry = admin_client.post(bg_url, correct_payload, content_type="application/json")
+    assert retry.status_code == 200, retry.content
+    assert retry.json()["revision"] == 2
+    assert retry.json()["balance_groups"][0]["id"] == new_id
+    assert BalanceGroupMembership.objects.filter(tenant=system.tenant).count() == rows_after_first
+
+    # Retry with different values returns 409 conflict.
+    different = admin_client.post(
+        bg_url,
+        {**correct_payload, "damping_pct": "5.0000"},
+        content_type="application/json",
+    )
+    assert different.status_code == 409
+    assert different.json()["code"] == "participant_changed"
+
+    # Intervening genuine change makes the original retry return 409.
+    intervening = admin_client.post(
+        bg_url,
+        {
+            "operation": "correct",
+            "expected_revision": 2,
+            "membership_id": new_id,
+            "starts_on": "2026-01-01",
+            "ends_before": "2026-08-01",
+            "group_name": "Beta DSG",
+            "damping_pct": "4.5000",
+        },
+        content_type="application/json",
+    )
+    assert intervening.status_code == 200, intervening.content
+    stale_after_intervening = admin_client.post(
+        bg_url, correct_payload, content_type="application/json"
+    )
+    assert stale_after_intervening.status_code == 409
+
+    # Pre-existing sibling row is not mistaken for a correction replacement after revocation.
+    sibling = admin_client.post(
+        bg_url,
+        {
+            "operation": "add",
+            "expected_revision": 3,
+            "starts_on": "2026-10-01",
+            "ends_before": None,
+            "group_name": "Sibling DSG",
+            "damping_pct": "2.0000",
+        },
+        content_type="application/json",
+    )
+    assert sibling.status_code == 200, sibling.content
+    beta_id = intervening.json()["balance_groups"][0]["id"]
+    revoked = admin_client.post(
+        bg_url,
+        {"operation": "revoke", "expected_revision": 4, "membership_id": beta_id},
+        content_type="application/json",
+    )
+    assert revoked.status_code == 200, revoked.content
+    fake_retry = admin_client.post(
+        bg_url,
+        {
+            "operation": "correct",
+            "expected_revision": 4,
+            "membership_id": beta_id,
+            "starts_on": "2026-10-01",
+            "ends_before": None,
+            "group_name": "Sibling DSG",
+            "damping_pct": "2.0000",
+        },
+        content_type="application/json",
+    )
+    assert fake_retry.status_code == 409
+
+    # 2. Console grid-level correction exact retry with original revision succeeds idempotently.
+    day = (plant_today() - timedelta(days=5)).isoformat()
+    plant = _make_undeclared_plant(system, "Grid Retry Plant")
+    created_regime = admin_client.post(
+        _regime_url(system.tenant.pk, system.region.pk, plant.pk),
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert created_regime.status_code == 200, created_regime.content
+
+    console_client, _ = verified_admin()
+    review_url = f"/admin/plants/{system.region.pk}/"
+    grid_payload = {
+        "action": "correct_unlicensed_grid_level",
+        "grid_level-expected_revision": "1",
+        "grid_level-entry": "1",
+        "grid_level-grid_level": "transmission",
+    }
+    first_grid = console_client.post(review_url, grid_payload)
+    assert first_grid.status_code == 302
+    assert PlantRegime.objects.filter(plant=plant).count() == 2
+    events_after = PlantEvent.objects.filter(plant=plant).count()
+
+    retry_grid = console_client.post(review_url, grid_payload)
+    assert retry_grid.status_code == 302
+    assert PlantRegime.objects.filter(plant=plant).count() == 2
+    assert PlantEvent.objects.filter(plant=plant).count() == events_after
+
+    # Different grid level with stale revision still conflicts (400).
+    wrong_grid = console_client.post(
+        review_url,
+        {**grid_payload, "grid_level-grid_level": "distribution"},
+    )
+    assert wrong_grid.status_code == 400
+
+    # Workspace edit after grid correction makes retrying the old revision conflict (400).
+    ws_edit = admin_client.post(
+        _regime_url(system.tenant.pk, system.region.pk, plant.pk),
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day,
+            "licence_kind": "unlicensed",
+            "seller": "none",
+        },
+        content_type="application/json",
+    )
+    assert ws_edit.status_code == 200, ws_edit.content
+    stale_grid = console_client.post(review_url, grid_payload)
+    assert stale_grid.status_code == 400
+
+
+def test_participant_snapshot_reads_revision_and_memberships_from_one_snapshot() -> None:
+    from django.db import connections
+
+    from pyracast.plants.participant import participant_snapshot, save_balance_group_membership
+
+    system = make_system()
+    initial = save_balance_group_membership(
+        Member(system.member),
+        system.tenant.pk,
+        expected_revision=0,
+        operation="add",
+        starts_on=date(2026, 1, 1),
+        ends_before=date(2026, 6, 1),
+        group_name="Alpha DSG",
+    )
+    assert initial.revision == 1
+    orig_id = initial.balance_groups[0].id
+    committed: list[int] = []
+
+    def commit_correction() -> None:
+        try:
+            updated = save_balance_group_membership(
+                Member(system.member),
+                system.tenant.pk,
+                expected_revision=1,
+                operation="correct",
+                membership_id=orig_id,
+                starts_on=date(2026, 1, 1),
+                ends_before=date(2026, 7, 1),
+                group_name="Beta DSG",
+            )
+            committed.append(updated.balance_groups[0].id)
+        finally:
+            connections.close_all()
+
+    interleaved = False
+
+    def interleave_after_participant_read(
+        execute: Any, sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        nonlocal interleaved
+        result = execute(sql, params, many, context)
+        if not interleaved and "plants_marketparticipant" in sql:
+            interleaved = True
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(commit_correction).result(timeout=20)
+        return result
+
+    with connection.execute_wrapper(interleave_after_participant_read):
+        snap = participant_snapshot(system.tenant.pk)
+
+    assert interleaved
+    assert len(committed) == 1
+    new_id = committed[0]
+    assert new_id != orig_id
+    ids = tuple(group.id for group in snap.balance_groups)
+    assert (snap.revision, ids) in {(1, (orig_id,)), (2, (new_id,))}
