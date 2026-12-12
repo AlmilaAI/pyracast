@@ -35,7 +35,7 @@ def register_plant(
     on_plant_created: Callable[[Plant, BuiltRegistration], None] | None = None,
 ) -> Plant:
     """Creates a plant whole (plus its site when new) inside one atomic transaction."""
-    if (location is None) == (region_id is None):
+    if location is not None and region_id is not None:
         raise ValueError("Specify exactly one of location or region_id.")
     with transaction.atomic():
         if location is not None:
@@ -46,13 +46,13 @@ def register_plant(
                 latitude=location["latitude"],
                 longitude=location["longitude"],
             )
-        else:
-            if region_id is None:
-                raise ValueError("Specify exactly one of location or region_id.")
+        elif region_id is not None:
             authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
             region = (
                 Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
             )
+        else:
+            raise ValueError("Specify exactly one of location or region_id.")
         today = local_day(timezone.now(), region.timezone)
         built = build_registration(registration, latitude=region.latitude, today=today)
         plant = create_plant(

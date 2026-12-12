@@ -1045,9 +1045,9 @@ def declare_capacity(
             or values.export_limit_mw <= 0
         ):
             raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
-        if values.mounting_type is None:
-            raise DomainError(ErrorCode.INVALID_REQUEST, MOUNTING_REQUIRED, field="mounting_type")
-        arrays: tuple[CapacityArray, ...] = (assumed_array_for_mounting(values.mounting_type),)
+        arrays: tuple[CapacityArray, ...] = (
+            assumed_array_for_mounting(values.mounting_type or MountingType.FIXED),
+        )
     else:
         arrays = values.arrays
     rows = [

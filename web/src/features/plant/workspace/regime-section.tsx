@@ -20,7 +20,7 @@ import {
 } from "@/lib/leave-guard";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
-import { decimalValue } from "@/features/portfolio/capacity-value-fields";
+import { decimalValue } from "@/features/portfolio/decimal";
 import { ConfirmAction } from "@/ui/action";
 import { AppLink } from "@/ui/app-link";
 import { ChangedFields, type FieldChange } from "@/ui/changed-fields";

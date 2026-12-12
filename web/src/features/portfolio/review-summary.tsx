@@ -9,7 +9,7 @@ import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { resolveForecastNotice } from "@/features/plant/forecast-notice";
 import { formatLayoutDirection } from "@/features/plant/layout-direction";
-import { decimalValue } from "./capacity-value-fields";
+import { decimalValue } from "./decimal";
 import type {
     DraftAnswers,
     DraftOverride,

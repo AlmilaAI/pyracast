@@ -1,15 +1,16 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useState } from "react";
+import dynamic from "next/dynamic";
+import { Suspense, useState } from "react";
 import { cadence, useApiList, useRefresh } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { PlantIcon } from "./plant-icon";
-import { PlantOnboarding } from "./plant-onboarding";
 import { matchesSearch, siteName } from "./portfolio-search";
 import {
     clearDraft,
@@ -17,6 +18,13 @@ import {
     type DraftPolicy,
     type DraftScope,
 } from "./registration-draft";
+
+const PlantOnboarding = dynamic(() =>
+    import("./plant-onboarding").then(
+        (module) => module.PlantOnboarding,
+        sectionUnavailable,
+    ),
+);
 import { Field, Select } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
@@ -171,20 +179,22 @@ export function Portfolio() {
                 </Notice>
             )}
             {canManage && creating && (
-                <PlantOnboarding
-                    tenant={tenant.id}
-                    onCancel={() => {
-                        setCreating(false);
-                        setDraftVersion((n) => n + 1);
-                    }}
-                    onOpen={open}
-                    onCreated={(site) =>
-                        void (async () => {
-                            await refresh.workspace(tenant.id);
-                            open(site.id);
-                        })()
-                    }
-                />
+                <Suspense fallback={null}>
+                    <PlantOnboarding
+                        tenant={tenant.id}
+                        onCancel={() => {
+                            setCreating(false);
+                            setDraftVersion((n) => n + 1);
+                        }}
+                        onOpen={open}
+                        onCreated={(site) =>
+                            void (async () => {
+                                await refresh.workspace(tenant.id);
+                                open(site.id);
+                            })()
+                        }
+                    />
+                </Suspense>
             )}
             <section className="panel" aria-label={t("plants")}>
                 {rows.length > 0 && (

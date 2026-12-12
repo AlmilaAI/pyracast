@@ -62,7 +62,6 @@ export function ChoiceCards<T extends string>({
                                 name={name}
                                 value={option.value}
                                 checked={checked}
-                                aria-invalid={error ? true : undefined}
                                 aria-describedby={
                                     error ? `${id}-error` : describedBy
                                 }

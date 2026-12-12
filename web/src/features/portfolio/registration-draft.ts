@@ -1,4 +1,4 @@
-export type DraftStep = "where" | "mount" | "licence" | "size" | "review";
+type DraftStep = "where" | "mount" | "licence" | "size" | "review";
 export type PowerUnit = "kW" | "MW";
 
 export type MountCardValue = "roof" | "ground_fixed" | "tracker" | "other";

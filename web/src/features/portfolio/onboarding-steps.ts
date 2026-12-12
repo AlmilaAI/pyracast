@@ -1,4 +1,4 @@
-import { decimalValue } from "./capacity-value-fields";
+import { decimalValue } from "./decimal";
 import type { PowerUnit } from "./registration-draft";
 
 export type OnboardingStep = "where" | "mount" | "licence" | "size" | "review";
@@ -59,10 +59,7 @@ export function unplacedFields(
 // and is refused rather than silently misread as 1.2 kW.
 const KW_THOUSANDS_DOT = /\.\d{3}$/;
 
-export function parsePowerInput(
-    text: string,
-    unit: PowerUnit,
-): number | undefined {
+function parsePowerInput(text: string, unit: PowerUnit): number | undefined {
     const trimmed = text.trim();
     if (!trimmed) return undefined;
     if (unit === "kW" && KW_THOUSANDS_DOT.test(trimmed)) return Number.NaN;

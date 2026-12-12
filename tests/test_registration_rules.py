@@ -358,8 +358,28 @@ def test_pure_registration_rules_and_edge_validations() -> None:
         with pytest.raises(DomainError):
             build_registration(replace(base_answers, **changes), latitude=38.0, today=TODAY)
 
-    # Empty arrays rejected by Values and register_plant enforces location XOR region_id.
+    # Empty arrays or missing mounting rejected by Values; check_initial_regime seller_other rules.
+    from pyracast.plants.regime import InitialRegime, check_initial_regime
+
     with pytest.raises(DomainError):
         Values(export_limit_mw=1.0, dc_capacity_mw=2.0, mounting_type=None, arrays=())
+    with pytest.raises(DomainError):
+        Values(export_limit_mw=1.0, dc_capacity_mw=2.0, mounting_type=None, arrays=None)
+    with pytest.raises(DomainError):
+        check_initial_regime(
+            InitialRegime(licence_kind="licensed", seller="other", seller_other="   ")
+        )
+    with pytest.raises(DomainError):
+        check_initial_regime(
+            InitialRegime(licence_kind="licensed", seller="self", seller_other="unexpected")
+        )
     with pytest.raises(ValueError, match="Specify exactly one"):
         register_plant(Member(User(pk=1)), 1, base_answers)
+    with pytest.raises(ValueError, match="Specify exactly one"):
+        register_plant(
+            Member(User(pk=1)),
+            1,
+            base_answers,
+            location={"latitude": 38.0, "longitude": 32.0},
+            region_id=1,
+        )
