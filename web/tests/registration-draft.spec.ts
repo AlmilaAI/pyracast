@@ -191,4 +191,76 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
     expect(
         writeDraft(scopeNew, samplePayload, { policy: allowed, storage }),
     ).toBe(false);
+    storage.throwQuota = false;
+
+    // Invalid stored shapes are rejected and removed.
+    for (const invalid of [
+        null,
+        [],
+        { ...samplePayload, version: 1, sessionTag: "" },
+        { ...samplePayload, version: 1, step: "unknown" },
+        { ...samplePayload, version: 1, powerUnit: "GW" },
+        { ...samplePayload, version: 1, powerUnitExplicit: "yes" },
+        { ...samplePayload, version: 1, overrides: "bad" },
+        { ...samplePayload, version: 1, checkedLocation: { latitude: "x" } },
+        { ...samplePayload, version: 1, answers: null },
+        {
+            ...samplePayload,
+            version: 1,
+            answers: { ...samplePayload.answers, name: 123 },
+        },
+    ]) {
+        storage.setItem(draftKey(scopeNew), JSON.stringify(invalid));
+        expect(
+            readDraft(scopeNew, {
+                sessionTag: "tag-1",
+                policy: allowed,
+                storage,
+            }),
+        ).toBeNull();
+        expect(storage.getItem(draftKey(scopeNew))).toBeNull();
+    }
+
+    // Null storage and throwing storage methods degrade cleanly.
+    expect(
+        readDraft(scopeNew, {
+            sessionTag: "tag-1",
+            policy: allowed,
+            storage: null,
+        }),
+    ).toBeNull();
+    expect(
+        writeDraft(scopeNew, samplePayload, { policy: allowed, storage: null }),
+    ).toBe(false);
+    clearDraft(scopeNew, null);
+    clearUserPlantDrafts(7, null);
+    clearAllPlantDrafts(null);
+
+    const broken: StorageLike = {
+        get length() {
+            throw new Error("blocked");
+        },
+        key() {
+            throw new Error("blocked");
+        },
+        getItem() {
+            throw new Error("blocked");
+        },
+        setItem() {
+            throw new Error("blocked");
+        },
+        removeItem() {
+            throw new Error("blocked");
+        },
+    };
+    expect(
+        readDraft(scopeNew, {
+            sessionTag: "tag-1",
+            policy: allowed,
+            storage: broken,
+        }),
+    ).toBeNull();
+    clearDraft(scopeNew, broken);
+    clearUserPlantDrafts(7, broken);
+    clearAllPlantDrafts(broken);
 });

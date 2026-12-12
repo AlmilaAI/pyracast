@@ -10,10 +10,14 @@ import {
     sameLocation,
 } from "../src/features/portfolio/site-location";
 import {
+    convertPowerText,
     onboardingSteps,
+    powerToMw,
     refusalTarget,
     unplacedFields,
 } from "../src/features/portfolio/onboarding-steps";
+import { decimalValue } from "../src/features/portfolio/decimal";
+import { pendingRefusalReasons } from "../src/features/plant/forecast-notice";
 import { matchesSearch } from "../src/features/portfolio/portfolio-search";
 import { coordinatePastes } from "./support/coordinate-pastes";
 import coordinateRows from "./support/coordinate-values.json";
@@ -235,4 +239,112 @@ test("five-screen registration steps follow where, mount, licence, size, review 
         step: 2,
         field: "permitted_power_mw",
     });
+    expect(refusalTarget(["unknown_field"], false)).toBeNull();
+});
+
+test("power parsing, unit conversion, and decimalValue reject thousands dots and invalid numbers", () => {
+    expect(decimalValue("  ")).toBeUndefined();
+    expect(decimalValue("12,5")).toBe(12.5);
+    expect(decimalValue("1e999")).toBeNaN();
+    expect(decimalValue("abc")).toBeNaN();
+
+    expect(powerToMw("", "kW")).toBeUndefined();
+    expect(powerToMw("1.200", "kW")).toBeNaN();
+    expect(powerToMw("0", "MW")).toBeNaN();
+    expect(powerToMw("1200", "kW")).toBe(1.2);
+    expect(powerToMw("1.2", "MW")).toBe(1.2);
+
+    expect(convertPowerText("1200", "kW", "kW", ".")).toBe("1200");
+    expect(convertPowerText("", "kW", "MW", ".")).toBe("");
+    expect(convertPowerText("1.200", "kW", "MW", ".")).toBe("1.200");
+    expect(convertPowerText("1200", "kW", "MW", ",")).toBe("1,2");
+    expect(convertPowerText("1,2", "MW", "kW", ",")).toBe("1200");
+});
+
+test("pendingRefusalReasons collects simultaneous refusals only when the server returned a primary reason", () => {
+    const baseRow = {
+        entry: 1,
+        first_day: "2025-10-01",
+        export_limit_mw: null,
+        dc_capacity_mw: 1.2,
+        inverter_capacity_mw: null,
+        inverter_station_count: null,
+        state: "current" as const,
+        arrays: [
+            {
+                position: 1,
+                dc_share: "1.000000",
+                placement: "roof" as const,
+                mount: "fixed" as const,
+                tilt: 10,
+                azimuth: 180,
+                axis_azimuth: null,
+                gcr: null,
+                max_angle: null,
+                backtrack: null,
+                other_description: "",
+                bifacial: null,
+                bifaciality: null,
+                gamma_pdc: -0.0035,
+                thermal_class: "semi_integrated" as const,
+                field_sources: { azimuth: "assumed" as const },
+            },
+        ],
+        stations: [],
+        storage: {
+            present: true,
+            power_mw: null,
+            energy_mwh: null,
+            coupling: null,
+            charges_from_grid: null,
+            in_licence: null,
+            in_market_unit: null,
+        },
+        other_generation: {
+            present: true,
+            kind: "",
+            power_mw: null,
+            in_licence: null,
+            in_market_unit: null,
+        },
+        field_sources: {},
+    };
+    expect(pendingRefusalReasons(null, baseRow, "net_export")).toEqual([]);
+    expect(
+        pendingRefusalReasons("unsupported_mounting", undefined, undefined),
+    ).toEqual(["unsupported_mounting"]);
+    expect(
+        pendingRefusalReasons("unsupported_mounting", baseRow, "net_export"),
+    ).toEqual([
+        "unsupported_mounting",
+        "undeclared_array_direction",
+        "unsupported_export_limit",
+        "unsupported_site_equipment",
+    ]);
+    expect(
+        pendingRefusalReasons(
+            "unsupported_mounting",
+            { ...baseRow, export_limit_mw: 0 },
+            "ac_generation",
+        ),
+    ).toEqual([
+        "unsupported_mounting",
+        "undeclared_array_direction",
+        "missing_inverter_capacity",
+        "unsupported_export_limit",
+        "unsupported_site_equipment",
+    ]);
+    expect(
+        pendingRefusalReasons(
+            "unsupported_export_limit",
+            {
+                ...baseRow,
+                inverter_capacity_mw: 2,
+                export_limit_mw: 1,
+                storage: { ...baseRow.storage, coupling: "ac" as const },
+                arrays: [{ ...baseRow.arrays[0]!, field_sources: {} }],
+            },
+            "ac_generation",
+        ),
+    ).toEqual(["unsupported_export_limit"]);
 });

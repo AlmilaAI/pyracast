@@ -1633,3 +1633,239 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
         ),
     ).toBeVisible();
 });
+
+test("wizard validation, warnings, east-west share override, preview 400 jump, seller-other, equipment summaries, and pending settings links", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    let preview400 = false;
+    let customAxis: number | null = null;
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        calls.previews.push(body);
+        if (preview400) {
+            preview400 = false;
+            return route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "invalid_request",
+                    "Check the highlighted values.",
+                    {
+                        fields: {
+                            production_start:
+                                "Choose today or an earlier day.",
+                        },
+                    },
+                ),
+            });
+        }
+        const res = buildMockPreview(body);
+        const warnings: string[] = [];
+        if (body.dc_capacity_mw > 1000) warnings.push("dc_capacity_high");
+        if (
+            body.permitted_power_mw != null &&
+            body.permitted_power_mw > body.dc_capacity_mw
+        ) {
+            warnings.push("permitted_above_panels");
+        }
+        if (customAxis !== null && res.arrays[0]) {
+            res.arrays[0] = {
+                ...res.arrays[0],
+                axis_azimuth: customAxis,
+            } as (typeof res.arrays)[number];
+        }
+        return route.fulfill({ json: { ...res, warnings } });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+
+    // Step 1 empty validation.
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Enter the plant name.")).toBeVisible();
+    await page.getByLabel("Latitude (°)").fill("39.5");
+    await page.getByLabel("Longitude (°)").fill("33.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Coverage Plant");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 2 validation: missing mount, missing direction, blank mount_other.
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Choose one.")).toBeVisible();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Choose one.")).toBeVisible();
+    await page.getByLabel(/Something else/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Write one sentence.")).toBeVisible();
+
+    await page.getByLabel(/On land, fixed/).check();
+    await page.getByLabel(/East and west \(both\)/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 3 validation: missing licence, missing seller, blank seller_other, bad EIC.
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Choose one.")).toBeVisible();
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Choose one.")).toBeVisible();
+    await page.getByLabel(/^Other$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Write one sentence.")).toBeVisible();
+    await page
+        .getByLabel("Describe in one sentence who sells the energy.")
+        .fill("Partner Energy");
+    const eicInput = page.locator('input[name="eic"]');
+    await eicInput.fill("40W!");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByText("Use only letters A-Z, digits or hyphens."),
+    ).toBeVisible();
+    await eicInput.fill("40W123");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Enter 16 characters.")).toBeVisible();
+    await eicInput.fill("40W0000000000014");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 4 validation and warnings.
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Enter a value above 0.")).toBeVisible();
+    await expect(page.getByText("Choose one.")).toBeVisible();
+    await expect(
+        page.getByText("Choose the production start date."),
+    ).toBeVisible();
+    await page.getByLabel("Total panel power (DC)").fill("1500");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("2000");
+    await expect(
+        page.getByText(
+            "Panel power is over 1,000 MWp. Check the unit and value.",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "Permitted power exceeds panel power. Check both values.",
+        ),
+    ).toBeVisible();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2099-01-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByText("Choose today or an earlier day."),
+    ).toBeVisible();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByLabel(/^Both$/).check();
+
+    // Preview 400 field refusal jumps back to Step 4.
+    preview400 = true;
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    await expect(
+        page.getByText("Choose today or an earlier day."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Review: warnings, seller_other, EIC, invalid tilt, invalid/valid east-west share override.
+    await expect(
+        page.getByText(
+            "Panel power is over 1,000 MWp. Check the unit and value.",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "Permitted power exceeds panel power. Check both values.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/Other \(Partner Energy\)/)).toBeVisible();
+    await expect(page.getByText(/40W0000000000014/)).toBeVisible();
+
+    await page.getByRole("button", { name: /Change.*East side · Tilt/i }).click();
+    await page.locator('input[name="override_tilt"]').fill("95");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Enter a tilt angle from 0 to 90."),
+    ).toBeVisible();
+    await page
+        .getByRole("button", { name: /Cancel.*East side · Tilt/i })
+        .click();
+
+    const shareChange = page.getByRole("button", {
+        name: "Change: East / west share",
+    });
+    await shareChange.click();
+    await page.locator('input[name="override_share"]').fill("0");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Enter a percentage between 1 and 99."),
+    ).toBeVisible();
+    await page
+        .getByRole("button", { name: "Cancel: East / west share" })
+        .click();
+    await expect(shareChange).toBeFocused();
+
+    await shareChange.click();
+    await page.locator('input[name="override_share"]').fill("60");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("60% / 40%")).toBeVisible();
+
+    // Switch to tracker with non-0/180 axis and own-site-first with Not sure power to cover trackerAxisFromNorth and notKnown.inverter_capacity.
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    customAxis = 90;
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.locator("details.review-technical-details summary").click();
+    await expect(page.getByText("Axis: 90° from north")).toBeVisible();
+    customAxis = null;
+
+    await page
+        .getByRole("button", {
+            name: "Change: Does the plant hold a generation licence?",
+        })
+        .click();
+    await page
+        .getByLabel(/Unlicensed, its own site uses the energy first/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    // Surplus missing validation on Size.
+    await page
+        .locator('input[name="permitted_power_mode"][value="not_sure"]')
+        .check();
+    await page.getByLabel(/^A battery$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Choose one.")).toBeVisible();
+    await page
+        .locator('input[name="surplus_to_grid"][value="not_sure"]')
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByText(
+            "Inverter power (AC): not known; Settings → Technical details",
+        ),
+    ).toBeVisible();
+
+    // Submit and exercise PendingPlantSummary navigation buttons (missing-fact Change, Open Licence and sales, Open Technical details).
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(
+        page.getByText(
+            "Inverter power (AC): not known; Settings → Technical details",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText("A battery")).toBeVisible();
+    await page
+        .getByRole("button", { name: "Change: Inverter capacity" })
+        .click();
+    await expect(page).toHaveURL(/\/settings\/$/);
+
+    await page.getByRole("button", { name: "Forecast", exact: true }).click();
+    await page.getByRole("button", { name: "Open Licence and sales" }).click();
+    await expect(page).toHaveURL(/\/settings\/\?view=sales$/);
+
+    await page.getByRole("button", { name: "Forecast", exact: true }).click();
+    await page.getByRole("button", { name: "Open Technical details" }).click();
+    await expect(page).toHaveURL(/\/settings\/$/);
+});
