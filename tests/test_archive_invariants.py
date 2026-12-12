@@ -41,7 +41,7 @@ from tests.support.jobs import collect
 from tests.support.metering import connected, day_data, run_admitted_epias_job
 from tests.support.plant_operations import make_plant, saved_actuals
 from tests.support.plant_training import actual_snapshot_for
-from tests.support.production_changes import edit, provider, write
+from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import sibling
 
@@ -154,7 +154,7 @@ def test_a_stored_epias_snapshot_is_never_rewritten(
     connection = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=2,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=_member(configuration),
     )
@@ -420,7 +420,12 @@ def _production_correction(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> C
 def _production_revert(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], object]:
     system, plant, slot, first = _manual_production(monkeypatch)
     second = write(system, plant, [edit(slot, 4, revision_id=first)])["ids"][0]
-    return lambda: write(system, plant, [edit(slot, revision_id=second, action="revert")])
+    token = revert_token(plant, slot)
+    return lambda: write(
+        system,
+        plant,
+        [edit(slot, revision_id=second, action="revert", expected_revert_token=token)],
+    )
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.apps import apps
 from django.core.management import CommandError, call_command
 from django.urls import reverse
 
@@ -17,14 +18,15 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.metering import official_schedules
-from pyracast.metering.lookup_models import LookupOutcome
 from pyracast.metering.models import (
-    EicLookup,
+    EicVerification,
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    LookupOutcome,
     OfficialScheduleDiscoveryError,
     OfficialScheduleMapping,
+    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import confirm_official_schedule_basis
@@ -107,6 +109,7 @@ def schedule_connection(plant: Plant, system: System) -> EpiasConnectionRevision
         connection=connection,
         revision=connection.revision,
         meter_period_start=connection.revision,
+        code_run_start=connection.revision,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=NOW,
@@ -212,17 +215,16 @@ def outage_reference_missing(system: System, plant: Plant) -> Callable[[], None]
 
 
 def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
-    lookup = EicLookup.objects.create(
+    lookup = PlantCodeProposal.objects.create(
         plant=plant,
-        parameters_revision=plant.parameters_revision,
         eic="48W0000000001234",
         available_at=NOW,
         outcome=LookupOutcome.NOT_FOUND,
     )
 
     def match() -> None:
-        EicLookup.objects.filter(pk=lookup.pk).update(
-            outcome=LookupOutcome.MATCHED, provider_plant_id=7
+        PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+            outcome=LookupOutcome.MATCHED, provider_plant_id=7, epias_name="Solar plant"
         )
 
     return match
@@ -524,6 +526,7 @@ def test_a_replacement_meter_counts_only_hours_from_its_first_full_day(
         connection=connection,
         revision=2,
         meter_period_start=2,
+        code_run_start=1,
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=datetime(2026, 10, 13, 10, tzinfo=UTC),
@@ -633,3 +636,175 @@ def test_a_plant_whose_reference_compared_other_series_shows_the_reference_step(
     outage_runtime.deliver_outage_detection(scan.pk)
 
     assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(NOW).get(waiting.region_id, ())
+
+
+def _p15_proposal_model() -> Any:
+    for name in ("PlantCodeProposal", "EicLookup"):
+        try:
+            return apps.get_model("metering", name)
+        except LookupError:
+            continue
+    raise AssertionError("No proposal model found")
+
+
+def _p15_make_proposal(plant: Plant, **fields: Any) -> Any:
+    model = _p15_proposal_model()
+    field_names = {f.name for f in model._meta.get_fields()}
+    extra = (
+        {"parameters_revision": plant.parameters_revision}
+        if "parameters_revision" in field_names
+        else {}
+    )
+    return model.objects.create(plant=plant, available_at=NOW, **extra, **fields)
+
+
+def _p15_make_revision(connection: EpiasConnection) -> EpiasConnectionRevision:
+    rev_fields = {f.name for f in EpiasConnectionRevision._meta.get_fields()}
+    extra: dict[str, Any] = (
+        {"code_run_start": connection.revision} if "code_run_start" in rev_fields else {}
+    )
+    return EpiasConnectionRevision.objects.create(
+        connection=connection,
+        revision=connection.revision,
+        meter_period_start=connection.revision,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=NOW,
+        **extra,
+    )
+
+
+def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
+    plant: tuple[System, Plant],
+) -> None:
+    system, waiting = plant
+    other = other_workspace_plant(system)
+    code_a = "40W0000000000014"
+    code_b = "40W000000000123R"
+    code_c = "40W000000000788C"
+
+    other_conn = EpiasConnection.objects.create(
+        plant=other,
+        provider_plant_id=71,
+        eic=code_a,
+        name="Alpha Solar",
+        enabled=True,
+        connected_by=system.admin,
+    )
+    _p15_make_revision(other_conn)
+    prop = _p15_make_proposal(
+        waiting,
+        eic=code_a,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=71,
+        epias_name="Alpha Solar",
+    )
+
+    # 1. Owner-blocked matched proposal counts across check, plant list and console item.
+    assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(waiting.region_id, ())
+    assert waiting_count() == 1
+    assert listed_regions() == [waiting.region_id]
+    assert actions(waiting.region_id) == [
+        ("Check the plant code", plant_page(waiting.region_id, "production-data-title"))
+    ]
+
+    # 2. Competing matched proposal on another plant counts both.
+    EpiasConnection.objects.filter(pk=other_conn.pk).update(enabled=False, reconnect_required=False)
+    other_prop = _p15_make_proposal(
+        other,
+        eic=code_a,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=71,
+        epias_name="Alpha Solar",
+    )
+    assert set(listed_regions()) == {waiting.region_id, other.region_id}
+    assert waiting_count() == 2
+
+    # 3. Previous workspace (historical revision on other workspace) still counts waiting.
+    _p15_proposal_model().objects.filter(pk=other_prop.pk).update(
+        retired_at=NOW, resolution="withdrawn"
+    )
+    assert listed_regions() == [waiting.region_id]
+    assert waiting_count() == 1
+
+    # 4. Unnamed matched result counts; queued verification turns it into checking (not counted).
+    _p15_proposal_model().objects.filter(pk=prop.pk).update(retired_at=NOW, resolution="withdrawn")
+    unnamed = _p15_make_proposal(
+        waiting,
+        eic=code_b,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=82,
+        epias_name="",
+    )
+    assert listed_regions() == [waiting.region_id]
+    ver_fields = {f.name for f in EicVerification._meta.get_fields()}
+    ver_extra: dict[str, Any] = (
+        {"parameters_revision": waiting.parameters_revision}
+        if "parameters_revision" in ver_fields
+        else {}
+    )
+    ver = EicVerification.objects.create(
+        lookup=unnamed,
+        action="connect",
+        expected_eic=code_b,
+        provider_plant_id=82,
+        operator=system.admin,
+        available_at=NOW,
+        **ver_extra,
+    )
+    assert waiting_count() == 0
+    assert listed_regions() == []
+    ver.delete()
+    _p15_proposal_model().objects.filter(pk=unnamed.pk).update(
+        retired_at=NOW, resolution="withdrawn"
+    )
+
+    # 5. Identity differs on an enabled connection counts; resolution clears all three.
+    w_conn = EpiasConnection.objects.create(
+        plant=waiting,
+        provider_plant_id=82,
+        eic=code_b,
+        name="Beta Solar",
+        enabled=True,
+        connected_by=system.admin,
+    )
+    _p15_make_revision(w_conn)
+    differs = _p15_make_proposal(
+        waiting,
+        eic=code_b,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=182,
+        epias_name="Beta Solar",
+        manual_only=True,
+    )
+    assert listed_regions() == [waiting.region_id]
+    assert waiting_count() == 1
+    _p15_proposal_model().objects.filter(pk=differs.pk).update(
+        retired_at=NOW, resolution="connected", connected_revision=2
+    )
+    assert waiting_count() == 0
+    assert listed_regions() == []
+
+    # 6. Owner appearing while an accepted proposal waits makes it counted.
+    EpiasConnection.objects.filter(pk=w_conn.pk).update(enabled=False, reconnect_required=False)
+    acc_prop = _p15_make_proposal(
+        waiting,
+        eic=code_c,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=93,
+        epias_name="Gamma Solar",
+        accepted_by=system.member,
+        accepted_at=NOW,
+        accepted_origin="workspace",
+        accepted_version="a" * 64,
+    )
+    assert waiting_count() == 0
+    EpiasConnection.objects.filter(pk=other_conn.pk).update(
+        eic=code_c, provider_plant_id=93, enabled=True
+    )
+    assert listed_regions() == [waiting.region_id]
+    assert waiting_count() == 1
+    _p15_proposal_model().objects.filter(pk=acc_prop.pk).update(
+        retired_at=NOW, resolution="withdrawn"
+    )
+    assert waiting_count() == 0

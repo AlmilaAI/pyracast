@@ -26,6 +26,8 @@ from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
+from pyracast.metering.models import EpiasConnection
+from pyracast.metering.plant_codes import require_eic_format
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     STATION_COUNT_RANGE,
@@ -62,7 +64,6 @@ from pyracast.plants.parameters import (
     PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
-    require_eic_format,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -101,7 +102,7 @@ class AwareDateTime(serializers.DateTimeField):
 class DeclaredEicField(serializers.CharField):
     def to_internal_value(self, data: Any) -> str:
         try:
-            return require_eic_format(super().to_internal_value(data))
+            return require_eic_format(super().to_internal_value(data), field="eic")
         except DomainError as error:
             raise serializers.ValidationError(error.messages) from error
 
@@ -121,7 +122,6 @@ class PlantParametersInput(InputSerializer):
     production_start = serializers.DateField(
         error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
     )
-    eic = DeclaredEicField(required=False, allow_blank=True)
 
     def parameters(self) -> PlantParameters:
         return PlantParameters(
@@ -167,6 +167,7 @@ class ExportLimitOperationField(FiniteFloat):
 
 
 class PlantInput(PlantParametersInput):
+    eic = DeclaredEicField(required=False, allow_blank=True)
     dc_capacity_mw = CapacityValueField()
     export_limit_mw = CapacityValueField()
     capacities_from = serializers.DateField(required=False)
@@ -264,7 +265,6 @@ class PlantParametersOutput(serializers.Serializer[dict[str, Any]]):
         choices=ForecastUnavailableReason.choices, allow_null=True
     )
     production_start = serializers.DateField()
-    eic = serializers.CharField(max_length=16, allow_blank=True)
 
 
 class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
@@ -275,10 +275,14 @@ class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
             "revision",
             "measurement_basis",
             "production_start",
-            "eic",
             "created_at",
         )
         read_only_fields = fields
+
+
+class MarketCodeOutput(serializers.Serializer[dict[str, Any]]):
+    code = serializers.CharField()
+    registered_name = serializers.CharField(allow_blank=True)
 
 
 FIELD_SOURCE_CHOICES = ("assumed", "derived")
@@ -399,6 +403,9 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     parameters = serializers.SerializerMethodField(
         help_text="The declared values: those awaiting approval, else the current configuration."
     )
+    market_code = serializers.SerializerMethodField(
+        help_text="The plant's live or held market code and registered name; null when none."
+    )
 
     @extend_schema_field(PlantParametersOutput(allow_null=True))
     def get_parameters(self, plant: Plant) -> dict[str, Any] | None:
@@ -415,9 +422,18 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "mounting_type": simple_assumed_mounting(rows),
             "forecast_unavailable_reason": refused.value if refused in LAYOUT_REFUSALS else None,
             "production_start": record.production_start,
-            "eic": record.eic,
         }
         return dict(PlantParametersOutput(payload).data)
+
+    @extend_schema_field(MarketCodeOutput(allow_null=True))
+    def get_market_code(self, plant: Plant) -> dict[str, str] | None:
+        try:
+            connection = plant.epiasconnection
+        except EpiasConnection.DoesNotExist:
+            return None
+        if not connection.enabled and not connection.reconnect_required:
+            return None
+        return {"code": connection.eic, "registered_name": connection.name}
 
     class Meta:
         model = Plant
@@ -427,6 +443,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "region_id",
             "current_configuration",
             "parameters",
+            "market_code",
             "parameters_revision",
             "capacity",
             "created_at",
@@ -496,7 +513,7 @@ class ObservationImportOutput(serializers.Serializer[dict[str, Any]]):
     ids = serializers.ListField(child=serializers.IntegerField())
 
 
-class ProductionChangeRow(InputSerializer):
+class ProductionChangePreviewRow(InputSerializer):
     starts_at = AwareDateTime()
     ends_at = AwareDateTime()
     expected_revision_id = serializers.IntegerField(min_value=1, allow_null=True)
@@ -511,6 +528,27 @@ class ProductionChangeRow(InputSerializer):
         if attrs["action"] == ProductionChangeAction.SET and "energy" not in attrs:
             raise serializers.ValidationError({"energy": ENTER_A_VALUE})
         return attrs
+
+
+class ProductionChangeRow(ProductionChangePreviewRow):
+    expected_revert_token = serializers.CharField(max_length=100, required=False, allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
+        if attrs["action"] == ProductionChangeAction.SET:
+            if "expected_revert_token" in attrs:
+                raise serializers.ValidationError({"expected_revert_token": [UNEXPECTED]})
+        elif "expected_revert_token" not in attrs:
+            raise serializers.ValidationError({"expected_revert_token": [UNEXPECTED]})
+        return attrs
+
+
+class ProductionChangesPreviewInput(InputSerializer):
+    configuration_id = serializers.IntegerField(min_value=1)
+    unit = serializers.ChoiceField(choices=("MWh", "kWh"))
+    changes: Any = serializers.ListSerializer(
+        child=ProductionChangePreviewRow(), allow_empty=False, max_length=PRODUCTION_BATCH_LIMIT
+    )
 
 
 class ProductionChangesInput(InputSerializer):
@@ -786,6 +824,30 @@ class ProductionValueOutput(serializers.Serializer[dict[str, Any]]):
     aggregated = serializers.BooleanField()
 
 
+class RevertIntervalOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField()
+    quality = serializers.ChoiceField(choices=ObservationQuality.choices)
+    source_kind = serializers.ChoiceField(choices=("earlier_entered", "meter"))
+    provisional = serializers.BooleanField()
+
+
+class RevertOutcomeOutput(serializers.Serializer[dict[str, Any]]):
+    intervals = RevertIntervalOutput(many=True)
+    token = serializers.CharField()
+
+
+class ProductionChangePreviewOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    revert_effective = RevertOutcomeOutput(allow_null=True)
+
+
+class ProductionChangesPreviewOutput(serializers.Serializer[dict[str, Any]]):
+    changes = ProductionChangePreviewOutput(many=True)
+
+
 class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
@@ -815,6 +877,7 @@ class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
     previous_configuration_observations = EarlierConfigurationObservationOutput(many=True)
     revision_id = serializers.IntegerField(allow_null=True)
     effective = ProductionValueOutput(allow_null=True)
+    revert_effective = RevertOutcomeOutput(allow_null=True)
     provider_originals = ProductionProviderOutput(many=True)
     can_edit = serializers.BooleanField()
     can_revert = serializers.BooleanField()

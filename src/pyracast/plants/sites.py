@@ -48,7 +48,7 @@ def sites(regions: Sequence[Region]) -> list[Site]:
     plants: dict[int, Plant] = {}
     for plant in (
         with_latest_capacity(Plant.objects.filter(region__in=regions))
-        .select_related("current_configuration", "submission", "region")
+        .select_related("current_configuration", "submission", "region", "epiasconnection")
         .order_by("id")
     ):
         plants.setdefault(plant.region_id, plant)
@@ -63,7 +63,6 @@ def submit_site(
     *,
     latitude: float,
     longitude: float,
-    eic_confirmed_as_registered: bool = False,
 ) -> Region:
     with transaction.atomic():
         region = submit_region(
@@ -73,12 +72,5 @@ def submit_site(
             latitude=latitude,
             longitude=longitude,
         )
-        create_plant(
-            access,
-            tenant_id,
-            region.pk,
-            parameters,
-            capacity,
-            eic_confirmed_as_registered=eic_confirmed_as_registered,
-        )
+        create_plant(access, tenant_id, region.pk, parameters, capacity)
         return site_queryset(tenant_id).get(pk=region.pk)

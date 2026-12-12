@@ -980,10 +980,10 @@ test("a suspended plant shows its technical details read-only with the reason", 
             exact: true,
         }),
     });
-    await expect(details.locator("dl dt")).toContainText(["EIC code"]);
+    await expect(details.locator("dl dt")).toContainText(["Registered plant"]);
     const optional = details.locator("dl div").filter({
         has: page.locator("dt").filter({
-            hasText: /^EIC code$/,
+            hasText: /^Registered plant$/,
         }),
     });
     await expect(optional.locator("dt + dd")).toHaveText(["Not set"]);

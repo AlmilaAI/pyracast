@@ -274,6 +274,10 @@ export async function serveDirectProduction(
                     current && !current.reverted
                         ? { ...reading, energy_mwh: current.energy }
                         : reading,
+                revert_effective:
+                    current && !current.reverted
+                        ? { intervals: [], token: "v1:empty" }
+                        : null,
             },
             ...others,
         ]);
@@ -367,6 +371,10 @@ export async function serveHalfHourCorrection(
                           starts_at: `${date}T08:00:00+03:00`,
                           ends_at: `${date}T08:30:00+03:00`,
                           effective: { ...reading, energy_mwh: 0.4 },
+                          revert_effective: {
+                              intervals: [],
+                              token: "v1:empty",
+                          },
                           revision_id: head().id,
                           can_revert: true,
                       }

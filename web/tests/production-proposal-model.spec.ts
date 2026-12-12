@@ -2,13 +2,19 @@ import { expect, test } from "@playwright/test";
 import { ApiError } from "../src/lib/api/errors";
 import type { Interval } from "../src/features/production/history/model";
 import {
+    batchPreviewOutcomes,
+    batchPreviewSignature,
     canStage,
     changedSinceStaged,
+    effectiveRevertFor,
     fieldRefusals,
+    needsBatchPreview,
+    previewChanges,
     proposalChanges,
     refusals,
     stageChange,
     unstageChange,
+    type BatchPreview,
     type StagedChange,
 } from "../src/features/production/history/proposal";
 
@@ -22,6 +28,7 @@ function row(hour: number, fields: Partial<Interval> = {}): Interval {
         previous_configuration_observations: [],
         revision_id: null,
         effective: null,
+        revert_effective: null,
         provider_originals: [],
         can_edit: false,
         can_revert: false,
@@ -60,12 +67,25 @@ test("staging keeps one change per interval in time order", () => {
 });
 
 test("a staged change becomes a change row of one request", () => {
-    expect(
-        proposalChanges([
-            staged(8, { expectedRevision: 4, energy: 0.75, quality: "outage" }),
-            staged(9, { action: "revert", expectedRevision: 5 }),
-        ]),
-    ).toEqual([
+    const items = [
+        staged(8, { expectedRevision: 4, energy: 0.75, quality: "outage" }),
+        staged(9, {
+            action: "revert",
+            expectedRevision: 5,
+            revertEffective: { intervals: [], token: "v1:single" },
+        }),
+    ];
+    const preview: BatchPreview = {
+        status: "ready",
+        signature: batchPreviewSignature(items),
+        outcomes: {
+            [items[1]!.key]: { intervals: [], token: "v1:batch-empty" },
+        },
+    };
+    expect(needsBatchPreview(items)).toBe(true);
+    expect(needsBatchPreview([items[1]!])).toBe(false);
+    expect(needsBatchPreview([items[0]!, staged(10)])).toBe(false);
+    expect(previewChanges(items)).toEqual([
         {
             starts_at: "2026-11-09T08:00:00Z",
             ends_at: "2026-11-09T09:00:00Z",
@@ -84,32 +104,147 @@ test("a staged change becomes a change row of one request", () => {
             source: "operator",
         },
     ]);
+    expect(proposalChanges(items, preview)).toEqual([
+        {
+            starts_at: "2026-11-09T08:00:00Z",
+            ends_at: "2026-11-09T09:00:00Z",
+            expected_revision_id: 4,
+            action: "set",
+            energy: 0.75,
+            quality: "outage",
+            source: "operator",
+        },
+        {
+            starts_at: "2026-11-09T09:00:00Z",
+            ends_at: "2026-11-09T10:00:00Z",
+            expected_revision_id: 5,
+            action: "revert",
+            quality: "valid",
+            source: "operator",
+            expected_revert_token: "v1:batch-empty",
+        },
+    ]);
+    const restoredHour = {
+        intervals: [
+            {
+                starts_at: "2026-11-09T09:00:00Z",
+                ends_at: "2026-11-09T10:00:00Z",
+                energy_mwh: 5,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:meter-5",
+    };
+    const matched = batchPreviewOutcomes(items, [
+        {
+            starts_at: "2026-11-09T12:00:00+03:00",
+            ends_at: "2026-11-09T13:00:00+03:00",
+            revert_effective: restoredHour,
+        },
+    ]);
+    expect(
+        effectiveRevertFor(
+            items[1] as Extract<StagedChange, { action: "revert" }>,
+            items,
+            {
+                status: "ready",
+                signature: batchPreviewSignature(items),
+                outcomes: matched,
+            },
+        ),
+    ).toEqual(restoredHour);
+    expect(proposalChanges([items[1]!])).toEqual([
+        {
+            starts_at: "2026-11-09T09:00:00Z",
+            ends_at: "2026-11-09T10:00:00Z",
+            expected_revision_id: 5,
+            action: "revert",
+            quality: "valid",
+            source: "operator",
+            expected_revert_token: "v1:single",
+        },
+    ]);
 });
 
 test("a staged change whose interval moved on since staging is named", () => {
+    const provisional3 = {
+        intervals: [
+            {
+                starts_at: "2026-11-09T13:00:00Z",
+                ends_at: "2026-11-09T14:00:00Z",
+                energy_mwh: 3,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: true,
+            },
+        ],
+        token: "v1:provisional-3",
+    };
+    const settled4 = {
+        intervals: [
+            {
+                starts_at: "2026-11-09T13:00:00Z",
+                ends_at: "2026-11-09T14:00:00Z",
+                energy_mwh: 4,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:settled-4",
+    };
     const items = [
         staged(8),
         staged(9, { expectedRevision: 3 }),
-        staged(10, { action: "revert", expectedRevision: 6 }),
+        staged(10, {
+            action: "revert",
+            expectedRevision: 6,
+            revertEffective: { intervals: [], token: "v1:empty" },
+        }),
         staged(11),
         staged(12),
+        staged(13, {
+            action: "revert",
+            expectedRevision: 8,
+            revertEffective: provisional3,
+        }),
     ];
     const rows = [
         row(8),
         row(9, { revision_id: 4 }),
         row(10, { revision_id: 6, can_propose_revert: false }),
         row(11, { can_propose: false }),
+        row(13, {
+            revision_id: 8,
+            can_propose_revert: true,
+            revert_effective: settled4,
+        }),
     ];
     expect([...changedSinceStaged(items, rows)]).toEqual([
         items[1]!.key,
         items[2]!.key,
         items[3]!.key,
         items[4]!.key,
+        items[5]!.key,
     ]);
     expect(
         changedSinceStaged(
-            [staged(10, { action: "revert", expectedRevision: 6 })],
-            [row(10, { revision_id: 6, can_propose_revert: true })],
+            [
+                staged(13, {
+                    action: "revert",
+                    expectedRevision: 8,
+                    revertEffective: settled4,
+                }),
+            ],
+            [
+                row(13, {
+                    revision_id: 8,
+                    can_propose_revert: true,
+                    revert_effective: settled4,
+                }),
+            ],
         ).size,
     ).toBe(0);
 });

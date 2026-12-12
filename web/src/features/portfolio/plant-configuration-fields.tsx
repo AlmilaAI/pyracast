@@ -1,6 +1,12 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+    type RefObject,
+} from "react";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Field, useFieldError } from "@/ui/form";
@@ -89,7 +95,17 @@ const refusalTexts = {
     mistyped: "eicMistyped",
 } as const satisfies Record<EicRefusal, string>;
 
-export function EicField({ initial = "" }: { initial?: string }) {
+export function EicField({
+    initial = "",
+    name = "eic",
+    required = false,
+    inputRef,
+}: {
+    initial?: string;
+    name?: string;
+    required?: boolean;
+    inputRef?: RefObject<HTMLInputElement | null>;
+}) {
     const t = useTranslations("PlantConfiguration");
     const [field, setField] = useState({ value: initial, checked: false });
     const ref = useRef<HTMLInputElement>(null);
@@ -109,9 +125,13 @@ export function EicField({ initial = "" }: { initial?: string }) {
     }, [refusal]);
     return (
         <Field
-            ref={ref}
-            label={t("eic")}
-            name="eic"
+            ref={(node) => {
+                ref.current = node;
+                if (inputRef) inputRef.current = node;
+            }}
+            label={required ? t("eicCode") : t("eic")}
+            name={name}
+            required={required}
             value={field.value}
             autoCapitalize="characters"
             autoCorrect="off"

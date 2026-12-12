@@ -100,6 +100,7 @@ class ErrorCode(models.TextChoices):
     CALIBRATION_NOT_ACTIVATABLE = "calibration_not_activatable"
     REVIEW_REASON_REQUIRED = "review_reason_required"
     PLANT_PARAMETERS_CHANGED = "plant_parameters_changed"
+    PLANT_CODE_CHANGED = "plant_code_changed"
     CAPACITY_ENTRY_CHANGED = "capacity_entry_changed"
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
 
@@ -284,6 +285,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.PLANT_PARAMETERS_CHANGED: _(
         "The technical details changed after you opened them. Check the values and save again."
     ),
+    ErrorCode.PLANT_CODE_CHANGED: _("The EIC code details changed. Check them before continuing."),
     ErrorCode.PLANT_EDIT_BLOCKED: _("The plant's technical details cannot be changed now."),
 }
 

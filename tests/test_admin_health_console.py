@@ -668,13 +668,11 @@ WAITING_STEP_TEXTS = {
 def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_step(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
-    from pyracast.metering.lookup_models import LookupOutcome
-    from pyracast.metering.models import EicLookup
+    from pyracast.metering.models import LookupOutcome, PlantCodeProposal
 
     system, plant = make_plant(monkeypatch)
-    EicLookup.objects.create(
+    PlantCodeProposal.objects.create(
         plant=plant,
-        parameters_revision=plant.parameters_revision,
         eic="48W0000000001234",
         available_at=NOW,
         outcome=LookupOutcome.NOT_FOUND,

@@ -1,22 +1,21 @@
 "use client";
 import { useEffect, useId, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { useFormat } from "@/lib/format/use-format";
-import { QUALITIES, qualityOf } from "@/lib/production";
+import { QUALITIES, qualityOf, revertOutcome } from "@/lib/production";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
+import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { revertOutcome, type Draft, type Editor, type Interval } from "./model";
+import type { Draft, Editor, Interval } from "./model";
 import { repeatsAttempt } from "./screen";
 
 export type DraftChange = Partial<Pick<Draft, "energy" | "quality">>;
 
 export function IntervalEditor({
     row,
-    rows,
     editor,
-    interval,
+    intervalLabel,
     canManage,
     staged,
     saving,
@@ -26,9 +25,8 @@ export function IntervalEditor({
     onReload,
 }: {
     row: Interval;
-    rows: readonly Interval[];
     editor: Exclude<Editor, { status: "closed" }>;
-    interval: string;
+    intervalLabel: (bounds: Pick<Interval, "starts_at" | "ends_at">) => string;
     canManage: boolean;
     staged: boolean;
     saving: boolean;
@@ -40,13 +38,14 @@ export function IntervalEditor({
     const t = useTranslations("ProductionHistory");
     const proposals = useTranslations("ChangeRequests");
     const label = useLabel();
+    const revertText = useRevertOutcomeText();
     const energyRef = useRef<HTMLInputElement>(null);
     useEffect(() => energyRef.current?.focus(), []);
     // A failure ends the editor's writes until an edit or a reload, unless a write is still outstanding.
     const blocked =
         saving || (canManage && editor.status === "failed" && !editor.attempt);
-    const format = useFormat();
-    const outcome = revertOutcome(row, rows);
+    const interval = intervalLabel(row);
+    const outcome = revertOutcome(editor.revertEffective, row);
     const consequenceId = useId();
     return (
         <form
@@ -109,32 +108,17 @@ export function IntervalEditor({
                         className="button secondary"
                         type="button"
                         disabled={blocked}
-                        aria-label={
-                            outcome.kind === "restore"
-                                ? t("revert_interval", {
-                                      interval,
-                                      energy: format.recorded(outcome.energy),
-                                  })
-                                : t("remove_correction_interval", { interval })
-                        }
-                        aria-describedby={
-                            outcome.kind === "restore"
-                                ? undefined
-                                : consequenceId
-                        }
+                        aria-label={t("remove_correction_interval", {
+                            interval,
+                        })}
+                        aria-describedby={outcome ? consequenceId : undefined}
                         onClick={() => onSave("revert")}
                     >
-                        {outcome.kind === "restore"
-                            ? t("use_provider", {
-                                  energy: format.recorded(outcome.energy),
-                              })
-                            : t("remove_correction")}
+                        {t("remove_correction")}
                     </button>
-                    {outcome.kind !== "restore" && (
+                    {outcome && (
                         <p className="fine" id={consequenceId}>
-                            {outcome.kind === "none"
-                                ? t("remove_consequence")
-                                : t("entered_removed_consequence")}
+                            {revertText(outcome, intervalLabel)}
                         </p>
                     )}
                 </>

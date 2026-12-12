@@ -41,6 +41,7 @@ async function productionApi(page: Page, viewer = false) {
         conflict: false,
         implausible: false,
         earlier: new Map<number, Record<string, unknown>[]>(),
+        preMeter: new Map<number, number>(),
         connected: true,
         updateFailed: false,
         total: undefined as number | null | undefined,
@@ -62,6 +63,27 @@ async function productionApi(page: Page, viewer = false) {
                 Date.parse(starts_at) + 3600000,
             ).toISOString();
             const observation = saved.get(hour);
+            const preMeter = state.preMeter.get(hour);
+            const fallback =
+                preMeter !== undefined
+                    ? {
+                          energy_mwh: preMeter,
+                          quality: "valid",
+                          source: "operator",
+                          source_kind: "manual",
+                          provisional: false,
+                          aggregated: false,
+                      }
+                    : energy === null
+                      ? null
+                      : {
+                            energy_mwh: energy,
+                            quality: "valid",
+                            source: "epias",
+                            source_kind: "settlement_injection",
+                            provisional: false,
+                            aggregated: false,
+                        };
             return {
                 starts_at,
                 ends_at,
@@ -79,18 +101,40 @@ async function productionApi(page: Page, viewer = false) {
                           energy_mwh: observation.energy,
                           quality: observation.quality,
                           source: observation.source,
-                          source_kind: null,
+                          source_kind: "manual",
                           provisional: false,
+                          aggregated: false,
                       }
-                    : energy === null
-                      ? null
-                      : {
-                            energy_mwh: energy,
-                            quality: "valid",
-                            source: "epias",
-                            source_kind: "settlement_injection",
-                            provisional: false,
-                        },
+                    : fallback,
+                revert_effective: observation
+                    ? {
+                          intervals:
+                              preMeter !== undefined
+                                  ? [
+                                        {
+                                            starts_at,
+                                            ends_at,
+                                            energy_mwh: preMeter,
+                                            quality: "valid",
+                                            source_kind: "earlier_entered",
+                                            provisional: false,
+                                        },
+                                    ]
+                                  : energy === null
+                                    ? []
+                                    : [
+                                          {
+                                              starts_at,
+                                              ends_at,
+                                              energy_mwh: energy,
+                                              quality: "valid",
+                                              source_kind: "meter",
+                                              provisional: false,
+                                          },
+                                      ],
+                          token: `v1:hour-${hour}-${preMeter ?? energy ?? "none"}`,
+                      }
+                    : null,
                 provider_originals:
                     energy === null
                         ? []
@@ -380,12 +424,22 @@ test("edits survive provider refresh and revert explicitly restores the latest p
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
     const restore = page.getByRole("button", {
-        name: "Use meter reading (3 MWh) for 08:00–09:00",
+        name: "Remove entered value for 08:00–09:00",
         exact: true,
     });
-    await expect(restore).toHaveText("Use meter reading (3 MWh)");
+    await expect(restore).toHaveText("Remove entered value");
+    await expect(restore).toHaveAccessibleDescription(
+        "When removed, the meter reading applies: 3\u00a0MWh.",
+    );
     await expect(
-        page.getByText("This interval will have no value.", { exact: true }),
+        page.getByText("When removed, the meter reading applies: 3\u00a0MWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("When removed, no value remains for this interval.", {
+            exact: true,
+        }),
     ).toHaveCount(0);
     await restore.click();
     await expect(row(page, "08:00–09:00").getByRole("cell").first()).toHaveText(
@@ -580,19 +634,18 @@ test("manual-only days distinguish absent production from a measured all-zero da
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
-    await expect(
-        page.getByRole("button", { name: /Use meter reading/ }),
-    ).toHaveCount(0);
     const remove = page.getByRole("button", {
         name: "Remove entered value for 08:00–09:00",
         exact: true,
     });
     await expect(remove).toHaveText("Remove entered value");
     await expect(remove).toHaveAccessibleDescription(
-        "This interval will have no value.",
+        "When removed, no value remains for this interval.",
     );
     await expect(
-        page.getByText("This interval will have no value.", { exact: true }),
+        page.getByText("When removed, no value remains for this interval.", {
+            exact: true,
+        }),
     ).toBeVisible();
     await remove.click();
     await expect(
@@ -1178,6 +1231,17 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             energy: number,
             id: number,
             provider_originals: ReturnType<typeof provider>[],
+            revert_effective: {
+                intervals: {
+                    starts_at: string;
+                    ends_at: string;
+                    energy_mwh: number;
+                    quality: string;
+                    source_kind: "earlier_entered" | "meter";
+                    provisional: boolean;
+                }[];
+                token: string;
+            } = { intervals: [], token: `v1:empty-${id}` },
         ) => ({
             starts_at: at(start),
             ends_at: at(end),
@@ -1189,6 +1253,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                 source: "meter",
             },
             effective: value(energy),
+            revert_effective,
             provider_originals,
             previous_configuration_observations: [],
             can_edit: true,
@@ -1200,6 +1265,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             revision_id: null,
             observation: null,
             effective: null,
+            revert_effective: null,
             provider_originals: [],
             previous_configuration_observations: [],
             can_edit: true,
@@ -1219,6 +1285,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         revision_id: null,
                         observation: null,
                         effective: value(1, "settlement_injection"),
+                        revert_effective: null,
                         provider_originals: [provider("07:00", "08:00", 1, 1)],
                         previous_configuration_observations: [],
                         can_edit: true,
@@ -1231,10 +1298,37 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         provider("08:00", "09:00", 2, 2),
                     ]),
                     gap("09:00", "09:30"),
-                    manual("09:30", "10:30", 0.75, 2, [
-                        provider("09:00", "10:00", 3, 3),
-                        provider("10:00", "11:00", 4, 4),
-                    ]),
+                    manual(
+                        "09:30",
+                        "10:30",
+                        0.75,
+                        2,
+                        [
+                            provider("09:00", "10:00", 3, 3),
+                            provider("10:00", "11:00", 4, 4),
+                        ],
+                        {
+                            intervals: [
+                                {
+                                    starts_at: at("09:00"),
+                                    ends_at: at("10:00"),
+                                    energy_mwh: 3,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                                {
+                                    starts_at: at("10:00"),
+                                    ends_at: at("11:00"),
+                                    energy_mwh: 4,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                            ],
+                            token: "v1:offset-0930-1030",
+                        },
+                    ),
                 ],
             },
         });
@@ -1257,31 +1351,41 @@ test("native timeline preserves half-hour and offset-hour corrections with their
     await expect(row(page, "09:30\u201310:30")).toContainText(
         "Meter reading, 10:00\u201311:00: 4 MWh",
     );
-    for (const interval of ["08:00\u201308:30", "09:30\u201310:30"]) {
-        await page
-            .getByRole("button", { name: `Edit ${interval}`, exact: true })
-            .click();
-        const remove = page.getByRole("button", {
-            name: `Remove entered value for ${interval}`,
+    await page
+        .getByRole("button", { name: "Edit 08:00\u201308:30", exact: true })
+        .click();
+    const halfHourRemove = page.getByRole("button", {
+        name: "Remove entered value for 08:00\u201308:30",
+        exact: true,
+    });
+    await expect(halfHourRemove).toHaveText("Remove entered value");
+    await expect(halfHourRemove).toHaveAccessibleDescription(
+        "When removed, no value remains for this interval.",
+    );
+    await expect(
+        page.getByText("When removed, no value remains for this interval.", {
             exact: true,
-        });
-        await expect(remove).toHaveText("Remove entered value");
-        await expect(remove).toHaveAccessibleDescription(
-            "The entered value is removed.",
-        );
-        await expect(
-            page.getByText("The entered value is removed.", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("button", { name: /Use meter reading/ }),
-        ).toHaveCount(0);
-        await expect(
-            page.getByText("This interval will have no value.", {
-                exact: true,
-            }),
-        ).toHaveCount(0);
-        await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    }
+        }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit 09:30\u201310:30", exact: true })
+        .click();
+    const offsetRemove = page.getByRole("button", {
+        name: "Remove entered value for 09:30\u201310:30",
+        exact: true,
+    });
+    const offsetOutcome =
+        "When removed, these values apply: 09:00\u201310:00 (meter reading: 3\u00a0MWh); 10:00\u201311:00 (meter reading: 4\u00a0MWh).";
+    await expect(offsetRemove).toHaveText("Remove entered value");
+    await expect(offsetRemove).toHaveAccessibleDescription(offsetOutcome);
+    await expect(page.getByText(offsetOutcome, { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("When removed, no value remains for this interval.", {
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page
         .getByRole("button", { name: "Edit 09:30\u201310:30", exact: true })
         .click();
@@ -1713,6 +1817,27 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
                             energy_mwh: 0.5,
                             aggregated: false,
                         },
+                        revert_effective: {
+                            intervals: [
+                                {
+                                    starts_at: "2026-11-09T13:00:00+03:00",
+                                    ends_at: "2026-11-09T14:00:00+03:00",
+                                    energy_mwh: 1,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                                {
+                                    starts_at: "2026-11-09T14:00:00+03:00",
+                                    ends_at: "2026-11-09T15:00:00+03:00",
+                                    energy_mwh: 2,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                            ],
+                            token: "v1:tr-offset-1330-1430",
+                        },
                         can_edit: true,
                         can_revert: true,
                         previous_configuration_observations: [],
@@ -1773,6 +1898,12 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     await expect(
         page.getByRole("combobox", { name: "Durum", exact: true }),
     ).toHaveValue("valid");
+    await expect(
+        page.getByText(
+            "Kaldırılınca şu değerler geçerli olur: 13:00–14:00 (sayaç değeri: 1\u00a0MWh); 14:00–15:00 (sayaç değeri: 2\u00a0MWh).",
+            { exact: true },
+        ),
+    ).toBeVisible();
     await noOverflow();
     await page.screenshot({
         path: testInfo.outputPath("production-tr320-editor.png"),
@@ -1802,5 +1933,340 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     await page.screenshot({
         path: testInfo.outputPath("production-tr320-import.png"),
         fullPage: true,
+    });
+});
+
+for (const language of ["en", "tr"] as const)
+    test(`direct undo shows earlier entered, meter reading, or empty outcome in ${language} and applies it`, async ({
+        page,
+    }) => {
+        const state = await productionApi(page);
+        state.preMeter.set(8, 2);
+        state.provider[8] = 3;
+        state.provider[9] = 3;
+        state.provider[10] = null;
+        for (const [index, [hour, energy]] of (
+            [
+                [8, 4],
+                [9, 4.5],
+                [10, 5],
+            ] as const
+        ).entries()) {
+            const id = index + 1;
+            state.heads.set(hour, id);
+            state.saved.set(hour, {
+                id,
+                energy,
+                quality: "valid",
+                source: "operator",
+            });
+        }
+        if (language === "tr") {
+            state.account.current = accountWith({ language_preference: "tr" });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: {
+                        ...sessionIdentity(state.account.current),
+                        language: "tr",
+                    },
+                }),
+            );
+            await page.goto("/app/");
+            await page
+                .getByRole("button", {
+                    name: /East array|Antalya solar park/,
+                })
+                .click();
+            await page
+                .getByRole("button", { name: "Üretim", exact: true })
+                .click();
+            await expect(
+                page.getByRole("heading", { name: "Gerçekleşen üretim" }),
+            ).toBeVisible();
+        } else {
+            await openProduction(page);
+        }
+        const cases =
+            language === "tr"
+                ? ([
+                      [
+                          "08:00–09:00",
+                          "Kaldırılınca daha önce girilen değer geçerli olur: 2\u00a0MWh.",
+                          "2 Girilen",
+                      ],
+                      [
+                          "09:00–10:00",
+                          "Kaldırılınca sayaç değeri geçerli olur: 3\u00a0MWh.",
+                          "3 UEVM",
+                      ],
+                      [
+                          "10:00–11:00",
+                          "Kaldırılınca bu aralık için değer kalmaz.",
+                          "—",
+                      ],
+                  ] as const)
+                : ([
+                      [
+                          "08:00–09:00",
+                          "When removed, the value entered earlier applies: 2\u00a0MWh.",
+                          "2 Entered",
+                      ],
+                      [
+                          "09:00–10:00",
+                          "When removed, the meter reading applies: 3\u00a0MWh.",
+                          "3 UEVM",
+                      ],
+                      [
+                          "10:00–11:00",
+                          "When removed, no value remains for this interval.",
+                          "—",
+                      ],
+                  ] as const);
+        for (const [interval, consequence, afterCell] of cases) {
+            const editName =
+                language === "tr"
+                    ? `${interval} aralığını düzenle`
+                    : `Edit ${interval}`;
+            const removeName =
+                language === "tr"
+                    ? `${interval} aralığında girilen değeri kaldır`
+                    : `Remove entered value for ${interval}`;
+            const removeLabel =
+                language === "tr"
+                    ? "Girilen değeri kaldır"
+                    : "Remove entered value";
+            await page
+                .getByRole("button", { name: editName, exact: true })
+                .click();
+            const button = page.getByRole("button", {
+                name: removeName,
+                exact: true,
+            });
+            await expect(button).toHaveText(removeLabel);
+            await expect(button).toHaveAccessibleDescription(consequence);
+            await expect(
+                page.getByText(consequence, { exact: true }),
+            ).toBeVisible();
+            await button.click();
+            const productionTable = page.getByRole("table", {
+                name:
+                    language === "tr"
+                        ? /Gerçekleşen üretim değerleri/
+                        : /Actual production values/,
+            });
+            await expect(
+                productionTable
+                    .getByRole("row")
+                    .filter({
+                        has: page.getByRole("rowheader", {
+                            name: interval,
+                            exact: true,
+                        }),
+                    })
+                    .getByRole("cell")
+                    .first(),
+            ).toContainText(afterCell);
+        }
+    });
+
+test("editor shows bounded post-undo intervals and requires reload when the post-undo token changes", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    let settled = false;
+    const writes: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const meterEnergy = settled ? 3 : 2;
+        const meterToken = settled ? "v1:settled-3" : "v1:provisional-2";
+        return route.fulfill({
+            json: {
+                timezone: region.timezone,
+                start_date: date,
+                end_date: date,
+                native_intervals: true,
+                days: [{ date, total_mwh: null }],
+                intervals: [
+                    {
+                        starts_at: at("10:00"),
+                        ends_at: at("10:30"),
+                        revision_id: 11,
+                        observation: {
+                            id: 11,
+                            energy_mwh: 0.4,
+                            quality: "valid",
+                            source: "operator",
+                        },
+                        effective: {
+                            energy_mwh: 0.4,
+                            quality: "valid",
+                            source: "operator",
+                            source_kind: "manual",
+                            provisional: false,
+                            aggregated: false,
+                        },
+                        revert_effective: {
+                            intervals: [
+                                {
+                                    starts_at: at("10:00"),
+                                    ends_at: at("11:00"),
+                                    energy_mwh: meterEnergy,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: !settled,
+                                },
+                            ],
+                            token: meterToken,
+                        },
+                        provider_originals: [
+                            {
+                                starts_at: at("10:00"),
+                                ends_at: at("11:00"),
+                                energy_mwh: meterEnergy,
+                                quality: "valid",
+                                source_kind: settled
+                                    ? "settlement_injection"
+                                    : "realtime_generation",
+                                snapshot_id: 1,
+                                collected_at: "2026-11-10T00:00:00Z",
+                                provisional: !settled,
+                            },
+                        ],
+                        previous_configuration_observations: [],
+                        can_edit: true,
+                        can_revert: true,
+                        edit_unavailable_reason: null,
+                    },
+                    {
+                        starts_at: at("11:00"),
+                        ends_at: at("12:00"),
+                        revision_id: 12,
+                        observation: {
+                            id: 12,
+                            energy_mwh: 5,
+                            quality: "valid",
+                            source: "operator",
+                        },
+                        effective: {
+                            energy_mwh: 5,
+                            quality: "valid",
+                            source: "operator",
+                            source_kind: "manual",
+                            provisional: false,
+                            aggregated: false,
+                        },
+                        revert_effective: {
+                            intervals: [
+                                {
+                                    starts_at: at("11:00"),
+                                    ends_at: at("11:30"),
+                                    energy_mwh: 1.5,
+                                    quality: "valid",
+                                    source_kind: "earlier_entered",
+                                    provisional: false,
+                                },
+                            ],
+                            token: "v1:partial-earlier",
+                        },
+                        provider_originals: [],
+                        previous_configuration_observations: [],
+                        can_edit: true,
+                        can_revert: true,
+                        edit_unavailable_reason: null,
+                    },
+                ],
+            },
+        });
+    });
+    await page.route("**/production/changes/", async (route) => {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        const [change] = body.changes;
+        if (change.expected_revert_token !== "v1:settled-3") {
+            await route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "production_revision_changed",
+                    "Production changed. Reload the current values before saving.",
+                ),
+            });
+            return;
+        }
+        await route.fulfill({
+            json: { created: 1, existing: 0, count: 1, ids: [13] },
+        });
+    });
+    expect(state.writes).toEqual([]);
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 11:00–12:00", exact: true })
+        .click();
+    await expect(
+        page.getByText(
+            "When removed, the value entered earlier for 11:00–11:30 applies: 1.5\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Edit 10:00–10:30", exact: true })
+        .click();
+    await expect(
+        page.getByText(
+            "When removed, the meter reading for 10:00–11:00 applies: 2\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    settled = true;
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 10:00–10:30",
+            exact: true,
+        })
+        .click();
+    await expect(
+        page.getByText(
+            "Production changed. Reload the current values before saving.",
+        ),
+    ).toBeVisible();
+    await page
+        .getByRole("button", { name: "Reload current values", exact: true })
+        .click();
+    await expect(
+        page.getByText(
+            "When removed, the meter reading for 10:00–11:00 applies: 3\u00a0MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await page
+        .getByRole("button", {
+            name: "Remove entered value for 10:00–10:30",
+            exact: true,
+        })
+        .click();
+    await expect(
+        page.getByText("Entered value removed.", { exact: true }),
+    ).toBeVisible();
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toMatchObject({
+        changes: [
+            {
+                action: "revert",
+                expected_revision_id: 11,
+                expected_revert_token: "v1:provisional-2",
+            },
+        ],
+    });
+    expect(writes[1]).toMatchObject({
+        changes: [
+            {
+                action: "revert",
+                expected_revision_id: 11,
+                expected_revert_token: "v1:settled-3",
+            },
+        ],
     });
 });

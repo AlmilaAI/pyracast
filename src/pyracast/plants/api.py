@@ -1,6 +1,7 @@
 from threading import Lock
 from typing import Any, cast
 
+from django.db import transaction
 from django.db.models import Model, QuerySet
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -20,6 +21,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
+from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
@@ -46,6 +48,7 @@ from pyracast.plants.production_changes import (
     ProductionChange,
     change_production,
     preview_production,
+    preview_production_changes,
 )
 from pyracast.plants.serializers import (
     CapacityOperationInput,
@@ -60,6 +63,8 @@ from pyracast.plants.serializers import (
     PlantInput,
     PlantOutput,
     PlantRevisionInput,
+    ProductionChangesPreviewInput,
+    ProductionChangesPreviewOutput,
     ProductionCommitInput,
     ProductionHistoryOutput,
     ProductionPreviewOutput,
@@ -79,7 +84,7 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
         )
         return (
             Plant.objects.filter(region=region)
-            .select_related("current_configuration", "submission", "region")
+            .select_related("current_configuration", "submission", "region", "epiasconnection")
             .order_by("id")
         )
 
@@ -112,13 +117,27 @@ class PlantsView(ScopedView[Plant]):
         self.get_queryset()
         data = PlantInput(data=request.data)
         data.is_valid(raise_exception=True)
-        plant = operations.create_plant(
-            access_of(request._request),
-            kwargs["tenant_id"],
-            kwargs["region_id"],
-            data.parameters(),
-            data.capacity_values(),
-        )
+        eic = data.validated_data.get("eic", "")
+        access = access_of(request._request)
+        with transaction.atomic():
+            plant = operations.create_plant(
+                access,
+                kwargs["tenant_id"],
+                kwargs["region_id"],
+                data.parameters(),
+                data.capacity_values(),
+            )
+            if eic:
+                propose_code(
+                    access,
+                    kwargs["tenant_id"],
+                    kwargs["region_id"],
+                    plant.pk,
+                    eic,
+                    workspace_code_state(plant).version,
+                    from_creation=True,
+                    field="eic",
+                )
         return Response(PlantOutput(plant).data, status=201)
 
 
@@ -194,6 +213,22 @@ class ProductionChangesView(ScopedView[Plant]):
             confirm_implausible=values["confirm_implausible"],
         )
         return Response(result)
+
+
+class ProductionChangesPreviewView(ScopedView[Plant]):
+    @extend_schema(request=ProductionChangesPreviewInput, responses=ProductionChangesPreviewOutput)
+    def post(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = ProductionChangesPreviewInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = preview_production_changes(
+            *scope,
+            configuration_id=values["configuration_id"],
+            unit=values["unit"],
+            changes=[ProductionChange(**row) for row in values["changes"]],
+        )
+        return Response(ProductionChangesPreviewOutput(result).data)
 
 
 class ProductionPreviewView(ScopedView[Plant]):

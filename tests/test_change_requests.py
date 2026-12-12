@@ -47,7 +47,7 @@ from tests.support.change_request_boundaries import (
 )
 from tests.support.domain import NOW, declared_start
 from tests.support.method_issues import capacity_of
-from tests.support.production_changes import provider
+from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -70,11 +70,21 @@ def provider_request(
 ) -> ChangeRequest:
     start, _ = local_day_bounds(DAY, case.system.binding.timezone)
     assert case.plant.current_configuration_id is not None
+    token = revert_token(case.plant, start) if action == "revert" else None
     return submit_production(
         *case.scope(case.proposer),
         configuration_id=case.plant.current_configuration_id,
         unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(hours=1), expected, action, 3)],
+        changes=[
+            ProductionChange(
+                start,
+                start + timedelta(hours=1),
+                expected,
+                action,
+                3,
+                expected_revert_token=token,
+            )
+        ],
         reason="Meter evidence",
         idempotency_key=uuid4(),
     )
@@ -189,7 +199,15 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(minutes=30), observation.pk, "revert")],
+        changes=[
+            ProductionChange(
+                start,
+                start + timedelta(minutes=30),
+                observation.pk,
+                "revert",
+                expected_revert_token=revert_token(case.plant, start, minutes=30),
+            )
+        ],
         reason="Restore automatic",
         idempotency_key=uuid4(),
     )

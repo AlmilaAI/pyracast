@@ -16,10 +16,12 @@ from pyracast.plants.api import (
     PlantForecastView,
     PlantsView,
     PlantView,
+    ProductionChangesPreviewView,
     ProductionChangesView,
     ProductionPreviewView,
     ProductionView,
 )
+from pyracast.plants.code_api import PlantCodeView
 from pyracast.plants.epias_api import EpiasConnectionView
 from pyracast.plants.production_plan_api import ProductionPlanImportView
 
@@ -27,6 +29,7 @@ urlpatterns = [
     path("", PlantsView.as_view()),
     path("<int:plant_id>/", PlantView.as_view()),
     path("<int:plant_id>/capacity/", CapacityView.as_view()),
+    path("<int:plant_id>/code/", PlantCodeView.as_view()),
     path("<int:plant_id>/change-requests/production/", ProductionRequestsView.as_view()),
     path("<int:plant_id>/change-requests/incidents/", IncidentRequestsView.as_view()),
     path("<int:plant_id>/outage-candidates/", OutageCandidatesView.as_view()),
@@ -48,6 +51,7 @@ urlpatterns = [
     path("<int:plant_id>/outages/<int:incident_id>/cancel/", CancelView.as_view()),
     path("<int:plant_id>/production/", ProductionView.as_view()),
     path("<int:plant_id>/production/changes/", ProductionChangesView.as_view()),
+    path("<int:plant_id>/production/changes/preview/", ProductionChangesPreviewView.as_view()),
     path("<int:plant_id>/production/preview/", ProductionPreviewView.as_view()),
     path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
     path("<int:plant_id>/production-plan/", ProductionPlanImportView.as_view()),

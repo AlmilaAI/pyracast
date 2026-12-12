@@ -562,9 +562,9 @@ def test_a_refused_catalogue_plant_lookup_skips_its_unit_lookup(
 def test_a_manual_link_without_a_stored_plant_code_runs_catalogue_lookups_as_shape_only(
     site: Site, monkeypatch: pytest.MonkeyPatch, refused: bool
 ) -> None:
-    EpiasConnection.objects.filter(pk=site.connection.pk).update(eic="")
+    EpiasConnection.objects.filter(pk=site.connection.pk).update(enabled=False)
     link_by_hand(site, monkeypatch)
-    EpiasConnection.objects.filter(pk=site.connection.pk).update(eic=PLANT_EIC)
+    EpiasConnection.objects.filter(pk=site.connection.pk).update(enabled=True)
     site.market.requests.clear()
     if refused:
         site.market.overrides["power-plant-list-by-organization-id"] = lambda _: httpx.Response(404)
@@ -580,16 +580,6 @@ def test_a_manual_link_without_a_stored_plant_code_runs_catalogue_lookups_as_sha
         ) == ("matches", "matches")
     assert outcomes["organization_list (shape only)"] == "matches"
     assert outcomes["unit_check (shape only)"] == "matches"
-
-
-def test_a_connection_without_an_eic_skips_the_catalogue_plant_lookup(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    link_by_hand(site, monkeypatch)
-    EpiasConnection.objects.update(eic="")
-    outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
-    assert not {"plant_list (shape only)", "units_by_plant (shape only)"} & outcomes.keys()
-    assert outcomes["organization_list (shape only)"] == "matches"
 
 
 def test_an_automatic_link_refused_at_plant_list_checks_unreached_calls_as_shape_only(
@@ -1016,6 +1006,7 @@ def test_only_readings_of_the_current_meter_period_are_compared(
         connection=site.connection,
         revision=first + 1,
         meter_period_start=first if same_meter else first + 1,
+        code_run_start=first,
         provider_plant_id=PROVIDER_ID,
         eic=PLANT_EIC,
         connected_at=NOW,

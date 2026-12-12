@@ -53,7 +53,6 @@ KEEP_BINDING = {S.APPROVED, S.SUSPENDED}
 CHANGED_VALUES: dict[str, object] = {
     "measurement_basis": "ac_generation",
     "production_start": date(2025, 10, 23),
-    "eic": "48W0000000001234",
 }
 
 
@@ -241,7 +240,7 @@ def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_a
     try:
         with transaction.atomic():
             Region.objects.select_for_update().get(pk=system.region.pk)
-            PlantSubmission.objects.filter(plant=plant).update(eic="40W0000000000014")
+            PlantSubmission.objects.filter(plant=plant).update(measurement_basis="ac_generation")
             outcome = pool.submit(approve)
             for _ in range(1000):
                 if approver_pid and _blocked(approver_pid[0]):

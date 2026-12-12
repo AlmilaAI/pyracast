@@ -21,6 +21,7 @@ from pyracast.hosted_weather.rows import RowValues, row_sha256, row_values
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
     MarketAccount,
     OfficialScheduleJob,
 )
@@ -162,6 +163,15 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
             eic="40X0000000000001",
             name="Solar plant",
             connected_by_id=system.admin.pk,
+        )
+        historical_create(
+            old,
+            EpiasConnectionRevision,
+            connection_id=meter.pk,
+            revision=1,
+            provider_plant_id=7,
+            eic=meter.eic,
+            connected_at=NOW,
         )
         jobs = historical_rows(old, EpiasCollectionJob)
         job_values = {

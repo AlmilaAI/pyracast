@@ -75,7 +75,7 @@ def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidat
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -108,7 +108,7 @@ def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidat
     assert {row["production_source_kind"] for row in observations} == {"realtime_generation"}
     assert {row["production_basis"] for row in observations} == {"provisional_proxy"}
     assert all(
-        row["production_digest"] and row["production_provider"]["eic"] == "EIC"
+        row["production_digest"] and row["production_provider"]["eic"] == "40X000000000001R"
         for row in observations
     )
     assert not CalibrationActivation.objects.exists()
@@ -166,7 +166,7 @@ def test_last_publication_prepares_once_when_seven_daylight_days_become_matched(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -231,7 +231,12 @@ def test_last_publication_prepares_once_when_seven_daylight_days_become_matched(
             connection=connection,
             configuration=configuration,
             connection_revision=connection.revision,
-            provider_plant={"id": 2, "eic": "EIC", "name": "Plant", "short_name": "Plant"},
+            provider_plant={
+                "id": 2,
+                "eic": "40X000000000001R",
+                "name": "Plant",
+                "short_name": "Plant",
+            },
             target_date=last_day,
             scheduled_for=dispatch,
             available_at=dispatch,
@@ -293,7 +298,7 @@ def fitted_production(
         plant=plant,
         provider_plant_id=2,
         settlement_plant_id=77,
-        eic="EIC",
+        eic="40X000000000001R",
         name="Plant",
         connected_by=system.member,
     )
@@ -331,13 +336,19 @@ def test_changed_production_identity_uses_baseline_and_preserves_archived_foreca
     assert archived.calibration_id == run.pk
     assert original["60"]["factor"] == run.factor
 
-    setattr(connection, changed_identity, "OTHER" if changed_identity == "eic" else 3)
+    setattr(connection, changed_identity, "40X000000000002P" if changed_identity == "eic" else 3)
     connection.revision += 1
     moment = NOW + timedelta(minutes=2)
     record_identity(monkeypatch, connection, moment)
     next_source = snapshot_for(system, target, collected_at=moment)
     [baseline] = prepare_forecast_issuances(next_source)
     numerical = cast(dict[str, Any], baseline.payloads["60"])
+    if changed_identity == "provider_plant_id":
+        # Ruling 1: renumbering realtime id under the same code keeps calibration current.
+        assert baseline.calibration_id == run.pk
+        assert numerical["factor"] == run.factor
+        assert archived.payloads == original
+        return
     assert baseline.calibration_id is None
     assert numerical["factor"] == 1
     assert numerical["energy_mwh"] == 1248
@@ -377,7 +388,12 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
         configuration=configuration,
         connection_revision=connection.revision,
         source_kind="settlement_injection",
-        provider_plant={"id": 77, "eic": "EIC", "name": "Plant", "short_name": "Plant"},
+        provider_plant={
+            "id": 77,
+            "eic": "40X000000000001R",
+            "name": "Plant",
+            "short_name": "Plant",
+        },
         target_date=last_day,
         scheduled_for=dispatch,
         available_at=dispatch,
@@ -403,9 +419,7 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
     assert run.dataset_sha256 == old_digest
     start, _ = local_day_bounds(run.window_start, configuration.timezone)
     _, end = local_day_bounds(run.window_end, configuration.timezone)
-    _, ids = select_measurements(
-        configuration, start, end, empty.available_at, settlement_of_current_period=True
-    )
+    _, ids = select_measurements(configuration, start, end, empty.available_at)
     assert old_settlement.pk in ids
     assert empty.pk not in ids
     assert run.observation_id_cutoff is not None

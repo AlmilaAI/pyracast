@@ -277,7 +277,6 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         PlantParameters(
             production_start=declared_start(plant),
             name="Declared",
-            eic="40W0000000000014",
             measurement_basis="ac_generation",
         ),
     )
@@ -289,12 +288,11 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     assert repeated_job.pk == job.pk
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.eic == "40W0000000000014"
     assert plant.current_configuration.measurement_basis == "ac_generation"
     assert plant.current_configuration.binding_id == system.binding.pk
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
-    assert submission.eic == "40W0000000000014"
+    assert submission.measurement_basis == "ac_generation"
     revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -303,12 +301,11 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         PlantParameters(
             production_start=declared_start(plant),
             name="Later",
-            eic="40W0000000000022",
             measurement_basis="net_export",
         ),
     )
     submission.refresh_from_db()
-    assert submission.eic == "40W0000000000014"
+    assert submission.measurement_basis == "ac_generation"
     assert PlantConfiguration.objects.count() == 2
 
 

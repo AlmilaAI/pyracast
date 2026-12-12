@@ -133,6 +133,7 @@
        },
        "provider_intervals": [],
        "quality": "valid",
+       "revert_effective": null,
        "source": "operator",
        "starts_at": "2026-11-09T12:00:00Z",
        "warnings": []
@@ -413,16 +414,18 @@
        "created_at": "2026-08-01T13:00:00Z",
        "current_configuration": {
         "created_at": "2026-08-01T13:00:00Z",
-        "eic": "",
         "id": 1,
         "measurement_basis": "net_export",
         "production_start": "2025-10-23",
         "revision": 1
        },
        "id": 1,
+       "market_code": {
+        "code": "40W000000000001A",
+        "registered_name": "EPİAŞ"
+       },
        "name": "Plant",
        "parameters": {
-        "eic": "",
         "forecast_unavailable_reason": "undeclared_array_direction",
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
@@ -433,6 +436,21 @@
        "region_id": 1
       }
      ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/code/": [
+    200,
+    {
+     "connection": {
+      "code": "40W000000000001A",
+      "registered_name": "EPİAŞ",
+      "revision": 1,
+      "state": "connected"
+     },
+     "proposal": {
+      "state": "none"
+     },
+     "version": "2b5dac702404c4d5294695b42a71f607f5666073083b512eb7dd27394369f6c3"
     }
    ],
    "/api/tenants/1/regions/1/plants/1/days/": [
@@ -1217,6 +1235,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-08T21:00:00Z"
       },
@@ -1233,6 +1252,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-08T22:00:00Z"
       },
@@ -1249,6 +1269,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-08T23:00:00Z"
       },
@@ -1265,6 +1286,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T00:00:00Z"
       },
@@ -1281,6 +1303,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T01:00:00Z"
       },
@@ -1297,6 +1320,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T02:00:00Z"
       },
@@ -1313,6 +1337,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T03:00:00Z"
       },
@@ -1329,6 +1354,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T04:00:00Z"
       },
@@ -1345,6 +1371,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T05:00:00Z"
       },
@@ -1361,6 +1388,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T06:00:00Z"
       },
@@ -1377,6 +1405,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T07:00:00Z"
       },
@@ -1393,6 +1422,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T08:00:00Z"
       },
@@ -1427,6 +1457,10 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": {
+        "intervals": [],
+        "token": "v1:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+       },
        "revision_id": 1,
        "starts_at": "2026-11-09T09:00:00Z"
       },
@@ -1443,6 +1477,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T10:00:00Z"
       },
@@ -1459,6 +1494,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T11:00:00Z"
       },
@@ -1475,6 +1511,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T12:00:00Z"
       },
@@ -1491,6 +1528,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T13:00:00Z"
       },
@@ -1507,6 +1545,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T14:00:00Z"
       },
@@ -1523,6 +1562,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T15:00:00Z"
       },
@@ -1539,6 +1579,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T16:00:00Z"
       },
@@ -1555,6 +1596,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T17:00:00Z"
       },
@@ -1571,6 +1613,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T18:00:00Z"
       },
@@ -1587,6 +1630,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T19:00:00Z"
       },
@@ -1603,6 +1647,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T20:00:00Z"
       }
@@ -1816,16 +1861,18 @@
         "created_at": "2026-08-01T13:00:00Z",
         "current_configuration": {
          "created_at": "2026-08-01T13:00:00Z",
-         "eic": "",
          "id": 1,
          "measurement_basis": "net_export",
          "production_start": "2025-10-23",
          "revision": 1
         },
         "id": 1,
+        "market_code": {
+         "code": "40W000000000001A",
+         "registered_name": "EPİAŞ"
+        },
         "name": "Plant",
         "parameters": {
-         "eic": "",
          "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
@@ -1918,9 +1965,9 @@
         "created_at": "2026-11-09T13:00:00Z",
         "current_configuration": null,
         "id": 2,
+        "market_code": null,
         "name": "Second plant",
         "parameters": {
-         "eic": "",
          "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
@@ -2047,6 +2094,7 @@
        },
        "provider_intervals": [],
        "quality": "valid",
+       "revert_effective": null,
        "source": "operator",
        "starts_at": "2026-11-09T12:00:00Z",
        "warnings": []
@@ -2364,16 +2412,18 @@
        "created_at": "2026-08-01T13:00:00Z",
        "current_configuration": {
         "created_at": "2026-08-01T13:00:00Z",
-        "eic": "",
         "id": 1,
         "measurement_basis": "net_export",
         "production_start": "2025-10-23",
         "revision": 1
        },
        "id": 1,
+       "market_code": {
+        "code": "40W000000000001A",
+        "registered_name": "EPİAŞ"
+       },
        "name": "Plant",
        "parameters": {
-        "eic": "",
         "forecast_unavailable_reason": "undeclared_array_direction",
         "inverter_capacity_mw": null,
         "measurement_basis": "net_export",
@@ -2384,6 +2434,13 @@
        "region_id": 1
       }
      ]
+    }
+   ],
+   "/api/tenants/1/regions/1/plants/1/code/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
     }
    ],
    "/api/tenants/1/regions/1/plants/1/days/": [
@@ -3159,6 +3216,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-08T21:00:00Z"
       },
@@ -3175,6 +3233,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-08T22:00:00Z"
       },
@@ -3191,6 +3250,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-08T23:00:00Z"
       },
@@ -3207,6 +3267,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T00:00:00Z"
       },
@@ -3223,6 +3284,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T01:00:00Z"
       },
@@ -3239,6 +3301,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T02:00:00Z"
       },
@@ -3255,6 +3318,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T03:00:00Z"
       },
@@ -3271,6 +3335,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T04:00:00Z"
       },
@@ -3287,6 +3352,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T05:00:00Z"
       },
@@ -3303,6 +3369,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T06:00:00Z"
       },
@@ -3319,6 +3386,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T07:00:00Z"
       },
@@ -3335,6 +3403,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T08:00:00Z"
       },
@@ -3369,6 +3438,10 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": {
+        "intervals": [],
+        "token": "v1:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+       },
        "revision_id": 1,
        "starts_at": "2026-11-09T09:00:00Z"
       },
@@ -3385,6 +3458,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T10:00:00Z"
       },
@@ -3401,6 +3475,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T11:00:00Z"
       },
@@ -3417,6 +3492,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": null,
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T12:00:00Z"
       },
@@ -3433,6 +3509,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T13:00:00Z"
       },
@@ -3449,6 +3526,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T14:00:00Z"
       },
@@ -3465,6 +3543,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T15:00:00Z"
       },
@@ -3481,6 +3560,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T16:00:00Z"
       },
@@ -3497,6 +3577,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T17:00:00Z"
       },
@@ -3513,6 +3594,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T18:00:00Z"
       },
@@ -3529,6 +3611,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T19:00:00Z"
       },
@@ -3545,6 +3628,7 @@
        "previous_configuration_observations": [],
        "proposal_unavailable_reason": "interval_not_completed",
        "provider_originals": [],
+       "revert_effective": null,
        "revision_id": null,
        "starts_at": "2026-11-09T20:00:00Z"
       }
@@ -3697,16 +3781,18 @@
         "created_at": "2026-08-01T13:00:00Z",
         "current_configuration": {
          "created_at": "2026-08-01T13:00:00Z",
-         "eic": "",
          "id": 1,
          "measurement_basis": "net_export",
          "production_start": "2025-10-23",
          "revision": 1
         },
         "id": 1,
+        "market_code": {
+         "code": "40W000000000001A",
+         "registered_name": "EPİAŞ"
+        },
         "name": "Plant",
         "parameters": {
-         "eic": "",
          "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
@@ -3799,9 +3885,9 @@
         "created_at": "2026-11-09T13:00:00Z",
         "current_configuration": null,
         "id": 2,
+        "market_code": null,
         "name": "Second plant",
         "parameters": {
-         "eic": "",
          "forecast_unavailable_reason": "undeclared_array_direction",
          "inverter_capacity_mw": null,
          "measurement_basis": "net_export",
@@ -3961,6 +4047,17 @@
      "message": "Check the highlighted values and try again."
     }
    ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/code/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "expected_version": "This field is required.",
+      "operation": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [
     400,
     {
@@ -4041,6 +4138,18 @@
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/preview/": [
     400,
     {
      "code": "invalid_request",
@@ -4341,6 +4450,13 @@
      "message": "Check the highlighted values and try again."
     }
    ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/code/": [
+    403,
+    {
+     "code": "workspace_admin_required",
+     "message": "Only the workspace administrator can do this."
+    }
+   ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [
     403,
     {
@@ -4395,6 +4511,18 @@
     {
      "code": "workspace_admin_required",
      "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/changes/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "changes": "This field is required.",
+      "configuration_id": "This field is required.",
+      "unit": "This field is required."
+     },
+     "message": "Check the highlighted values and try again."
     }
    ],
    "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [

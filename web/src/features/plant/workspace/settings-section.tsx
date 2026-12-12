@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
@@ -7,9 +8,9 @@ import { ApiError, DisplayError } from "@/lib/api/errors";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
-    EicField,
     MountingField,
     mountingInput,
     meterPointInput,
@@ -29,6 +30,13 @@ import { CapacityList } from "./capacity-list";
 import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
+
+const PlantCode = dynamic(() =>
+    import("./plant-code").then(
+        (module) => module.PlantCode,
+        sectionUnavailable,
+    ),
+);
 
 export function SettingsSection({
     plant,
@@ -89,6 +97,7 @@ export function SettingsSection({
                             onSaved={onSaved}
                             onChanged={onChanged}
                         />
+                        {editable && <PlantCode scope={scope} />}
                         {plant.parameters && (
                             <CapacityList
                                 plant={plant}
@@ -109,11 +118,7 @@ export function SettingsSection({
                             label={t("downloadPlantCSV")}
                             build={() =>
                                 plantExport(
-                                    {
-                                        id: plant.id,
-                                        name: plant.name,
-                                        timezone,
-                                    },
+                                    { ...plant, timezone },
                                     region,
                                     plant.parameters,
                                     plant.capacity,
@@ -150,28 +155,20 @@ export function SettingsSection({
     );
 }
 
-function isPlant(value: unknown): value is Plant {
-    return (
-        !!value &&
-        typeof value === "object" &&
-        "id" in value &&
-        typeof value.id === "number" &&
-        "parameters_revision" in value &&
-        typeof value.parameters_revision === "number"
-    );
-}
-
 function conflictPlant(error: unknown, id: number): Plant | null {
     if (
         !(error instanceof ApiError) ||
-        error.code !== "plant_parameters_changed" ||
-        !error.body ||
-        typeof error.body !== "object" ||
-        !("current" in error.body)
+        error.code !== "plant_parameters_changed"
     )
         return null;
-    const current = error.body.current;
-    return isPlant(current) && current.id === id ? current : null;
+    const current = (error.body as { current?: Partial<Plant> } | null)
+        ?.current;
+    return current &&
+        typeof current === "object" &&
+        current.id === id &&
+        typeof current.parameters_revision === "number"
+        ? (current as Plant)
+        : null;
 }
 
 function PlantConfiguration({
@@ -209,7 +206,7 @@ function PlantConfiguration({
                     />
                 ) : (
                     <RecordedDetails
-                        name={plant.name}
+                        plant={plant}
                         parameters={plant.parameters}
                     />
                 )
@@ -241,6 +238,7 @@ function TechnicalDetails({
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
+    const values = draft.values;
     const acTargetRow =
         plant.capacity.rows.find((row) => row.state === "current") ??
         plant.capacity.rows[0];
@@ -254,7 +252,6 @@ function TechnicalDetails({
     return (
         <ActionForm
             submit={t("saveConfiguration")}
-
             onEdit={() => {
                 if (!draft.edited) setDraft({ ...draft, edited: true });
             }}
@@ -272,7 +269,6 @@ function TechnicalDetails({
                     name: formText(data, "name"),
                     mounting_type: mounting,
                     production_start: formText(data, "production_start"),
-                    eic: formText(data, "eic"),
                     inverter_capacity_mw: inverter ?? null,
                     measurement_basis: meterPointInput(data),
                 };
@@ -287,7 +283,6 @@ function TechnicalDetails({
                                     mounting_type: mounting,
                                 }),
                                 production_start: typed.production_start,
-                                eic: typed.eic,
                                 inverter_capacity_mw:
                                     typed.inverter_capacity_mw,
                                 measurement_basis: typed.measurement_basis,
@@ -326,28 +321,27 @@ function TechnicalDetails({
                 <Field
                     label={labels("plantName")}
                     name="name"
-                    defaultValue={draft.values.name}
+                    defaultValue={values.name}
                     maxLength={200}
                     required
                 />
-                {draft.values.mounting_type !== null && (
-                    <MountingField initial={draft.values.mounting_type} />
+                {values.mounting_type !== null && (
+                    <MountingField initial={values.mounting_type} />
                 )}
                 <Field
                     label={labels("productionStart")}
                     name="production_start"
                     type="date"
-                    defaultValue={draft.values.production_start}
+                    defaultValue={values.production_start}
                     max={plantDay(timezone)}
                     required
                 />
-                <EicField initial={draft.values.eic} />
                 <Field
                     label={labels("inverterCapacityLabel")}
                     name="inverter_capacity_mw"
                     inputMode="decimal"
                     defaultValue={format.editableDecimal(
-                        draft.values.inverter_capacity_mw,
+                        values.inverter_capacity_mw,
                     )}
                     hint={
                         stationAcWarning
@@ -366,7 +360,7 @@ function TechnicalDetails({
                 <Select
                     label={labels("measurementPoint")}
                     name="measurement_basis"
-                    defaultValue={draft.values.measurement_basis}
+                    defaultValue={values.measurement_basis}
                 >
                     <option value="net_export">{labels("netExport")}</option>
                     <option value="ac_generation">
@@ -379,18 +373,26 @@ function TechnicalDetails({
 }
 
 function RecordedDetails({
-    name,
+    plant,
     parameters,
 }: {
-    name: string;
+    plant: Plant;
     parameters: Configuration;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
+    const code = plant.market_code;
     const rows = [
-        [t("plantName"), name],
+        [t("plantName"), plant.name],
         [t("productionStart"), format.longDay(parameters.production_start)],
-        [t("eicCode"), parameters.eic || t("notSet")],
+        [
+            t("registeredPlant"),
+            code
+                ? code.registered_name
+                    ? `${code.registered_name} · ${code.code}`
+                    : code.code
+                : t("notSet"),
+        ],
         [
             t("measurementPoint"),
             t(

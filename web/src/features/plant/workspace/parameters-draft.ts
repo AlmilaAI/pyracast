@@ -12,7 +12,6 @@ const VALUE_FIELDS = [
     "name",
     "mounting_type",
     "production_start",
-    "eic",
     "inverter_capacity_mw",
     "measurement_basis",
 ] as const satisfies readonly ValueField[];
@@ -41,7 +40,6 @@ function plantValues(plant: Plant, parameters: EditableParameters): Values {
         name: plant.name,
         mounting_type: parameters.mounting_type,
         production_start: parameters.production_start,
-        eic: parameters.eic,
         inverter_capacity_mw: parameters.inverter_capacity_mw,
         measurement_basis: parameters.measurement_basis,
     };

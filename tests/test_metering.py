@@ -17,6 +17,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasReading
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
+from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import (
     LEASE_DURATION,
     claim_epias_job,
@@ -24,13 +25,13 @@ from pyracast.metering.jobs import (
     pending_epias_ids,
     run_epias_job,
 )
-from pyracast.metering.lookup import current_eic_lookup
 from pyracast.metering.market_admission import finish_permit
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
+    PlantCodeProposal,
 )
 from pyracast.metering.operations import (
     connect_epias,
@@ -83,33 +84,28 @@ def test_connection_scope_identity_and_missing_configuration(
         connect_epias(
             -1,
             access=Platform(system.admin),
-            parameters_revision=1,
-            connection_revision=None,
+            expected_version="stale",
             provider_plant_id=7,
-            expected_eic=PROVIDER_PLANT.eic,
         )
+    version = plant_code_state(plant).version
     for kwargs, error in (
         ({"provider_plant_id": 0}, "invalid_epias_plant"),
         ({"provider_plant_id": 2**63}, "invalid_epias_plant"),
         ({"settlement_plant_id": 0}, "invalid_epias_plant"),
         ({"provider_plant_id": True}, "invalid_epias_plant"),
-        ({"expected_eic": ""}, "invalid_epias_plant"),
-        ({"expected_eic": "48W0000000001234"}, "epias_plant_identity_mismatch"),
     ):
-        values: dict[str, object] = {"provider_plant_id": 7, "expected_eic": PROVIDER_PLANT.eic}
+        values: dict[str, object] = {"provider_plant_id": 7}
         values.update(kwargs)
         with raises_code(error):
             connect_epias(
                 plant.pk,
                 access=Platform(system.admin),
-                parameters_revision=plant.parameters_revision,
-                connection_revision=None,
+                expected_version=version,
                 provider_plant_id=cast(int, values["provider_plant_id"]),
                 settlement_plant_id=cast(int | None, values.get("settlement_plant_id")),
-                expected_eic=cast(str, values["expected_eic"]),
             )
     verify_queued_meter(plant, system.admin, client, provider_plant_id=100)
-    lookup = current_eic_lookup(plant)
+    lookup = PlantCodeProposal.objects.open().filter(plant=plant).first()
     assert lookup is not None
     assert lookup.manual_error == "epias_plant_identity_mismatch"
     assert not EpiasConnection.objects.filter(plant=plant).exists()
@@ -141,7 +137,7 @@ def test_connection_rechecks_changes_after_validation(
     client = FixtureClient(revoke)
     verify_queued_meter(plant, system.admin, client)
     assert client.calls == 1
-    lookup = current_eic_lookup(plant)
+    lookup = PlantCodeProposal.objects.filter(plant=plant).order_by("-pk").first()
     assert lookup is not None
     assert not hasattr(lookup, "verification")
     assert not EpiasConnection.objects.exists()
@@ -506,7 +502,9 @@ def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
     assert reconnected.revision == linked.revision + 1
     assert EpiasCollectionJob.objects.filter(status="pending").count() == 89
     assert get_epias_status(plant.pk, access=Platform(system.admin)).archived_days == 1
-    EpiasConnection.objects.filter(pk=linked.pk).update(provider_plant_id=100, eic="new-eic")
+    EpiasConnection.objects.filter(pk=linked.pk).update(
+        provider_plant_id=100, eic="40W000000000123R"
+    )
     assert get_epias_status(plant.pk, access=Platform(system.admin)).archived_days == 0
     assert EpiasSnapshot.objects.count() == 1
 

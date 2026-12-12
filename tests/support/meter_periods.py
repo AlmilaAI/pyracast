@@ -28,7 +28,7 @@ from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 
 CODE = PROVIDER_PLANT.eic or ""
-OTHER_CODE = "40X0000000000009"
+OTHER_CODE = "40W000000000123R"
 
 
 class Meter(FixtureClient):
@@ -71,6 +71,25 @@ def detach(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datet
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
         assert disconnect(plant, actor)
+
+
+def release(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datetime) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.plant_codes import remove_code
+
+    detach(monkeypatch, plant, actor, at)
+    code = EpiasConnection.objects.get(plant=plant).eic
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: at)
+        remove_code(
+            Platform(actor),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            code=code,
+            expected_version=plant_code_state(plant).version,
+        )
 
 
 PLACES = {"Neighbour": (41, 29), "Third": (39, 32), "Handed": (38, 30), "Holder": (37, 35)}
@@ -130,7 +149,6 @@ def second_plant(
             PlantParameters(
                 production_start=date(2025, 10, 23),
                 name=name,
-                eic="",
             ),
             Values(100, 130, date(2025, 10, 23), mounting_type="fixed"),
         )

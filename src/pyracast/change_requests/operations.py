@@ -59,6 +59,7 @@ from pyracast.plants.production_changes import (
     change_production,
     lock_production_configuration,
     prepare_production_changes,
+    verify_revert_outcomes,
 )
 
 
@@ -118,6 +119,13 @@ def _refuse_outage_proposal(authority: Authority, plant: Plant) -> None:
         raise DomainError(refusal)
 
 
+def _payload_change(row: ProductionChange) -> dict[str, Any]:
+    data = asdict(row)
+    if row.action != "revert":
+        data.pop("expected_revert_token", None)
+    return data
+
+
 @transaction.atomic
 def submit_production(
     member: Member,
@@ -145,7 +153,7 @@ def submit_production(
             "region": region_id,
             "configuration": configuration_id,
             "unit": unit,
-            "changes": [asdict(row) for row in changes],
+            "changes": [_payload_change(row) for row in changes],
             "reason": reason,
         }
     )
@@ -153,7 +161,8 @@ def submit_production(
     if previous is not None:
         return previous
     configuration = lock_production_configuration(tenant_id, region_id, plant_id, configuration_id)
-    prepared = prepare_production_changes(configuration, unit, changes)
+    prepared = prepare_production_changes(configuration, unit, changes, allow_replay=False)
+    verify_revert_outcomes(configuration, prepared, changes)
     request = _create(
         authority,
         configuration.plant,
@@ -289,7 +298,7 @@ def approve_request(
             *scope,
             configuration_id=request.configuration_id,
             unit="MWh",
-            changes=production_changes(request),
+            changes=production_changes(request, context["production_items"]),
             audit=AuditContext("change_request"),
             confirm_implausible=True,
         )

@@ -1,5 +1,6 @@
 from typing import Any, TypedDict, cast
 
+from django.db import transaction
 from django.db.models import QuerySet
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -10,8 +11,10 @@ from rest_framework.response import Response
 from pyracast.accounts.authorization import access_of
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
+from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
+from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock
 from pyracast.plants.serializers import PlantInput, PlantOutput
 from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites, submit_site
@@ -89,13 +92,28 @@ class SitesView(GenericAPIView[Region]):
     def post(self, request: Request, tenant_id: int) -> Response:
         data = SiteInput(data=request.data)
         data.is_valid(raise_exception=True)
-        region = submit_site(
-            access_of(request._request),
-            tenant_id,
-            data.parameters(),
-            data.capacity_values(),
-            **data.location(),
-        )
+        eic = data.validated_data.get("eic", "")
+        access = access_of(request._request)
+        with transaction.atomic():
+            region = submit_site(
+                access,
+                tenant_id,
+                data.parameters(),
+                data.capacity_values(),
+                **data.location(),
+            )
+            if eic:
+                plant = Plant.objects.get(region=region)
+                propose_code(
+                    access,
+                    tenant_id,
+                    region.pk,
+                    plant.pk,
+                    eic,
+                    workspace_code_state(plant).version,
+                    from_creation=True,
+                    field="eic",
+                )
         return Response(SiteOutput(sites([region])[0]).data, status=201)
 
 

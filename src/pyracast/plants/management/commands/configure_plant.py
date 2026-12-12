@@ -5,8 +5,16 @@ from typing import Any
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import transaction
 
 from pyracast.accounts.authorization import Member
+from pyracast.metering.plant_codes import (
+    NoProposal,
+    PlantCodeState,
+    StalePlantCodeError,
+    propose_code,
+    workspace_code_state,
+)
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.plants.capacity import CAPACITY_FIELDS, Values
 from pyracast.plants.models import MountingType
@@ -17,10 +25,11 @@ from pyracast.regions.models import Region
 
 class Command(BaseCommand):
     help = (
-        "Create a tenant plant, or revise one with --plant-id. A revision replaces every value: "
-        "an omitted option takes its default. Without --expected-revision it overwrites the "
-        "plant whatever changed meanwhile; with it, a plant at another parameters revision "
-        "refuses the change."
+        "Create a tenant plant, or revise one with --plant-id. A revision replaces technical "
+        "values: an omitted option takes its default, except --eic which leaves the plant's "
+        "market code untouched when omitted. With --eic, proposes the code in the same "
+        "transaction. Without --expected-revision it overwrites the plant whatever changed "
+        "meanwhile; with it, a plant at another parameters revision refuses the change."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -34,6 +43,8 @@ class Command(BaseCommand):
         parser.add_argument("--mounting-type", choices=MountingType.values, required=True)
         parser.add_argument("--production-start", type=date.fromisoformat, required=True)
         parser.add_argument("--eic", default="")
+        parser.add_argument("--replace-proposal", type=int)
+        parser.add_argument("--code-version", default=None)
         parser.add_argument(
             "--measurement-basis", choices=("net_export", "ac_generation"), default="net_export"
         )
@@ -46,6 +57,19 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         expected = options["expected_revision"]
+        replace_proposal: int | None = options["replace_proposal"]
+        code_version: str | None = options["code_version"]
+        eic: str = options["eic"]
+        if code_version is not None and replace_proposal is None:
+            raise CommandError(
+                "Plant configuration failed: --code-version requires --replace-proposal."
+            )
+        if replace_proposal is not None and (code_version is None or not code_version.strip()):
+            raise CommandError(
+                "Plant configuration failed: --replace-proposal requires --code-version."
+            )
+        if replace_proposal is not None and not eic.strip():
+            raise CommandError("Plant configuration failed: --replace-proposal requires --eic.")
         if expected is not None and options["plant_id"] is None:
             raise CommandError(
                 "Plant configuration failed: --expected-revision requires --plant-id."
@@ -64,51 +88,104 @@ class Command(BaseCommand):
                 "Plant configuration failed: capacity changes are made in "
                 "the plant's capacity list."
             )
+        code_state: PlantCodeState | None = None
         try:
             actor = User.objects.get(username=options["username"])
             region = Region.objects.get(pk=options["region_id"])
             parameters = PlantParameters(
                 **{field.name: options[field.name] for field in fields(PlantParameters)}
             )
-            if options["plant_id"] is None:
-                plant = create_plant(
-                    Member(actor),
-                    region.tenant_id,
-                    region.pk,
-                    parameters,
-                    Values(
-                        options["export_limit_mw"],
-                        options["dc_capacity_mw"],
-                        options["capacities_from"],
+            access = Member(actor)
+            with transaction.atomic():
+                if creating:
+                    plant = create_plant(
+                        access,
+                        region.tenant_id,
+                        region.pk,
+                        parameters,
+                        Values(
+                            options["export_limit_mw"],
+                            options["dc_capacity_mw"],
+                            options["capacities_from"],
+                            mounting_type=options["mounting_type"],
+                            inverter_capacity_mw=options["inverter_capacity_mw"],
+                        ),
+                    )
+                    revisions = str(plant.parameters_revision)
+                else:
+                    outcome = revise_plant_declaration(
+                        access,
+                        region.tenant_id,
+                        region.pk,
+                        options["plant_id"],
+                        parameters,
+                        expected_revision=expected,
                         mounting_type=options["mounting_type"],
                         inverter_capacity_mw=options["inverter_capacity_mw"],
-                    ),
-                )
-                revisions = str(plant.parameters_revision)
+                    )
+                    plant = outcome.plant
+                    revisions = (
+                        f"{outcome.before} to {plant.parameters_revision}"
+                        if outcome.changed
+                        else f"{plant.parameters_revision} unchanged"
+                    )
+                if eic.strip():
+                    current = workspace_code_state(plant)
+                    if not isinstance(current.proposal, NoProposal):
+                        if replace_proposal is None or code_version is None:
+                            raise CommandError(
+                                "Plant configuration failed: proposal "
+                                f"{current.proposal.id} ({current.proposal.code}, "
+                                f"{current.proposal.state}, version {current.version}) "
+                                "is already open. Pass --replace-proposal and --code-version."
+                            )
+                        if (
+                            replace_proposal != current.proposal.id
+                            or code_version != current.version
+                        ):
+                            raise StalePlantCodeError(current)
+                        expected_code_version = code_version
+                    else:
+                        if replace_proposal is not None:
+                            raise StalePlantCodeError(current)
+                        expected_code_version = current.version
+                    code_state = propose_code(
+                        access,
+                        region.tenant_id,
+                        region.pk,
+                        plant.pk,
+                        eic,
+                        expected_code_version,
+                        from_creation=creating,
+                    )
+        except StalePlantCodeError as exc:
+            current = exc.current
+            if isinstance(current.proposal, NoProposal):
+                detail = f"version {current.version}"
             else:
-                outcome = revise_plant_declaration(
-                    Member(actor),
-                    region.tenant_id,
-                    region.pk,
-                    options["plant_id"],
-                    parameters,
-                    expected_revision=expected,
-                    mounting_type=options["mounting_type"],
-                    inverter_capacity_mw=options["inverter_capacity_mw"],
+                detail = (
+                    f"proposal {current.proposal.id} ({current.proposal.state}), "
+                    f"version {current.version}"
                 )
-                plant = outcome.plant
-                revisions = (
-                    f"{outcome.before} to {plant.parameters_revision}"
-                    if outcome.changed
-                    else f"{plant.parameters_revision} unchanged"
-                )
+            raise CommandError(
+                f"Plant configuration failed: {exc.message} Current {detail}."
+            ) from exc
         except ValidationError as exc:
             raise CommandError(f"Plant configuration failed: {'; '.join(exc.messages)}") from exc
         except (ObjectDoesNotExist, PermissionDenied) as exc:
             raise CommandError(
                 "Plant configuration failed: unknown or inaccessible record."
             ) from exc
-        self.stdout.write(
+        summary = (
             f"Plant {plant.pk}, configuration {plant.current_configuration_id}, "
             f"parameters revision {revisions}."
         )
+        if code_state is not None:
+            if not isinstance(code_state.proposal, NoProposal):
+                summary += (
+                    f" Proposal {code_state.proposal.id} ({code_state.proposal.state}), "
+                    f"version {code_state.version}."
+                )
+            else:
+                summary += f" Code version {code_state.version}."
+        self.stdout.write(summary)

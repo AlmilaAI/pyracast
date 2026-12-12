@@ -7,8 +7,7 @@ from django.db.models import F, Q, Value
 from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
-from pyracast.metering.lookup_models import EicLookup as EicLookup
-from pyracast.metering.lookup_models import EicVerification as EicVerification
+from pyracast.eic import EIC_PATTERN
 from pyracast.metering.market_calls import MarketCall
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis as OfficialScheduleBasis,
@@ -27,6 +26,21 @@ from pyracast.metering.official_schedule_models import (
 )
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleUnit as OfficialScheduleUnit,
+)
+from pyracast.metering.plant_code_models import (
+    EicVerification as EicVerification,
+)
+from pyracast.metering.plant_code_models import (
+    LookupOutcome as LookupOutcome,
+)
+from pyracast.metering.plant_code_models import (
+    PlantCodeProposal as PlantCodeProposal,
+)
+from pyracast.metering.plant_code_models import (
+    ProposalOrigin as ProposalOrigin,
+)
+from pyracast.metering.plant_code_models import (
+    ProposalResolution as ProposalResolution,
 )
 from pyracast.plants.events import DisconnectCause, record_plant_event
 from pyracast.plants.models import PlantEventAction
@@ -73,6 +87,7 @@ class EpiasConnection(models.Model):
     enabled = models.BooleanField(default=True)
     revision = models.PositiveIntegerField(default=1)
     reconnect_required = models.BooleanField(default=False)
+    disconnect_cause = models.CharField(max_length=24, choices=DisconnectCause, blank=True)
     disconnected_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -108,10 +123,19 @@ class EpiasConnection(models.Model):
         if not self.enabled and (not by_hand or self.reconnect_required):
             return False
         self.enabled = False
+        self.disconnect_cause = cause
         if by_hand or require_reconnect:
             self.reconnect_required = True
             self.disconnected_by = by.user if by_hand else None
-        self.save(update_fields=("enabled", "updated_at", "reconnect_required", "disconnected_by"))
+        self.save(
+            update_fields=(
+                "enabled",
+                "updated_at",
+                "reconnect_required",
+                "disconnect_cause",
+                "disconnected_by",
+            )
+        )
         self.record_event(PlantEventAction.EPIAS_DISCONNECTED, by, cause)
         self.supersede_open_jobs()
         return True
@@ -127,6 +151,20 @@ class EpiasConnection(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
             models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
+            choices_check("disconnect_cause", DisconnectCause, blank=True),
+            models.CheckConstraint(
+                condition=Q(enabled=False) | Q(disconnect_cause=""),
+                name="%(class)s_enabled_disconnect_cause_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(eic__regex=rf"^{EIC_PATTERN}$"),
+                name="%(class)s_eic_chk",
+            ),
+            models.UniqueConstraint(
+                fields=("eic",),
+                condition=Q(enabled=True) | Q(reconnect_required=True),
+                name="%(class)s_held_code_uniq",
+            ),
         )
 
 
@@ -140,6 +178,8 @@ class EpiasConnectionRevision(models.Model):
     connected_at = models.DateTimeField()
     # The revision at which this revision's unbroken run of the same meter began.
     meter_period_start = models.PositiveIntegerField()
+    # The revision at which this revision's unbroken run of the same market code began.
+    code_run_start = models.PositiveIntegerField()
 
     class Meta:
         constraints = (
@@ -154,6 +194,10 @@ class EpiasConnectionRevision(models.Model):
             models.CheckConstraint(
                 condition=Q(meter_period_start__gte=1, meter_period_start__lte=F("revision")),
                 name="%(class)s_meter_period_start_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(code_run_start__gte=1, code_run_start__lte=F("meter_period_start")),
+                name="%(class)s_code_run_start_chk",
             ),
         )
 

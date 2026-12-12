@@ -1,0 +1,2705 @@
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+from allauth.account.models import EmailAddress
+from django.apps import apps
+from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.operations import approve_request, submit_production
+from pyracast.change_requests.queries import request_detail
+from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasPlant
+from pyracast.forecasts.validation import validate_binding
+from pyracast.incidents.detection_state import (
+    DetectionDataStatus,
+    OutageDetectionScan,
+    OutageReferenceDecision,
+    OutageReferenceSource,
+    detection_status,
+)
+from pyracast.incidents.models import (
+    OutageCandidate,
+    OutageCandidateKind,
+    OutageCandidateStatus,
+    OutagePriority,
+    OutageReviewStatus,
+)
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.models import (
+    EicVerification,
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    EpiasSnapshot,
+    EpiasSourceKind,
+    OfficialScheduleBasis,
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSource,
+)
+from pyracast.metering.official_schedules import (
+    official_schedule_configured,
+    official_schedule_hours,
+)
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.orchestration.onboarding import reconcile_production
+from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
+from pyracast.plants.activation import activate_calibration
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
+from pyracast.plants.measurements import (
+    production_identity_at,
+    production_identity_current,
+    select_plant_meter,
+)
+from pyracast.plants.models import (
+    MeasurementBasis,
+    Plant,
+    PlantConfiguration,
+    PlantEvent,
+    ProductionObservation,
+)
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.performance import plant_production_comparison
+from pyracast.plants.plan_source import OfficialPlanRead
+from pyracast.plants.production import production_history
+from pyracast.plants.production_changes import ProductionChange, change_production
+from pyracast.regions.models import Region
+from pyracast.regions.operations import approve_location_change, request_location_change
+from pyracast.trash import purge_expired, restore_region, trash_region
+from tests.support.admin_setup import form_fields
+from tests.support.api import verified_admin
+from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.metering import connect, connected
+from tests.support.official_schedule import stored_snapshot
+from tests.support.plant_operations import make_plant, ready_run, saved_actuals
+from tests.support.support_visits import changes, editing_on, operator_in_visit, support_headers
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+CODE_A = "40W0000000000014"
+CODE_B = "40W000000000123R"
+CODE_C = "40W000000000788C"
+MISTYPED_CODE = "40W0000000000015"
+PLANT_A = EpiasPlant(71, CODE_A, "Alpha Solar GES", "ALPHA")
+PLANT_A_ST = EpiasPlant(911, CODE_A, "Alpha Solar GES", "ALPHA")
+PLANT_B = EpiasPlant(82, CODE_B, "Beta Solar GES", "BETA")
+PLANT_B_ST = EpiasPlant(922, CODE_B, "Beta Solar GES", "BETA")
+PLANT_C = EpiasPlant(93, CODE_C, "Gamma Solar GES", "GAMMA")
+START = date(2025, 10, 23)
+OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
+EIC_VECTORS = json.loads(
+    (
+        Path(__file__).resolve().parents[1] / "web" / "tests" / "support" / "eic-cases.json"
+    ).read_text(encoding="utf-8")
+)
+REFUSAL_TEXTS = {
+    "length": "Enter 16 characters.",
+    "characters": "Use only letters A-Z, digits or hyphens.",
+    "shape": "This code looks mistyped. Check each character.",
+    "mistyped": "This code looks mistyped. Check each character.",
+}
+
+
+@dataclass
+class MarketStub:
+    realtime: tuple[EpiasPlant, ...] = (PLANT_A, PLANT_B, PLANT_C)
+    settlement: tuple[EpiasPlant, ...] = (PLANT_A_ST, PLANT_B_ST)
+    calls: list[str] = field(default_factory=list)
+    on_realtime: Callable[[], None] | None = None
+
+    def client(self) -> EpiasClient:
+        def handle(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == AUTH_URL:
+                return httpx.Response(201, text=TICKET)
+            if url == f"{BASE_URL}/powerplant-list":
+                self.calls.append("realtime_directory")
+                if self.on_realtime is not None:
+                    self.on_realtime()
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [
+                            {
+                                "id": row.id,
+                                "eic": row.eic,
+                                "name": row.name,
+                                "shortName": row.short_name,
+                            }
+                            for row in self.realtime
+                        ]
+                    },
+                )
+            if url == f"{BASE_URL}/injection-quantity-powerplant-list":
+                self.calls.append("settlement_directory")
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [
+                            {
+                                "id": row.id,
+                                "eic": row.eic,
+                                "name": row.name,
+                                "shortName": row.short_name,
+                            }
+                            for row in self.settlement
+                        ]
+                    },
+                )
+            raise AssertionError(f"Unexpected EPİAŞ HTTP request: {request.method} {url}")
+
+        return EpiasClient(
+            httpx.Client(transport=httpx.MockTransport(handle)),
+            username=USERNAME,
+            password=PASSWORD,
+        )
+
+
+def _attr(obj: Any, name: str) -> Any:
+    return getattr(obj, name)
+
+
+def _current_cfg(plant: Plant) -> PlantConfiguration:
+    cfg_id = plant.current_configuration_id
+    assert cfg_id is not None
+    return PlantConfiguration.objects.get(pk=cfg_id)
+
+
+def _proposal_model() -> Any:
+    name = "PlantCodeProposal"
+    return apps.get_model("metering", name)
+
+
+def _plant_url(system: System, plant: Plant) -> str:
+    return f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+
+
+def _code_url(system: System, plant: Plant) -> str:
+    return f"{_plant_url(system, plant)}code/"
+
+
+def _console_url(plant: Plant) -> str:
+    return reverse("admin:workspace_plant", args=(plant.region_id,))
+
+
+def _login(user: User) -> Client:
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+def _get_code(client: Client, system: System, plant: Plant, **extra: Any) -> dict[str, Any]:
+    response = client.get(_code_url(system, plant), **extra)
+    assert response.status_code == 200, response.content
+    return dict(response.json())
+
+
+def _post_code(
+    client: Client,
+    system: System,
+    plant: Plant,
+    payload: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+) -> Any:
+    return client.post(
+        _code_url(system, plant),
+        payload,
+        content_type="application/json",
+        headers=headers or {},
+    )
+
+
+def _run_lookup(proposal_id: int, stub: MarketStub, *, now: datetime = NOW) -> None:
+    assert reserve(now, "look_up_eic") == ("look_up_eic", proposal_id)
+    run_eic_lookup(proposal_id, client=stub.client())
+
+
+def _connect_via_api(
+    client: Client,
+    system: System,
+    plant: Plant,
+    code: str,
+    stub: MarketStub,
+    *,
+    now: datetime = NOW,
+) -> dict[str, Any]:
+    state = _get_code(client, system, plant)
+    proposed = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": code, "expected_version": state["version"]},
+    )
+    assert proposed.status_code == 200, proposed.content
+    proposal_id = proposed.json()["proposal"]["id"]
+    _run_lookup(proposal_id, stub, now=now)
+    found = _get_code(client, system, plant)
+    assert found["proposal"]["state"] == "found", found
+    done = _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "connect",
+            "proposal_id": proposal_id,
+            "expected_version": found["version"],
+        },
+    )
+    assert done.status_code == 200, done.content
+    return dict(done.json())
+
+
+def _put_details(
+    client: Client,
+    system: System,
+    plant: Plant,
+    *,
+    name: str | None = None,
+    mounting_type: str = "fixed",
+    expected_revision: int | None = None,
+    extra: dict[str, Any] | None = None,
+) -> Any:
+    plant.refresh_from_db()
+    body: dict[str, Any] = {
+        "name": name or plant.name,
+        "mounting_type": mounting_type,
+        "production_start": START.isoformat(),
+        "measurement_basis": MeasurementBasis.NET_EXPORT,
+        "expected_revision": expected_revision or plant.parameters_revision,
+        **(extra or {}),
+    }
+    return client.put(_plant_url(system, plant), body, content_type="application/json")
+
+
+def _record_meter_day(
+    connection_row: EpiasConnection,
+    configuration: PlantConfiguration,
+    day: date,
+    noon_mwh: float,
+    *,
+    source_kind: str = EpiasSourceKind.REALTIME_GENERATION,
+    provider_id: int | None = None,
+    now: datetime = NOW,
+) -> EpiasSnapshot:
+    pid = (
+        provider_id
+        if provider_id is not None
+        else (
+            connection_row.settlement_plant_id
+            if source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+            else connection_row.provider_plant_id
+        )
+    )
+    assert pid is not None
+    provider_plant = {"id": pid, "eic": connection_row.eic}
+    stamp = now + timedelta(minutes=1)
+    job = EpiasCollectionJob.objects.create(
+        connection=connection_row,
+        plant_id=connection_row.plant_id,
+        configuration=configuration,
+        connection_revision=connection_row.revision,
+        provider_plant=provider_plant,
+        target_date=day,
+        source_kind=source_kind,
+        scheduled_for=stamp,
+        available_at=stamp,
+        status=EpiasJobStatus.SUCCEEDED,
+    )
+    start, _ = local_day_bounds(day, TIMEZONE.key)
+    readings = [
+        {
+            "period_start": (start + timedelta(hours=h)).isoformat(),
+            "period_end": (start + timedelta(hours=h + 1)).isoformat(),
+            "total_mwh": noon_mwh if h == 12 else 0.0,
+            "sun_mwh": noon_mwh if h == 12 else 0.0,
+        }
+        for h in range(24)
+    ]
+    return EpiasSnapshot.objects.create(
+        job=job,
+        attempt=1,
+        connection=connection_row,
+        configuration=configuration,
+        target_date=day,
+        source_kind=source_kind,
+        provider_plant=provider_plant,
+        collected_at=now,
+        available_at=now,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="a" * 64,
+        complete=True,
+    )
+
+
+def _console_post(client: Client, url: str, fields: dict[str, str], **extra: Any) -> Any:
+    return client.post(url, {**fields, **extra})
+
+
+def _make_other_workspace(label: str) -> tuple[System, Plant]:
+    system = make_system(approved=True, label=label)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(
+            production_start=START,
+            name=f"{label} plant",
+        ),
+        Values(100, 130, START),
+    )
+    return system, plant
+
+
+def _create_observation(**values: Any) -> ProductionObservation:
+    return ProductionObservation.objects.create(**values)
+
+
+def _create_revision(**values: Any) -> EpiasConnectionRevision:
+    return EpiasConnectionRevision.objects.create(**values)
+
+
+def test_p1_put_refuses_eic_without_changing_plant(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    before_config = plant.current_configuration_id
+    before_rev = plant.parameters_revision
+
+    response = _put_details(client, system, plant, extra={"eic": CODE_B})
+
+    assert response.status_code == 400
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == before_config
+    assert plant.parameters_revision == before_rev
+
+
+def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
+    system, plant = make_plant(monkeypatch)
+    admin_client = _login(system.member)
+    _connect_via_api(admin_client, system, plant, CODE_A, stub)
+    plant.refresh_from_db()
+    conn_before = EpiasConnection.objects.get(plant=plant)
+
+    visit_client, visit = operator_in_visit(system.tenant)
+    editing_on(visit_client, visit)
+    headers = support_headers(visit_client, visit)
+    state = _get_code(visit_client, system, plant, headers=headers)
+    proposed = _post_code(
+        visit_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": state["version"]},
+        headers=headers,
+    )
+    assert proposed.status_code == 200, proposed.content
+    proposal_id = proposed.json()["proposal"]["id"]
+    _run_lookup(proposal_id, stub)
+
+    # Queue a real console verification on not-found proposal B and attach a lease.
+    console_client, _ = verified_admin()
+    page = console_client.get(_console_url(plant))
+    queued = _console_post(
+        console_client,
+        _console_url(plant),
+        form_fields(page.content, "epias_connect"),
+        **{"epias-provider_plant_id": str(PLANT_B.id)},
+    )
+    assert queued.status_code == 302, queued.content
+    proposals = _proposal_model().objects
+    lease = uuid4()
+    expires = NOW + timedelta(minutes=10)
+    proposals.filter(pk=proposal_id).update(lease_token=lease, lease_expires_at=expires)
+    verification = EicVerification.objects.get(lookup_id=proposal_id)
+
+    # Rename: 200, one rename event, no configuration, proposal/lease/verification intact.
+    cfg_before = plant.current_configuration_id
+    renamed = _put_details(admin_client, system, plant, name="Renamed solar plant")
+    assert renamed.status_code == 200, renamed.content
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == cfg_before
+    assert PlantEvent.objects.filter(plant=plant, action="plant_renamed").count() == 1
+    row = proposals.get(pk=proposal_id)
+    assert row.retired_at is None
+    assert row.lease_token == lease
+    assert EicVerification.objects.filter(pk=verification.pk).exists()
+
+    # Physical edit on approved plant: new configuration carries eic and code_run; B survives.
+    edited = _put_details(
+        admin_client,
+        system,
+        plant,
+        mounting_type="tracking",
+        extra={"measurement_basis": MeasurementBasis.AC_GENERATION},
+    )
+    assert edited.status_code == 200, edited.content
+    plant.refresh_from_db()
+    assert plant.current_configuration_id != cfg_before
+    cfg = _current_cfg(plant)
+    assert cfg.eic == CODE_A
+    assert _attr(cfg, "code_run") == 1
+    row.refresh_from_db()
+    assert row.retired_at is None
+    assert row.lease_token == lease
+    assert EicVerification.objects.filter(pk=verification.pk).exists()
+    conn_after = EpiasConnection.objects.get(plant=plant)
+    assert (conn_after.revision, conn_after.reconnect_required) == (
+        conn_before.revision,
+        conn_before.reconnect_required,
+    )
+
+    # Capacity save: configuration unchanged; B and verification survive.
+    cap_resp = admin_client.post(
+        f"{_plant_url(system, plant)}capacity/",
+        {
+            "operation": "add",
+            "revision": 1,
+            "first_day": (NOW.date() - timedelta(days=1)).isoformat(),
+            "dc_capacity_mw": 140,
+            "export_limit_mw": 110,
+        },
+        content_type="application/json",
+    )
+    assert cap_resp.status_code == 200, cap_resp.content
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == cfg.pk
+    row.refresh_from_db()
+    assert row.retired_at is None
+    assert row.lease_token == lease
+    assert EicVerification.objects.filter(pk=verification.pk).exists()
+
+    # Region re-approval after location move carries eic and code_run; B survives.
+    system.region.refresh_from_db()
+    move = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        latitude=40.5,
+        longitude=29.5,
+        expected_revision=system.region.revision,
+    )
+    approve_location_change(
+        system.admin,
+        move.pk,
+        expected_revision=system.region.revision,
+        expected_status=system.region.status,
+    )
+    system.region.refresh_from_db()
+    approve_region(system.admin, system.region.pk, None, NOW)
+    plant.refresh_from_db()
+    cfg_reapproved = _current_cfg(plant)
+    assert cfg_reapproved.pk != cfg.pk
+    assert (cfg_reapproved.eic, _attr(cfg_reapproved, "code_run")) == (CODE_A, 1)
+    row.refresh_from_db()
+    assert row.retired_at is None
+    assert row.lease_token == lease
+    assert EicVerification.objects.filter(pk=verification.pk).exists()
+
+    # Initial approval of a pending plant with active lease on proposal B.
+    pending_sys = make_system(approved=False, label="pending-p1")
+    pending_client = _login(pending_sys.member)
+    pending_plant = create_plant(
+        Member(pending_sys.member),
+        pending_sys.tenant.pk,
+        pending_sys.region.pk,
+        PlantParameters(production_start=START, name="Pending P1"),
+        Values(100, 130, START),
+    )
+    p_state = _get_code(pending_client, pending_sys, pending_plant)
+    p_prop = _post_code(
+        pending_client,
+        pending_sys,
+        pending_plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": p_state["version"]},
+    )
+    assert p_prop.status_code == 200, p_prop.content
+    p_id = p_prop.json()["proposal"]["id"]
+    p_lease = uuid4()
+    proposals.filter(pk=p_id).update(lease_token=p_lease, lease_expires_at=expires)
+    validate_binding(
+        pending_sys.admin, pending_sys.binding.pk, FakeAdapter(), NOW - timedelta(hours=1)
+    )
+    approve_region(pending_sys.admin, pending_sys.region.pk, pending_sys.binding.pk, NOW)
+    pending_plant.refresh_from_db()
+    assert pending_plant.current_configuration is not None
+    assert (
+        pending_plant.current_configuration.eic,
+        _attr(pending_plant.current_configuration, "code_run"),
+    ) == ("", 0)
+    p_row = proposals.get(pk=p_id)
+    assert p_row.retired_at is None
+    assert p_row.lease_token == p_lease
+
+
+def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub(realtime=(PLANT_A, PLANT_B), settlement=(PLANT_A_ST,))
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    viewer = User.objects.create_user(username="p2-viewer", email="p2-viewer@example.com")
+    EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+
+    assert _put_details(client, system, plant, extra={"eic": CODE_C}).status_code == 400
+
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    stub.calls.clear()
+    plant.refresh_from_db()
+    config = _current_cfg(plant)
+    conn = EpiasConnection.objects.get(plant=plant)
+    rev_row = EpiasConnectionRevision.objects.get(connection=conn, revision=conn.revision)
+
+    day = date(2026, 11, 5)
+    saved_actuals(system, day)
+    day_start, _ = local_day_bounds(day, TIMEZONE.key)
+    noon, noon_end = day_start + timedelta(hours=12), day_start + timedelta(hours=13)
+    change_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=config.pk,
+        unit="MWh",
+        changes=[ProductionChange(noon, noon_end, None, "set", 5.0)],
+    )
+    req = submit_production(
+        Member(viewer),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=config.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                noon + timedelta(hours=1), noon_end + timedelta(hours=1), None, "set", 4.0
+            )
+        ],
+        reason="Meter check",
+        idempotency_key=uuid4(),
+    )
+    cal_run = ready_run(system, plant)
+    activate_calibration(
+        Platform(system.admin),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        calibration_id=cal_run.pk,
+    )
+    ref = OutageReferenceDecision.objects.create(
+        configuration=config,
+        meter_identity=rev_row,
+        source=OutageReferenceSource.SOLCAST,
+        evidence={"days": 30},
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=config,
+        next_scan_at=NOW,
+        data_status=DetectionDataStatus.AVAILABLE,
+        checkpoint={"meter_identity": rev_row.pk},
+    )
+    candidate = OutageCandidate.objects.create(
+        plant=plant,
+        kind=OutageCandidateKind.SHORT_STOP,
+        status=OutageCandidateStatus.RECOVERED,
+        priority=OutagePriority.RED,
+        starts_at=noon,
+        ends_at=noon_end,
+        observed_through=noon_end,
+        actual_mwh=0.0,
+        expected_mwh=5.0,
+        severity=1.0,
+        evidence={},
+        evidence_start=noon,
+        evidence_end=noon_end,
+        evaluated_at=NOW,
+        algorithm_version="v1",
+        tracked_from=noon,
+        tracked_through=noon_end,
+        review_status=OutageReviewStatus.REJECTED,
+        reviewed_by=system.member,
+        reviewed_at=NOW,
+    )
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=day,
+        source=OfficialScheduleSource.EPIAS_PMS,
+        connection_revision=rev_row,
+        verified_revision=rev_row,
+        plant_eic=CODE_A,
+        pms_plant_id=PLANT_A.id,
+    )
+    OfficialScheduleBasis.objects.create(
+        mapping=mapping,
+        starts_on=day,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        confirmed_by=system.admin,
+        confirmed_at=NOW,
+    )
+    plan_snap = stored_snapshot(mapping, day, NOW)
+    OfficialScheduleHour.objects.create(snapshot=plan_snap, interval_start=noon, planned_mwh=8)
+
+    open_jobs_before = list(
+        EpiasCollectionJob.objects.filter(connection=conn, status=EpiasJobStatus.PENDING)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    before_diff = plant_production_comparison(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        start_date=day,
+        end_date=day,
+        verify_plan_replays=verified_plan_replays,
+        official_plan_read=OFFICIAL_PLAN_READ,
+    )["days"][0]["plan_comparison"]["plan_error_mwh"]
+
+    for code in (CODE_C, CODE_B):
+        st = _get_code(client, system, plant)
+        prop = _post_code(
+            client,
+            system,
+            plant,
+            {"operation": "propose", "code": code, "expected_version": st["version"]},
+        )
+        assert prop.status_code == 200, prop.content
+        pid = prop.json()["proposal"]["id"]
+        _run_lookup(pid, stub)
+        after = _get_code(client, system, plant)
+        assert after["proposal"]["state"] == ("not_found" if code == CODE_C else "found")
+        withdrawn = _post_code(
+            client,
+            system,
+            plant,
+            {"operation": "withdraw", "proposal_id": pid, "expected_version": after["version"]},
+        )
+        assert withdrawn.status_code == 200, withdrawn.content
+
+    plant.refresh_from_db()
+    conn.refresh_from_db()
+    scan.refresh_from_db()
+    candidate.refresh_from_db()
+    assert plant.current_configuration_id == config.pk
+    assert plant.parameters_revision == 1
+    assert (conn.enabled, conn.revision, conn.eic) == (True, 1, CODE_A)
+    assert (
+        list(
+            EpiasCollectionJob.objects.filter(connection=conn, status=EpiasJobStatus.PENDING)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        == open_jobs_before
+    )
+    assert not EpiasCollectionJob.objects.filter(
+        connection=conn, status=EpiasJobStatus.SUPERSEDED
+    ).exists()
+    assert production_identity_current(cal_run)
+    assert OutageReferenceDecision.objects.filter(pk=ref.pk).exists()
+    assert detection_status(plant)["data_status"] == DetectionDataStatus.AVAILABLE
+    assert candidate.review_status == OutageReviewStatus.REJECTED
+    assert candidate.retired_at is None
+    assert stub.calls == ["realtime_directory", "realtime_directory", "settlement_directory"]
+    after_diff = plant_production_comparison(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        start_date=day,
+        end_date=day,
+        verify_plan_replays=verified_plan_replays,
+        official_plan_read=OFFICIAL_PLAN_READ,
+    )["days"][0]["plan_comparison"]["plan_error_mwh"]
+    assert after_diff == before_diff
+    fp = request_detail(Member(system.member), system.tenant.pk, req.pk)["review_fingerprint"]
+    approve_request(Member(system.member), system.tenant.pk, req.pk, review_fingerprint=fp)
+    assert ChangeRequest.objects.get(pk=req.pk).status == "approved"
+
+
+def test_p3_first_code_connects_only_after_explicit_connect_of_shown_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    system, plant = make_plant(monkeypatch, eic=CODE_A)
+    client = _login(system.member)
+
+    lookup_id = reserve(NOW, "look_up_eic")
+    assert lookup_id is not None
+    run_eic_lookup(lookup_id[1], client=stub.client())
+    reconcile_production()
+    assert not EpiasConnection.objects.filter(plant=plant, enabled=True).exists()
+
+    found = _get_code(client, system, plant)
+    assert found["proposal"] == {
+        "id": lookup_id[1],
+        "code": CODE_A,
+        "state": "found",
+        "registered_name": PLANT_A.name,
+    }
+    checking = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": found["version"]},
+    )
+    assert checking.status_code == 200
+    checking_body = checking.json()
+    refused = _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "connect",
+            "proposal_id": checking_body["proposal"]["id"],
+            "expected_version": checking_body["version"],
+        },
+    )
+    assert refused.status_code == 409
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+
+    prop_a = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_A, "expected_version": checking_body["version"]},
+    )
+    assert prop_a.status_code == 200
+    pid_a = prop_a.json()["proposal"]["id"]
+    _run_lookup(pid_a, stub)
+    reconcile_production()
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+
+    ready = _get_code(client, system, plant)
+    cfg_before = plant.current_configuration_id
+    connected_resp = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_a, "expected_version": ready["version"]},
+    )
+    assert connected_resp.status_code == 200, connected_resp.content
+    plant.refresh_from_db()
+    conn = EpiasConnection.objects.get(plant=plant)
+    assert (conn.enabled, conn.revision, conn.eic, conn.name) == (True, 1, CODE_A, PLANT_A.name)
+    assert plant.current_configuration_id == cfg_before
+    assert cfg_before is not None
+    cfg = PlantConfiguration.objects.get(pk=cfg_before)
+    assert (cfg.eic, _attr(cfg, "code_run")) == (CODE_A, 1)
+    epias_ev = PlantEvent.objects.get(plant=plant, action="epias_connected")
+    assert epias_ev.details["origin"] == "workspace"
+    code_ev = PlantEvent.objects.get(plant=plant, action="plant_code_changed")
+    assert code_ev.details["previous_code"] == ""
+    assert code_ev.details["configuration_id"] is None
+    assert code_ev.details["accepted_by"] is None
+    assert code_ev.details["accepted_origin"] == ""
+
+
+def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    sys1 = make_system(approved=False, label="p3-pending")
+    c1 = _login(sys1.member)
+    p1 = create_plant(
+        Member(sys1.member),
+        sys1.tenant.pk,
+        sys1.region.pk,
+        PlantParameters(production_start=START, name="Pending"),
+        Values(100, 130, START),
+    )
+    st = _get_code(c1, sys1, p1)
+    prop = _post_code(
+        c1, sys1, p1, {"operation": "propose", "code": CODE_A, "expected_version": st["version"]}
+    )
+    pid = prop.json()["proposal"]["id"]
+    _run_lookup(pid, stub)
+    found = _get_code(c1, sys1, p1)
+    acc = _post_code(
+        c1,
+        sys1,
+        p1,
+        {"operation": "connect", "proposal_id": pid, "expected_version": found["version"]},
+    )
+    assert acc.status_code == 200
+    assert acc.json()["proposal"]["state"] == "accepted"
+    assert acc.json()["proposal"]["awaits_approval"] is True
+    assert not EpiasConnection.objects.filter(plant=p1).exists()
+
+    validate_binding(sys1.admin, sys1.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
+    approve_region(sys1.admin, sys1.region.pk, sys1.binding.pk, NOW)
+    reconcile_production()
+    conn1 = EpiasConnection.objects.get(plant=p1)
+    assert conn1.enabled
+    assert conn1.eic == CODE_A
+    ev1 = PlantEvent.objects.get(plant=p1, action="plant_code_changed")
+    assert ev1.actor_id is None
+    assert ev1.details["origin"] == "system"
+    assert ev1.details["accepted_by"] == sys1.member.pk
+    assert ev1.details["accepted_origin"] == "workspace"
+
+    # Deferred switch (D1): plant with A connected in review -> accept B -> approve -> new config.
+    sys1.region.refresh_from_db()
+    move = request_location_change(
+        Member(sys1.member),
+        sys1.region.pk,
+        sys1.tenant.pk,
+        latitude=40.6,
+        longitude=29.6,
+        expected_revision=sys1.region.revision,
+    )
+    approve_location_change(
+        sys1.admin,
+        move.pk,
+        expected_revision=sys1.region.revision,
+        expected_status=sys1.region.status,
+    )
+    sys1.region.refresh_from_db()
+    st2 = _get_code(c1, sys1, p1)
+    prop_b = _post_code(
+        c1, sys1, p1, {"operation": "propose", "code": CODE_B, "expected_version": st2["version"]}
+    )
+    pid_b = prop_b.json()["proposal"]["id"]
+    _run_lookup(pid_b, stub)
+    found_b = _get_code(c1, sys1, p1)
+    acc_b = _post_code(
+        c1,
+        sys1,
+        p1,
+        {"operation": "connect", "proposal_id": pid_b, "expected_version": found_b["version"]},
+    )
+    assert acc_b.status_code == 200
+    assert acc_b.json()["proposal"]["state"] == "accepted"
+    approve_region(sys1.admin, sys1.region.pk, None, NOW)
+    reconcile_production()
+    p1.refresh_from_db()
+    cfg_b = _current_cfg(p1)
+    assert (cfg_b.eic, _attr(cfg_b, "code_run"), cfg_b.created_by_id) == (
+        CODE_B,
+        2,
+        sys1.member.pk,
+    )
+    cfg_ev = PlantEvent.objects.filter(plant=p1, action="configuration_created").latest("pk")
+    assert cfg_ev.actor_id is None
+    assert cfg_ev.details["changed_fields"] == ["eic"]
+    epias_b = PlantEvent.objects.filter(plant=p1, action="epias_connected").latest("pk")
+    assert epias_b.actor_id is None
+    assert epias_b.details["origin"] == "system"
+    code_b_ev = PlantEvent.objects.filter(plant=p1, action="plant_code_changed").latest("pk")
+    assert code_b_ev.actor_id is None
+    assert code_b_ev.details["accepted_by"] == sys1.member.pk
+    assert code_b_ev.details["configuration_id"] == cfg_b.pk
+
+    # R6: in review with B connected, accept C, console disconnects B -> approval clears acceptance.
+    sys1.region.refresh_from_db()
+    move2 = request_location_change(
+        Member(sys1.member),
+        sys1.region.pk,
+        sys1.tenant.pk,
+        latitude=40.7,
+        longitude=29.7,
+        expected_revision=sys1.region.revision,
+    )
+    approve_location_change(
+        sys1.admin,
+        move2.pk,
+        expected_revision=sys1.region.revision,
+        expected_status=sys1.region.status,
+    )
+    sys1.region.refresh_from_db()
+    st3 = _get_code(c1, sys1, p1)
+    prop_c = _post_code(
+        c1, sys1, p1, {"operation": "propose", "code": CODE_C, "expected_version": st3["version"]}
+    )
+    pid_c = prop_c.json()["proposal"]["id"]
+    _run_lookup(pid_c, stub)
+    found_c = _get_code(c1, sys1, p1)
+    acc_c = _post_code(
+        c1,
+        sys1,
+        p1,
+        {"operation": "connect", "proposal_id": pid_c, "expected_version": found_c["version"]},
+    )
+    assert acc_c.json()["proposal"]["state"] == "accepted"
+
+    console_client, _ = verified_admin()
+    page = console_client.get(_console_url(p1))
+    disc = _console_post(
+        console_client, _console_url(p1), form_fields(page.content, "epias_disconnect")
+    )
+    assert disc.status_code == 302
+    epias_count_before = PlantEvent.objects.filter(plant=p1, action="epias_connected").count()
+    approve_region(sys1.admin, sys1.region.pk, None, NOW)
+    cfg_after_approve = Plant.objects.get(pk=p1.pk).current_configuration_id
+    reconcile_production()
+    assert PlantEvent.objects.filter(plant=p1, action="epias_connected").count() == (
+        epias_count_before
+    )
+    assert Plant.objects.get(pk=p1.pk).current_configuration_id == cfg_after_approve
+    after_r6 = _get_code(c1, sys1, p1)
+    assert after_r6["connection"]["state"] == "held"
+    assert after_r6["proposal"]["state"] == "found"
+    fresh_switch = _post_code(
+        c1,
+        sys1,
+        p1,
+        {"operation": "connect", "proposal_id": pid_c, "expected_version": after_r6["version"]},
+    )
+    assert fresh_switch.status_code == 200
+    assert EpiasConnection.objects.get(plant=p1).eic == CODE_C
+
+
+def test_p4_renumbered_realtime_id_keeps_calibration_evidence_and_hides_old_readings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
+    system, plant = make_plant(monkeypatch)
+    conn = connect(plant, system.admin, client=stub.client(), identity=PLANT_A)
+    config = _current_cfg(plant)
+    mon = date(2026, 11, 2)
+    saved_actuals(system, mon)
+    snap = _record_meter_day(conn, config, mon, 10.0)
+    cal_run = ready_run(system, plant)
+    cal_run.production_snapshot_ids = [snap.pk]
+    cal_run.save(update_fields=("production_snapshot_ids",))
+    activate_calibration(
+        Platform(system.admin),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        calibration_id=cal_run.pk,
+    )
+    assert production_identity_current(cal_run)
+
+    renumbered = EpiasPlant(171, CODE_A, PLANT_A.name, "A2")
+    stub.realtime = (renumbered,)
+    connect(plant, system.admin, client=stub.client(), identity=renumbered)
+    assert production_identity_current(cal_run)
+    mon_start, mon_end = local_day_bounds(mon, TIMEZONE.key)
+    rows, _ = select_plant_meter(plant, mon_start, mon_end, NOW)
+    assert rows == []
+
+
+@pytest.mark.parametrize("kind", ["realtime", "settlement"])
+def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    viewer = User.objects.create_user(username=f"p4v-{kind}", email=f"p4v-{kind}@example.com")
+    EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    plant.refresh_from_db()
+    config = _current_cfg(plant)
+    conn = EpiasConnection.objects.get(plant=plant)
+    mon, tue = date(2026, 11, 2), date(2026, 11, 3)
+    mon_snap = _record_meter_day(conn, config, mon, 10.0)
+    _record_meter_day(conn, config, tue, 10.0)
+    tue_13 = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=13)
+    change_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=config.pk,
+        unit="MWh",
+        changes=[ProductionChange(tue_13, tue_13 + timedelta(hours=1), None, "set", 6.0)],
+    )
+    req = submit_production(
+        Member(viewer),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=config.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                tue_13 + timedelta(hours=1), tue_13 + timedelta(hours=2), None, "set", 4.0
+            )
+        ],
+        reason="Meter check",
+        idempotency_key=uuid4(),
+    )
+    cal_run = ready_run(system, plant)
+    cal_run.production_snapshot_ids = [mon_snap.pk]
+    cal_run.save(update_fields=("production_snapshot_ids",))
+    activate_calibration(
+        Platform(system.admin),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        calibration_id=cal_run.pk,
+    )
+    saved_actuals(system, mon)
+    saved_actuals(system, tue)
+    assert production_identity_current(cal_run)
+
+    new_rt = EpiasPlant(171 if kind == "realtime" else PLANT_A.id, CODE_A, PLANT_A.name, "A2")
+    new_st = EpiasPlant(1911 if kind == "settlement" else PLANT_A_ST.id, CODE_A, PLANT_A.name, "A2")
+    stub.realtime = (new_rt,)
+    stub.settlement = (new_st,)
+    stub.calls.clear()
+
+    console_client, _ = verified_admin()
+    page = console_client.get(_console_url(plant))
+    recheck = _console_post(
+        console_client, _console_url(plant), form_fields(page.content, "epias_reconnect")
+    )
+    assert recheck.status_code == 302, recheck.content
+    conn.refresh_from_db()
+    assert conn.enabled is True
+    assert not PlantEvent.objects.filter(plant=plant, action="epias_disconnected").exists()
+
+    hidden_proposal = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    ws_checking = _get_code(client, system, plant)
+    assert ws_checking["connection"]["state"] == "connected"
+    assert ws_checking["proposal"] == {"state": "none"}
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {
+                "operation": "withdraw",
+                "proposal_id": hidden_proposal.pk,
+                "expected_version": ws_checking["version"],
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {
+                "operation": "connect",
+                "proposal_id": hidden_proposal.pk,
+                "expected_version": ws_checking["version"],
+            },
+        ).status_code
+        == 404
+    )
+    noop = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_A, "expected_version": ws_checking["version"]},
+    )
+    assert noop.status_code == 200
+    assert _proposal_model().objects.get(pk=hidden_proposal.pk).retired_at is None
+
+    _run_lookup(hidden_proposal.pk, stub)
+    assert stub.calls == ["realtime_directory", "settlement_directory"]
+
+    ws_after = _get_code(client, system, plant)
+    assert ws_after["proposal"] == {"state": "none"}
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {
+                "operation": "withdraw",
+                "proposal_id": hidden_proposal.pk,
+                "expected_version": ws_after["version"],
+            },
+        ).status_code
+        == 404
+    )
+
+    review_page = console_client.get(_console_url(plant))
+    body = review_page.content.decode()
+    assert PLANT_A.name in body
+    assert str(new_rt.id) in body
+    assert str(new_st.id) in body
+    connect_resp = _console_post(
+        console_client,
+        _console_url(plant),
+        form_fields(review_page.content, "epias_connect_proposal"),
+    )
+    assert connect_resp.status_code == 302, connect_resp.content
+
+    plant.refresh_from_db()
+    conn.refresh_from_db()
+    rev2 = EpiasConnectionRevision.objects.get(connection=conn, revision=conn.revision)
+    assert plant.current_configuration_id == config.pk
+    assert rev2.meter_period_start == rev2.revision
+    assert _attr(rev2, "code_run_start") == 1
+    assert production_identity_current(cal_run)
+    assert production_identity_at(cal_run, NOW)
+    tue_start, tue_end = local_day_bounds(tue, TIMEZONE.key)
+    rows, _ = select_plant_meter(plant, tue_start, tue_end, NOW)
+    assert [(r.starts_at, r.energy_mwh) for r in rows] == [(tue_13, 6.0)]
+    hist = production_history(plant, start_date=tue, end_date=tue)
+    assert hist["intervals"][12]["effective"] is None
+    assert hist["intervals"][13]["effective"]["energy_mwh"] == 6.0
+    fp = request_detail(Member(system.member), system.tenant.pk, req.pk)["review_fingerprint"]
+    approve_request(Member(system.member), system.tenant.pk, req.pk, review_fingerprint=fp)
+    assert ChangeRequest.objects.get(pk=req.pk).status == "approved"
+
+
+def test_p4_non_contradicting_enabled_recheck_retires_and_enriches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub(realtime=(PLANT_A,), settlement=())
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    conn = EpiasConnection.objects.get(plant=plant)
+    assert conn.settlement_plant_id is None
+    console_client, _ = verified_admin()
+
+    page = console_client.get(_console_url(plant))
+    assert (
+        _console_post(
+            console_client, _console_url(plant), form_fields(page.content, "epias_reconnect")
+        ).status_code
+        == 302
+    )
+    prop1 = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    _run_lookup(prop1.pk, stub)
+    prop1.refresh_from_db()
+    assert prop1.resolution == "superseded"
+    conn.refresh_from_db()
+    assert (conn.revision, conn.settlement_plant_id) == (1, None)
+
+    stub.settlement = (PLANT_A_ST,)
+    later = NOW + timedelta(minutes=5)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    page2 = console_client.get(_console_url(plant))
+    assert (
+        _console_post(
+            console_client, _console_url(plant), form_fields(page2.content, "epias_reconnect")
+        ).status_code
+        == 302
+    )
+    prop2 = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    _run_lookup(prop2.pk, stub, now=later)
+    prop2.refresh_from_db()
+    assert prop2.resolution == "superseded"
+    conn_reloaded = EpiasConnection.objects.get(pk=conn.pk)
+    assert (conn_reloaded.revision, conn_reloaded.settlement_plant_id) == (1, PLANT_A_ST.id)
+    assert conn_reloaded.settlement_checked_at == later
+    assert EpiasCollectionJob.objects.filter(
+        connection=conn, source_kind=EpiasSourceKind.SETTLEMENT_INJECTION
+    ).exists()
+
+
+def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    viewer = User.objects.create_user(username="p4-viewer", email="p4-viewer@example.com")
+    EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    plant.refresh_from_db()
+    cfg_a = _current_cfg(plant)
+    conn = EpiasConnection.objects.get(plant=plant)
+    mon, tue = date(2026, 11, 2), date(2026, 11, 3)
+    snap_a = _record_meter_day(conn, cfg_a, mon, 10.0)
+    _record_meter_day(conn, cfg_a, tue, 10.0)
+    tue_noon = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=12)
+    change_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg_a.pk,
+        unit="MWh",
+        changes=[ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", 9.0)],
+    )
+    cal_a = ready_run(system, plant)
+    cal_a.production_snapshot_ids = [snap_a.pk]
+    cal_a.save(update_fields=("production_snapshot_ids",))
+    activate_calibration(
+        Platform(system.admin),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        calibration_id=cal_a.pk,
+    )
+    saved_actuals(system, mon)
+    saved_actuals(system, tue)
+
+    _connect_via_api(client, system, plant, CODE_B, stub)
+    plant.refresh_from_db()
+    cfg_b = _current_cfg(plant)
+    conn.refresh_from_db()
+    assert cfg_b.pk != cfg_a.pk
+    assert (cfg_b.eic, _attr(cfg_b, "code_run")) == (CODE_B, 2)
+    assert not production_identity_current(cal_a)
+    cfg_ev = PlantEvent.objects.filter(plant=plant, action="configuration_created").latest("pk")
+    assert cfg_ev.details["changed_fields"] == ["eic"]
+
+    _record_meter_day(conn, cfg_b, tue, 3.0)
+    mon_start, _ = local_day_bounds(mon, TIMEZONE.key)
+    _, tue_end = local_day_bounds(tue, TIMEZONE.key)
+    meter_rows, _ = select_plant_meter(plant, mon_start, tue_end, NOW)
+    assert all(r.starts_at >= local_day_bounds(tue, TIMEZONE.key)[0] for r in meter_rows)
+    assert next(r.energy_mwh for r in meter_rows if r.starts_at == tue_noon) == 3.0
+    for user in (system.member, viewer):
+        comp = plant_production_comparison(
+            Member(user),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            start_date=tue,
+            end_date=tue,
+            verify_plan_replays=verified_plan_replays,
+            official_plan_read=OFFICIAL_PLAN_READ,
+        )
+        assert comp["days"][0]["measured_energy_mwh"] == 3.0
+
+    change_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg_b.pk,
+        unit="MWh",
+        changes=[ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", 3.5)],
+    )
+    assert (
+        ProductionObservation.objects.filter(
+            plant=plant, starts_at=tue_noon, is_current=True
+        ).count()
+        == 2
+    )
+
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    plant.refresh_from_db()
+    cfg_a2 = _current_cfg(plant)
+    assert cfg_a2.pk != cfg_b.pk
+    assert (cfg_a2.eic, _attr(cfg_a2, "code_run")) == (CODE_A, 3)
+    assert not production_identity_current(cal_a)
+    assert not production_identity_at(cal_a, NOW)
+    rows_a2, _ = select_plant_meter(plant, mon_start, tue_end, NOW)
+    assert rows_a2 == []
+    change_production(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg_a2.pk,
+        unit="MWh",
+        changes=[ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", 7.0)],
+    )
+    assert (
+        ProductionObservation.objects.filter(
+            plant=plant, starts_at=tue_noon, is_current=True
+        ).count()
+        == 3
+    )
+
+
+def test_p5_stale_versions_races_replays_and_missing_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    system, plant = make_plant(monkeypatch)
+    admin_client = _login(system.member)
+    visit_client, visit = operator_in_visit(system.tenant)
+    editing_on(visit_client, visit)
+    headers = support_headers(visit_client, visit)
+
+    for bad in (
+        {"operation": "propose", "code": CODE_A},
+        {"operation": "propose", "expected_version": "a" * 64},
+        {"operation": "withdraw", "expected_version": "a" * 64},
+        {"operation": "connect", "expected_version": "a" * 64},
+        {"operation": "remove", "expected_version": "a" * 64},
+    ):
+        assert _post_code(admin_client, system, plant, bad).status_code == 400
+
+    st0 = _get_code(admin_client, system, plant)
+    p1 = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_A, "expected_version": st0["version"]},
+    )
+    assert p1.status_code == 200
+    replay_p1 = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_A, "expected_version": st0["version"]},
+    )
+    assert replay_p1.status_code == 200
+    assert PlantEvent.objects.filter(plant=plant, action="plant_code_proposed").count() == 1
+
+    stale_visit = _post_code(
+        visit_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": st0["version"]},
+        headers=headers,
+    )
+    assert stale_visit.status_code == 409
+    assert stale_visit.json()["code"] == "plant_code_changed"
+    assert (
+        stale_visit.json()["message"]
+        == "The EIC code details changed. Check them before continuing."
+    )
+    assert not changes().objects.exists()
+
+    pid_a = p1.json()["proposal"]["id"]
+    _run_lookup(pid_a, stub)
+    found_a = _get_code(admin_client, system, plant)
+    c1 = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_a, "expected_version": found_a["version"]},
+    )
+    assert c1.status_code == 200
+    c1_replay = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_a, "expected_version": found_a["version"]},
+    )
+    assert c1_replay.status_code == 200
+    assert EpiasConnection.objects.get(plant=plant).revision == 1
+    assert PlantEvent.objects.filter(plant=plant, action="plant_code_changed").count() == 1
+
+    st_conn = _get_code(admin_client, system, plant)
+    prop_b = _post_code(
+        visit_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": st_conn["version"]},
+        headers=headers,
+    )
+    assert prop_b.status_code == 200
+    stale_rem = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "remove", "code": CODE_A, "expected_version": st_conn["version"]},
+    )
+    assert stale_rem.status_code == 409
+    assert _get_code(admin_client, system, plant)["proposal"]["code"] == CODE_B
+
+    pid_b = prop_b.json()["proposal"]["id"]
+    _run_lookup(pid_b, stub)
+    found_b = _get_code(admin_client, system, plant)
+    sw = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_b, "expected_version": found_b["version"]},
+    )
+    assert sw.status_code == 200
+    late_withdraw = _post_code(
+        visit_client,
+        system,
+        plant,
+        {"operation": "withdraw", "proposal_id": pid_b, "expected_version": found_b["version"]},
+        headers=headers,
+    )
+    assert late_withdraw.status_code == 409
+
+    _connect_via_api(admin_client, system, plant, CODE_A, stub)
+    old_connect = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_a, "expected_version": found_a["version"]},
+    )
+    assert old_connect.status_code == 409
+
+    st_w = _get_code(admin_client, system, plant)
+    pc = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_C, "expected_version": st_w["version"]},
+    )
+    pid_c = pc.json()["proposal"]["id"]
+    w1 = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "withdraw", "proposal_id": pid_c, "expected_version": pc.json()["version"]},
+    )
+    assert w1.status_code == 200
+    w2 = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "withdraw", "proposal_id": pid_c, "expected_version": pc.json()["version"]},
+    )
+    assert w2.status_code == 200
+    assert (
+        PlantEvent.objects.filter(plant=plant, action="plant_code_proposal_withdrawn").count() == 1
+    )
+
+
+def test_p5_console_action_prepared_before_disconnect_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    _, plant, _ = connected(monkeypatch)
+    console_client, _ = verified_admin()
+    url = _console_url(plant)
+
+    page_before = console_client.get(url)
+    disconnect_fields = form_fields(page_before.content, "epias_disconnect")
+    stale_fields = {**disconnect_fields, "action": "epias_reconnect"}
+    assert console_client.post(url, disconnect_fields).status_code == 302
+
+    refused = console_client.post(url, stale_fields)
+    assert refused.status_code == 400
+    assert not EicVerification.objects.exists()
+
+
+def test_p7_roles_visits_demotion_suspension_and_tenant_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    system, plant = make_plant(monkeypatch)
+    admin_client = _login(system.member)
+    viewer = User.objects.create_user(username="p7-viewer", email="p7-viewer@example.com")
+    EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = _login(viewer)
+
+    _connect_via_api(admin_client, system, plant, CODE_A, stub)
+    assert viewer_client.get(_code_url(system, plant)).status_code == 403
+    assert _post_code(viewer_client, system, plant, {}).status_code == 403
+    plants_resp = viewer_client.get(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    )
+    assert plants_resp.status_code == 200
+    assert plants_resp.json()["results"][0]["market_code"] == {
+        "code": CODE_A,
+        "registered_name": PLANT_A.name,
+    }
+
+    visit_client, visit = operator_in_visit(system.tenant)
+    ro_headers = support_headers(visit_client, visit)
+    assert visit_client.get(_code_url(system, plant), headers=ro_headers).status_code == 200
+    assert visit_client.head(_code_url(system, plant), headers=ro_headers).status_code == 200
+    ro_post = _post_code(
+        visit_client,
+        system,
+        plant,
+        {
+            "operation": "propose",
+            "code": CODE_B,
+            "expected_version": _get_code(visit_client, system, plant, headers=ro_headers)[
+                "version"
+            ],
+        },
+        headers=ro_headers,
+    )
+    assert ro_post.status_code == 403
+    assert ro_post.json()["code"] == "support_read_only"
+
+    editing_on(visit_client, visit)
+    ed_headers = support_headers(visit_client, visit)
+    st = _get_code(visit_client, system, plant, headers=ed_headers)
+    mistyped = _post_code(
+        visit_client,
+        system,
+        plant,
+        {"operation": "propose", "code": MISTYPED_CODE, "expected_version": st["version"]},
+        headers=ed_headers,
+    )
+    assert mistyped.status_code == 400
+    prop = _post_code(
+        visit_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": st["version"]},
+        headers=ed_headers,
+    )
+    assert prop.status_code == 200
+    assert changes().objects.count() == 1
+
+    other_sys, other_plant = _make_other_workspace("p7-other")
+    other_client = _login(other_sys.member)
+    pid_b = prop.json()["proposal"]["id"]
+    assert (
+        _post_code(
+            other_client,
+            other_sys,
+            other_plant,
+            {"operation": "withdraw", "proposal_id": pid_b, "expected_version": "0" * 64},
+        ).status_code
+        == 404
+    )
+    assert (
+        other_client.get(
+            f"/api/tenants/{other_sys.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/code/"
+        ).status_code
+        == 404
+    )
+    assert _proposal_model().objects.get(pk=pid_b).retired_at is None
+
+    _run_lookup(pid_b, stub)
+    found = _get_code(admin_client, system, plant)
+    Membership.objects.filter(user=system.member, tenant=system.tenant).update(
+        role=WorkspaceRole.VIEWER
+    )
+    demoted = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_b, "expected_version": found["version"]},
+    )
+    assert demoted.status_code == 403
+    assert EpiasConnection.objects.get(plant=plant).eic == CODE_A
+
+    Membership.objects.filter(user=system.member, tenant=system.tenant).update(
+        role=WorkspaceRole.ADMIN
+    )
+    Region.objects.filter(pk=system.region.pk).update(status="suspended")
+    suspended = _post_code(
+        admin_client,
+        system,
+        plant,
+        {"operation": "connect", "proposal_id": pid_b, "expected_version": found["version"]},
+    )
+    assert suspended.status_code == 400
+    assert suspended.json()["code"] == "plant_edit_blocked"
+
+
+def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    system, plant = make_plant(monkeypatch)
+    ws_client = _login(system.member)
+    console_client, _ = verified_admin()
+    url = _console_url(plant)
+
+    _connect_via_api(ws_client, system, plant, CODE_A, stub)
+
+    page = console_client.get(url)
+    propose_fields = form_fields(page.content, "epias_propose")
+    ordinary = _console_post(console_client, url, propose_fields, **{"epias_propose-eic": CODE_B})
+    assert ordinary.status_code == 400
+    assert not _proposal_model().objects.filter(plant=plant, retired_at__isnull=True).exists()
+
+    unconfirmed = _console_post(
+        console_client, url, propose_fields, **{"epias_propose-eic": MISTYPED_CODE}
+    )
+    assert unconfirmed.status_code == 400
+    assert b"epias_propose-eic_confirmed_as_registered" in unconfirmed.content
+    confirmed = _console_post(
+        console_client,
+        url,
+        propose_fields,
+        **{
+            "epias_propose-eic": MISTYPED_CODE,
+            "epias_propose-eic_confirmed_as_registered": "on",
+        },
+    )
+    assert confirmed.status_code == 302, confirmed.content
+    ev = PlantEvent.objects.filter(plant=plant, action="plant_code_proposed").latest("pk")
+    assert ev.details["eic_confirmed_as_registered"] is True
+
+    # Confirm ruling 2 (platform-origin open proposal): Check again retires it replaced.
+    page_with_pa_prop = console_client.get(url)
+    pa_prop = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    recheck_ok = _console_post(
+        console_client, url, form_fields(page_with_pa_prop.content, "epias_reconnect")
+    )
+    assert recheck_ok.status_code == 302, recheck_ok.content
+    pa_prop.refresh_from_db()
+    assert pa_prop.resolution == "replaced"
+    _run_lookup(_proposal_model().objects.get(plant=plant, retired_at__isnull=True).pk, stub)
+
+    # Confirm ruling 2 (workspace, support_visit, blank origin): Check again refused with E2 text.
+    expected_e2_msg = (
+        "Withdraw the open proposal for another code in a support visit "
+        "before checking this connection again."
+    )
+    for origin_case in ("workspace", "support_visit", "migrated"):
+        st = _get_code(ws_client, system, plant)
+        if origin_case == "support_visit":
+            vc, visit = operator_in_visit(system.tenant)
+            editing_on(vc, visit)
+            vh = support_headers(vc, visit)
+            pr = _post_code(
+                vc,
+                system,
+                plant,
+                {"operation": "propose", "code": CODE_B, "expected_version": st["version"]},
+                headers=vh,
+            )
+            assert pr.status_code == 200
+            pid = pr.json()["proposal"]["id"]
+        else:
+            pr = _post_code(
+                ws_client,
+                system,
+                plant,
+                {"operation": "propose", "code": CODE_B, "expected_version": st["version"]},
+            )
+            assert pr.status_code == 200
+            pid = pr.json()["proposal"]["id"]
+            if origin_case == "migrated":
+                _proposal_model().objects.filter(pk=pid).update(
+                    proposed_by=None, proposed_at=None, origin=""
+                )
+        review_page = console_client.get(url)
+        assert expected_e2_msg in review_page.content.decode()
+        assert b'value="epias_reconnect"' not in review_page.content
+        assert b'value="epias_remove_code"' not in review_page.content
+        version = form_fields(review_page.content, "epias_disconnect")["epias-expected_version"]
+        refused = console_client.post(
+            url, {"action": "epias_reconnect", "epias-expected_version": version}
+        )
+        assert refused.status_code == 400
+        assert expected_e2_msg in refused.content.decode()
+        assert _proposal_model().objects.get(pk=pid).retired_at is None
+        st_clean = _get_code(ws_client, system, plant)
+        assert (
+            _post_code(
+                ws_client,
+                system,
+                plant,
+                {
+                    "operation": "withdraw",
+                    "proposal_id": pid,
+                    "expected_version": st_clean["version"],
+                },
+            ).status_code
+            == 200
+        )
+
+    # Console does not offer ordinary Connect on a plain found proposal and refuses direct POST.
+    st_f = _get_code(ws_client, system, plant)
+    pf = _post_code(
+        ws_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": st_f["version"]},
+    )
+    pid_f = pf.json()["proposal"]["id"]
+    _run_lookup(pid_f, stub)
+    found_page = console_client.get(url)
+    assert b'value="epias_connect_proposal"' not in found_page.content
+    ver_f = form_fields(found_page.content, "epias_disconnect")["epias-expected_version"]
+    refused_connect = console_client.post(
+        url,
+        {
+            "action": "epias_connect_proposal",
+            "epias-proposal_id": str(pid_f),
+            "epias-expected_version": ver_f,
+        },
+    )
+    assert refused_connect.status_code == 400
+    assert EpiasConnection.objects.get(plant=plant).eic == CODE_A
+    st_fw = _get_code(ws_client, system, plant)
+    assert (
+        _post_code(
+            ws_client,
+            system,
+            plant,
+            {"operation": "withdraw", "proposal_id": pid_f, "expected_version": st_fw["version"]},
+        ).status_code
+        == 200
+    )
+
+    # Accepted switch in review also blocks Check again on enabled A, leaving acceptance untouched.
+    system.region.refresh_from_db()
+    move = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        latitude=40.8,
+        longitude=29.8,
+        expected_revision=system.region.revision,
+    )
+    approve_location_change(
+        system.admin,
+        move.pk,
+        expected_revision=system.region.revision,
+        expected_status=system.region.status,
+    )
+    st_acc = _get_code(ws_client, system, plant)
+    p_acc = _post_code(
+        ws_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": st_acc["version"]},
+    )
+    pid_acc = p_acc.json()["proposal"]["id"]
+    _run_lookup(pid_acc, stub)
+    f_acc = _get_code(ws_client, system, plant)
+    assert (
+        _post_code(
+            ws_client,
+            system,
+            plant,
+            {"operation": "connect", "proposal_id": pid_acc, "expected_version": f_acc["version"]},
+        ).status_code
+        == 200
+    )
+    acc_page = console_client.get(url)
+    ver_acc = form_fields(acc_page.content, "epias_disconnect")["epias-expected_version"]
+    assert (
+        console_client.post(
+            url, {"action": "epias_reconnect", "epias-expected_version": ver_acc}
+        ).status_code
+        == 400
+    )
+    assert _proposal_model().objects.get(pk=pid_acc).accepted_at is not None
+
+    # Unnamed result: every Connect 409 / refused, console offers Retry only.
+    approve_region(system.admin, system.region.pk, None, NOW)
+    st_uw = _get_code(ws_client, system, plant)
+    _post_code(
+        ws_client,
+        system,
+        plant,
+        {"operation": "withdraw", "proposal_id": pid_acc, "expected_version": st_uw["version"]},
+    )
+    st_u = _get_code(ws_client, system, plant)
+    pu = _post_code(
+        ws_client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_B, "expected_version": st_u["version"]},
+    )
+    pid_u = pu.json()["proposal"]["id"]
+    _run_lookup(pid_u, stub)
+    _proposal_model().objects.filter(pk=pid_u).update(epias_name="")
+    u_state = _get_code(ws_client, system, plant)
+    assert u_state["proposal"] == {"id": pid_u, "code": CODE_B, "state": "needs_review"}
+    assert (
+        _post_code(
+            ws_client,
+            system,
+            plant,
+            {"operation": "connect", "proposal_id": pid_u, "expected_version": u_state["version"]},
+        ).status_code
+        == 409
+    )
+    u_page = console_client.get(url)
+    assert b'value="epias_retry"' in u_page.content
+    assert b'value="epias_connect_proposal"' not in u_page.content
+
+
+def test_p7_workspace_needs_review_confidentiality(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    sentinel_plant = "Sentinel Workspace Two Plant"
+    sentinel_registered = "Sentinel Registered Solar"
+    stub = MarketStub(
+        realtime=(EpiasPlant(71, CODE_A, sentinel_registered, "SENT"),),
+        settlement=(PLANT_A_ST,),
+    )
+    sys1, plant1 = make_plant(monkeypatch, label="ws1")
+    sys2, plant2 = _make_other_workspace("ws2")
+    plant2.name = sentinel_plant
+    plant2.save(update_fields=("name",))
+    _connect_via_api(_login(sys2.member), sys2, plant2, CODE_A, stub)
+
+    c1 = _login(sys1.member)
+    st = _get_code(c1, sys1, plant1)
+    prop = _post_code(
+        c1,
+        sys1,
+        plant1,
+        {"operation": "propose", "code": CODE_A, "expected_version": st["version"]},
+    )
+    pid = prop.json()["proposal"]["id"]
+    _run_lookup(pid, stub)
+
+    get_resp = c1.get(_code_url(sys1, plant1))
+    assert get_resp.status_code == 200
+    body = get_resp.json()
+    assert body["proposal"] == {"id": pid, "code": CODE_A, "state": "needs_review"}
+    assert sentinel_plant not in get_resp.content.decode()
+    assert sentinel_registered not in get_resp.content.decode()
+
+    conflict = _post_code(
+        c1,
+        sys1,
+        plant1,
+        {"operation": "connect", "proposal_id": pid, "expected_version": body["version"]},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["current"]["proposal"] == {
+        "id": pid,
+        "code": CODE_A,
+        "state": "needs_review",
+    }
+    assert sentinel_plant not in conflict.content.decode()
+    assert sentinel_registered not in conflict.content.decode()
+
+
+def test_p8_put_with_other_code_refused_and_keeps_operator_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant, _ = connected(monkeypatch)
+    client = _login(system.member)
+    console_client, _ = verified_admin()
+    url = _console_url(plant)
+    assert (
+        console_client.post(
+            url, form_fields(console_client.get(url).content, "epias_disconnect")
+        ).status_code
+        == 302
+    )
+    assert EpiasConnection.objects.get(plant=plant).reconnect_required is True
+
+    response = _put_details(client, system, plant, extra={"eic": CODE_B})
+    assert response.status_code == 400
+    assert EpiasConnection.objects.get(plant=plant).reconnect_required is True
+
+
+def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    code_d = "40X000000000002P"
+    code_e = "40V000000000001I"
+    stub = MarketStub(
+        realtime=(
+            PLANT_A,
+            PLANT_B,
+            PLANT_C,
+            EpiasPlant(94, code_d, "Delta Solar GES", "DELTA"),
+            EpiasPlant(95, code_e, "Epsilon Solar GES", "EPS"),
+        )
+    )
+    console_client, _ = verified_admin()
+
+    sys1, p1 = make_plant(monkeypatch, label="p8-f1")
+    c1 = _login(sys1.member)
+    _connect_via_api(c1, sys1, p1, CODE_A, stub)
+    url1 = _console_url(p1)
+    page = console_client.get(url1)
+    assert (
+        _console_post(
+            console_client, url1, form_fields(page.content, "epias_disconnect")
+        ).status_code
+        == 302
+    )
+    held_state = _get_code(c1, sys1, p1)
+    assert held_state["connection"]["state"] == "held"
+    refused_a = _post_code(
+        c1,
+        sys1,
+        p1,
+        {"operation": "propose", "code": CODE_A, "expected_version": held_state["version"]},
+    )
+    assert refused_a.status_code == 400
+    assert "Pyracast stopped this code's connection." in refused_a.json()["fields"]["code"]
+    assert _put_details(c1, sys1, p1, name="Renamed held").status_code == 200
+    assert EpiasConnection.objects.get(plant=p1).reconnect_required is True
+
+    prop_b = _post_code(
+        c1,
+        sys1,
+        p1,
+        {"operation": "propose", "code": CODE_B, "expected_version": held_state["version"]},
+    )
+    pid_b = prop_b.json()["proposal"]["id"]
+    page_held = console_client.get(url1)
+    assert (
+        _console_post(
+            console_client, url1, form_fields(page_held.content, "epias_reconnect")
+        ).status_code
+        == 302
+    )
+    assert _proposal_model().objects.get(pk=pid_b).resolution == "replaced"
+    manual_prop = _proposal_model().objects.get(plant=p1, retired_at__isnull=True)
+    _run_lookup(manual_prop.pk, stub)
+    page_ready = console_client.get(url1)
+    assert PLANT_A.name in page_ready.content.decode()
+    assert (
+        _console_post(
+            console_client, url1, form_fields(page_ready.content, "epias_connect_proposal")
+        ).status_code
+        == 302
+    )
+    assert EpiasConnection.objects.get(plant=p1).enabled is True
+
+    sys2, p2 = make_plant(monkeypatch, label="p8-f2")
+    c2 = _login(sys2.member)
+    _connect_via_api(c2, sys2, p2, CODE_C, stub)
+    url2 = _console_url(p2)
+    assert (
+        _console_post(
+            console_client, url2, form_fields(console_client.get(url2).content, "epias_disconnect")
+        ).status_code
+        == 302
+    )
+    _connect_via_api(c2, sys2, p2, CODE_B, stub)
+    st2 = _get_code(c2, sys2, p2)
+    prop_f2 = _post_code(
+        c2,
+        sys2,
+        p2,
+        {"operation": "propose", "code": CODE_C, "expected_version": st2["version"]},
+    )
+    assert prop_f2.status_code == 200
+    _run_lookup(prop_f2.json()["proposal"]["id"], stub)
+
+    sys3, p3 = make_plant(monkeypatch, label="p8-f3")
+    c3 = _login(sys3.member)
+    _connect_via_api(c3, sys3, p3, code_d, stub)
+    url3 = _console_url(p3)
+    assert (
+        _console_post(
+            console_client, url3, form_fields(console_client.get(url3).content, "epias_disconnect")
+        ).status_code
+        == 302
+    )
+    assert (
+        _console_post(
+            console_client, url3, form_fields(console_client.get(url3).content, "epias_remove_code")
+        ).status_code
+        == 302
+    )
+    assert EpiasConnection.objects.get(plant=p3).reconnect_required is False
+    st3 = _get_code(c3, sys3, p3)
+    assert (
+        _post_code(
+            c3,
+            sys3,
+            p3,
+            {"operation": "propose", "code": code_d, "expected_version": st3["version"]},
+        ).status_code
+        == 400
+    )
+
+    sys4, p4 = make_plant(monkeypatch, label="p8-f4")
+    c4 = _login(sys4.member)
+    _connect_via_api(c4, sys4, p4, code_e, stub)
+    url4 = _console_url(p4)
+    assert (
+        _console_post(
+            console_client, url4, form_fields(console_client.get(url4).content, "epias_disconnect")
+        ).status_code
+        == 302
+    )
+    trash_region(Member(sys4.member), sys4.tenant.pk, sys4.region.pk)
+    restore_region(Member(sys4.member), sys4.tenant.pk, sys4.region.pk)
+    st4 = _get_code(c4, sys4, p4)
+    assert st4["proposal"] == {"state": "none"}
+    assert (
+        _post_code(
+            c4,
+            sys4,
+            p4,
+            {"operation": "propose", "code": code_e, "expected_version": st4["version"]},
+        ).status_code
+        == 400
+    )
+
+
+def test_p9_database_holds_one_live_plant_per_code_and_canonical_format(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    sys1, p1 = make_plant(monkeypatch, label="p9-1")
+    sys2, p2 = _make_other_workspace("p9-2")
+
+    for bad_code in ("40w0000000000014", "40W000000000001"):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            EpiasConnection.objects.create(
+                plant=p1,
+                provider_plant_id=1,
+                eic=bad_code,
+                name="Bad",
+                connected_by=sys1.admin,
+            )
+
+    c1 = EpiasConnection.objects.create(
+        plant=p1,
+        provider_plant_id=1,
+        eic=CODE_A,
+        name="First",
+        enabled=True,
+        connected_by=sys1.admin,
+    )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        EpiasConnection.objects.create(
+            plant=p2,
+            provider_plant_id=2,
+            eic=CODE_A,
+            name="Second",
+            enabled=True,
+            connected_by=sys2.admin,
+        )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        EpiasConnection.objects.create(
+            plant=p2,
+            provider_plant_id=2,
+            eic=CODE_A,
+            name="Second",
+            enabled=False,
+            reconnect_required=True,
+            connected_by=sys2.admin,
+        )
+    EpiasConnection.objects.filter(pk=c1.pk).update(enabled=False, reconnect_required=True)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        EpiasConnection.objects.create(
+            plant=p2,
+            provider_plant_id=2,
+            eic=CODE_A,
+            name="Second",
+            enabled=False,
+            reconnect_required=True,
+            connected_by=sys2.admin,
+        )
+    EpiasConnection.objects.filter(pk=c1.pk).update(enabled=False, reconnect_required=False)
+    EpiasConnection.objects.create(
+        plant=p2,
+        provider_plant_id=2,
+        eic=CODE_A,
+        name="Second",
+        enabled=True,
+        connected_by=sys2.admin,
+    )
+
+
+def test_p9_concurrent_platform_connects_competing_workspaces_and_previous_workspace_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub()
+    sys1, p1 = make_plant(monkeypatch, label="p9c-1")
+    sys2, p2 = _make_other_workspace("p9c-2")
+    c1, c2 = _login(sys1.member), _login(sys2.member)
+
+    pr1 = _post_code(
+        c1,
+        sys1,
+        p1,
+        {
+            "operation": "propose",
+            "code": CODE_A,
+            "expected_version": _get_code(c1, sys1, p1)["version"],
+        },
+    )
+    pr2 = _post_code(
+        c2,
+        sys2,
+        p2,
+        {
+            "operation": "propose",
+            "code": CODE_A,
+            "expected_version": _get_code(c2, sys2, p2)["version"],
+        },
+    )
+    _run_lookup(pr1.json()["proposal"]["id"], stub)
+    _run_lookup(pr2.json()["proposal"]["id"], stub)
+    s1, s2 = _get_code(c1, sys1, p1), _get_code(c2, sys2, p2)
+    assert s1["proposal"]["state"] == "needs_review"
+    assert s2["proposal"]["state"] == "needs_review"
+    assert (
+        _post_code(
+            c1,
+            sys1,
+            p1,
+            {
+                "operation": "connect",
+                "proposal_id": s1["proposal"]["id"],
+                "expected_version": s1["version"],
+            },
+        ).status_code
+        == 409
+    )
+    assert (
+        _post_code(
+            c2,
+            sys2,
+            p2,
+            {
+                "operation": "connect",
+                "proposal_id": s2["proposal"]["id"],
+                "expected_version": s2["version"],
+            },
+        ).status_code
+        == 409
+    )
+
+    pa1, _ = verified_admin()
+    pa2, _ = verified_admin()
+    f1 = form_fields(pa1.get(_console_url(p1)).content, "epias_connect_proposal")
+    f2 = form_fields(pa2.get(_console_url(p2)).content, "epias_connect_proposal")
+    first_res, second_res = behind_open_transaction(
+        lambda: pa1.post(_console_url(p1), f1).status_code,
+        lambda: pa2.post(_console_url(p2), f2).status_code,
+    )
+    assert sorted((first_res, second_res)) == [302, 400]
+    assert EpiasConnection.objects.filter(eic=CODE_A, enabled=True).count() == 1
+
+    winner = EpiasConnection.objects.get(eic=CODE_A, enabled=True)
+    winner_is_first = winner.plant_id == p1.pk
+    w_sys, w_plant, w_client = (sys1, p1, c1) if winner_is_first else (sys2, p2, c2)
+    l_sys, l_plant = (sys2, p2) if winner_is_first else (sys1, p1)
+    assert (
+        _post_code(
+            w_client,
+            w_sys,
+            w_plant,
+            {
+                "operation": "remove",
+                "code": CODE_A,
+                "expected_version": _get_code(w_client, w_sys, w_plant)["version"],
+            },
+        ).status_code
+        == 200
+    )
+    l_conn = EpiasConnection.objects.create(
+        plant=l_plant,
+        provider_plant_id=PLANT_A.id,
+        eic=CODE_A,
+        name=PLANT_A.name,
+        enabled=False,
+        connected_by=l_sys.admin,
+    )
+    _create_revision(
+        connection=l_conn,
+        revision=1,
+        provider_plant_id=PLANT_A.id,
+        eic=CODE_A,
+        connected_at=NOW - timedelta(days=30),
+        meter_period_start=1,
+        code_run_start=1,
+    )
+    p_again = _post_code(
+        w_client,
+        w_sys,
+        w_plant,
+        {
+            "operation": "propose",
+            "code": CODE_A,
+            "expected_version": _get_code(w_client, w_sys, w_plant)["version"],
+        },
+    )
+    _run_lookup(p_again.json()["proposal"]["id"], stub)
+    assert _get_code(w_client, w_sys, w_plant)["proposal"]["state"] == "needs_review"
+
+
+def test_p10_put_blank_eic_refused_and_makes_no_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant, _ = connected(monkeypatch)
+    client = _login(system.member)
+    cfg_before = plant.current_configuration_id
+
+    response = _put_details(client, system, plant, extra={"eic": ""})
+    assert response.status_code == 400
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == cfg_before
+
+
+def test_p10_remove_then_connect_same_or_other_code_including_confirmed_mistyped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    mistyped_plant = EpiasPlant(77, MISTYPED_CODE, "Mistyped Solar", "MIST")
+    stub = MarketStub(realtime=(PLANT_A, PLANT_B, mistyped_plant), settlement=(PLANT_A_ST,))
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    cfg_before = plant.current_configuration_id
+
+    st = _get_code(client, system, plant)
+    rem = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "remove", "code": CODE_A, "expected_version": st["version"]},
+    )
+    assert rem.status_code == 200, rem.content
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == cfg_before
+    assert cfg_before is not None
+    assert PlantConfiguration.objects.get(pk=cfg_before).eic == CODE_A
+    disc = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
+    assert (disc.details["cause"], disc.details["origin"]) == ("code_removed", "workspace")
+    assert PlantEvent.objects.filter(plant=plant, action="plant_code_removed").count() == 1
+
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == cfg_before
+
+    st2 = _get_code(client, system, plant)
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {"operation": "remove", "code": CODE_A, "expected_version": st2["version"]},
+        ).status_code
+        == 200
+    )
+    _connect_via_api(client, system, plant, CODE_B, stub)
+    plant.refresh_from_db()
+    cfg_b = _current_cfg(plant)
+    assert cfg_b.pk != cfg_before
+    assert (cfg_b.eic, _attr(cfg_b, "code_run")) == (CODE_B, 3)
+
+    console_client, _ = verified_admin()
+    url = _console_url(plant)
+    pf = form_fields(console_client.get(url).content, "epias_propose")
+    assert (
+        _console_post(
+            console_client,
+            url,
+            pf,
+            **{
+                "epias_propose-eic": MISTYPED_CODE,
+                "epias_propose-eic_confirmed_as_registered": "on",
+            },
+        ).status_code
+        == 302
+    )
+    _run_lookup(_proposal_model().objects.get(plant=plant, retired_at__isnull=True).pk, stub)
+    st_m = _get_code(client, system, plant)
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {
+                "operation": "connect",
+                "proposal_id": st_m["proposal"]["id"],
+                "expected_version": st_m["version"],
+            },
+        ).status_code
+        == 200
+    )
+    cfg_m = Plant.objects.get(pk=plant.pk).current_configuration_id
+    st_m2 = _get_code(client, system, plant)
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {"operation": "remove", "code": MISTYPED_CODE, "expected_version": st_m2["version"]},
+        ).status_code
+        == 200
+    )
+    _connect_via_api(client, system, plant, MISTYPED_CODE, stub)
+    assert Plant.objects.get(pk=plant.pk).current_configuration_id == cfg_m
+
+
+def test_p11_restore_does_not_reconnect_without_registry_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
+    system, plant = make_plant(monkeypatch, eic=CODE_A)
+    lookup_id = reserve(NOW, "look_up_eic")
+    assert lookup_id is not None
+    run_eic_lookup(lookup_id[1], client=stub.client())
+    connect(plant, system.admin, client=stub.client(), identity=PLANT_A)
+
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    reconcile_production()
+
+    assert not EpiasConnection.objects.get(plant=plant).enabled
+
+
+def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    mistyped_plant = EpiasPlant(77, MISTYPED_CODE, "Mistyped Solar", "MIST")
+    stub = MarketStub(realtime=(PLANT_A, PLANT_B, mistyped_plant), settlement=(PLANT_A_ST,))
+    system, plant = make_plant(monkeypatch, label="p11-1")
+    client = _login(system.member)
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    orig_proposal = _proposal_model().objects.get(plant=plant, resolution="connected")
+    cfg_orig = plant.current_configuration_id
+
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    conn = EpiasConnection.objects.get(plant=plant)
+    assert (conn.enabled, conn.reconnect_required) == (False, False)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    reconcile_production()
+    assert not EpiasConnection.objects.get(plant=plant).enabled
+    restored_state = _get_code(client, system, plant)
+    assert restored_state["proposal"]["state"] == "checking"
+
+    stub.calls.clear()
+    _run_lookup(restored_state["proposal"]["id"], stub)
+    assert stub.calls == ["realtime_directory", "settlement_directory"]
+    acc_state = _get_code(client, system, plant)
+    assert acc_state["proposal"]["state"] == "accepted"
+    assert acc_state["proposal"]["awaits_approval"] is False
+    reconcile_production()
+    plant.refresh_from_db()
+    assert EpiasConnection.objects.get(plant=plant).enabled is True
+    assert plant.current_configuration_id == cfg_orig
+    ev = PlantEvent.objects.filter(plant=plant, action="plant_code_changed").latest("pk")
+    assert ev.actor_id is None
+    assert ev.details["accepted_by"] == system.member.pk
+    assert ev.details["restored_from"] == orig_proposal.pk
+
+    # Handover restore (D1).
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    region2 = Region.objects.create(
+        tenant=system.tenant,
+        name="Sibling",
+        latitude=41.0,
+        longitude=30.0,
+        timezone=TIMEZONE.key,
+        status="approved",
+        revision=1,
+        approved_revision=1,
+        approved_at=NOW,
+    )
+    plant2 = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        region2.pk,
+        PlantParameters(production_start=START, name="Sibling"),
+        Values(100, 130, START),
+    )
+    sys_sib = System(
+        system.member, system.admin, system.tenant, region2, system.account, system.binding
+    )
+    _connect_via_api(client, sys_sib, plant2, CODE_A, stub)
+    st_sib = _get_code(client, sys_sib, plant2)
+    assert (
+        _post_code(
+            client,
+            sys_sib,
+            plant2,
+            {"operation": "remove", "code": CODE_A, "expected_version": st_sib["version"]},
+        ).status_code
+        == 200
+    )
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    handover_prop_id = _get_code(client, system, plant)["proposal"]["id"]
+    _run_lookup(handover_prop_id, stub)
+    reconcile_production()
+    plant.refresh_from_db()
+    cfg_handover = _current_cfg(plant)
+    assert cfg_handover.pk != cfg_orig
+    assert cfg_handover.created_by_id == system.member.pk
+    assert (cfg_handover.eic, _attr(cfg_handover, "code_run")) == (CODE_A, 3)
+    ev_h = PlantEvent.objects.filter(plant=plant, action="plant_code_changed").latest("pk")
+    assert ev_h.actor_id is None
+    assert ev_h.details["origin"] == "system"
+    assert ev_h.details["accepted_by"] == system.member.pk
+    assert ev_h.details["restored_from"] is not None
+
+    # R7: bin -> restore -> Cancel -> bin -> restore: second restore proposes nothing.
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    st_r = _get_code(client, system, plant)
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {
+                "operation": "withdraw",
+                "proposal_id": st_r["proposal"]["id"],
+                "expected_version": st_r["version"],
+            },
+        ).status_code
+        == 200
+    )
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert _get_code(client, system, plant)["proposal"] == {"state": "none"}
+
+    # Code removed before bin -> restore proposes nothing.
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    st_rem = _get_code(client, system, plant)
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {"operation": "remove", "code": CODE_A, "expected_version": st_rem["version"]},
+        ).status_code
+        == 200
+    )
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert _get_code(client, system, plant)["proposal"] == {"state": "none"}
+
+    # Changed registered name at restore -> found, waits for Connect.
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    stub.realtime = (EpiasPlant(PLANT_A.id, CODE_A, "Renamed In Registry", "REN"),)
+    _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
+    reconcile_production()
+    assert not EpiasConnection.objects.get(plant=plant).enabled
+    st_renamed = _get_code(client, system, plant)
+    assert st_renamed["proposal"]["state"] == "found"
+    _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "withdraw",
+            "proposal_id": st_renamed["proposal"]["id"],
+            "expected_version": st_renamed["version"],
+        },
+    )
+
+    # Migrated connection (no recorded acceptance) -> restore -> found, waits for Connect (O3).
+    stub.realtime = (PLANT_A, mistyped_plant)
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    _proposal_model().objects.filter(plant=plant, resolution="connected").update(
+        accepted_by=None, accepted_at=None, accepted_origin="", accepted_version=""
+    )
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
+    reconcile_production()
+    assert not EpiasConnection.objects.get(plant=plant).enabled
+    st_mig = _get_code(client, system, plant)
+    assert st_mig["proposal"]["state"] == "found"
+    _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "withdraw",
+            "proposal_id": st_mig["proposal"]["id"],
+            "expected_version": st_mig["version"],
+        },
+    )
+
+    # Taken code at restore -> needs_review, counted by waiting_steps.
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    _connect_via_api(client, sys_sib, plant2, CODE_A, stub)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
+    assert _get_code(client, system, plant)["proposal"]["state"] == "needs_review"
+    assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(system.region.pk, ())
+    st_sib2 = _get_code(client, sys_sib, plant2)
+    _post_code(
+        client,
+        sys_sib,
+        plant2,
+        {"operation": "remove", "code": CODE_A, "expected_version": st_sib2["version"]},
+    )
+
+    # Confirmed MISTYPED restore (D9) and leaf-first purge of restored_from chain.
+    console_client, _ = verified_admin()
+    url = _console_url(plant)
+    pf = form_fields(console_client.get(url).content, "epias_propose")
+    assert (
+        _console_post(
+            console_client,
+            url,
+            pf,
+            **{
+                "epias_propose-eic": MISTYPED_CODE,
+                "epias_propose-eic_confirmed_as_registered": "on",
+            },
+        ).status_code
+        == 302
+    )
+    _run_lookup(_proposal_model().objects.get(plant=plant, retired_at__isnull=True).pk, stub)
+    st_m = _get_code(client, system, plant)
+    assert (
+        _post_code(
+            client,
+            system,
+            plant,
+            {
+                "operation": "connect",
+                "proposal_id": st_m["proposal"]["id"],
+                "expected_version": st_m["version"],
+            },
+        ).status_code
+        == 200
+    )
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert _get_code(client, system, plant)["proposal"]["code"] == MISTYPED_CODE
+
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert _proposal_model().objects.filter(plant=plant, restored_from__isnull=False).exists()
+    purge_expired(NOW + timedelta(days=31))
+    assert not Plant.objects.filter(pk=plant.pk).exists()
+
+
+@pytest.mark.parametrize("case", EIC_VECTORS, ids=[c["why"] for c in EIC_VECTORS])
+def test_p17_shared_eic_vectors_at_propose(
+    monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch)
+    client = _login(system.member)
+    get_resp = client.get(_code_url(system, plant))
+    assert get_resp.status_code == 200, get_resp.content
+    version = get_resp.json()["version"]
+
+    resp = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": case["entered"], "expected_version": version},
+    )
+    if case["result"] == "accepted":
+        assert resp.status_code == 200, resp.content
+        assert resp.json()["proposal"]["code"] == case["code"]
+    else:
+        assert resp.status_code == 400, resp.content
+        assert resp.json()["fields"]["code"] == REFUSAL_TEXTS[case["result"]]
+
+
+def test_p21_database_constraints_and_triggers_for_code_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch)
+    config = _current_cfg(plant)
+    start = datetime(2026, 11, 5, 9, 0, tzinfo=UTC)
+    end = start + timedelta(hours=1)
+
+    obs0 = _create_observation(
+        plant=plant,
+        configuration=config,
+        starts_at=start,
+        ends_at=end,
+        energy_mwh=1.0,
+        source="operator",
+        recorded_by=system.member,
+    )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        _create_observation(
+            plant=plant,
+            configuration=config,
+            starts_at=start,
+            ends_at=end,
+            energy_mwh=2.0,
+            source="operator",
+            recorded_by=system.member,
+            code_run=0,
+        )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        _create_observation(
+            plant=plant,
+            configuration=config,
+            starts_at=start,
+            ends_at=start + timedelta(minutes=30),
+            energy_mwh=0.5,
+            source="operator",
+            recorded_by=system.member,
+            code_run=0,
+        )
+    _create_observation(
+        plant=plant,
+        configuration=config,
+        starts_at=start,
+        ends_at=end,
+        energy_mwh=3.0,
+        source="operator",
+        recorded_by=system.member,
+        code_run=1,
+    )
+    with transaction.atomic():
+        ProductionObservation.objects.filter(pk=obs0.pk).update(is_current=False)
+        with pytest.raises(IntegrityError):
+            _create_observation(
+                plant=plant,
+                configuration=config,
+                starts_at=start,
+                ends_at=end,
+                energy_mwh=4.0,
+                source="operator",
+                recorded_by=system.member,
+                supersedes=obs0,
+                code_run=2,
+            )
+
+    conn = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=PLANT_A.id,
+        eic=CODE_A,
+        name=PLANT_A.name,
+        connected_by=system.admin,
+    )
+    _create_revision(
+        connection=conn,
+        revision=1,
+        provider_plant_id=PLANT_A.id,
+        eic=CODE_A,
+        connected_at=NOW,
+        meter_period_start=1,
+        code_run_start=1,
+    )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        _create_revision(
+            connection=conn,
+            revision=2,
+            provider_plant_id=PLANT_A.id + 1,
+            eic=CODE_A,
+            connected_at=NOW,
+            meter_period_start=2,
+            code_run_start=2,
+        )
+    _create_revision(
+        connection=conn,
+        revision=2,
+        provider_plant_id=PLANT_A.id + 1,
+        eic=CODE_A,
+        connected_at=NOW,
+        meter_period_start=2,
+        code_run_start=1,
+    )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        _create_revision(
+            connection=conn,
+            revision=3,
+            provider_plant_id=PLANT_B.id,
+            eic=CODE_B,
+            connected_at=NOW,
+            meter_period_start=3,
+            code_run_start=1,
+        )
