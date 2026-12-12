@@ -628,8 +628,11 @@ def disconnect_epias(
         if connection is None or not connection.enabled:
             return False
         now = timezone.now()
-        if proposal is not None and proposal.manual_only and proposal.eic == connection.eic:
-            _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
+        if proposal is not None:
+            if proposal.manual_only and proposal.eic == connection.eic:
+                _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
+            else:
+                EicVerification.objects.filter(lookup=proposal).delete()
         return connection.disable(
             by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
         )

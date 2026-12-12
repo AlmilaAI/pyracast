@@ -7,7 +7,7 @@ from typing import Literal
 from django.db.models import Q
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, EpiasJobError
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -148,17 +148,8 @@ def allows_manual_selection(proposal: ProposalState) -> bool:
     match proposal:
         case NotFoundProposal():
             return True
-        case NeedsReviewProposal(review_reason="not_found" | "ambiguous"):
+        case NeedsReviewProposal(review_reason="not_found" | "ambiguous" | "manual_error"):
             return True
-        case NeedsReviewProposal(review_reason="manual_error"):
-            return (
-                proposal.manual_error != EpiasJobError.PROVIDER_FAILURE
-                or any(row["directory"] == "realtime" for row in proposal.candidates)
-                or (
-                    proposal.realtime_id is not None
-                    and any(row["directory"] == "settlement" for row in proposal.candidates)
-                )
-            )
         case _:
             return False
 
@@ -496,17 +487,26 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+@dataclass(frozen=True)
+class CodeReview:
+    state: PlantCodeState
+    ownership: EicOwnership | None
+    connection: EpiasConnection | None
+
+
 def _load_connection_and_proposal(
     plant: Plant,
 ) -> tuple[EpiasConnection | None, PlantCodeProposal | None]:
     connection = EpiasConnection.objects.filter(plant=plant).first()
+    if connection is not None:
+        connection.plant = plant
     proposal = (
         PlantCodeProposal.objects.open().select_related("verification").filter(plant=plant).first()
     )
     return connection, proposal
 
 
-def code_review(plant: Plant) -> tuple[PlantCodeState, EicOwnership | None]:
+def code_review(plant: Plant) -> CodeReview:
     connection, proposal = _load_connection_and_proposal(plant)
     code_for_ownership = (
         proposal.eic
@@ -526,7 +526,11 @@ def code_review(plant: Plant) -> tuple[PlantCodeState, EicOwnership | None]:
         ownership if proposal is not None else None,
         as_unaccepted=False,
     )
-    return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state)), ownership
+    return CodeReview(
+        PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state)),
+        ownership,
+        connection,
+    )
 
 
 def plant_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
