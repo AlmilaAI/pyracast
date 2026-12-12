@@ -32,10 +32,11 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   writes.
 - A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
   meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
-  gap, another EIC or realtime ID, a changed settlement ID or an intervening plant starts a new period whose
-  initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period readings.
-- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or an
-  intervening plant: configurations, entered values and calibration follow it. First connection updates the
+  gap, another EIC or realtime ID, a changed settlement ID or another plant holding that EIC starts a new period
+  whose initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period
+  readings.
+- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
+  plant holding that EIC: configurations, entered values and calibration follow it. First connection updates the
   run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);
   subsequent new code runs append a configuration, while a renumbered ID starts a new meter period and keeps
   the configuration, entered values and calibration.
