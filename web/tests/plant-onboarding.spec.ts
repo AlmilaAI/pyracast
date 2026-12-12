@@ -678,7 +678,7 @@ for (const [language, copy] of [
             }),
         );
         const submitted: Record<string, unknown>[] = [];
-        let refuseSellerOnce = true;
+        let refusalStep = 0;
         await page.route("**/api/tenants/1/sites/", (route) => {
             if (route.request().method() !== "POST") return route.fallback();
             const body = route.request().postDataJSON() as Record<
@@ -686,8 +686,23 @@ for (const [language, copy] of [
                 unknown
             >;
             submitted.push(body);
-            if (refuseSellerOnce) {
-                refuseSellerOnce = false;
+            refusalStep++;
+            if (refusalStep === 1) {
+                return route.fulfill({
+                    status: 400,
+                    json: errorBody(
+                        "invalid_request",
+                        "Check the highlighted values and try again.",
+                        {
+                            fields: {
+                                licence_kind:
+                                    "Choose whether the plant is licensed or unlicensed.",
+                            },
+                        },
+                    ),
+                });
+            }
+            if (refusalStep === 2) {
                 return route.fulfill({
                     status: 400,
                     json: errorBody(
@@ -732,9 +747,11 @@ for (const [language, copy] of [
         ).toHaveCount(0);
 
         // Licensed reveals self, aggregator, other — never incumbent or nobody.
-        await page
-            .getByRole("radio", { name: copy.licensed, exact: true })
-            .check();
+        const licensedRadio = page.getByRole("radio", {
+            name: copy.licensed,
+            exact: true,
+        });
+        await licensedRadio.check();
         await expect(
             page.getByRole("radio", { name: copy.selfSeller, exact: true }),
         ).toBeVisible();
@@ -754,13 +771,19 @@ for (const [language, copy] of [
             await expect(page.getByText("Şirketimiz")).toHaveCount(0);
         }
 
-        // Unlicensed reveals incumbent, aggregator, nobody, other — never self.
+        // Choosing self then switching to unlicensed clears the incompatible seller.
+        await page
+            .getByRole("radio", { name: copy.selfSeller, exact: true })
+            .check();
         await page
             .getByRole("radio", { name: copy.unlicensed, exact: true })
             .check();
         await expect(
             page.getByRole("radio", { name: copy.incumbent, exact: true }),
         ).toBeVisible();
+        await expect(
+            page.getByRole("radio", { name: copy.incumbent, exact: true }),
+        ).not.toBeChecked();
         await expect(
             page.getByRole("radio", { name: copy.nobody, exact: true }),
         ).toBeVisible();
@@ -769,9 +792,7 @@ for (const [language, copy] of [
         ).toHaveCount(0);
 
         // Fill remaining fields, select licensed + self, verify 390px overflow=false and server refusal focus.
-        await page
-            .getByRole("radio", { name: copy.licensed, exact: true })
-            .check();
+        await licensedRadio.check();
         await page
             .getByRole("radio", { name: copy.selfSeller, exact: true })
             .check();
@@ -783,6 +804,21 @@ for (const [language, copy] of [
             () => document.documentElement.scrollWidth > window.innerWidth,
         );
         expect(overflow).toBe(false);
+
+        // First server refusal targets licence_kind and links its field error via aria-describedby.
+        await page.getByRole("button", { name: copy.submit }).click();
+        await expect(
+            page.getByText(
+                "Choose whether the plant is licensed or unlicensed.",
+            ),
+        ).toBeVisible();
+        await expect(licensedRadio).toBeFocused();
+        const licenceDescribedId =
+            await licensedRadio.getAttribute("aria-describedby");
+        expect(licenceDescribedId).toBeTruthy();
+        await expect(page.locator(`#${licenceDescribedId}`)).toHaveText(
+            "Choose whether the plant is licensed or unlicensed.",
+        );
 
         await page.getByRole("button", { name: copy.submit }).click();
         await expect(
@@ -800,8 +836,8 @@ for (const [language, copy] of [
         );
 
         await page.getByRole("button", { name: copy.submit }).click();
-        await expect.poll(() => submitted.length).toBe(2);
-        expect(submitted[1]).toMatchObject({
+        await expect.poll(() => submitted.length).toBe(3);
+        expect(submitted[2]).toMatchObject({
             licence_kind: "licensed",
             seller: "self",
         });
