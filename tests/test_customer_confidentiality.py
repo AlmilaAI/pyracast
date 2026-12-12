@@ -2,7 +2,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Iterator
-from datetime import UTC, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from email.message import Message
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -27,6 +27,7 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
+from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import (
     CollectionJob,
@@ -38,6 +39,12 @@ from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.incidents.models import OutageCandidate
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasJobStatus,
+    EpiasSnapshot,
+    EpiasSourceKind,
+)
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.series import Model
@@ -59,10 +66,11 @@ from tests.support.change_request_boundaries import (
     review_fingerprint,
 )
 from tests.support.domain import NOW, System, make_system
+from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
-from tests.support.provisional_measurements import DAY
+from tests.support.provisional_measurements import DAY, hourly_readings
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -393,6 +401,7 @@ CUSTOMER_FIELDS = {
     "retrospective",
     "retrieved_at",
     "retry_after",
+    "revert_effective",
     "review_fingerprint",
     "review_reason",
     "review_status",
@@ -616,6 +625,19 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
             fields.update(parameter["name"] for parameter in operation.get("parameters", ()))
     assert fields == CUSTOMER_FIELDS
     assert sorted({name for value in _json_strings(schema) for name in provider_names(value)}) == []
+    schemas = schema["components"]["schemas"]
+    assert schemas["ProductionIntervalOutput"]["properties"]["revert_effective"] == {
+        "allOf": [{"$ref": "#/components/schemas/ProductionValueOutput"}],
+        "nullable": True,
+    }
+    assert set(schemas["ProductionValueOutput"]["properties"]) == {
+        "aggregated",
+        "energy_mwh",
+        "provisional",
+        "quality",
+        "source",
+        "source_kind",
+    }
 
 
 def _stored_reference_manifest(binding_id: int, administrator_id: int) -> dict[str, Any]:
@@ -1234,3 +1256,208 @@ def test_customer_layout_payload_uses_field_sources_and_hides_provenance(
     keys = walk_keys(payload)
     assert "provenance" not in keys
     assert keys <= CUSTOMER_FIELDS | {"results", "next", "previous"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_revert_effective_carries_only_the_post_undo_value_and_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    system, plant = case.system, case.plant
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    slot09 = start + timedelta(hours=9)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+    slot12 = start + timedelta(hours=12)
+    slot13 = start + timedelta(hours=13)
+    assert plant.current_configuration_id is not None
+
+    # Pre-meter run-0 entry recorded by a support operator on slot09.
+    support_client, visit = _operator_in_visit(system.tenant.pk)
+    support_saved = support_client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/changes/",
+        {
+            "configuration_id": plant.current_configuration_id,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": slot09.isoformat(),
+                    "ends_at": slot10.isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 2.25,
+                    "source": "Manual",
+                }
+            ],
+        },
+        content_type="application/json",
+        headers=support_headers(support_client, visit),
+    )
+    assert support_saved.status_code == 200, support_saved.content
+
+    eic = "40X000000000001R"
+    realtime_identity = EpiasPlant(987654, eic, "EPİAŞ Solcast Realtime", "Solar")
+    settlement_identity = EpiasPlant(987655, eic, "EPİAŞ Solcast Settlement", "Solar")
+
+    class _NamedMeterClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (realtime_identity,)
+
+        def resolve_settlement_plant(self, code: str) -> EpiasPlant | None:
+            return settlement_identity if code == eic else None
+
+    conn = connect(plant, system.admin, _NamedMeterClient(), identity=realtime_identity)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 1
+
+    realtime_sha = "r" * 64
+    settlement_sha = "s" * 64
+    for kind, provider_id, provider_name, values, sha, raw_marker in (
+        (
+            EpiasSourceKind.SETTLEMENT_INJECTION,
+            settlement_identity.id,
+            settlement_identity.name,
+            ["3.75" if hour == 10 else None for hour in range(24)],
+            settlement_sha,
+            PRIVATE_VALUES[1],
+        ),
+        (
+            EpiasSourceKind.REALTIME_GENERATION,
+            realtime_identity.id,
+            realtime_identity.name,
+            ["3.25" if hour in (9, 11) else None for hour in range(24)],
+            realtime_sha,
+            PRIVATE_VALUES[2],
+        ),
+    ):
+        provider_plant = {"id": provider_id, "eic": conn.eic, "name": provider_name}
+        job = EpiasCollectionJob.objects.create(
+            plant=plant,
+            connection=conn,
+            configuration=configuration,
+            connection_revision=conn.revision,
+            source_kind=kind,
+            target_date=DAY,
+            provider_plant=provider_plant,
+            status=EpiasJobStatus.SUCCEEDED,
+            scheduled_for=NOW + timedelta(minutes=1),
+            available_at=NOW,
+        )
+        EpiasSnapshot.objects.create(
+            job=job,
+            connection=conn,
+            configuration=configuration,
+            attempt=1,
+            source_kind=kind,
+            target_date=DAY,
+            provider_plant=provider_plant,
+            raw_payload={"marker": raw_marker, "provider": "EPİAŞ", "site_id": "private-site-k05"},
+            readings=hourly_readings(values, DAY),
+            content_sha256=sha,
+            collected_at=NOW,
+            available_at=NOW,
+        )
+
+    change_production(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(slot09, slot10, None, "set", 5.0, source="Manual"),
+            ProductionChange(slot10, slot11, None, "set", 5.25, source="Manual"),
+            ProductionChange(slot11, slot12, None, "set", 5.5, source="Manual"),
+            ProductionChange(slot12, slot13, None, "set", 5.75, source="Manual"),
+        ],
+    )
+
+    allowed_keys = {"energy_mwh", "quality", "source", "source_kind", "provisional", "aggregated"}
+    allowed_sources = {"manual", "settlement_injection", "realtime_generation"}
+    hidden_tokens = (
+        str(realtime_identity.id),
+        str(settlement_identity.id),
+        eic,
+        realtime_identity.name,
+        settlement_identity.name,
+        OPERATOR_NAME,
+        OPERATOR_HANDLE,
+        OPERATOR_ADDRESS,
+        realtime_sha,
+        settlement_sha,
+        "snapshot_id",
+        "recorded_by_id",
+        "configuration_id",
+        "code_run",
+    )
+    path = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
+    )
+    for role, user in (("admin", system.member), ("viewer", case.proposer)):
+        client = Client()
+        client.force_login(user)
+        for language in ("en", "tr"):
+            response = client.get(
+                path,
+                {
+                    "start_date": DAY.isoformat(),
+                    "end_date": DAY.isoformat(),
+                    "native_intervals": "true",
+                },
+                headers={"Accept-Language": language},
+            )
+            assert response.status_code == 200, (role, language, response.content)
+            intervals = response.json()["intervals"]
+            by_slot = {
+                (
+                    datetime.fromisoformat(row["starts_at"]),
+                    datetime.fromisoformat(row["ends_at"]),
+                ): row["revert_effective"]
+                for row in intervals
+            }
+            assert by_slot[(slot09, slot10)] == {
+                "energy_mwh": 2.25,
+                "quality": "valid",
+                "source": "Manual",
+                "source_kind": "manual",
+                "provisional": False,
+                "aggregated": False,
+            }
+            assert by_slot[(slot10, slot11)] == {
+                "energy_mwh": 3.75,
+                "quality": "valid",
+                "source": "settlement_injection",
+                "source_kind": "settlement_injection",
+                "provisional": False,
+                "aggregated": False,
+            }
+            assert by_slot[(slot11, slot12)] == {
+                "energy_mwh": 3.25,
+                "quality": "valid",
+                "source": "realtime_generation",
+                "source_kind": "realtime_generation",
+                "provisional": True,
+                "aggregated": False,
+            }
+            assert by_slot[(slot12, slot13)] is None
+
+            for row in intervals:
+                revert_value = row["revert_effective"]
+                if revert_value is None:
+                    continue
+                surface = f"{role} {language} {row['starts_at']}"
+                assert set(revert_value) == allowed_keys, surface
+                assert revert_value["source_kind"] in allowed_sources, surface
+                encoded = _shown(revert_value)
+                disclosures = _confidentiality_hits(
+                    encoded,
+                    set(_keys(revert_value)),
+                    set(_json_strings(revert_value)),
+                    surface,
+                )
+                assert disclosures == [], surface
+                for hidden in hidden_tokens:
+                    assert hidden not in encoded, (surface, hidden)

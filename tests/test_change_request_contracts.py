@@ -20,6 +20,7 @@ from pyracast.change_requests.operations import (
 )
 from pyracast.change_requests.preparation import production_context
 from pyracast.change_requests.queries import request_detail
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.measurements import select_measurements
@@ -794,3 +795,71 @@ def test_inbox_query_count_does_not_grow_with_items(monkeypatch: pytest.MonkeyPa
         assert len(response.json()["results"]) == 2 * (round_number + 1)
         query_counts.append(len(captured))
     assert query_counts == [query_counts[0]] * 3
+
+
+def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    slot10 = start + timedelta(hours=10)
+    slot11 = start + timedelta(hours=11)
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+
+    # Pre-meter run-0 entry is valid; after connecting, an invalid run-1 correction covers it.
+    change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot10, slot11, None, "set", 2.0, quality="valid")],
+    )
+    connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    configuration = case.plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 1
+
+    saved = change_production(
+        *case.scope(case.system.member),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot10, slot11, None, "set", 4.0, quality="invalid")],
+    )
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Revert invalid entry",
+        changes=[ProductionChange(slot10, slot11, saved["ids"][0], "revert")],
+    )
+    before = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    before_item = before["production_items"][0]
+    assert before_item["current"]["quality"] == "invalid"
+    assert before_item["proposed"]["energy_mwh"] == 2.0
+    assert before_item["proposed"]["quality"] == "valid"
+
+    # An incident over the hour leaves the invalid current entry and heads unchanged,
+    # while changing the post-revert proposed quality from valid to outage.
+    save_incident(
+        *case.scope(case.system.member),
+        **{**incident_values(), "starts_at": slot10, "ends_at": slot11},
+    )
+    after = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    after_item = after["production_items"][0]
+    assert after_item["current"] == before_item["current"]
+    assert after_item["automatic"] == before_item["automatic"]
+    assert after_item["provider_intervals"] == before_item["provider_intervals"]
+    assert after_item["warnings"] == before_item["warnings"]
+    assert after_item["proposed"]["quality"] == "outage"
+    assert after["review_fingerprint"] != before["review_fingerprint"]
+
+    with pytest.raises(ConflictError) as error:
+        approve_request(
+            Member(case.system.member),
+            case.system.tenant.pk,
+            request.pk,
+            review_fingerprint=before["review_fingerprint"],
+        )
+    assert error.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED

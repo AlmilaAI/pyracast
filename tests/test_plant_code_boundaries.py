@@ -1806,3 +1806,75 @@ def test_manual_provider_failure_requires_explicit_platform_resolution_after_ret
         expected_version=plant_code_state(plant2).version,
     )
     assert EicVerification.objects.get(lookup=prop2_recheck).action == VerificationAction.RECONNECT
+
+
+def test_connect_epias_without_proposal_id_refuses_when_proposal_is_open() -> None:
+    member, plant, op = _make_approved_plant("ConnectWithoutProposalOpen")
+    connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
+
+    # An open workspace proposal blocks creating a direct manual_only verification.
+    propose_code(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region.pk,
+        plant.pk,
+        CODE_B,
+        workspace_code_state(plant).version,
+    )
+    workspace_prop = PlantCodeProposal.objects.open().get(plant=plant)
+    state_with_workspace = plant_code_state(plant)
+    with pytest.raises(StalePlantCodeError) as workspace_err:
+        connect_epias(
+            plant.pk,
+            access=Platform(op),
+            provider_plant_id=7,
+            settlement_plant_id=90,
+            expected_version=state_with_workspace.version,
+        )
+    assert workspace_err.value.current == state_with_workspace
+    open_ids = list(
+        PlantCodeProposal.objects.open().filter(plant=plant).values_list("pk", flat=True)
+    )
+    assert open_ids == [workspace_prop.pk]
+    has_verification = EicVerification.objects.filter(lookup__plant=plant).exists()
+    assert not has_verification
+
+    # Withdrawing the proposal lets proposal_id=None queue a manual_only verification,
+    # and a second proposal_id=None call with the new version is refused while it stays open.
+    withdraw_proposal(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region.pk,
+        plant.pk,
+        workspace_prop.pk,
+        workspace_code_state(plant).version,
+    )
+    queued = connect_epias(
+        plant.pk,
+        access=Platform(op),
+        provider_plant_id=7,
+        settlement_plant_id=90,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert queued is True
+    manual_prop = PlantCodeProposal.objects.open().get(plant=plant)
+    verification = EicVerification.objects.get(lookup=manual_prop)
+    state_with_manual = plant_code_state(plant)
+    with pytest.raises(StalePlantCodeError) as manual_err:
+        connect_epias(
+            plant.pk,
+            access=Platform(op),
+            provider_plant_id=7,
+            settlement_plant_id=91,
+            expected_version=state_with_manual.version,
+        )
+    assert manual_err.value.current == state_with_manual
+    still_open = list(
+        PlantCodeProposal.objects.open().filter(plant=plant).values_list("pk", flat=True)
+    )
+    assert still_open == [manual_prop.pk]
+    still_verification = EicVerification.objects.get(lookup=manual_prop)
+    assert (still_verification.pk, still_verification.settlement_plant_id) == (
+        verification.pk,
+        90,
+    )
