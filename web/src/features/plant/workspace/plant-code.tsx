@@ -115,13 +115,6 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const returnFocusRef = useRef<FocusTarget | null>(null);
     const confirmFocusedRef = useRef(false);
     const panelRef = useRef<HTMLElement>(null);
-    const headingRef = useRef<HTMLHeadingElement>(null);
-    const focusRefs = useRef<Record<FocusTarget, HTMLButtonElement | null>>({
-        change: null,
-        remove: null,
-        correct: null,
-    });
-    const confirmTextRef = useRef<HTMLParagraphElement>(null);
     const codeInputRef = useRef<HTMLInputElement>(null);
 
     const data = resource.data;
@@ -159,10 +152,14 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     }, [client, connectionKey, owner, scope]);
 
     useEffect(() => {
+        const panel = panelRef.current;
         const hadConfirmFocus = confirmFocusedRef.current;
         confirmFocusedRef.current = false;
+        if (!panel) return;
+        const find = (selector: string) =>
+            panel.querySelector<HTMLElement>(selector);
         if (effectiveMode.kind === "confirmingRemove") {
-            confirmTextRef.current?.focus();
+            find('[data-focus="confirm"]')?.focus();
         } else if (
             effectiveMode.kind === "changing" ||
             effectiveMode.kind === "correcting"
@@ -176,11 +173,9 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                 (hadConfirmFocus && document.activeElement === document.body)
             ) {
                 (
-                    focusRefs.current[target ?? "remove"] ??
-                    panelRef.current?.querySelector<HTMLElement>(
-                        ":is(button,input):enabled",
-                    ) ??
-                    headingRef.current
+                    find(`[data-focus="${target ?? "remove"}"]`) ??
+                    find(":is(button,input):enabled") ??
+                    find("h2")
                 )?.focus();
             }
         }
@@ -195,11 +190,6 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         returnFocusRef.current = target;
         enterMode(IDLE);
     }
-
-    const refFor =
-        (target: FocusTarget) => (node: HTMLButtonElement | null) => {
-            focusRefs.current[target] = node;
-        };
 
     async function applyState(next: PlantCodeOutput) {
         await client.cancelQueries({ queryKey: codeQueryKey, exact: true });
@@ -373,7 +363,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             )}
                             <div className="button-group">
                                 <button
-                                    ref={refFor("correct")}
+                                    data-focus="correct"
                                     type="button"
                                     className="button"
                                     disabled={submitting}
@@ -489,7 +479,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                 {effectiveMode.kind === "idle" && (
                     <div className="button-group">
                         <button
-                            ref={refFor("change")}
+                            data-focus="change"
                             type="button"
                             className="button secondary"
                             onClick={() => enterMode({ kind: "changing" })}
@@ -497,7 +487,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             {t("changeCode")}
                         </button>
                         <button
-                            ref={refFor("remove")}
+                            data-focus="remove"
                             type="button"
                             className="button secondary"
                             onClick={() =>
@@ -527,7 +517,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                 confirmFocusedRef.current = false;
                         }}
                     >
-                        <p ref={confirmTextRef} tabIndex={-1}>
+                        <p data-focus="confirm" tabIndex={-1}>
                             {t("removeConfirm")}
                         </p>
                         <div className="button-group">
@@ -568,19 +558,16 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             (state.proposal.state === "none" &&
                 (state.connection.state !== "connected" ||
                     effectiveMode.kind === "changing"));
-        const errorText =
-            write.status === "error" ? writeErrorMessage(write.error) : null;
-        const fieldCodeError =
-            write.status === "error" ? write.fields.code : undefined;
+        const error = write.status === "error" ? write : null;
+        const errorText = error ? writeErrorMessage(error.error) : null;
         const showAlert =
-            write.status === "error" &&
-            !(showingForm && fieldCodeError && fieldCodeError === errorText);
+            error !== null && !(showingForm && error.fields.code === errorText);
 
         return (
             <>
-                {showAlert && write.status === "error" && (
-                    <Notice key={write.attempt} error focus>
-                        <UnconfirmedTitle error={write.error} />
+                {showAlert && (
+                    <Notice key={error.attempt} error focus>
+                        <UnconfirmedTitle error={error.error} />
                         <p className={styles.noticeText}>{errorText}</p>
                     </Notice>
                 )}
@@ -591,9 +578,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
 
     return (
         <section ref={panelRef} className={`panel ${styles.panel}`}>
-            <h2 ref={headingRef} tabIndex={-1}>
-                {t("title")}
-            </h2>
+            <h2 tabIndex={-1}>{t("title")}</h2>
             <Resource resource={resource} loading={t("loading")}>
                 {renderBody}
             </Resource>
