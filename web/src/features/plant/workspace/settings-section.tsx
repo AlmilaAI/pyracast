@@ -26,6 +26,7 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { CapacityList } from "./capacity-list";
+import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
 
@@ -84,7 +85,6 @@ export function SettingsSection({
                                 canManage ? region.edit_blocked_reason : null
                             }
                             editable={editable}
-                            canEnterInverterCapacity={canEnterInverterCapacity}
                             timezone={timezone}
                             onSaved={onSaved}
                             onChanged={onChanged}
@@ -97,6 +97,9 @@ export function SettingsSection({
                                 }
                                 timezone={timezone}
                                 permitted={editable}
+                                canEnterInverterCapacity={
+                                    canEnterInverterCapacity
+                                }
                                 scope={scope}
                                 onSaved={onSaved}
                                 onChanged={onChanged}
@@ -171,30 +174,11 @@ function conflictPlant(error: unknown, id: number): Plant | null {
     return isPlant(current) && current.id === id ? current : null;
 }
 
-type ForecastUnavailableReason = NonNullable<
-    Configuration["forecast_unavailable_reason"]
->;
-type ForecastNoticeKey =
-    | `forecastNotice.${ForecastUnavailableReason}`
-    | "forecastNotice.missing_inverter_capacity_readonly";
-
-function forecastNoticeKey(
-    reason: Configuration["forecast_unavailable_reason"],
-    canEnterInverterCapacity: boolean,
-): ForecastNoticeKey | null {
-    if (reason === null) return null;
-    if (reason === "missing_inverter_capacity" && !canEnterInverterCapacity) {
-        return "forecastNotice.missing_inverter_capacity_readonly";
-    }
-    return `forecastNotice.${reason}`;
-}
-
 function PlantConfiguration({
     plant,
     scope,
     blocked,
     editable,
-    canEnterInverterCapacity,
     timezone,
     onSaved,
     onChanged,
@@ -203,19 +187,12 @@ function PlantConfiguration({
     scope: PlantScope;
     blocked: Site["edit_blocked_reason"];
     editable: boolean;
-    canEnterInverterCapacity: boolean;
     timezone: string;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
     const label = useLabel();
-    const forecastNotice = plant.parameters
-        ? forecastNoticeKey(
-              plant.parameters.forecast_unavailable_reason,
-              canEnterInverterCapacity,
-          )
-        : null;
     return (
         <section className="panel">
             <h2>{t("technicalDetails")}</h2>
@@ -225,7 +202,6 @@ function PlantConfiguration({
                     <TechnicalDetails
                         plant={plant}
                         parameters={plant.parameters}
-                        forecastNotice={forecastNotice}
                         scope={scope}
                         timezone={timezone}
                         onSaved={onSaved}
@@ -235,7 +211,6 @@ function PlantConfiguration({
                     <RecordedDetails
                         name={plant.name}
                         parameters={plant.parameters}
-                        forecastNotice={forecastNotice}
                     />
                 )
             ) : (
@@ -248,7 +223,6 @@ function PlantConfiguration({
 function TechnicalDetails({
     plant,
     parameters,
-    forecastNotice,
     scope,
     timezone,
     onSaved,
@@ -256,7 +230,6 @@ function TechnicalDetails({
 }: {
     plant: Plant;
     parameters: Configuration;
-    forecastNotice: ForecastNoticeKey | null;
     scope: PlantScope;
     timezone: string;
     onSaved: (plant: Plant) => void;
@@ -268,6 +241,16 @@ function TechnicalDetails({
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
     if (!draft.edited && draft.base !== plant.parameters_revision)
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
+    const acTargetRow =
+        plant.capacity.rows.find((row) => row.state === "current") ??
+        plant.capacity.rows[0];
+    const stationAcWarning =
+        acTargetRow !== undefined &&
+        plant.capacity.rows.some(
+            (row) =>
+                row.inverter_capacity_mw === acTargetRow.inverter_capacity_mw &&
+                stationsHoldAc(row),
+        );
     return (
         <ActionForm
             submit={t("saveConfiguration")}
@@ -366,6 +349,11 @@ function TechnicalDetails({
                     defaultValue={format.editableDecimal(
                         draft.values.inverter_capacity_mw,
                     )}
+                    hint={
+                        stationAcWarning
+                            ? labels("stationAcClearedHint")
+                            : undefined
+                    }
                     onChange={(event) => {
                         const control = event.currentTarget;
                         control.setCustomValidity(
@@ -386,9 +374,6 @@ function TechnicalDetails({
                     </option>
                 </Select>
             </div>
-            {forecastNotice && (
-                <p className="fine field-warning">{labels(forecastNotice)}</p>
-            )}
         </ActionForm>
     );
 }
@@ -396,11 +381,9 @@ function TechnicalDetails({
 function RecordedDetails({
     name,
     parameters,
-    forecastNotice,
 }: {
     name: string;
     parameters: Configuration;
-    forecastNotice: ForecastNoticeKey | null;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
@@ -418,18 +401,13 @@ function RecordedDetails({
         ],
     ];
     return (
-        <>
-            <dl className="review-grid">
-                {rows.map(([label, value]) => (
-                    <div key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                    </div>
-                ))}
-            </dl>
-            {forecastNotice && (
-                <p className="fine field-warning">{t(forecastNotice)}</p>
-            )}
-        </>
+        <dl className="review-grid">
+            {rows.map(([label, value]) => (
+                <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                </div>
+            ))}
+        </dl>
     );
 }

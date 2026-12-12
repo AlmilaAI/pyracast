@@ -46,6 +46,8 @@
             "missing_inverter_capacity_readonly": "Forecasts start once the workspace administrator enters the inverter capacity.",
             "unsupported_site_equipment": "Forecasts are not yet available while storage or other generation shares this meter."
         },
+        "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
+        "stationAcClearedHint": "Saving a different value clears the stations' AC values.",
         "productionStart": "Production start date",
         "capacityChanged": "Capacity or export limit changed after production started",
         "capacityFrom": "These values apply from",
@@ -576,18 +578,15 @@
         "sendAgain": "Send again"
     },
     "PlantLayout": {
-        "notSetYet": "Not set yet",
+        "notSetYet": "Panel layout: not set yet",
         "details": "Details",
-        "assumedSupportNote": "Values marked assumed are corrected by Pyracast support.",
-        "badge": {
-            "assumed": "(assumed)",
-            "derived": "(derived)"
-        },
-        "panelArrays": "Panel arrays",
+        "assumedSupportNote": "Values marked assumed are our estimates. If yours differ, write to Pyracast: {contact}",
+        "assumedBadge": "(assumed)",
+        "panelArrays": "Arrays",
         "inverterStations": "Inverter stations",
         "storageOnSite": "Storage on site",
         "otherGenerationOnSite": "Other generation on site",
-        "declaredInverterCapacity": "Declared inverter capacity",
+        "inverterCapacity": "Inverter capacity",
         "arrayNumber": "Array {number}",
         "stationNumber": "Station {number}",
         "placement": {
@@ -600,15 +599,28 @@
             "dual_axis": "Dual-axis tracker",
             "other": "Other"
         },
+        "tilt": "tilt {deg}°",
         "direction": {
-            "north": "facing north ({deg}°)",
-            "east": "facing east ({deg}°)",
-            "south": "facing south ({deg}°)",
-            "west": "facing west ({deg}°)",
-            "other": "facing {deg}°"
+            "north": "facing north",
+            "northeast": "facing northeast",
+            "east": "facing east",
+            "southeast": "facing southeast",
+            "south": "facing south",
+            "southwest": "facing southwest",
+            "west": "facing west",
+            "northwest": "facing northwest"
         },
-        "axisDirection": "Axis direction",
-        "rowSpacing": "Row spacing (ground coverage ratio)",
+        "toward": {
+            "north": "north",
+            "east": "east",
+            "south": "south",
+            "west": "west"
+        },
+        "directionOffset": "{facing}, {deg}° toward {toward}",
+        "axis": "Axis",
+        "axisNorthSouth": "north-south",
+        "axisFromNorth": "{deg}° from north",
+        "groundCoverageRatio": "Ground coverage ratio",
         "rotationLimit": "Rotation limit",
         "shadeAvoidance": "Shade avoidance (backtracking)",
         "on": "On",

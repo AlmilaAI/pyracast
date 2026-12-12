@@ -36,6 +36,7 @@ import {
     sameCapacity,
     sameDeletion,
     stationCount,
+    stationsHoldAc,
     type Capacity,
     type CapacityRow,
 } from "./capacity-rows";
@@ -62,6 +63,7 @@ export function CapacityList({
     timezone,
     productionStart,
     permitted,
+    canEnterInverterCapacity,
     onSaved,
     onChanged,
 }: {
@@ -70,6 +72,7 @@ export function CapacityList({
     timezone: string;
     productionStart: string;
     permitted: boolean;
+    canEnterInverterCapacity: boolean;
     onSaved: SavePlant;
     onChanged: () => Promise<unknown>;
 }) {
@@ -135,6 +138,8 @@ export function CapacityList({
     const replacesRow =
         active?.row && rows.some((row) => row.entry === active.row?.entry);
     const hasCurrent = rows.some((row) => row.state === "current");
+    const forecastUnavailableReason =
+        plant.parameters?.forecast_unavailable_reason ?? null;
 
     return (
         <section className="panel capacity-panel" ref={panel}>
@@ -177,7 +182,15 @@ export function CapacityList({
                                     }
                                 />
                                 {row.state === "current" && (
-                                    <InForceLayout row={row} />
+                                    <InForceLayout
+                                        row={row}
+                                        forecastUnavailableReason={
+                                            forecastUnavailableReason
+                                        }
+                                        canEnterInverterCapacity={
+                                            canEnterInverterCapacity
+                                        }
+                                    />
                                 )}
                             </Fragment>
                         ),
@@ -187,6 +200,12 @@ export function CapacityList({
                               <InForceLayout
                                   key="in-force-empty"
                                   row={undefined}
+                                  forecastUnavailableReason={
+                                      forecastUnavailableReason
+                                  }
+                                  canEnterInverterCapacity={
+                                      canEnterInverterCapacity
+                                  }
                               />,
                           ]
                         : []),
@@ -701,6 +720,11 @@ function CapacityEditor({
                         />
                         <StationCountField
                             value={stations}
+                            hint={
+                                stationsHoldAc(row)
+                                    ? labels("stationAcClearedHint")
+                                    : undefined
+                            }
                             onChange={(text) =>
                                 setDraft({
                                     ...draft,
@@ -758,9 +782,11 @@ function CapacityDayField({
 
 function StationCountField({
     value,
+    hint,
     onChange,
 }: {
     value: string;
+    hint?: string;
     onChange: (text: string) => void;
 }) {
     const t = useTranslations("PlantCapacity");
@@ -776,6 +802,7 @@ function StationCountField({
             name="inverter_station_count"
             inputMode="numeric"
             value={value}
+            hint={hint}
             feedback={
                 blocked && refusal
                     ? { message: refusal, status: "invalid" }

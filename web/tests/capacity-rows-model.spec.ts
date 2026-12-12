@@ -157,6 +157,49 @@ test("a station count is a whole number from 1 to 100 or not declared, and is on
     expect(sameDeletion(shown, target, polled(null), target)).toBe(false);
 });
 
+test("stationsHoldAc reports true only when a row has a station with AC capacity", async () => {
+    const { stationsHoldAc } =
+        await import("../src/features/plant/workspace/capacity-rows");
+    const makeRow = (stations: Row["stations"]): Row => ({
+        ...defaultRowLayout,
+        entry: 1,
+        first_day: "2026-03-08",
+        export_limit_mw: 100,
+        dc_capacity_mw: 130.48,
+        inverter_station_count: stations.length || null,
+        stations,
+        state: "current",
+    });
+    expect(stationsHoldAc(undefined)).toBe(false);
+    expect(stationsHoldAc(makeRow([]))).toBe(false);
+    expect(
+        stationsHoldAc(
+            makeRow([
+                {
+                    number: 1,
+                    name: "Station A",
+                    ac_capacity_mw: null,
+                    inverter_make: "SMA",
+                    field_sources: {},
+                },
+            ]),
+        ),
+    ).toBe(false);
+    expect(
+        stationsHoldAc(
+            makeRow([
+                {
+                    number: 1,
+                    name: "Station A",
+                    ac_capacity_mw: 1.5,
+                    inverter_make: "SMA",
+                    field_sources: {},
+                },
+            ]),
+        ),
+    ).toBe(true);
+});
+
 test("layout and inverter capacity changes count as different row values", async () => {
     const { sameCapacity, capacityDeleteResult, sameDeletion } =
         await import("../src/features/plant/workspace/capacity-rows");
