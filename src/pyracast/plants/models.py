@@ -606,10 +606,65 @@ class PlantConfiguration(models.Model):
         return f"Plant {self.plant_id} revision {self.revision}"
 
 
+class ProductionImportUnit(models.TextChoices):
+    MWH = "MWh", "MWh"
+    KWH = "kWh", "kWh"
+    KW = "kW", "kW"
+
+
+class ProductionImport(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="production_imports")
+    import_key = models.UUIDField()
+    file_sha256 = models.CharField(max_length=64)
+    file_name = models.CharField(max_length=255)
+    unit = models.CharField(max_length=8, choices=ProductionImportUnit)
+    interval_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+    measurement_basis = models.CharField(max_length=20, choices=MeasurementBasis)
+    imported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("id", "plant", "measurement_basis"),
+                name="%(class)s_id_plant_basis_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("plant", "import_key"),
+                name="%(class)s_plant_key_uniq",
+            ),
+            choices_check("unit", ProductionImportUnit),
+            choices_check("measurement_basis", MeasurementBasis),
+            models.CheckConstraint(
+                condition=Q(interval_minutes__isnull=True) | Q(interval_minutes__in=(15, 30, 60)),
+                name="%(class)s_interval_minutes_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(file_sha256__regex=r"^[0-9a-f]{64}$"),
+                name="%(class)s_file_sha256_chk",
+            ),
+            models.CheckConstraint(
+                condition=~Q(file_name__regex=r"^\s*$"),
+                name="%(class)s_file_name_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Import {self.file_name} for plant {self.plant_id}"
+
+
 class ProductionObservation(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
     code_run = models.PositiveIntegerField(default=0)
+    measurement_basis = models.CharField(max_length=20, choices=MeasurementBasis)
+    production_import = models.ForeignKey(
+        ProductionImport,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="observations",
+    )
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     energy_mwh = models.FloatField()
@@ -628,12 +683,13 @@ class ProductionObservation(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=("plant", "code_run", "starts_at", "ends_at"),
+                fields=("plant", "code_run", "measurement_basis", "starts_at", "ends_at"),
                 condition=Q(is_current=True),
-                name="%(class)s_plant_run_interval_uniq",
+                name="%(class)s_plant_run_basis_interval_uniq",
             ),
             models.CheckConstraint(
-                condition=Q(ends_at=F("starts_at") + timedelta(minutes=30))
+                condition=Q(ends_at=F("starts_at") + timedelta(minutes=15))
+                | Q(ends_at=F("starts_at") + timedelta(minutes=30))
                 | Q(ends_at=F("starts_at") + timedelta(minutes=60)),
                 name="%(class)s_ends_at_chk",
             ),
@@ -642,12 +698,14 @@ class ProductionObservation(models.Model):
                 name="%(class)s_energy_mwh_chk",
             ),
             choices_check("quality", ObservationQuality),
+            choices_check("measurement_basis", MeasurementBasis),
             ExclusionConstraint(
                 name="%(class)s_plant_interval_excl",
                 condition=Q(is_current=True, is_reverted=False),
                 expressions=(
                     ("plant", RangeOperators.EQUAL),
                     ("code_run", RangeOperators.EQUAL),
+                    ("measurement_basis", RangeOperators.EQUAL),
                     (TsTzRange("starts_at", "ends_at", RangeBoundary()), RangeOperators.OVERLAPS),
                 ),
             ),

@@ -7989,74 +7989,6 @@
                 "type": "string",
                 "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `reconcile` - Plant preparation\n* `background` - Background work\n* `outage_detection` - Outage detection\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
             },
-            "EarlierConfigurationObservationOutput": {
-                "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "integer",
-                        "readOnly": true
-                    },
-                    "configuration_id": {
-                        "type": "integer"
-                    },
-                    "starts_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "readOnly": true
-                    },
-                    "ends_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "readOnly": true
-                    },
-                    "energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true
-                    },
-                    "quality": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ObservationQualityEnum"
-                            }
-                        ],
-                        "readOnly": true
-                    },
-                    "source": {
-                        "type": "string",
-                        "readOnly": true
-                    },
-                    "created_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "readOnly": true
-                    },
-                    "supersedes_id": {
-                        "type": "integer",
-                        "nullable": true
-                    },
-                    "is_reverted": {
-                        "type": "boolean",
-                        "readOnly": true
-                    },
-                    "configuration_revision": {
-                        "type": "integer"
-                    }
-                },
-                "required": [
-                    "configuration_id",
-                    "configuration_revision",
-                    "created_at",
-                    "ends_at",
-                    "energy_mwh",
-                    "id",
-                    "is_reverted",
-                    "quality",
-                    "source",
-                    "starts_at",
-                    "supersedes_id"
-                ]
-            },
             "Error": {
                 "type": "object",
                 "description": "Body of every failed /api/ response.",
@@ -9604,6 +9536,14 @@
                     "configuration_id": {
                         "type": "integer"
                     },
+                    "measurement_basis": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MeasurementBasisEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
                     "starts_at": {
                         "type": "string",
                         "format": "date-time",
@@ -9652,6 +9592,7 @@
                     "energy_mwh",
                     "id",
                     "is_reverted",
+                    "measurement_basis",
                     "quality",
                     "source",
                     "starts_at",
@@ -11738,6 +11679,10 @@
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
                     },
+                    "import_key": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
                     "confirm_implausible": {
                         "type": "boolean",
                         "default": false
@@ -11931,10 +11876,10 @@
                         ],
                         "nullable": true
                     },
-                    "previous_configuration_observations": {
+                    "other_basis_observations": {
                         "type": "array",
                         "items": {
-                            "$ref": "#/components/schemas/EarlierConfigurationObservationOutput"
+                            "$ref": "#/components/schemas/ObservationOutput"
                         }
                     },
                     "revision_id": {
@@ -11997,8 +11942,8 @@
                     "effective",
                     "ends_at",
                     "observation",
+                    "other_basis_observations",
                     "pending_request_id",
-                    "previous_configuration_observations",
                     "proposal_unavailable_reason",
                     "provider_originals",
                     "revert_effective",

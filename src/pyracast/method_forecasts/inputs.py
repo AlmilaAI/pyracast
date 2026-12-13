@@ -22,6 +22,11 @@ from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, history_start
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
+from pyracast.plants.measurement_policy import (
+    LEGACY_MEASUREMENT_POLICY,
+    MEASUREMENT_POLICIES,
+    MEASUREMENT_POLICY,
+)
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import (
     MethodIssue,
@@ -197,7 +202,10 @@ def prepare(
     meter_known_by: datetime | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
     incident_revision_ids: list[int] | None = None,
+    measurement_selection_policy: str = MEASUREMENT_POLICY,
 ) -> Prepared:
+    if measurement_selection_policy not in MEASUREMENT_POLICIES:
+        raise ValueError("Unknown measurement selection policy")
     slot = site.slot
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, meter_known_by)
@@ -214,9 +222,11 @@ def prepare(
         window.start,
         window.end,
         window.cutoff,
+        measurement_basis=site.measurement_basis,
         snapshot_ids=snapshot_ids,
         incident_revision_ids=revision_ids,
         meter_policy=meter_policy,
+        policy=measurement_selection_policy,
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
     weather = tuple(_weather(site, as_of, weather_ids))
@@ -251,6 +261,7 @@ def prepare(
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
         "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
+        "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
@@ -272,6 +283,7 @@ class RecordedCall:
     meter_known_by: datetime | None
     meter_policy: MeterHourPolicy
     incident_revision_ids: list[int] | None
+    measurement_selection_policy: str = LEGACY_MEASUREMENT_POLICY
 
     @property
     def window(self) -> MeterWindow:
@@ -293,6 +305,7 @@ class RecordedCall:
                 if incident_revision_ids is None
                 else incident_revision_ids
             ),
+            measurement_selection_policy=self.measurement_selection_policy,
         )
 
 
@@ -321,6 +334,9 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     held = row.capacity if capacity is None else capacity
     site: RecordedSite = stored["site"]
     plant = undated_plant_facts(site["latitude"], site["longitude"], site["timezone"], row.facts)
+    policy = stored.get("measurement_selection_policy", LEGACY_MEASUREMENT_POLICY)
+    if not isinstance(policy, str) or policy not in MEASUREMENT_POLICIES:
+        raise ValueError("Unknown measurement selection policy.")
     return RecordedCall(
         WeatherSite(
             plant,
@@ -337,6 +353,7 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
         datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
         _pinned_ids(stored["incident_revision_ids"]) if _pins_reads(stored) else None,
+        policy,
     )
 
 

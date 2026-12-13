@@ -225,12 +225,15 @@ def metered(
     start, end = local_day_bounds(day, system.binding.timezone)
     stop = end if hours is None else start + timedelta(hours=hours)
     step = timedelta(minutes=minutes)
+    configuration = plant.current_configuration
+    assert configuration is not None
     rows = []
     while start < stop:
         rows.append(
             ProductionObservation(
                 plant=plant,
-                configuration=plant.current_configuration,
+                configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 starts_at=start,
                 ends_at=start + step,
                 energy_mwh=minutes / 6 if mwh is None else mwh,
@@ -840,6 +843,7 @@ def test_production_days_are_the_reduced_native_production_read(
     ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=midnight - timedelta(minutes=30),
         ends_at=midnight + timedelta(minutes=30),
         energy_mwh=5,

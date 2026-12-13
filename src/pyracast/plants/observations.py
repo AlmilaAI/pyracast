@@ -6,24 +6,13 @@ from operator import or_
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from pyracast.plants.models import PlantConfiguration, ProductionObservation
+from pyracast.plants.models import ProductionObservation
 
 
-def _configurations_manual_scope(
-    configurations: Sequence[PlantConfiguration], run: int, measurement_basis: str
-) -> Q:
-    own = Q(configuration_id__in=[row.pk for row in configurations], code_run=run)
-    if run == 0:
-        return own
-    return own | Q(
-        plant_id=configurations[0].plant_id,
-        code_run=0,
-        configuration__measurement_basis=measurement_basis,
-    )
-
-
-def manual_observation_scope(configuration: PlantConfiguration, run: int) -> Q:
-    return _configurations_manual_scope((configuration,), run, configuration.measurement_basis)
+def manual_observation_scope(plant_id: int, measurement_basis: str, code_run: int) -> Q:
+    if code_run == 0:
+        return Q(plant_id=plant_id, measurement_basis=measurement_basis, code_run=0)
+    return Q(plant_id=plant_id, measurement_basis=measurement_basis, code_run__in=(code_run, 0))
 
 
 def observation_heads(
@@ -80,36 +69,72 @@ def boundary_overlap_filter(
     return reduce(or_, parts) if parts else None
 
 
-def select_manual_observations(
-    configurations: Sequence[PlantConfiguration],
-    run: int,
+def resolve_window_manual_observations(
+    candidates: Sequence[ProductionObservation],
+    plant_id: int,
     measurement_basis: str,
+    code_run: int,
     cutoff: datetime,
     *,
     start: datetime,
     end: datetime,
     observation_id_cutoff: int | None = None,
-) -> list[ProductionObservation]:
-    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    eligible = list(
-        heads_query.filter(
-            _configurations_manual_scope(configurations, run, measurement_basis),
-            is_reverted=False,
-            starts_at__lt=end,
-            ends_at__gt=start,
-            ends_at__lte=cutoff,
-        ).order_by("starts_at", "id")
-    )
-    if run > 0:
+) -> tuple[list[ProductionObservation], list[ProductionObservation]]:
+    """Expand pre-fetched live candidates with boundary-overlapping active-run rows and return
+    both the full candidate set (for revert preview) and the effective in-window rows."""
+    eligible = list(candidates)
+    if code_run > 0:
         bounds = boundary_overlap_filter([row for row in eligible if row.code_run == 0], start, end)
         if bounds is not None:
             eligible.extend(
-                heads_query.filter(
+                observation_heads(
+                    cutoff=cutoff, observation_id_cutoff=observation_id_cutoff
+                ).filter(
                     bounds,
-                    configuration_id__in=[row.pk for row in configurations],
-                    code_run=run,
+                    plant_id=plant_id,
+                    measurement_basis=measurement_basis,
+                    code_run=code_run,
                     is_reverted=False,
                     ends_at__lte=cutoff,
                 )
             )
-    return [row for row in run_values(eligible, run) if row.starts_at < end and row.ends_at > start]
+    selected = [
+        row for row in run_values(eligible, code_run) if row.starts_at < end and row.ends_at > start
+    ]
+    return eligible, selected
+
+
+def select_manual_observations(
+    plant_id: int,
+    measurement_basis: str,
+    code_run: int,
+    cutoff: datetime,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    observation_id_cutoff: int | None = None,
+) -> list[ProductionObservation]:
+    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    query = heads_query.filter(
+        manual_observation_scope(plant_id, measurement_basis, code_run),
+        is_reverted=False,
+        ends_at__lte=cutoff,
+    )
+    if end is not None:
+        query = query.filter(starts_at__lt=end)
+    if start is not None:
+        query = query.filter(ends_at__gt=start)
+    eligible = list(query.order_by("starts_at", "id"))
+    if start is not None and end is not None:
+        _, selected = resolve_window_manual_observations(
+            eligible,
+            plant_id,
+            measurement_basis,
+            code_run,
+            cutoff,
+            start=start,
+            end=end,
+            observation_id_cutoff=observation_id_cutoff,
+        )
+        return selected
+    return run_values(eligible, code_run)

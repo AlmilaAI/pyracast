@@ -71,6 +71,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
             ProductionObservation(
                 plant=plant,
                 configuration_id=configuration_id,
+                measurement_basis="net_export",
                 starts_at=hour.start,
                 ends_at=hour.start + timedelta(hours=1),
                 energy_mwh=hour.energy_mwh,

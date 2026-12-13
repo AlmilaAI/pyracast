@@ -128,6 +128,7 @@ def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, Remi
     ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=NOW - timedelta(days=1),
         ends_at=NOW - timedelta(hours=23),
         energy_mwh=1,

@@ -373,6 +373,11 @@ def _make_other_workspace(label: str) -> tuple[System, Plant]:
 
 
 def _create_observation(**values: Any) -> ProductionObservation:
+    if "measurement_basis" not in values:
+        config = values.get("configuration")
+        values["measurement_basis"] = (
+            config.measurement_basis if config is not None else "net_export"
+        )
     return ProductionObservation.objects.create(**values)
 
 

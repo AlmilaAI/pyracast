@@ -22,6 +22,7 @@ from pyracast.method_forecasts.inputs import (
 )
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Correct, Row, capacity_rows
+from pyracast.plants.measurement_policy import LEGACY_MEASUREMENT_POLICY
 from pyracast.plants.measurements import (
     select_measurements,
     select_plant_meter,
@@ -61,6 +62,7 @@ def interval(
     return ProductionObservation.objects.create(
         plant_id=configuration.plant_id,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         code_run=configuration.code_run,
         starts_at=start,
         ends_at=start + duration,
@@ -194,10 +196,15 @@ def test_half_hours_from_separate_configurations_cannot_form_a_pair(
     assert newer.pk != old.pk
     interval(newer, PAIR_START + HALF, 1.25)
 
-    assert select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT) == ([], 2)
+    rows, dropped = select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [(PAIR_START, 1.25)]
+    assert dropped == 0
+    assert select_plant_meter(
+        plant, PAIR_START, PAIR_START + HOUR, SLOT, policy=LEGACY_MEASUREMENT_POLICY
+    ) == ([], 2)
 
-    # First connection updates `newer` in place to code run 1 without merging pre-meter
-    # half-hours that were entered under separate technical configurations.
+    # First connection updates `newer` in place to code run 1; under v3 both pre-meter
+    # half-hours on the same basis still pair, while v2 preserves per-configuration isolation.
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
     connect(plant, system.admin)
     old.refresh_from_db()
@@ -205,9 +212,14 @@ def test_half_hours_from_separate_configurations_cannot_form_a_pair(
     assert old.code_run == 0
     assert newer.code_run == 1
 
-    assert select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT) == ([], 2)
+    rows, dropped = select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [(PAIR_START, 1.25)]
+    assert dropped == 0
+    assert select_plant_meter(
+        plant, PAIR_START, PAIR_START + HOUR, SLOT, policy=LEGACY_MEASUREMENT_POLICY
+    ) == ([], 2)
 
-    # Adding another technical configuration in code run 1 still counts each half once.
+    # Adding another technical configuration in code run 1 still pairs once under v3.
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
     plant = revise_plant(
         Member(system.member),
@@ -221,7 +233,12 @@ def test_half_hours_from_separate_configurations_cannot_form_a_pair(
     third = plant.current_configuration
     assert third is not None
     assert third.code_run == 1
-    assert select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT) == ([], 2)
+    rows, dropped = select_plant_meter(plant, PAIR_START, PAIR_START + HOUR, SLOT)
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == [(PAIR_START, 1.25)]
+    assert dropped == 0
+    assert select_plant_meter(
+        plant, PAIR_START, PAIR_START + HOUR, SLOT, policy=LEGACY_MEASUREMENT_POLICY
+    ) == ([], 2)
 
     selected, _ = select_measurements(third, PAIR_START, PAIR_START + HOUR, SLOT)
     assert [(row.starts_at, row.energy_mwh) for row in selected] == [
@@ -497,6 +514,7 @@ def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hou
     ProductionObservation.objects.create(
         plant=plant,
         configuration=newer,
+        measurement_basis=newer.measurement_basis,
         starts_at=correction_start,
         ends_at=correction_start + duration,
         energy_mwh=5,
@@ -658,6 +676,7 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
         ProductionObservation.objects.create(
             plant=plant,
             configuration=newer,
+            measurement_basis=newer.measurement_basis,
             starts_at=hour(index),
             ends_at=hour(index) + timedelta(minutes=minutes),
             energy_mwh=energy,

@@ -252,6 +252,7 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
             ProductionObservation(
                 plant=plant,
                 configuration_id=configuration_id,
+                measurement_basis="net_export",
                 starts_at=start + timedelta(hours=hour),
                 ends_at=start + timedelta(hours=hour + 1),
                 energy_mwh=20,

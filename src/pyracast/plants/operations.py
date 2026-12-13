@@ -463,7 +463,9 @@ def request_calibration(
             raise ValidationError(gettext("A calibration is already queued or being calculated."))
         watermark = (
             ProductionObservation.objects.filter(
-                manual_observation_scope(configuration, configuration.code_run),
+                manual_observation_scope(
+                    plant.pk, configuration.measurement_basis, configuration.code_run
+                ),
                 created_at__lte=now,
             ).aggregate(last=Max("pk"))["last"]
             or 0

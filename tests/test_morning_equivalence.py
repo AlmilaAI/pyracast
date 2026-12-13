@@ -50,6 +50,7 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
         ProductionObservation.objects.create(
             plant=morning.plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=yesterday,
             ends_at=yesterday + 60 * MINUTE,
             energy_mwh=12.0,

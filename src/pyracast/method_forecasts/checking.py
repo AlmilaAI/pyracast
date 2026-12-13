@@ -72,7 +72,13 @@ def meter_day_complete(site: WeatherSite) -> bool:
     if yesterday < current.production_start:
         return False
     start, end = local_day_bounds(yesterday, zone)
-    rows, _ = select_configuration_meter(configurations, start, end, site.slot)
+    rows, _ = select_configuration_meter(
+        configurations,
+        start,
+        end,
+        site.slot,
+        measurement_basis=site.measurement_basis,
+    )
     daylight = daylight_starts(site.plant.site, hours_on(yesterday, zone))
     return bool(daylight) and daylight <= {row.starts_at for row in rows}
 

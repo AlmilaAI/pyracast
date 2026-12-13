@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { Fragment, type ReactNode, type RefObject } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
+import type { Vocabulary } from "@/lib/vocabulary";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { intervalKey, type Interval } from "./model";
 import { ProductionReading } from "./production-reading";
@@ -10,6 +11,7 @@ export function ProductionTable({
     tenantId,
     rows,
     visibleRows,
+    basis,
     time,
     intervalLabel,
     canManage,
@@ -25,6 +27,7 @@ export function ProductionTable({
     tenantId: number;
     rows: Interval[];
     visibleRows: Interval[];
+    basis?: Vocabulary["MeasurementBasis"];
     time: (value: string) => string;
     intervalLabel: (row: Interval) => string;
     canManage: boolean;
@@ -64,6 +67,7 @@ export function ProductionTable({
                                     <td>
                                         <ProductionReading
                                             row={row}
+                                            basis={basis}
                                             time={time}
                                         />
                                     </td>

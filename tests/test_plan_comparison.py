@@ -971,6 +971,7 @@ def test_parts_whose_actual_sum_overflows_leave_the_other_hours_scoreable(
         ProductionObservation.objects.create(
             plant=read.plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=begin,
             ends_at=begin + half_hour,
             energy_mwh=1e308,

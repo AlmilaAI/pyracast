@@ -330,13 +330,14 @@ def hourly_readings(
 ) -> None:
     """Entered readings of the UTC hours of `day` named in `energy_mwh`."""
     utc_start = datetime.combine(day, time(0), UTC)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
+    configuration = plant.current_configuration
+    assert configuration is not None
     ProductionObservation.objects.bulk_create(
         [
             ProductionObservation(
                 plant=plant,
-                configuration_id=configuration_id,
+                configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 starts_at=utc_start + hour * HOUR,
                 ends_at=utc_start + (hour + 1) * HOUR,
                 energy_mwh=energy,
@@ -353,13 +354,14 @@ def readings(
     system: System, plant: Plant, day: date, low_indices: set[int], *, healthy_mwh: float = 55.0
 ) -> None:
     utc_start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
+    configuration = plant.current_configuration
+    assert configuration is not None
     ProductionObservation.objects.bulk_create(
         [
             ProductionObservation(
                 plant=plant,
-                configuration_id=configuration_id,
+                configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 starts_at=utc_start + index * HOUR,
                 ends_at=utc_start + (index + 1) * HOUR,
                 energy_mwh=0 if index in low_indices else healthy_mwh,

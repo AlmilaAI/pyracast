@@ -358,6 +358,7 @@ def test_weather_history_eligibility_isolates_epias_and_observations_by_basis(
     assert preview_evidence.observation_id is None
     assert manual_days(plant, preview_site, preview_evidence, NOW) == frozenset()
 
+    submission.delete()
     plant = revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -449,7 +450,7 @@ def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v3(
             **legacy_manifest,
             "target_runs": prepared.target_runs[target_day.isoformat()],
         },
-        issued_at=SLOT,
+        issued_at=SLOT + timedelta(minutes=10),
     )
     v2_replay = recorded_call(legacy_issue).prepare()
     assert v2_replay.inputs.meter == ()

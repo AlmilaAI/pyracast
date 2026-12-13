@@ -385,15 +385,19 @@ def plant_automation(*, enabled: bool, by_member: bool, next_check: bool) -> Sta
 def observation(
     system: System, plant: Plant, start: datetime, length: timedelta, **values: object
 ) -> ProductionObservation:
+    configuration = PlantConfiguration.objects.get(plant=plant)
     return ProductionObservation.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        starts_at=start,
-        ends_at=start + length,
-        energy_mwh=1,
-        source="manual",
-        recorded_by=system.member,
-        **values,
+        **{
+            "plant": plant,
+            "configuration": configuration,
+            "measurement_basis": configuration.measurement_basis,
+            "starts_at": start,
+            "ends_at": start + length,
+            "energy_mwh": 1,
+            "source": "manual",
+            "recorded_by": system.member,
+            **values,
+        }
     )
 
 

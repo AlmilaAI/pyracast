@@ -12,6 +12,7 @@ import { qualityOf } from "@/lib/production";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
+import type { Vocabulary } from "@/lib/vocabulary";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import {
@@ -67,6 +68,7 @@ export type ShownDay = { date: string; unsent: boolean };
 export function ProductionHistory({
     scope,
     configuration,
+    basis,
     timezone,
     day: requestedDay,
     baseDay,
@@ -77,6 +79,7 @@ export function ProductionHistory({
 }: {
     scope: PlantScope;
     configuration?: number;
+    basis?: Vocabulary["MeasurementBasis"];
     timezone: string;
     day?: string;
     baseDay: string | undefined;
@@ -200,7 +203,7 @@ export function ProductionHistory({
             ...rows.flatMap((row) => [
                 row,
                 ...row.provider_originals,
-                ...row.previous_configuration_observations,
+                ...row.other_basis_observations,
                 ...(row.revert_effective?.intervals ?? []),
             ]),
             ...(editor.status !== "closed"
@@ -546,6 +549,7 @@ export function ProductionHistory({
                             tenantId={scope.tenant_id}
                             rows={rows}
                             visibleRows={visibleRows}
+                            basis={basis}
                             time={time}
                             intervalLabel={intervalLabel}
                             canManage={canManage}

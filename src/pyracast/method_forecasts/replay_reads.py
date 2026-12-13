@@ -469,7 +469,9 @@ def _arm_a_version_set(
 
 def arm_a_versions(plant: Plant, first: date, last: date, now: datetime) -> set[str]:
     days = _span_days(first, last)
-    counted = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
+    counted = day_ahead_issues(
+        plant.pk, {day: day_ahead_decision_cutoff(day) for day in days}, current_basis_only=False
+    )
     recorded_versions = {row.version for row in counted.values()}
     capacity = None if len(counted) == len(days) else latest_capacity(plant.pk, as_of=now)
     return _arm_a_version_set(len(counted), len(days), recorded_versions, capacity)
@@ -479,7 +481,9 @@ def _read_span(
     plant: Plant, first: date, last: date, now: datetime, arms: ReplayArms
 ) -> tuple[_Span, list[date]]:
     days = _span_days(first, last)
-    counted = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
+    counted = day_ahead_issues(
+        plant.pk, {day: day_ahead_decision_cutoff(day) for day in days}, current_basis_only=False
+    )
     recorded = (
         MethodIssue.objects.filter(pk__in=[issue.pk for issue in counted.values()])
         .select_related("configuration", "facts", "capacity")

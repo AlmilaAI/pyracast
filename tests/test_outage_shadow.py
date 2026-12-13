@@ -74,6 +74,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
         ProductionObservation.objects.create(
             plant=plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=at,
             ends_at=at + HOUR,
             energy_mwh=1,
@@ -179,6 +180,7 @@ def test_operator_pairs_only_valid_daylight_and_never_writes(
         ProductionObservation.objects.create(
             plant=archived.plant,
             configuration=archived.configuration,
+            measurement_basis=archived.configuration.measurement_basis,
             starts_at=at,
             ends_at=at + HOUR,
             energy_mwh=1,

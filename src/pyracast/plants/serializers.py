@@ -787,7 +787,28 @@ class ProductionCommitInput(ProductionChangesInput):
     origin = serializers.ChoiceField(choices=("editor", "csv_import"), required=False)
     file_name = serializers.CharField(max_length=255, required=False)
     file_sha256 = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+    import_key = serializers.UUIDField(required=False)
     confirm_implausible = serializers.BooleanField(default=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
+        origin = attrs.get("origin", "editor")
+        if origin == "csv_import":
+            errors: dict[str, list[Any]] = {}
+            file_name = attrs.get("file_name", "").strip()
+            if not file_name:
+                errors["file_name"] = [UNEXPECTED]
+            else:
+                attrs["file_name"] = file_name
+            if not attrs.get("file_sha256"):
+                errors["file_sha256"] = [UNEXPECTED]
+            if not attrs.get("import_key"):
+                errors["import_key"] = [UNEXPECTED]
+            if errors:
+                raise serializers.ValidationError(errors)
+        elif "import_key" in attrs:
+            raise serializers.ValidationError({"import_key": [UNEXPECTED]})
+        return attrs
 
 
 class ProductionPreviewRowOutput(serializers.Serializer[dict[str, Any]]):
@@ -819,6 +840,7 @@ class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
         fields = (
             "id",
             "configuration_id",
+            "measurement_basis",
             "starts_at",
             "ends_at",
             "energy_mwh",
@@ -1085,20 +1107,11 @@ class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
     provisional = serializers.BooleanField()
 
 
-class EarlierConfigurationObservationOutput(ObservationOutput):
-    configuration_revision = serializers.IntegerField()
-
-    class Meta:
-        model = ProductionObservation
-        fields: tuple[str, ...] = (*ObservationOutput.Meta.fields, "configuration_revision")
-        read_only_fields = fields
-
-
 class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
     observation = ObservationOutput(allow_null=True)
-    previous_configuration_observations = EarlierConfigurationObservationOutput(many=True)
+    other_basis_observations = ObservationOutput(many=True)
     revision_id = serializers.IntegerField(allow_null=True)
     effective = ProductionValueOutput(allow_null=True)
     revert_effective = RevertOutcomeOutput(allow_null=True)

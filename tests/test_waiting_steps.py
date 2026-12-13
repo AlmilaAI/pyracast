@@ -141,6 +141,7 @@ def observe(
         ProductionObservation(
             plant=plant,
             configuration_id=configuration_id,
+            measurement_basis="net_export",
             starts_at=datetime.combine(monday, datetime.min.time(), UTC) + (6 + index) * HOUR,
             ends_at=datetime.combine(monday, datetime.min.time(), UTC) + (7 + index) * HOUR,
             energy_mwh=mwh,
@@ -478,6 +479,7 @@ def test_hours_with_a_gap_do_not_count_toward_the_outage_evidence(
         ProductionObservation(
             plant=waiting,
             configuration_id=waiting.current_configuration_id,
+            measurement_basis="net_export",
             starts_at=third + (6 + index) * HOUR,
             ends_at=third + (6 + index) * HOUR + timedelta(minutes=30),
             energy_mwh=1.0,

@@ -1,3 +1,4 @@
+import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -5,6 +6,7 @@ from decimal import Decimal
 from itertools import pairwise
 from math import isfinite
 from typing import Any, Literal, TypedDict, cast
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -33,6 +35,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantEventAction,
+    ProductionImport,
     ProductionObservation,
 )
 from pyracast.plants.numerics import PowerInterval
@@ -124,6 +127,18 @@ class AuditContext:
     origin: ProductionOrigin = "editor"
     file_name: str = ""
     file_sha256: str = ""
+    import_key: UUID | None = None
+
+
+@dataclass(frozen=True)
+class ProductionImportMetadata:
+    import_key: UUID
+    file_sha256: str
+    file_name: str
+    unit: str
+
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def validate_batch(unit: str, count: int) -> None:
@@ -177,10 +192,18 @@ def lock_production_configuration(
         plants = plants.select_for_update()
     region = regions.get(pk=region_id, tenant_id=tenant_id)
     plant = plants.get(pk=plant_id, region=region)
-    configuration = PlantConfiguration.objects.get(pk=configuration_id, plant=plant)
-    if not configuration_is_current(configuration):
+    submitted = PlantConfiguration.objects.get(pk=configuration_id, plant=plant)
+    current = (
+        submitted if plant.current_configuration_id == submitted.pk else plant.current_configuration
+    )
+    if (
+        current is None
+        or not configuration_is_current(current)
+        or (submitted.measurement_basis, submitted.code_run)
+        != (current.measurement_basis, current.code_run)
+    ):
         raise ValidationError(DETAILS_CHANGED)
-    return configuration
+    return current
 
 
 def _replays(
@@ -192,7 +215,8 @@ def _replays(
     if (
         head is None
         or head.supersedes_id != change.expected_revision_id
-        or head.configuration_id != configuration.pk
+        or (head.measurement_basis, head.code_run)
+        != (configuration.measurement_basis, configuration.code_run)
     ):
         return False
     if change.action == "revert":
@@ -236,24 +260,13 @@ def prepare_production_changes(
     heads = list(
         ProductionObservation.objects.filter(
             plant_id=configuration.plant_id,
+            measurement_basis=configuration.measurement_basis,
             code_run=configuration.code_run,
             is_current=True,
             starts_at__lt=max(end for _, end in spans),
             ends_at__gt=spans[0][0],
         ).order_by("starts_at")
     )
-    run0_heads: dict[tuple[datetime, datetime], int] = {}
-    if configuration.code_run > 0 and not capture_revisions:
-        run0_heads = {
-            (row.starts_at, row.ends_at): row.pk
-            for row in ProductionObservation.objects.filter(
-                plant_id=configuration.plant_id,
-                code_run=0,
-                is_current=True,
-                starts_at__lt=max(end for _, end in spans),
-                ends_at__gt=spans[0][0],
-            )
-        }
     indexed = {(row.starts_at, row.ends_at): row for row in heads}
     live = [row for row in heads if not row.is_reverted]
     live_starts, live_ends = [row.starts_at for row in live], [row.ends_at for row in live]
@@ -261,16 +274,6 @@ def prepare_production_changes(
     for change, (start, end, value, quality, source) in zip(changes, normalized, strict=True):
         previous = indexed.get((start, end))
         replayed = False
-        if (
-            not capture_revisions
-            and change.expected_revision_id is not None
-            and run0_heads.get((start, end)) == change.expected_revision_id
-        ):
-            raise ValidationError(
-                gettext(
-                    "This value was saved with earlier technical details and cannot be changed."
-                )
-            )
         if not capture_revisions and (previous.pk if previous else None) != (
             change.expected_revision_id
         ):
@@ -279,12 +282,6 @@ def prepare_production_changes(
             ):
                 raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
             replayed = True
-        if previous is not None and previous.configuration_id != configuration.pk:
-            raise ValidationError(
-                gettext(
-                    "This value was saved with earlier technical details and cannot be changed."
-                )
-            )
         if change.action == "revert" and (
             previous is None or (not allow_replay and previous.is_reverted)
         ):
@@ -329,8 +326,78 @@ def capacity_warnings(
     return warnings
 
 
+def _interval_minutes(spans: list[tuple[datetime, datetime]]) -> int | None:
+    durations = {int((end - start).total_seconds() // 60) for start, end in spans}
+    return next(iter(durations)) if len(durations) == 1 else None
+
+
+def _validate_import_metadata(
+    metadata: ProductionImportMetadata, unit: str
+) -> ProductionImportMetadata:
+    file_name = metadata.file_name.strip()
+    if (
+        not file_name
+        or len(file_name) > 255
+        or not _SHA256_RE.fullmatch(metadata.file_sha256)
+        or metadata.unit != unit
+    ):
+        raise ValidationError(UNEXPECTED)
+    return ProductionImportMetadata(metadata.import_key, metadata.file_sha256, file_name, unit)
+
+
+def _validate_audit(audit: AuditContext, unit: str) -> ProductionImportMetadata | None:
+    if audit.origin == "csv_import":
+        if audit.import_key is None:
+            raise ValidationError(UNEXPECTED)
+        return _validate_import_metadata(
+            ProductionImportMetadata(audit.import_key, audit.file_sha256, audit.file_name, unit),
+            unit,
+        )
+    if audit.import_key is not None:
+        raise ValidationError(UNEXPECTED)
+    return None
+
+
+def _resolve_production_import(
+    plant: Plant,
+    actor: User,
+    measurement_basis: str,
+    metadata: ProductionImportMetadata,
+    interval_minutes: int | None,
+) -> ProductionImport:
+    existing = ProductionImport.objects.filter(plant=plant, import_key=metadata.import_key).first()
+    if existing is not None:
+        if (
+            existing.file_sha256 != metadata.file_sha256
+            or existing.file_name != metadata.file_name
+            or existing.unit != metadata.unit
+            or existing.measurement_basis != measurement_basis
+            or existing.imported_by_id != actor.pk
+            or (
+                existing.interval_minutes is not None
+                and existing.interval_minutes != interval_minutes
+            )
+        ):
+            raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
+        return existing
+    return ProductionImport.objects.create(
+        plant=plant,
+        import_key=metadata.import_key,
+        file_sha256=metadata.file_sha256,
+        file_name=metadata.file_name,
+        unit=metadata.unit,
+        interval_minutes=interval_minutes,
+        measurement_basis=measurement_basis,
+        imported_by=actor,
+    )
+
+
 def _commit(
-    actor: User, configuration: PlantConfiguration, writes: list[PreparedChange]
+    actor: User,
+    configuration: PlantConfiguration,
+    writes: list[PreparedChange],
+    *,
+    production_import: ProductionImport | None = None,
 ) -> dict[tuple[datetime, datetime], int]:
     retired = [row.previous.pk for row in writes if row.previous is not None]
     if retired:
@@ -339,7 +406,9 @@ def _commit(
         ProductionObservation(
             plant_id=configuration.plant_id,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             code_run=configuration.code_run,
+            production_import=production_import,
             starts_at=row.starts_at,
             ends_at=row.ends_at,
             energy_mwh=row.energy_mwh,
@@ -461,6 +530,8 @@ def change_production(
     and changes nothing; values above the plant's capacity need `confirm_implausible`."""
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        effective_audit = audit or AuditContext()
+        import_metadata = _validate_audit(effective_audit, unit)
         configuration = lock_production_configuration(
             tenant_id, region_id, plant_id, configuration_id
         )
@@ -469,7 +540,18 @@ def change_production(
         writes = [row for row in prepared if row.writes]
         if not confirm_implausible and capacity_warnings(configuration, writes):
             raise DomainError(ErrorCode.PRODUCTION_IMPLAUSIBLE, field="changes")
-        saved = _commit(actor, configuration, writes)
+        batch = (
+            _resolve_production_import(
+                configuration.plant,
+                actor,
+                configuration.measurement_basis,
+                import_metadata,
+                _interval_minutes([(row.starts_at, row.ends_at) for row in writes]),
+            )
+            if writes and import_metadata is not None
+            else None
+        )
+        saved = _commit(actor, configuration, writes, production_import=batch)
         ids = [
             saved[(row.starts_at, row.ends_at)]
             if row.writes
@@ -482,9 +564,7 @@ def change_production(
                 plant_id=plant_id,
                 actor=actor,
                 action=PlantEventAction.PRODUCTION_CHANGED,
-                details=_audit(
-                    audit or AuditContext(), configuration_id, list(saved.values()), unchanged
-                ),
+                details=_audit(effective_audit, configuration.pk, list(saved.values()), unchanged),
             )
             request_preparation([plant_id])
         return {
@@ -514,7 +594,9 @@ def effective_manual_after_changes(
     existing = [
         row
         for row in heads.filter(
-            manual_observation_scope(configuration, configuration.code_run),
+            manual_observation_scope(
+                configuration.plant_id, configuration.measurement_basis, configuration.code_run
+            ),
             is_reverted=False,
             starts_at__lt=end,
             ends_at__gt=start,
@@ -529,7 +611,8 @@ def effective_manual_after_changes(
             boundary_active = list(
                 heads.filter(
                     bounds,
-                    configuration=configuration,
+                    plant_id=configuration.plant_id,
+                    measurement_basis=configuration.measurement_basis,
                     code_run=configuration.code_run,
                     is_reverted=False,
                     ends_at__lte=now,
@@ -537,6 +620,7 @@ def effective_manual_after_changes(
             )
     pending = [
         ProductionObservation(
+            measurement_basis=configuration.measurement_basis,
             code_run=configuration.code_run,
             starts_at=row.starts_at,
             ends_at=row.ends_at,
@@ -696,21 +780,27 @@ def import_observations(
     configuration_id: int,
     unit: str,
     observations: list[ObservationInput],
+    import_metadata: ProductionImportMetadata | None = None,
 ) -> ObservationImportResult:
     validate_batch(unit, len(observations))
+    validated_metadata = (
+        _validate_import_metadata(import_metadata, unit) if import_metadata is not None else None
+    )
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
-        configuration = PlantConfiguration.objects.get(pk=configuration_id, plant=plant)
+        configuration = lock_production_configuration(
+            tenant_id, region_id, plant_id, configuration_id
+        )
+        plant = configuration.plant
         now, zone = timezone.now(), ZoneInfo(configuration.timezone)
-        created = 0
-        ids: list[int] = []
         references: dict[date, tuple[PowerInterval, ...]] = {}
+        to_create: list[tuple[datetime, datetime, float, str, str]] = []
+        slots: list[tuple[Literal["existing", "new"], int]] = []
         for item in observations:
             start, end, value, quality, source = normalize_observation(item, unit, zone, now)
             overlap = ProductionObservation.objects.filter(
                 plant=plant,
+                measurement_basis=configuration.measurement_basis,
                 code_run=configuration.code_run,
                 starts_at__lt=end,
                 ends_at__gt=start,
@@ -720,35 +810,62 @@ def import_observations(
                 if (
                     overlap.starts_at != start
                     or overlap.ends_at != end
-                    or overlap.configuration_id != configuration.pk
                     or overlap.energy_mwh != value
                     or overlap.quality != quality
                     or overlap.source != source
                     or overlap.is_reverted
                 ):
                     raise ValidationError(OVERLAPPING)
-                ids.append(overlap.pk)
+                slots.append(("existing", overlap.pk))
                 continue
-            if not configuration_is_current(configuration):
-                raise ValidationError(DETAILS_CHANGED)
+            batch_match: int | None = None
+            for index, pending in enumerate(to_create):
+                if pending[0] < end and pending[1] > start:
+                    if pending != (start, end, value, quality, source):
+                        raise ValidationError(OVERLAPPING)
+                    batch_match = index
+                    break
+            if batch_match is not None:
+                slots.append(("new", batch_match))
+                continue
             day = start.astimezone(zone).date()
             if day not in references:
                 references[day] = reference_intervals(configuration, day, now)
             if not interval_is_covered(references[day], start, end):
                 raise DomainError(ErrorCode.ESTIMATED_ACTUALS_UNAVAILABLE)
-            saved = ProductionObservation.objects.create(
-                plant=plant,
-                configuration=configuration,
-                code_run=configuration.code_run,
-                starts_at=start,
-                ends_at=end,
-                energy_mwh=value,
-                quality=quality,
-                source=source,
-                recorded_by=actor,
+            slots.append(("new", len(to_create)))
+            to_create.append((start, end, value, quality, source))
+        created_rows: list[ProductionObservation] = []
+        if to_create:
+            batch = (
+                _resolve_production_import(
+                    plant,
+                    actor,
+                    configuration.measurement_basis,
+                    validated_metadata,
+                    _interval_minutes([(row[0], row[1]) for row in to_create]),
+                )
+                if validated_metadata is not None
+                else None
             )
-            ids.append(saved.pk)
-            created += 1
+            created_rows = ProductionObservation.objects.bulk_create(
+                ProductionObservation(
+                    plant=plant,
+                    configuration=configuration,
+                    measurement_basis=configuration.measurement_basis,
+                    code_run=configuration.code_run,
+                    production_import=batch,
+                    starts_at=start,
+                    ends_at=end,
+                    energy_mwh=value,
+                    quality=quality,
+                    source=source,
+                    recorded_by=actor,
+                )
+                for start, end, value, quality, source in to_create
+            )
+        ids = [created_rows[index].pk if kind == "new" else index for kind, index in slots]
+        created = len(created_rows)
         if created:
             record_plant_event(
                 plant_id=plant.pk,

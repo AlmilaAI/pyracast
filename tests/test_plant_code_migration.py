@@ -1274,6 +1274,7 @@ def test_p13_test_only_reverse_migrations(monkeypatch: pytest.MonkeyPatch) -> No
     obs_fields: dict[str, Any] = {
         "plant": plant3,
         "configuration": cfg,
+        "measurement_basis": cfg.measurement_basis,
         "starts_at": start,
         "ends_at": end,
         "energy_mwh": 1.0,

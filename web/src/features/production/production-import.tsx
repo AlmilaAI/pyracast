@@ -34,6 +34,7 @@ type Selection =
           status: "preview";
           fileName: string;
           sha256: string;
+          importKey: string;
           preview: Preview;
       } & ProductionFile);
 type ImportResult = components["schemas"]["ObservationImportOutput"];
@@ -51,6 +52,7 @@ function importBody(
         origin: "csv_import" as const,
         file_name: selection.fileName.slice(0, 255),
         file_sha256: selection.sha256,
+        import_key: selection.importKey,
         confirm_implausible: implausible,
     };
 }
@@ -223,6 +225,7 @@ export function ProductionImport({
                                 setSelection({
                                     ...selection,
                                     status: "preview",
+                                    importKey: crypto.randomUUID(),
                                     preview,
                                 });
                                 setPreviewRequest({ status: "idle" });

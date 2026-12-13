@@ -68,6 +68,7 @@ def _observation(configuration: PlantConfiguration, **values: Any) -> Production
         **{
             "plant_id": configuration.plant_id,
             "configuration": configuration,
+            "measurement_basis": configuration.measurement_basis,
             "starts_at": start,
             "ends_at": start + timedelta(hours=1),
             "energy_mwh": 1,
@@ -211,6 +212,7 @@ def test_a_production_revision_supersedes_the_same_plant_and_interval(
         ProductionObservation.objects.create(
             plant_id=other.plant_id,
             configuration=other,
+            measurement_basis=other.measurement_basis,
             starts_at=starts,
             ends_at=starts + timedelta(hours=1),
             energy_mwh=2,

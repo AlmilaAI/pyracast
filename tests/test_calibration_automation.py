@@ -125,6 +125,8 @@ def test_automatic_evaluation_requires_recent_holdout_but_manual_selection_remai
 def unpublished_history(
     system: System, plant: Plant, *, first: date = date(2026, 11, 1), days: int = 7
 ) -> None:
+    configuration = plant.current_configuration
+    assert configuration is not None
     observations = []
     for offset in range(days):
         day = first + timedelta(days=offset)
@@ -134,7 +136,8 @@ def unpublished_history(
             observations.append(
                 ProductionObservation(
                     plant=plant,
-                    configuration=plant.current_configuration,
+                    configuration=configuration,
+                    measurement_basis=configuration.measurement_basis,
                     starts_at=start,
                     ends_at=start + timedelta(hours=1),
                     energy_mwh=26,

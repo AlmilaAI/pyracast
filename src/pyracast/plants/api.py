@@ -224,6 +224,7 @@ class ProductionChangesView(ScopedView[Plant]):
                 values.get("origin", "editor"),
                 values.get("file_name", ""),
                 values.get("file_sha256", ""),
+                values.get("import_key"),
             ),
             confirm_implausible=values["confirm_implausible"],
         )

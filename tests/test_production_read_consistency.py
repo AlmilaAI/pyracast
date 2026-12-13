@@ -35,6 +35,7 @@ def test_production_keeps_manual_metadata_and_effective_value_from_the_same_read
             ProductionObservation.objects.create(
                 plant=plant,
                 configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 starts_at=start,
                 ends_at=start + timedelta(hours=1),
                 energy_mwh=7,

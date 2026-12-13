@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
+import type { Vocabulary } from "@/lib/vocabulary";
 import {
     ProductionHistory,
     type ShownDay,
@@ -23,6 +24,7 @@ export function ProductionSection({
     scope,
     timezone,
     configurationId,
+    basis,
     view,
     address,
     baseDay,
@@ -36,6 +38,7 @@ export function ProductionSection({
     scope: PlantScope;
     timezone: string;
     configurationId: number | undefined;
+    basis: Vocabulary["MeasurementBasis"] | undefined;
     view: PlantView<"production">;
     address: PlantAddress;
     baseDay: string | undefined;
@@ -95,6 +98,7 @@ export function ProductionSection({
                         key={`history-${configurationId}`}
                         scope={scope}
                         configuration={configurationId}
+                        basis={basis}
                         timezone={timezone}
                         day={day}
                         baseDay={baseDay}

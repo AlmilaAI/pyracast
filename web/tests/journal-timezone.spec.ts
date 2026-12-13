@@ -81,6 +81,7 @@ for (const role of ["admin", "viewer"] as const) {
             saved.set(change.starts_at, {
                 id: index + 1,
                 configuration_id: 31,
+                measurement_basis: "net_export",
                 starts_at: change.starts_at,
                 ends_at: change.ends_at,
                 energy_mwh: change.energy,

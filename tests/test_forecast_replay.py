@@ -203,6 +203,7 @@ def test_a_changed_meter_policy_is_an_input_mismatch(replay: ReplayPlant) -> Non
         ProductionObservation.objects.create(
             plant=replay.plant,
             configuration=replay.configuration,
+            measurement_basis=replay.configuration.measurement_basis,
             starts_at=pair_start + timedelta(minutes=offset),
             ends_at=pair_start + timedelta(minutes=offset + 30),
             energy_mwh=energy,
@@ -1444,6 +1445,7 @@ def _seed_real_history_for_replay(
                 ProductionObservation(
                     plant=replay.plant,
                     configuration=replay.configuration,
+                    measurement_basis=replay.configuration.measurement_basis,
                     starts_at=start,
                     ends_at=start + HOUR,
                     energy_mwh=energy,
@@ -1567,5 +1569,7 @@ def test_replay_keeps_recorded_earlier_basis_issue_with_empty_meters_after_basis
     assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
     (day,) = document["days"]
     assert day["inputs"]["kind"] == "recorded"
-    assert day["a"]["score"]["variants"]["settlement_all_hours"]["hours"] == 0
-    assert day["a"]["score"]["variants"]["provisional_all_hours"]["hours"] == 0
+    assert day["a"]["score"]["variants"]["settlement_all_hours"]["meter_mwh"] is None
+    assert "meter" in day["a"]["score"]["variants"]["settlement_all_hours"]["missing"]
+    assert day["a"]["score"]["variants"]["provisional_all_hours"]["meter_mwh"] is None
+    assert "meter" in day["a"]["score"]["variants"]["provisional_all_hours"]["missing"]

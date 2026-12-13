@@ -505,9 +505,13 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     assert retro_net.pk != live_tomorrow_net.pk
 
     # New ac_generation issues are selected cleanly while old net_export issues remain hidden.
-    retro_ac = read.retrospective(-3, time(11, 50))
-    live_past_ac = read.issue(-1, issued_at=day_ahead_decision_cutoff(past_live))
-    live_today_ac = read.issue(0, issued_at=NOW)
+    retro_ac = read.retrospective(-3, time(11, 55))
+    live_past_ac = read.issue(
+        -1,
+        issued_at=day_ahead_decision_cutoff(past_live),
+        slot_at=day_ahead_decision_cutoff(past_live) - timedelta(minutes=5),
+    )
+    live_today_ac = read.issue(0, issued_at=NOW, slot_at=NOW - timedelta(minutes=5))
     assert issued_days(read.plant.pk, today, tomorrow, known_by=NOW)[today].issue == live_today_ac
     assert issue_options(read.plant.pk, [today], known_by=NOW, today=today)[today][
         0

@@ -98,6 +98,7 @@ def test_durable_identity_recovery_obeys_promotion_and_observation_guards(
                 ProductionObservation(
                     plant=plant,
                     configuration=configuration,
+                    measurement_basis=configuration.measurement_basis,
                     starts_at=start,
                     ends_at=start + timedelta(hours=1),
                     energy_mwh=energy,
@@ -197,6 +198,7 @@ def test_zero_only_holdout_cannot_validate_first_automatic_calibration(
                 ProductionObservation(
                     plant=plant,
                     configuration=configuration,
+                    measurement_basis=configuration.measurement_basis,
                     starts_at=start,
                     ends_at=start + timedelta(hours=1),
                     energy_mwh=39 if offset < 23 else 0,

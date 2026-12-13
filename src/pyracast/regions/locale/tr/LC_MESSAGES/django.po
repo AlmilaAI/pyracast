@@ -4502,10 +4502,6 @@ msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
 msgid "This took too long. Try again later."
 msgstr "İşlem çok uzun sürdü. Daha sonra tekrar deneyin."
 
-msgid ""
-"This value was saved with earlier technical details and cannot be changed."
-msgstr "Bu değer önceki teknik bilgilerle kaydedildi ve değiştirilemez."
-
 msgid "This workspace already has a plant at this location."
 msgstr "Bu çalışma alanında bu konumda zaten bir santral var."
 

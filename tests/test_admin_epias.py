@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from html import unescape
 from re import findall
 from typing import Any, cast
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -697,7 +698,12 @@ def test_console_counts_distinct_current_file_days_from_both_import_routes(
         configuration_id=plant.current_configuration_id,
         unit="MWh",
         changes=[ProductionChange(second + hour, second + 2 * hour, None, "set", 0)],
-        audit=AuditContext(origin="csv_import", file_name="readings.csv", file_sha256="a" * 64),
+        audit=AuditContext(
+            origin="csv_import",
+            file_name="readings.csv",
+            file_sha256="a" * 64,
+            import_key=uuid4(),
+        ),
     )
     english = client.get(url)
     assert english.content.count(b"2 days from file") == 1

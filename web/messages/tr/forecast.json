@@ -140,8 +140,8 @@
         "manual": "Girilen",
         "corrected": "Düzeltildi",
         "provider_original": "Sayaç değeri: {value}",
-        "recorded_under": "Önceki teknik bilgilerle kaydedildi: {value}",
-        "recorded_under_interval": "Önceki teknik bilgilerle kaydedildi, {interval}: {value}",
+        "other_basis": "{basis}: {value}",
+        "other_basis_interval": "{basis}, {interval}: {value}",
         "save_implausible": "Yine de kaydet",
         "edit": "Düzenle",
         "edit_interval": "{interval} aralığını düzenle",
@@ -165,7 +165,6 @@
         "reasons": {
             "configuration_unavailable": "Bu santralin geçerli teknik bilgileri yok.",
             "configuration_not_current": "Önceki teknik bilgilerle kaydedilen değerler değiştirilemez.",
-            "configuration_mismatch": "Başka teknik bilgilerle kaydedilen değerler burada değiştirilemez.",
             "observation_overlap": "Kayıtlı bir değer bu aralıkla çakışıyor.",
             "interval_not_completed": "Yalnızca tamamlanmış aralıklar değiştirilebilir.",
             "unsupported_interval": "Yalnızca tam yarım saatlik veya saatlik aralıklar değiştirilebilir.",

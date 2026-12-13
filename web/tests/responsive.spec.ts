@@ -171,6 +171,7 @@ async function setup(page: Page) {
                             ? {
                                   id: 1,
                                   configuration_id: 31,
+                                  measurement_basis: "net_export",
                                   starts_at,
                                   ends_at,
                                   energy_mwh: 1.2,
@@ -190,7 +191,24 @@ async function setup(page: Page) {
                         proposal_unavailable_reason: null,
                         can_revert: observation !== null,
                         observation,
-                        previous_configuration_observations: [],
+                        other_basis_observations:
+                            hour === 10
+                                ? [
+                                      {
+                                          id: 99,
+                                          configuration_id: 30,
+                                          measurement_basis: "ac_generation",
+                                          starts_at,
+                                          ends_at,
+                                          energy_mwh: 1.35,
+                                          quality: "valid",
+                                          source: "meter",
+                                          created_at: "2026-01-08T05:00:00Z",
+                                          supersedes_id: null,
+                                          is_reverted: false,
+                                      },
+                                  ]
+                                : [],
                         revision_id: observation?.id ?? null,
                         revert_effective: null,
                         provider_originals: provider ? [provider] : [],

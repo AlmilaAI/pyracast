@@ -137,8 +137,9 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         day_start, _ = local_day_bounds(today, configuration.timezone)
         latest = (
             ProductionObservation.objects.filter(
-                manual_observation_scope(configuration, configuration.code_run),
-                plant=plant,
+                manual_observation_scope(
+                    plant.pk, configuration.measurement_basis, configuration.code_run
+                ),
                 created_at__lte=moment,
                 ends_at__lte=day_start,
             )

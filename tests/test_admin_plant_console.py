@@ -413,6 +413,7 @@ def plant_for_history_review(weather: WeatherScenario, *, with_site: bool) -> Pl
         ProductionObservation(
             plant=plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=start + offset * HOUR,
             ends_at=start + (offset + 1) * HOUR,
             energy_mwh=10.0,

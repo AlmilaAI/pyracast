@@ -165,6 +165,7 @@ class Morning:
             ProductionObservation(
                 plant=self.plant,
                 configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 starts_at=start + offset * HOUR,
                 ends_at=start + (offset + 1) * HOUR,
                 energy_mwh=energy_mwh,

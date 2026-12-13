@@ -159,6 +159,7 @@ def _seed_year_observations(
                 ProductionObservation(
                     plant=plant,
                     configuration=configuration,
+                    measurement_basis=configuration.measurement_basis,
                     starts_at=hour,
                     ends_at=hour + HOUR,
                     energy_mwh=energy,

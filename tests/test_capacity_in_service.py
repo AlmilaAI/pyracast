@@ -75,6 +75,7 @@ def meter_days(
         ProductionObservation(
             plant=site.plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=hour,
             ends_at=hour + HOUR,
             energy_mwh=energy_mwh,

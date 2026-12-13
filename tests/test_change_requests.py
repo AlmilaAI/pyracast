@@ -704,7 +704,7 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
     assert applied[1].energy_mwh == 3.5
 
     # 2. First EPİAŞ connection (in-place code_run 0 -> 1) invalidates a pre-connection fingerprint.
-    case2 = make_request_case(monkeypatch)
+    case2 = make_request_case(monkeypatch, label="conn")
     c_unconn = case2.plant.current_configuration
     assert c_unconn is not None
     req_conn = submit_production(
@@ -727,7 +727,7 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
     assert stale_fp.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED
 
     # 3. Switching basis refuses pending request with DETAILS_CHANGED.
-    case3 = make_request_case(monkeypatch)
+    case3 = make_request_case(monkeypatch, label="basis")
     c_net = case3.plant.current_configuration
     assert c_net is not None
     req_basis = submit_production(
@@ -762,27 +762,27 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
     assert str(DETAILS_CHANGED) in str(basis_err.value)
 
     # 4. Switching EPİAŞ code (code_run 1 -> 2) refuses pending request with DETAILS_CHANGED.
-    case4 = make_request_case(monkeypatch)
-    connect(case4.plant, case4.system.admin, client=_DualClient(), identity=PROVIDER_PLANT)
-    case4.plant.refresh_from_db()
-    c_code1 = case4.plant.current_configuration
+    case2.plant.refresh_from_db()
+    c_code1 = case2.plant.current_configuration
     assert c_code1 is not None
     assert c_code1.code_run == 1
     req_code = submit_production(
-        *case4.scope(case4.proposer),
+        *case2.scope(case2.proposer),
         configuration_id=c_code1.pk,
         unit="MWh",
-        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 1.5)],
+        changes=[
+            ProductionChange(slot1, slot1 + timedelta(hours=1), None, "set", 1.5),
+        ],
         reason="Before code switch",
         idempotency_key=uuid4(),
     )
-    connect(case4.plant, case4.system.admin, client=_DualClient(), identity=code_b)
-    code_detail = request_detail(Member(case4.system.member), case4.system.tenant.pk, req_code.pk)
+    connect(case2.plant, case2.system.admin, client=_DualClient(), identity=code_b)
+    code_detail = request_detail(Member(case2.system.member), case2.system.tenant.pk, req_code.pk)
     assert str(DETAILS_CHANGED) in str(code_detail["conflict"])
     with pytest.raises(ConflictError) as code_err:
         approve_request(
-            Member(case4.system.member),
-            case4.system.tenant.pk,
+            Member(case2.system.member),
+            case2.system.tenant.pk,
             req_code.pk,
             review_fingerprint=code_detail["review_fingerprint"],
         )

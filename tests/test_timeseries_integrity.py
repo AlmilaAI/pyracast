@@ -210,6 +210,7 @@ def test_database_rejects_configuration_from_another_tenant(
                 ProductionObservation.objects.create(
                     plant=first.plant,
                     configuration=second,
+                    measurement_basis=second.measurement_basis,
                     starts_at=NOW,
                     ends_at=NOW + timedelta(hours=1),
                     energy_mwh=1,

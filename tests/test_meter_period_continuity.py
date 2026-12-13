@@ -1173,9 +1173,11 @@ def satellite_scan(site: CapacitySite) -> OutageDetectionScan:
 
 
 def manual_hour(site: CapacitySite, starts_at: datetime, energy: float = 50.0) -> None:
+    configuration = configuration_of(site)
     ProductionObservation.objects.create(
         plant=site.plant,
-        configuration=configuration_of(site),
+        configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=starts_at,
         ends_at=starts_at + HOUR,
         energy_mwh=energy,
@@ -1645,6 +1647,8 @@ def weather_site(plant: Any, today: date) -> HistorySite:
         configuration.pk,
         today - 60 * DAY,
         today,
+        configuration.measurement_basis,
+        configuration.code_run,
     )
 
 
@@ -1907,9 +1911,11 @@ def test_a_measured_day_with_an_open_reread_is_scanned_at_once(
     system, plant, reread = measured_plant(monkeypatch, settings, partial=False)
     start, _ = local_day_bounds(HELD_DAY, "Europe/Istanbul")
     if arrived in ("manual_half_hour", "manual_outage"):
+        configuration = configuration_of_plant(plant)
         ProductionObservation.objects.create(
             plant=plant,
-            configuration=configuration_of_plant(plant),
+            configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=start + 13 * HOUR,
             ends_at=start + 13 * HOUR + (30 * MINUTE if arrived == "manual_half_hour" else HOUR),
             energy_mwh=27 if arrived == "manual_half_hour" else 0,
@@ -2007,6 +2013,7 @@ def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
         ProductionObservation(
             plant=plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=start,
             ends_at=start + HOUR,
             energy_mwh=55,

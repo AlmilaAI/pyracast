@@ -18,6 +18,7 @@ from pyracast.plants.availability import actual_power_intervals
 from pyracast.plants.calibration_runs import calibration_rows
 from pyracast.plants.capacity import covering, limit_changes, local_day
 from pyracast.plants.forecasting import power_limit
+from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.plants.measurements import (
     Measurement,
     production_identity_current,
@@ -36,6 +37,7 @@ from pyracast.plants.numerics import (
     RequiredWindows,
     evaluate_samples,
 )
+from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.transfer import recorded_transfer, transfer_model
 from pyracast.solar import DAYLIGHT_POLICY, daylight_window
 
@@ -343,12 +345,19 @@ def build_calibration_dataset(
     zone = ZoneInfo(configuration.timezone)
     start, _ = local_day_bounds(run.window_start, str(zone))
     _, end = local_day_bounds(run.window_end, str(zone))
-    candidates = ProductionObservation.objects.filter(
-        plant_id=run.plant_id,
-        configuration=configuration,
-        starts_at__gte=start,
-        ends_at__lte=end,
-    )
+    if run.measurement_selection_policy == MEASUREMENT_POLICY and run.code_run is not None:
+        candidates = ProductionObservation.objects.filter(
+            manual_observation_scope(run.plant_id, configuration.measurement_basis, run.code_run),
+            starts_at__gte=start,
+            ends_at__lte=end,
+        )
+    else:
+        candidates = ProductionObservation.objects.filter(
+            plant_id=run.plant_id,
+            configuration=configuration,
+            starts_at__gte=start,
+            ends_at__lte=end,
+        )
     excluded = Q(created_at__gt=run.cutoff_at) | Q(ends_at__gt=run.cutoff_at)
     if run.observation_id_cutoff is not None:
         excluded |= Q(pk__gt=run.observation_id_cutoff)

@@ -28,12 +28,13 @@ from pyracast.plants.capacity import check_rows, plant_capacity
 from pyracast.plants.layout import method_serves_rows
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
+    MeasurementBasis,
     Plant,
     PlantCapacity,
     PlantConfiguration,
     PlantSubmission,
 )
-from pyracast.plants.observations import observation_heads
+from pyracast.plants.observations import manual_observation_scope, observation_heads
 from pyracast.update_clock import qualified_zone
 
 from .inputs import recorded_in_cell
@@ -54,6 +55,8 @@ class HistorySite:
     configuration_id: int | None
     first: date
     today: date
+    measurement_basis: str
+    code_run: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +105,13 @@ def history_site(
     facts = latest_recorded_facts(plant)
     if facts is not None and recorded_in_cell(facts, region.latitude, region.longitude):
         first = max(first, facts.history_from)
+    code_run = (
+        record.code_run
+        if isinstance(record, PlantConfiguration)
+        else (
+            plant.current_configuration.code_run if plant.current_configuration is not None else 0
+        )
+    )
     return HistorySite(
         region.revision,
         rounded_point(region.latitude, region.longitude),
@@ -111,6 +121,8 @@ def history_site(
         record.pk if isinstance(record, PlantConfiguration) else plant.current_configuration_id,
         first,
         today,
+        record.measurement_basis,
+        code_run,
     )
 
 
@@ -124,7 +136,7 @@ def _connection(plant: Plant) -> EpiasConnection | None:
 def _job_days(link: EpiasConnection, site: HistorySite) -> frozenset[date]:
     """Days the meter period measured completely, and the days open work of the current
     activation is collecting."""
-    if site.configuration_id is None:
+    if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
         return frozenset()
     period = EpiasCollectionJob.objects.filter(
         meter_period_jobs(link), configuration_id=site.configuration_id
@@ -188,7 +200,12 @@ def meter_evidence(plant: Plant, site: HistorySite, now: datetime) -> MeterEvide
     start, end = _meter_bounds(site)
     observation = (
         observation_heads(cutoff=now)
-        .filter(plant=plant, starts_at__lt=end, ends_at__gt=start, ends_at__lte=now)
+        .filter(
+            manual_observation_scope(plant.pk, site.measurement_basis, site.code_run),
+            starts_at__lt=end,
+            ends_at__gt=start,
+            ends_at__lte=now,
+        )
         .order_by("-pk")
         .values_list("pk", flat=True)
         .first()
@@ -218,7 +235,14 @@ def manual_days(
     if evidence.observation_id is None:
         return frozenset()
     start, end = _meter_bounds(site)
-    rows, _ = select_plant_meter(plant, start, end, now, snapshot_ids=[])
+    rows, _ = select_plant_meter(
+        plant,
+        start,
+        end,
+        now,
+        measurement_basis=site.measurement_basis,
+        snapshot_ids=[],
+    )
     return frozenset(row.starts_at.astimezone(site.zone).date() for row in rows)
 
 

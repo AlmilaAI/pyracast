@@ -209,6 +209,7 @@ test("member submits a native production correction, sent again after a refusal 
                         ? {
                               id: 4,
                               configuration_id: 31,
+                              measurement_basis: "net_export" as const,
                               starts_at: `${date}T08:00:00+03:00`,
                               ends_at: `${date}T08:30:00+03:00`,
                               energy_mwh: 1,
@@ -355,6 +356,7 @@ test("a member's staged revert shows the post-undo value and source in the edito
             observation: {
                 id,
                 configuration_id: 31,
+                measurement_basis: "net_export" as const,
                 starts_at: at(start),
                 ends_at: at(end),
                 energy_mwh: 4,
@@ -2314,14 +2316,14 @@ test("an administrator sees why an interval cannot be edited", async ({
 }) => {
     await mockApi(page);
     await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
-    await routeUnavailableRows(page, [null, "configuration_mismatch"], "admin");
+    await routeUnavailableRows(page, [null, "observation_overlap"], "admin");
     await openPlant(page, "Production");
     const rows = page.locator(".production-table tbody tr");
     await expect(
         rows.nth(0).getByRole("button", { name: /^Edit / }),
     ).toBeVisible();
     await expect(rows.nth(1)).toContainText(
-        "Values saved with other technical details cannot be changed here.",
+        "A saved value overlaps this interval.",
     );
 });
 
@@ -2447,6 +2449,7 @@ test("a member stages several intervals of one day and sends them as one request
                     observation: {
                         id: 4,
                         configuration_id: 31,
+                        measurement_basis: "net_export" as const,
                         starts_at: `${date}T09:00:00+03:00`,
                         ends_at: `${date}T09:30:00+03:00`,
                         energy_mwh: 1,
@@ -3693,6 +3696,7 @@ test("staging both half-hour removals under one meter hour previews the restored
             observation: {
                 id,
                 configuration_id: 31,
+                measurement_basis: "net_export" as const,
                 starts_at: at(start),
                 ends_at: at(end),
                 energy_mwh: 1.5,

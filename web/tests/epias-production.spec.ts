@@ -151,8 +151,7 @@ async function productionApi(page: Page, viewer = false) {
                                   provisional: false,
                               },
                           ],
-                previous_configuration_observations:
-                    state.earlier.get(hour) ?? [],
+                other_basis_observations: state.earlier.get(hour) ?? [],
                 can_edit: true,
                 can_revert: Boolean(observation),
                 edit_unavailable_reason: null,
@@ -288,7 +287,7 @@ function oneInterval(energy: number) {
                     aggregated: false,
                 },
                 provider_originals: [],
-                previous_configuration_observations: [],
+                other_basis_observations: [],
                 can_edit: true,
                 can_revert: false,
             },
@@ -575,11 +574,11 @@ test("an implausible value is saved only after the administrator confirms it", a
     await expect(row(page, "08:00–09:00")).toContainText("2,500");
 });
 
-test("corrections recorded under an earlier configuration stay beside the intervals they overlap", async ({
+test("corrections recorded under another measurement basis stay beside the intervals they overlap", async ({
     page,
 }) => {
     const state = await productionApi(page, true);
-    const earlier = (
+    const otherBasis = (
         id: number,
         start: string,
         end: string,
@@ -587,25 +586,23 @@ test("corrections recorded under an earlier configuration stay beside the interv
     ) => ({
         id,
         configuration_id: 30,
-        configuration_revision: 1,
+        measurement_basis: "ac_generation",
         starts_at: `2026-11-09T${start}:00+03:00`,
         ends_at: `2026-11-09T${end}:00+03:00`,
         energy_mwh: energy,
         quality: "valid",
         source: "meter",
     });
-    state.earlier.set(8, [earlier(5, "08:00", "08:30", 0.25)]);
-    state.earlier.set(9, [earlier(6, "09:00", "10:00", 0.5)]);
+    state.earlier.set(8, [otherBasis(5, "08:00", "08:30", 0.25)]);
+    state.earlier.set(9, [otherBasis(6, "09:00", "10:00", 0.5)]);
     await openProduction(page);
     await expect(row(page, "08:00–09:00")).toContainText(
-        "Saved with earlier technical details, 08:00–08:30: 0.25 MWh",
+        "Inverter output, 08:00–08:30: 0.25 MWh",
     );
     await expect(row(page, "09:00–10:00")).toContainText(
-        "Saved with earlier technical details: 0.5 MWh",
+        "Inverter output: 0.5 MWh",
     );
-    await expect(row(page, "10:00–11:00")).not.toContainText(
-        "Saved with earlier technical details",
-    );
+    await expect(row(page, "10:00–11:00")).not.toContainText("Inverter output");
 });
 
 test("manual-only days distinguish absent production from a measured all-zero day", async ({
@@ -700,7 +697,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
                             source_kind: "settlement_injection",
                         },
                         provider_originals: [],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: false,
                     },
@@ -1256,7 +1253,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             effective: value(energy),
             revert_effective,
             provider_originals,
-            previous_configuration_observations: [],
+            other_basis_observations: [],
             can_edit: true,
             can_revert: true,
         });
@@ -1268,7 +1265,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             effective: null,
             revert_effective: null,
             provider_originals: [],
-            previous_configuration_observations: [],
+            other_basis_observations: [],
             can_edit: true,
             can_revert: false,
         });
@@ -1288,7 +1285,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         effective: value(1, "settlement_injection"),
                         revert_effective: null,
                         provider_originals: [provider("07:00", "08:00", 1, 1)],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: false,
                     },
@@ -1841,7 +1838,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
                         },
                         can_edit: true,
                         can_revert: true,
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         provider_originals: [
                             {
                                 starts_at: "2026-11-09T13:00:00+03:00",
@@ -2136,7 +2133,7 @@ test("editor shows bounded post-undo intervals and requires reload when the post
                                 provisional: !settled,
                             },
                         ],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: true,
                         edit_unavailable_reason: null,
@@ -2173,7 +2170,7 @@ test("editor shows bounded post-undo intervals and requires reload when the post
                             token: "v1:partial-earlier",
                         },
                         provider_originals: [],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: true,
                         edit_unavailable_reason: null,
@@ -2279,24 +2276,35 @@ test("production history shows other-basis observations under their basis name i
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
     const account = await mockApi(page);
-    await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+    const acPlant = {
+        ...plant,
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            created_at: "2026-11-01T00:00:00Z",
+            measurement_basis: "ac_generation",
+        },
+        parameters: {
+            ...plant.parameters,
+            measurement_basis: "ac_generation",
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
         route.fulfill({
             json: paged([
                 {
-                    ...plant,
-                    current_configuration: {
-                        ...plant.current_configuration,
-                        id: 32,
-                        revision: 2,
-                        created_at: "2026-11-01T00:00:00Z",
-                        measurement_basis: "ac_generation",
-                    },
-                    parameters: {
-                        ...plant.parameters,
-                        measurement_basis: "ac_generation",
-                    },
+                    ...region,
+                    reminder: null,
+                    plant: acPlant,
+                    pending_location_change: null,
                 },
             ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+        route.fulfill({
+            json: paged([acPlant]),
         }),
     );
     await page.route("**/production-source/", (route) =>
@@ -2505,7 +2513,7 @@ test("production history shows other-basis observations under their basis name i
 
     // CSV import mints a fresh UUID import_key per preview and drops it after commit.
     const csv = Buffer.from(
-        "Start,End,Actual (MWh),Status,Source\n2026-11-09T09:00:00+03:00,2026-11-09T10:00:00+03:00,250,Valid,csv\n",
+        "Start,End,Actual (MWh),Status,Source\n2026-11-09T09:00:00+03:00,2026-11-09T10:00:00+03:00,250,Normal,csv\n",
     );
     await page.getByRole("button", { name: "Import CSV", exact: true }).click();
     await page.getByLabel("CSV file", { exact: true }).setInputFiles({

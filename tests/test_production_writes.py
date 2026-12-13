@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from django.db import close_old_connections, connection, transaction
@@ -214,6 +215,7 @@ def test_production_change_event_records_origin_counts_and_file_identity(
             "origin": "csv_import",
             "file_name": "meter.csv",
             "file_sha256": "a" * 64,
+            "import_key": str(uuid4()),
             "changes": [
                 change(start, 2, kept),
                 change(start + timedelta(hours=1), 4, None),
@@ -312,12 +314,30 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
     for native in (True, False):
         result = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=native)
         row = result["intervals"][0]
+        assert row["effective"]["energy_mwh"] == 2
+        assert row["edit_unavailable_reason"] is None
+        assert row["other_basis_observations"] == []
+    revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            production_start=declared_start(plant),
+            name="New",
+            measurement_basis="ac_generation",
+        ),
+    )
+    plant.refresh_from_db()
+    for native in (True, False):
+        result = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=native)
+        row = result["intervals"][0]
         assert row["effective"] is None
-        assert row["edit_unavailable_reason"] == "configuration_mismatch"
-        [earlier] = row["previous_configuration_observations"]
+        assert row["edit_unavailable_reason"] is None
+        [earlier] = row["other_basis_observations"]
         assert earlier["id"] == saved
         assert earlier["configuration_id"] == declared.pk
-        assert earlier["configuration_revision"] == declared.revision
+        assert earlier["measurement_basis"] == "net_export"
         assert earlier["energy_mwh"] == 2
         assert result["days"][0]["total_mwh"] is None
     client = admin(system)
@@ -325,7 +345,7 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
         production_url(system, plant),
         {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "native_intervals": "true"},
     )
-    [earlier] = response.json()["intervals"][0]["previous_configuration_observations"]
+    [earlier] = response.json()["intervals"][0]["other_basis_observations"]
     assert earlier["id"] == saved
 
 
@@ -767,3 +787,118 @@ def test_csv_import_and_command_record_immutable_production_imports(
     purge_expired(NOW + RETENTION + timedelta(seconds=1))
     assert not ProductionObservation.objects.filter(plant_id=plant.pk).exists()
     assert not ProductionImport.objects.filter(plant_id=plant.pk).exists()
+
+
+def test_production_import_validation_batch_dedup_and_run_override_edges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.exceptions import ValidationError
+
+    from pyracast.plants.models import ProductionImport
+    from pyracast.plants.observations import select_manual_observations
+    from pyracast.plants.production_changes import (
+        AuditContext,
+        ObservationInput,
+        ProductionChange,
+        ProductionImportMetadata,
+        change_production,
+        import_observations,
+    )
+    from pyracast.platform_admin.production_review import _imported_days
+    from tests.support.domain import NOW
+    from tests.support.metering import connect
+    from tests.support.plant_operations import saved_actuals
+
+    system, plant = make_plant(monkeypatch)
+    c1 = plant.current_configuration
+    assert c1 is not None
+    day1 = DAY - timedelta(days=1)
+    saved_actuals(system, day1)
+    saved_actuals(system, DAY)
+    start1, _ = local_day_bounds(day1, system.binding.timezone)
+    start2, _ = local_day_bounds(DAY, system.binding.timezone)
+    client = admin(system)
+    url = production_url(system, plant) + "changes/"
+
+    # Missing file_name or file_sha256 on csv_import returns 400.
+    for bad in (
+        {"file_name": "   ", "file_sha256": "a" * 64, "import_key": str(uuid4())},
+        {"file_name": "meter.csv", "import_key": str(uuid4())},
+    ):
+        response = client.post(
+            url,
+            {
+                "configuration_id": c1.pk,
+                "unit": "MWh",
+                "origin": "csv_import",
+                "changes": [change(start1, 1.0, None)],
+                **bad,
+            },
+            content_type="application/json",
+        )
+        assert response.status_code == 400
+
+    # Direct Python calls also enforce AuditContext and ProductionImportMetadata validation.
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    for bad_audit in (
+        AuditContext("csv_import", "meter.csv", "a" * 64, None),
+        AuditContext("csv_import", " ", "a" * 64, uuid4()),
+        AuditContext("editor", "", "", uuid4()),
+    ):
+        with pytest.raises(ValidationError):
+            change_production(
+                *scope,
+                configuration_id=c1.pk,
+                unit="MWh",
+                changes=[ProductionChange(start1, start1 + timedelta(hours=1), None, "set", 1.0)],
+                audit=bad_audit,
+            )
+
+    # In-batch identical duplicate is deduplicated; conflicting in-batch overlap is refused.
+    dup = ObservationInput(start1, start1 + timedelta(hours=1), 1.5, source="csv")
+    conflict = ObservationInput(
+        start1 + timedelta(minutes=30), start1 + timedelta(hours=1), 2.0, source="csv"
+    )
+    with pytest.raises(ValidationError, match="overlap"):
+        import_observations(
+            *scope,
+            configuration_id=c1.pk,
+            unit="MWh",
+            observations=[dup, conflict],
+        )
+    dedup = import_observations(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        observations=[dup, dup],
+        import_metadata=ProductionImportMetadata(uuid4(), "e" * 64, "day1.csv", "MWh"),
+    )
+    assert dedup["created"] == 1
+    assert dedup["existing"] == 1
+    batch = ProductionImport.objects.get(plant=plant)
+    assert "day1.csv" in str(batch)
+
+    # Also import a second day on run 0, then connect (code_run 0 -> 1) and override day1
+    # with an editor entry so _imported_days drops day1 while retaining day2.
+    import_observations(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        observations=[ObservationInput(start2, start2 + timedelta(hours=1), 2.5, source="csv")],
+        import_metadata=ProductionImportMetadata(uuid4(), "f" * 64, "day2.csv", "MWh"),
+    )
+    assert _imported_days(plant) == 2
+    connect(plant, system.admin)
+    plant.refresh_from_db()
+    c_run1 = plant.current_configuration
+    assert c_run1 is not None
+    assert c_run1.code_run == 1
+    write(system, plant, [edit(start1, 9.0)])
+    assert _imported_days(plant) == 1
+
+    # Unbounded select_manual_observations returns active run and non-overridden run-0 fallback.
+    unbounded = select_manual_observations(plant.pk, c_run1.measurement_basis, 1, NOW)
+    assert [(row.starts_at, row.energy_mwh) for row in unbounded] == [
+        (start1, 9.0),
+        (start2, 2.5),
+    ]
