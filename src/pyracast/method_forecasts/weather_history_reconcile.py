@@ -6,7 +6,6 @@ from django.db import transaction
 from django.db.models import Exists, F, OuterRef, QuerySet
 from django.utils import timezone
 
-from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.hosted_weather.models import (
     OPEN_WEATHER_HISTORY_STATUSES,
@@ -22,9 +21,9 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.layout import served_plant_ids
 from pyracast.plants.models import Plant
 from pyracast.regions.models import approved_at_current_revision
-from pyracast.update_clock import QUALIFIED_ZONES, update_windows
+from pyracast.update_clock import QUALIFIED_ZONES
 
-from .retrospective_throttle import live_priority
+from .background_admission import quiet_for_planning
 from .weather_history_eligibility import (
     HistorySite,
     MeterEvidence,
@@ -91,7 +90,7 @@ class _Planner:
             if plant is None or _open_loads().filter(plant=plant).exists():
                 return
             now = _fresh_time(now)
-            if not _quiet_for_planning(now) or (site := history_site(plant, now)) is None:
+            if not quiet_for_planning(now) or (site := history_site(plant, now)) is None:
                 return
             meter = meter_evidence(plant, site, now)
             days = memoized_manual_days(plant, site, meter, now, remember=True) | meter.expected
@@ -112,12 +111,12 @@ class _Planner:
                 previous.last_acquisition,
             ) == (site, meter, last_acquisition):
                 return
-            if not _quiet_for_planning(_fresh_time(now)):
+            if not quiet_for_planning(_fresh_time(now)):
                 return
             plan = _plan_load(plant, WeatherScope(site, days), now)
             if isinstance(plan, WeatherHistoryLoad):
                 _inherit_trial_state(plan)
-                if _quiet_for_planning(_fresh_time(now)):
+                if quiet_for_planning(_fresh_time(now)):
                     plan.save()
                     self.no_work.pop(plant.pk, None)
                 return
@@ -197,10 +196,6 @@ def _open_loads() -> QuerySet[WeatherHistoryLoad]:
     return WeatherHistoryLoad.objects.filter(status__in=OPEN_WEATHER_HISTORY_STATUSES)
 
 
-def _quiet_for_planning(now: datetime) -> bool:
-    return not update_windows(now, LEASE) and not live_priority(now)
-
-
 def _fresh_time(now: datetime) -> datetime:
     return max(now, timezone.now())
 
@@ -235,7 +230,7 @@ def reconcile_weather_history(now: datetime) -> None:
     except ItemsFailedError as error:
         failures = error.count
     now = _fresh_time(now)
-    if _quiet_for_planning(now) and (candidate := _planner.candidate(now)) is not None:
+    if quiet_for_planning(now) and (candidate := _planner.candidate(now)) is not None:
         try:
             isolate(
                 (candidate,),

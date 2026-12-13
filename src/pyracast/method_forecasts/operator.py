@@ -107,6 +107,26 @@ def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
     )
 
 
+def _valid_altitude(altitude_m: float) -> bool:
+    return isfinite(altitude_m) and -12_000 <= altitude_m < 44_331
+
+
+def _lock_facts_plant(tenant_id: int, region_id: int, plant_id: int) -> Plant:
+    Tenant.objects.select_for_update(nowait=True).get(pk=tenant_id)
+    region = (
+        Region.objects.active()
+        .select_for_update(nowait=True)
+        .get(pk=region_id, tenant_id=tenant_id)
+    )
+    plant = (
+        Plant.objects.select_for_update(nowait=True, of=("self",))
+        .select_related("current_configuration")
+        .get(pk=plant_id, region=region)
+    )
+    plant.region = region
+    return plant
+
+
 def store_facts(
     actor: User,
     plant: Plant,
@@ -118,7 +138,7 @@ def store_facts(
     region_revision: int,
 ) -> PlantMethodFacts:
     require_platform_admin(actor)
-    if not isfinite(altitude_m) or not -12_000 <= altitude_m < 44_331:
+    if not _valid_altitude(altitude_m):
         raise DomainError(ErrorCode.INVALID_REQUEST, ALTITUDE_REQUIRED, field="altitude_m")
     reason = reason.strip()
     if not reason:
@@ -128,13 +148,8 @@ def store_facts(
     try:
         with transaction.atomic():
             require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
-            Tenant.objects.select_for_update(nowait=True).get(pk=plant.region.tenant_id)
-            region = Region.objects.active().select_for_update(nowait=True).get(pk=plant.region_id)
-            plant = (
-                Plant.objects.select_for_update(nowait=True, of=("self",))
-                .select_related("current_configuration")
-                .get(pk=plant.pk, region=region)
-            )
+            plant = _lock_facts_plant(plant.region.tenant_id, plant.region_id, plant.pk)
+            region = plant.region
             if not qualified_zone(region.timezone):
                 raise DomainError(
                     ErrorCode.INVALID_REQUEST,

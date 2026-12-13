@@ -4,12 +4,12 @@ from enum import StrEnum
 from django.db.models import Q
 
 from pyracast.background.clock import Clock
-from pyracast.background.deadlines import DISPATCH_RESERVATION
+from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import holding
 from pyracast.hosted_weather.models import WeatherHistoryLoad, WeatherHistoryStatus
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.models import Plant
-from pyracast.update_clock import in_update_window
+from pyracast.update_clock import in_update_window, update_windows
 
 from .models import RetrospectiveUnit, UnitStatus
 from .retrospective_throttle import live_priority
@@ -45,6 +45,10 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
 
 def quiet(now: datetime) -> bool:
     return not unit_in_flight(now) and not live_priority(now)
+
+
+def quiet_for_planning(now: datetime) -> bool:
+    return not update_windows(now, LEASE) and not live_priority(now)
 
 
 def may_claim_background(now: datetime, kind: BackgroundKind, job_id: int) -> bool:

@@ -1,9 +1,11 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal, TypedDict, cast
 
 from django.db.models import QuerySet
+from django.db.models.expressions import Combinable
 
 from pyracast.forecast_method.contract import (
     Member,
@@ -14,7 +16,11 @@ from pyracast.forecast_method.contract import (
     WeatherHour,
 )
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
+from pyracast.hosted_weather.points import (
+    coordinate_decimal,
+    coordinate_decimal_sql,
+    rounded_point,
+)
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
@@ -71,6 +77,31 @@ class Prepared:
 
 def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
     return rounded_point(facts.latitude, facts.longitude) == rounded_point(latitude, longitude)
+
+
+def facts_in_cell_queryset(
+    latitude: float | Decimal | Combinable,
+    longitude: float | Decimal | Combinable,
+) -> QuerySet[PlantMethodFacts]:
+    lat = coordinate_decimal(latitude) if isinstance(latitude, float) else latitude
+    lon = coordinate_decimal(longitude) if isinstance(longitude, float) else longitude
+    return PlantMethodFacts.objects.alias(
+        cell_latitude=coordinate_decimal_sql("latitude"),
+        cell_longitude=coordinate_decimal_sql("longitude"),
+    ).filter(cell_latitude=lat, cell_longitude=lon)
+
+
+def latest_facts_in_cell(
+    plant_id: int,
+    latitude: float,
+    longitude: float,
+    *,
+    as_of: datetime | None = None,
+) -> PlantMethodFacts | None:
+    rows = facts_in_cell_queryset(latitude, longitude).filter(plant_id=plant_id)
+    if as_of is not None:
+        rows = rows.filter(recorded_at__lte=as_of)
+    return rows.order_by("-revision").first()
 
 
 class RecordedSite(TypedDict):
