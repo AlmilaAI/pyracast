@@ -42,7 +42,13 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
+from pyracast.plants.observations import (
+    boundary_overlap_filter,
+    manual_observation_scope,
+    observation_heads,
+    run_values,
+    select_manual_observations,
+)
 from pyracast.provider_readings import decode_provider_hour
 
 
@@ -147,17 +153,6 @@ def _code_run_at(configuration: PlantConfiguration, cutoff: datetime) -> int:
     return _resolved_run(configuration.code_run, starts, cutoff)
 
 
-def _manual_scope(configuration: PlantConfiguration, run: int) -> Q:
-    own = Q(configuration=configuration, code_run=run)
-    if run == 0:
-        return own
-    return own | Q(
-        plant_id=configuration.plant_id,
-        code_run=0,
-        configuration__measurement_basis=configuration.measurement_basis,
-    )
-
-
 def latest_measurement_day(
     configuration: PlantConfiguration,
     completed_before: datetime,
@@ -170,7 +165,7 @@ def latest_measurement_day(
     run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     manual_heads = heads.filter(
-        _manual_scope(configuration, run),
+        manual_observation_scope(configuration, run),
         ends_at__lte=completed_before,
         is_reverted=False,
     )
@@ -357,43 +352,18 @@ def _select_sources(
                 if _resolved_run(row.code_run, starts, cutoff) == active_run
             ]
         active_basis = configurations[-1].measurement_basis
-        active_ids = {row.pk for row in active_configs}
-        scope = Q(configuration_id__in=active_ids, code_run=active_run)
-        if active_run > 0:
-            scope |= Q(
-                plant_id=plant_id,
-                code_run=0,
-                configuration__measurement_basis=active_basis,
-            )
-        eligible = list(
-            heads_query.filter(
-                scope,
-                is_reverted=False,
-                starts_at__lt=end,
-                ends_at__gt=start,
-                ends_at__lte=cutoff,
-            ).order_by("starts_at", "id")
-        )
-        if active_run > 0:
-            bounds = boundary_overlap_filter(
-                [row for row in eligible if row.code_run == 0], start, end
-            )
-            if bounds is not None:
-                eligible.extend(
-                    heads_query.filter(
-                        bounds,
-                        configuration_id__in=active_ids,
-                        code_run=active_run,
-                        is_reverted=False,
-                        ends_at__lte=cutoff,
-                    )
-                )
         # Active-run entries stay scoped to their own configuration for pairing and provider
         # masking; eligible pre-meter fallbacks keep their original configuration for pairing
         # when present, and also mask overlapping provider readings across configurations.
-        for observation in run_values(eligible, active_run):
-            if not (observation.starts_at < end and observation.ends_at > start):
-                continue
+        for observation in select_manual_observations(
+            active_configs,
+            active_run,
+            active_basis,
+            cutoff,
+            start=start,
+            end=end,
+            observation_id_cutoff=observation_id_cutoff,
+        ):
             if observation.code_run == active_run:
                 manual[observation.configuration_id].append(observation)
             else:

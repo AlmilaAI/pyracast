@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
@@ -37,7 +36,12 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.numerics import PowerInterval
-from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
+from pyracast.plants.observations import (
+    boundary_overlap_filter,
+    manual_observation_scope,
+    observation_heads,
+    run_values,
+)
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.preparation import request_preparation
 from pyracast.regions.models import Region
@@ -506,18 +510,11 @@ def effective_manual_after_changes(
     prepared: list[PreparedChange],
 ) -> list[ProductionObservation]:
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
-    scope = Q(configuration=configuration, code_run=configuration.code_run)
-    if configuration.code_run > 0:
-        scope |= Q(
-            plant_id=configuration.plant_id,
-            code_run=0,
-            configuration__measurement_basis=configuration.measurement_basis,
-        )
     heads = observation_heads(cutoff=now)
     existing = [
         row
         for row in heads.filter(
-            scope,
+            manual_observation_scope(configuration, configuration.code_run),
             is_reverted=False,
             starts_at__lt=end,
             ends_at__gt=start,
