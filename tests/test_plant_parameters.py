@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 from io import StringIO
 from math import copysign
 from threading import Barrier
@@ -217,6 +217,28 @@ def test_a_change_of_any_declared_value_advances_the_revision(approved: bool, fi
     assert response.status_code == 200, response.content
     assert response.json()["parameters_revision"] == seen + 1
     assert save(client, system, plant, expected_revision=seen).status_code == 409
+
+
+@pytest.mark.parametrize("approved", [False, True], ids=["pending", "approved"])
+def test_a_parameter_edit_refuses_a_production_start_after_today(approved: bool) -> None:
+    system, plant = declared_plant(approved=approved)
+    client = session(system.member)
+    seen = listed(client, system)["parameters_revision"]
+    written = declarations(plant)
+
+    refused = save(
+        client,
+        system,
+        plant,
+        production_start=plant_today() + timedelta(days=1),
+        expected_revision=seen,
+    )
+
+    assert refused.status_code == 400, refused.content
+    assert refused.json()["fields"] == {"production_start": "Choose today or an earlier day."}
+    assert listed(client, system)["parameters_revision"] == seen
+    assert declared_start(plant) == START
+    assert declarations(plant) == written
 
 
 def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_approval() -> None:
