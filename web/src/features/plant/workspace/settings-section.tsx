@@ -447,6 +447,9 @@ function TechnicalDetails({
                                 ? labels("stationAcClearedHint")
                                 : invEquivalent
                         }
+                        secondaryHint={
+                            stationAcWarning ? invEquivalent : undefined
+                        }
                         onChange={(event) => {
                             const control = event.currentTarget;
                             control.setCustomValidity(
@@ -462,9 +465,6 @@ function TechnicalDetails({
                             });
                         }}
                     />
-                    {stationAcWarning && invEquivalent && (
-                        <p className="field-hint">{invEquivalent}</p>
-                    )}
                     {invState.dotIssue && (
                         <ThousandsDotWarning
                             issue={invState.dotIssue}
