@@ -369,7 +369,9 @@ for (const language of ["en", "tr"] as const) {
                 document.querySelectorAll<HTMLElement>(".chart-column > div"),
             );
             return Math.max(
-                ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
+                ...bars.map((bar) =>
+                    Number.parseFloat(bar.style.height || "0"),
+                ),
             );
         });
         expect(normalMaxHeight).toBe(100);
@@ -384,7 +386,9 @@ for (const language of ["en", "tr"] as const) {
                 document.querySelectorAll<HTMLElement>(".chart-column > div"),
             );
             return Math.max(
-                ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
+                ...bars.map((bar) =>
+                    Number.parseFloat(bar.style.height || "0"),
+                ),
             );
         });
         expect(scenarioMaxHeight).toBe(100);
@@ -546,7 +550,9 @@ for (const { language, width, height } of MATRIX) {
             }),
         );
 
-        await page.goto("/app/w/1/plants/11/production/?view=comparison&range=7d");
+        await page.goto(
+            "/app/w/1/plants/11/production/?view=comparison&range=7d",
+        );
         await expect(
             page.getByText(
                 tr
@@ -675,7 +681,9 @@ for (const { language, width, height } of MATRIX) {
         await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
         await expect(
             page.getByText(
-                tr ? "Günlük toplam: 123\u00a0kWh" : "Daily total: 123\u00a0kWh",
+                tr
+                    ? "Günlük toplam: 123\u00a0kWh"
+                    : "Daily total: 123\u00a0kWh",
             ),
         ).toBeVisible();
         await expect(
@@ -683,7 +691,9 @@ for (const { language, width, height } of MATRIX) {
         ).toBeVisible();
         await expect(
             page.getByText(
-                tr ? "Sayaç değeri: 120\u00a0kWh" : "Meter reading: 120\u00a0kWh",
+                tr
+                    ? "Sayaç değeri: 120\u00a0kWh"
+                    : "Meter reading: 120\u00a0kWh",
             ),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
@@ -722,9 +732,7 @@ for (const { language, width, height } of MATRIX) {
         );
         await expect(energyInput).toHaveValue(tr ? "123,456" : "123.456");
         await expect(
-            page.getByText(
-                tr ? "= 0,123456\u00a0MWh" : "= 0.123456\u00a0MWh",
-            ),
+            page.getByText(tr ? "= 0,123456\u00a0MWh" : "= 0.123456\u00a0MWh"),
         ).toBeVisible();
         await expect(
             page.getByText(
@@ -902,21 +910,22 @@ for (const { language, width, height } of MATRIX) {
             if (route.request().method() === "POST") {
                 const body = route.request().postDataJSON();
                 outagePayloads.push(body);
-                const created: Mock<Schemas["IncidentPage"]["results"][number]> =
-                    {
-                        id: 99,
-                        kind: "panels",
-                        title: body.title,
-                        notes: "",
-                        starts_at: "2026-11-09T00:00:00+03:00",
-                        ends_at: null,
-                        effect: "reduced_capacity",
-                        stations_out: [],
-                        available_dc_mw: body.available_dc_mw,
-                        status: "active",
-                        revision: 1,
-                        pending_request_id: null,
-                    };
+                const created: Mock<
+                    Schemas["IncidentPage"]["results"][number]
+                > = {
+                    id: 99,
+                    kind: "panels",
+                    title: body.title,
+                    notes: "",
+                    starts_at: "2026-11-09T00:00:00+03:00",
+                    ends_at: null,
+                    effect: "reduced_capacity",
+                    stations_out: [],
+                    available_dc_mw: body.available_dc_mw,
+                    status: "active",
+                    revision: 1,
+                    pending_request_id: null,
+                };
                 outages.push(created);
                 return route.fulfill({ status: 201, json: created });
             }
@@ -1002,7 +1011,9 @@ for (const { language, width, height } of MATRIX) {
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
         await expect(page.locator(".field-dot-warning")).toContainText(
-            tr ? /1\.200 içindeki noktayı kontrol edin/ : /Check the dot in 1\.200/,
+            tr
+                ? /1\.200 içindeki noktayı kontrol edin/
+                : /Check the dot in 1\.200/,
         );
         expect(outagePayloads).toHaveLength(0);
 
@@ -1237,9 +1248,7 @@ for (const { language, width, height } of MATRIX) {
 
         await page.goto("/app/w/1/plants/11/settings/?view=sales");
         await expect(
-            page.getByText(
-                tr ? "Bağlantı gücü (kW)" : "Connection power (kW)",
-            ),
+            page.getByText(tr ? "Bağlantı gücü (kW)" : "Connection power (kW)"),
         ).toBeVisible();
         await expect(page.getByText("600\u00a0kW")).toBeVisible();
         await expectNoHorizontalOverflow(page);
