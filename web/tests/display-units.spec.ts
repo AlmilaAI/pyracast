@@ -265,12 +265,28 @@ async function triggerPoll(page: Page, getCount: () => number) {
     await expect.poll(getCount).toBeGreaterThan(before);
 }
 
-for (const language of ["en", "tr"] as const) {
+const MATRIX = [
+    { language: "en", width: 1280, height: 800 },
+    { language: "en", width: 390, height: 844 },
+    { language: "tr", width: 1280, height: 800 },
+    { language: "tr", width: 390, height: 844 },
+] as const;
+
+async function expectNoHorizontalOverflow(page: Page) {
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+    ).toBe(true);
+}
+
+for (const { language, width, height } of MATRIX) {
     const tr = language === "tr";
 
-    test(`P7 portfolio, forecast and CSV download render 800 kW unlicensed plant in kWp/kWh/kW (${language})`, async ({
+    test(`P7 portfolio, forecast and CSV download render 800 kW unlicensed plant in kWp/kWh/kW (${language}, ${width}px)`, async ({
         page,
     }) => {
+        await page.setViewportSize({ width, height });
         await setupPlantApi(page, { language });
         await page.route("**/api/**/forecast/**", (route) =>
             route.fulfill({
@@ -280,6 +296,7 @@ for (const language of ["en", "tr"] as const) {
 
         await page.goto("/app/w/1/");
         await expect(page.getByText("800\u00a0kWp")).toBeVisible();
+        await expectNoHorizontalOverflow(page);
         await page.getByRole("button", { name: /Roof 800 kW/ }).click();
 
         await expect(
@@ -294,6 +311,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(table).toContainText("kWh");
         await expect(table).toContainText("642");
         await expect(table).not.toContainText("MWh");
+        await expectNoHorizontalOverflow(page);
 
         const [download] = await Promise.all([
             page.waitForEvent("download"),
@@ -315,821 +333,955 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("P7 30 kW unlicensed roof at 390 px renders peak chart bars at full height for normal and outage scenarios (D11)", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await setupPlantApi(page, { currentPlant: ROOF_30_PLANT, language: "en" });
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
 
-    let scenario = false;
-    await page.route("**/api/**/forecast/**", (route) => {
-        const url = new URL(route.request().url());
-        const date = url.searchParams.get("date") ?? "2026-11-11";
-        return route.fulfill({
-            json: scenario
-                ? makeForecastPayload(date, 0.13684, 0.02436, {
-                      totalMwh: 0.06842,
-                      peakPowerMw: 0.01218,
-                  })
-                : makeForecastPayload(date, 0.13684, 0.02436),
+    test(`P7 30 kW unlicensed roof at 390 px renders peak chart bars at full height for normal and outage scenarios (${language}, D11)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await setupPlantApi(page, { currentPlant: ROOF_30_PLANT, language });
+
+        let scenario = false;
+        await page.route("**/api/**/forecast/**", (route) => {
+            const url = new URL(route.request().url());
+            const date = url.searchParams.get("date") ?? "2026-11-11";
+            return route.fulfill({
+                json: scenario
+                    ? makeForecastPayload(date, 0.13684, 0.02436, {
+                          totalMwh: 0.06842,
+                          peakPowerMw: 0.01218,
+                      })
+                    : makeForecastPayload(date, 0.13684, 0.02436),
+            });
         });
-    });
 
-    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
-    await expect(page.getByText("136.8\u00a0kWh")).toBeVisible();
-    await expect(page.getByText("Average power (kW)")).toBeVisible();
-    const normalMaxHeight = await page.evaluate(() => {
-        const bars = Array.from(
-            document.querySelectorAll<HTMLElement>(".chart-column > div"),
-        );
-        return Math.max(
-            ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
-        );
-    });
-    expect(normalMaxHeight).toBe(100);
+        await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
+        await expect(
+            page.getByText(tr ? "136,8\u00a0kWh" : "136.8\u00a0kWh"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Ortalama güç (kW)" : "Average power (kW)"),
+        ).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+        const normalMaxHeight = await page.evaluate(() => {
+            const bars = Array.from(
+                document.querySelectorAll<HTMLElement>(".chart-column > div"),
+            );
+            return Math.max(
+                ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
+            );
+        });
+        expect(normalMaxHeight).toBe(100);
 
-    scenario = true;
-    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-12");
-    await expect(page.getByText("68.4\u00a0kWh")).toBeVisible();
-    const scenarioMaxHeight = await page.evaluate(() => {
-        const bars = Array.from(
-            document.querySelectorAll<HTMLElement>(".chart-column > div"),
-        );
-        return Math.max(
-            ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
-        );
+        scenario = true;
+        await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-12");
+        await expect(
+            page.getByText(tr ? "68,4\u00a0kWh" : "68.4\u00a0kWh"),
+        ).toBeVisible();
+        const scenarioMaxHeight = await page.evaluate(() => {
+            const bars = Array.from(
+                document.querySelectorAll<HTMLElement>(".chart-column > div"),
+            );
+            return Math.max(
+                ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
+            );
+        });
+        expect(scenarioMaxHeight).toBe(100);
     });
-    expect(scenarioMaxHeight).toBe(100);
-});
+}
 
-test("P7 comparison distinguishes 4 kWh diffs (0.454/0.450 & 0.456/0.452) and multi-day 0.001 vs 0.004 MWh MAE (D3, D7)", async ({
-    page,
-}) => {
-    await setupPlantApi(page, { language: "en" });
-    await page.route("**/api/**/performance/**", (route) =>
-        route.fulfill({
-            json: answer("PerformanceOutput", {
-                display_units: unlicensed800KwUnits,
-                plant_id: 21,
-                configuration_id: 31,
-                timezone: "Europe/Istanbul",
-                start_date: "2026-11-08",
-                end_date: "2026-11-09",
-                evaluated_at: "2026-11-10T10:00:00Z",
-                forecast_times: [],
-                forecast_time: null,
-                requested_days: 2,
-                matched_days: 2,
-                daily_mae_mwh: 0.004,
-                matched_hours: 4,
-                hourly_mae_mwh: 0.004,
-                plan_comparison: {
-                    mode: "automatic",
-                    source: "first_kgup",
-                    availability: "available",
-                    live_forecast_days: 2,
-                    historical_forecast_days: 0,
-                    historical_assumed_days: 0,
-                    incompatible_plan_days: 0,
+for (const { language, width, height } of MATRIX) {
+    const tr = language === "tr";
+
+    test(`P7 comparison distinguishes 4 kWh diffs (0.454/0.450 & 0.456/0.452) and multi-day 0.001 vs 0.004 MWh MAE (${language}, ${width}px, D3, D7)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height });
+        await setupPlantApi(page, { language });
+        await page.route("**/api/**/performance/**", (route) =>
+            route.fulfill({
+                json: answer("PerformanceOutput", {
+                    display_units: unlicensed800KwUnits,
+                    plant_id: 21,
+                    configuration_id: 31,
+                    timezone: "Europe/Istanbul",
+                    start_date: "2026-11-08",
+                    end_date: "2026-11-09",
+                    evaluated_at: "2026-11-10T10:00:00Z",
+                    forecast_times: [],
+                    forecast_time: null,
+                    requested_days: 2,
+                    matched_days: 2,
+                    daily_mae_mwh: 0.004,
                     matched_hours: 4,
-                    planned_hours: 4,
-                    provisional_hours: 0,
-                    compared_hour_days: 2,
-                    forecast_closer_days: 2,
-                    plan_closer_days: 0,
-                    equal_days: 0,
-                    compared_plan_days: 2,
-                    forecast_hourly_mae_mwh: 0.004,
-                    plan_hourly_mae_mwh: 0.008,
-                    forecast_hourly_error_sum_mwh: 0.016,
-                    plan_hourly_error_sum_mwh: 0.032,
-                    forecast_daily_mae_mwh: 0.001,
-                    plan_daily_mae_mwh: 0.004,
-                    financial_scenario: null,
-                },
-                days: [
-                    {
-                        date: "2026-11-08",
-                        status: "matched",
-                        reason: null,
-                        issue: forecastIssue,
-                        forecast_slot_at: forecastIssue.slot_at,
-                        measured_energy_mwh: 0.454,
-                        predicted_energy_mwh: 0.45,
-                        error_mwh: -0.004,
-                        provisional_production: "none",
-                        matched_hours: 2,
-                        hourly_mae_mwh: 0.004,
-                        plan_comparison: {
-                            source: "first_kgup",
-                            measurement_basis: "ac_generation",
-                            measurement_basis_matches: true,
-                            decision_at: forecastIssue.issued_at,
-                            comparison_cutoff_at: forecastIssue.issued_at,
-                            retrieved_at: forecastIssue.issued_at,
+                    hourly_mae_mwh: 0.004,
+                    plan_comparison: {
+                        mode: "automatic",
+                        source: "first_kgup",
+                        availability: "available",
+                        live_forecast_days: 2,
+                        historical_forecast_days: 0,
+                        historical_assumed_days: 0,
+                        incompatible_plan_days: 0,
+                        matched_hours: 4,
+                        planned_hours: 4,
+                        provisional_hours: 0,
+                        compared_hour_days: 2,
+                        forecast_closer_days: 2,
+                        plan_closer_days: 0,
+                        equal_days: 0,
+                        compared_plan_days: 2,
+                        forecast_hourly_mae_mwh: 0.004,
+                        plan_hourly_mae_mwh: 0.008,
+                        forecast_hourly_error_sum_mwh: 0.016,
+                        plan_hourly_error_sum_mwh: 0.032,
+                        forecast_daily_mae_mwh: 0.001,
+                        plan_daily_mae_mwh: 0.004,
+                        financial_scenario: null,
+                    },
+                    days: [
+                        {
+                            date: "2026-11-08",
+                            status: "matched",
+                            reason: null,
+                            issue: forecastIssue,
                             forecast_slot_at: forecastIssue.slot_at,
-                            forecast_issued_at: forecastIssue.issued_at,
-                            forecast_calculated_at: forecastIssue.issued_at,
-                            forecast_configuration_assumed: false,
-                            planned_hours: 2,
+                            measured_energy_mwh: 0.454,
+                            predicted_energy_mwh: 0.45,
+                            error_mwh: -0.004,
+                            provisional_production: "none",
                             matched_hours: 2,
-                            forecast_hourly_mae_mwh: 0.004,
-                            plan_hourly_mae_mwh: 0.008,
-                            planned_energy_mwh: 0.462,
-                            plan_error_mwh: 0.008,
+                            hourly_mae_mwh: 0.004,
+                            plan_comparison: {
+                                source: "first_kgup",
+                                measurement_basis: "ac_generation",
+                                measurement_basis_matches: true,
+                                decision_at: forecastIssue.issued_at,
+                                comparison_cutoff_at: forecastIssue.issued_at,
+                                retrieved_at: forecastIssue.issued_at,
+                                forecast_slot_at: forecastIssue.slot_at,
+                                forecast_issued_at: forecastIssue.issued_at,
+                                forecast_calculated_at: forecastIssue.issued_at,
+                                forecast_configuration_assumed: false,
+                                planned_hours: 2,
+                                matched_hours: 2,
+                                forecast_hourly_mae_mwh: 0.004,
+                                plan_hourly_mae_mwh: 0.008,
+                                planned_energy_mwh: 0.462,
+                                plan_error_mwh: 0.008,
+                                hours: [
+                                    {
+                                        start: "2026-11-08T08:00:00Z",
+                                        end: "2026-11-08T09:00:00Z",
+                                        actual_energy_mwh: 0.454,
+                                        forecast_energy_mwh: 0.45,
+                                        planned_energy_mwh: 0.462,
+                                    },
+                                ],
+                            },
                             hours: [
                                 {
                                     start: "2026-11-08T08:00:00Z",
                                     end: "2026-11-08T09:00:00Z",
-                                    actual_energy_mwh: 0.454,
-                                    forecast_energy_mwh: 0.45,
-                                    planned_energy_mwh: 0.462,
+                                    measured_energy_mwh: 0.454,
+                                    predicted_energy_mwh: 0.45,
+                                    error_mwh: -0.004,
+                                    provisional_production: false,
                                 },
                             ],
                         },
-                        hours: [
-                            {
-                                start: "2026-11-08T08:00:00Z",
-                                end: "2026-11-08T09:00:00Z",
-                                measured_energy_mwh: 0.454,
-                                predicted_energy_mwh: 0.45,
-                                error_mwh: -0.004,
-                                provisional_production: false,
-                            },
-                        ],
-                    },
-                    {
-                        date: "2026-11-09",
-                        status: "matched",
-                        reason: null,
-                        issue: forecastIssue,
-                        forecast_slot_at: forecastIssue.slot_at,
-                        measured_energy_mwh: 0.456,
-                        predicted_energy_mwh: 0.452,
-                        error_mwh: -0.004,
-                        provisional_production: "none",
-                        matched_hours: 2,
-                        hourly_mae_mwh: 0.004,
-                        plan_comparison: {
-                            source: "first_kgup",
-                            measurement_basis: "ac_generation",
-                            measurement_basis_matches: true,
-                            decision_at: forecastIssue.issued_at,
-                            comparison_cutoff_at: forecastIssue.issued_at,
-                            retrieved_at: forecastIssue.issued_at,
+                        {
+                            date: "2026-11-09",
+                            status: "matched",
+                            reason: null,
+                            issue: forecastIssue,
                             forecast_slot_at: forecastIssue.slot_at,
-                            forecast_issued_at: forecastIssue.issued_at,
-                            forecast_calculated_at: forecastIssue.issued_at,
-                            forecast_configuration_assumed: false,
-                            planned_hours: 2,
+                            measured_energy_mwh: 0.456,
+                            predicted_energy_mwh: 0.452,
+                            error_mwh: -0.004,
+                            provisional_production: "none",
                             matched_hours: 2,
-                            forecast_hourly_mae_mwh: 0.004,
-                            plan_hourly_mae_mwh: 0.008,
-                            planned_energy_mwh: 0.464,
-                            plan_error_mwh: 0.008,
+                            hourly_mae_mwh: 0.004,
+                            plan_comparison: {
+                                source: "first_kgup",
+                                measurement_basis: "ac_generation",
+                                measurement_basis_matches: true,
+                                decision_at: forecastIssue.issued_at,
+                                comparison_cutoff_at: forecastIssue.issued_at,
+                                retrieved_at: forecastIssue.issued_at,
+                                forecast_slot_at: forecastIssue.slot_at,
+                                forecast_issued_at: forecastIssue.issued_at,
+                                forecast_calculated_at: forecastIssue.issued_at,
+                                forecast_configuration_assumed: false,
+                                planned_hours: 2,
+                                matched_hours: 2,
+                                forecast_hourly_mae_mwh: 0.004,
+                                plan_hourly_mae_mwh: 0.008,
+                                planned_energy_mwh: 0.464,
+                                plan_error_mwh: 0.008,
+                                hours: [
+                                    {
+                                        start: "2026-11-09T08:00:00Z",
+                                        end: "2026-11-09T09:00:00Z",
+                                        actual_energy_mwh: 0.456,
+                                        forecast_energy_mwh: 0.452,
+                                        planned_energy_mwh: 0.464,
+                                    },
+                                ],
+                            },
                             hours: [
                                 {
                                     start: "2026-11-09T08:00:00Z",
                                     end: "2026-11-09T09:00:00Z",
-                                    actual_energy_mwh: 0.456,
-                                    forecast_energy_mwh: 0.452,
-                                    planned_energy_mwh: 0.464,
+                                    measured_energy_mwh: 0.456,
+                                    predicted_energy_mwh: 0.452,
+                                    error_mwh: -0.004,
+                                    provisional_production: false,
                                 },
                             ],
                         },
-                        hours: [
-                            {
-                                start: "2026-11-09T08:00:00Z",
-                                end: "2026-11-09T09:00:00Z",
-                                measured_energy_mwh: 0.456,
-                                predicted_energy_mwh: 0.452,
-                                error_mwh: -0.004,
-                                provisional_production: false,
-                            },
-                        ],
-                    },
-                ],
+                    ],
+                }),
             }),
-        }),
-    );
+        );
 
-    await page.goto("/app/w/1/plants/11/production/?view=comparison&range=7d");
-    await expect(page.getByText(/3\u00a0kWh a day closer/)).toBeVisible();
-    await expect(
-        page.getByText("Pyracast was 4\u00a0kW closer to actual on average."),
-    ).toBeVisible();
-    const dailySection = page.locator("section.comparison-list");
-    await expect(dailySection).toContainText("Closer · average hour (kW)");
-    await expect(dailySection).toContainText("Closer · day total (kWh)");
-    await expect(dailySection).toContainText("Pyracast by 4");
-    await expect(dailySection).not.toContainText("MWh");
+        await page.goto("/app/w/1/plants/11/production/?view=comparison&range=7d");
+        await expect(
+            page.getByText(
+                tr
+                    ? /günde ortalama 3\u00a0kWh daha yakındı/
+                    : /3\u00a0kWh a day closer/,
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Pyracast gerçekleşene ortalamada 4\u00a0kW daha yakındı."
+                    : "Pyracast was 4\u00a0kW closer to actual on average.",
+            ),
+        ).toBeVisible();
+        const dailySection = page.locator("section.comparison-list");
+        await expect(dailySection).toContainText(
+            tr
+                ? "Daha yakın · saatlik ort. (kW)"
+                : "Closer · average hour (kW)",
+        );
+        await expect(dailySection).toContainText(
+            tr ? "Daha yakın · gün toplamı (kWh)" : "Closer · day total (kWh)",
+        );
+        await expect(dailySection).toContainText(
+            tr ? "Pyracast 4 farkla" : "Pyracast by 4",
+        );
+        await expect(dailySection).not.toContainText("MWh");
+        await expectNoHorizontalOverflow(page);
 
-    await dailySection.getByRole("button", { name: "8 Nov" }).click();
-    await expect(page.getByText("454").first()).toBeVisible();
-    await expect(page.getByText("450").first()).toBeVisible();
-    await expect(page.getByText("−4").first()).toBeVisible();
+        await dailySection
+            .getByRole("button", { name: tr ? "8 Kas" : "8 Nov" })
+            .click();
+        await expect(page.getByText("454").first()).toBeVisible();
+        await expect(page.getByText("450").first()).toBeVisible();
+        await expect(page.getByText("−4").first()).toBeVisible();
 
-    await dailySection.getByRole("button", { name: "9 Nov" }).click();
-    await expect(page.getByText("456").first()).toBeVisible();
-    await expect(page.getByText("452").first()).toBeVisible();
-    await expect(page.getByText("−4").first()).toBeVisible();
-});
+        const backButton = page.getByRole("button", {
+            name: tr ? "Günlere dön" : "Back to days",
+        });
+        if (await backButton.isVisible()) await backButton.click();
 
-test("P7 production editor handles kWh display, D4 confirmation, quality-only save, CSV export and import preview", async ({
-    page,
-}) => {
-    await setupPlantApi(page, { language: "en" });
-    const submittedBodies: unknown[] = [];
+        await dailySection
+            .getByRole("button", { name: tr ? "9 Kas" : "9 Nov" })
+            .click();
+        await expect(page.getByText("456").first()).toBeVisible();
+        await expect(page.getByText("452").first()).toBeVisible();
+        await expect(page.getByText("−4").first()).toBeVisible();
+    });
+}
 
-    await page.route("**/api/**/production/?*", (route) =>
-        route.fulfill({
-            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
-                {
-                    starts_at: "2026-11-09T08:00:00Z",
-                    ends_at: "2026-11-09T09:00:00Z",
-                    can_edit: true,
-                    can_revert: true,
-                    revision_id: 10,
-                    effective: {
-                        energy_mwh: 0.123456,
-                        quality: "valid",
-                        source: "manual",
-                        source_kind: "manual",
-                        provisional: false,
-                        aggregated: false,
-                    },
-                    observation: {
-                        id: 10,
-                        configuration_id: 31,
+for (const { language, width, height } of MATRIX) {
+    const tr = language === "tr";
+
+    test(`P7 production editor handles kWh display, separator confirmation, quality-only save, CSV export and import preview (${language}, ${width}px)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height });
+        await setupPlantApi(page, { language });
+        const submittedBodies: unknown[] = [];
+
+        await page.route("**/api/**/production/?*", (route) =>
+            route.fulfill({
+                json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                    {
                         starts_at: "2026-11-09T08:00:00Z",
                         ends_at: "2026-11-09T09:00:00Z",
-                        energy_mwh: 0.123456,
-                        quality: "valid",
-                        source: "manual",
-                        created_at: "2026-11-09T10:00:00Z",
-                        supersedes_id: null,
-                        is_reverted: false,
-                    },
-                    provider_originals: [
-                        {
+                        can_edit: true,
+                        can_revert: true,
+                        revision_id: 10,
+                        effective: {
+                            energy_mwh: 0.123456,
+                            quality: "valid",
+                            source: "manual",
+                            source_kind: "manual",
+                            provisional: false,
+                            aggregated: false,
+                        },
+                        observation: {
+                            id: 10,
+                            configuration_id: 31,
                             starts_at: "2026-11-09T08:00:00Z",
                             ends_at: "2026-11-09T09:00:00Z",
-                            energy_mwh: 0.12,
+                            energy_mwh: 0.123456,
                             quality: "valid",
-                            source_kind: "settlement_injection",
-                            snapshot_id: 1,
-                            collected_at: "2026-11-09T10:00:00Z",
-                            available_at: "2026-11-09T10:00:00Z",
-                            content_sha256: "a".repeat(64),
-                            provisional: false,
+                            source: "manual",
+                            created_at: "2026-11-09T10:00:00Z",
+                            supersedes_id: null,
+                            is_reverted: false,
                         },
-                    ],
-                    revert_effective: {
-                        intervals: [
+                        provider_originals: [
                             {
                                 starts_at: "2026-11-09T08:00:00Z",
                                 ends_at: "2026-11-09T09:00:00Z",
                                 energy_mwh: 0.12,
                                 quality: "valid",
-                                source_kind: "meter",
+                                source_kind: "settlement_injection",
+                                snapshot_id: 1,
+                                collected_at: "2026-11-09T10:00:00Z",
+                                available_at: "2026-11-09T10:00:00Z",
+                                content_sha256: "a".repeat(64),
                                 provisional: false,
                             },
                         ],
-                        token: "tok-1",
+                        revert_effective: {
+                            intervals: [
+                                {
+                                    starts_at: "2026-11-09T08:00:00Z",
+                                    ends_at: "2026-11-09T09:00:00Z",
+                                    energy_mwh: 0.12,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                            ],
+                            token: "tok-1",
+                        },
                     },
-                },
-            ]),
-        }),
-    );
-    await page.route("**/api/**/production/changes/", (route) => {
-        submittedBodies.push(route.request().postDataJSON());
-        return route.fulfill({ json: { saved: 1 } });
-    });
-
-    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
-    await expect(page.getByText("Daily total: 123\u00a0kWh")).toBeVisible();
-    await expect(page.getByText("Actual (kWh)")).toBeVisible();
-    await expect(page.getByText("Meter reading: 120\u00a0kWh")).toBeVisible();
-
-    const [download] = await Promise.all([
-        page.waitForEvent("download"),
-        page.getByRole("button", { name: "Download CSV" }).click(),
-    ]);
-    const csv = Papa.parse<string[]>(
-        await readFile(await download.path(), "utf8"),
-        { skipEmptyLines: true },
-    ).data;
-    expect(csv[0]).toContain("Actual (kWh)");
-    expect(csv[1]).toContain("123.456");
-
-    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
-    const energyInput = page.getByLabel(/Actual production for .* \(kWh\)/);
-    await expect(energyInput).toHaveValue("123.456");
-    await expect(page.getByText("= 0.123456\u00a0MWh")).toBeVisible();
-    await expect(
-        page.getByText(/meter reading applies: 120\u00a0kWh/),
-    ).toBeVisible();
-
-    // Quality-only save on pre-filled 123.456 must succeed without D4 prompt
-    await page.getByLabel("Status").selectOption("curtailed");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect.poll(() => submittedBodies.length).toBe(1);
-    expect(submittedBodies[0]).toMatchObject({
-        unit: "kWh",
-        changes: [
-            expect.objectContaining({
-                energy: 123.456,
-                quality: "curtailed",
+                ]),
             }),
-        ],
-    });
+        );
+        await page.route("**/api/**/production/changes/", (route) => {
+            submittedBodies.push(route.request().postDataJSON());
+            return route.fulfill({ json: { saved: 1 } });
+        });
 
-    // Reopen and test D4/V1/V5: local dot and English comma refusals hide Reload, offer whole-number choice first
-    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
-    await energyInput.fill("1.200");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
-        page.getByText(/Check the dot in 1\.200: remove it for 1200 kWh/),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Reload current values" }),
-    ).toHaveCount(0);
-    expect(submittedBodies).toHaveLength(1);
+        await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+        await expect(
+            page.getByText(
+                tr ? "Günlük toplam: 123\u00a0kWh" : "Daily total: 123\u00a0kWh",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Gerçekleşen (kWh)" : "Actual (kWh)"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr ? "Sayaç değeri: 120\u00a0kWh" : "Meter reading: 120\u00a0kWh",
+            ),
+        ).toBeVisible();
+        await expectNoHorizontalOverflow(page);
 
-    await energyInput.fill("1,200");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
-        page.getByText(/Check the comma in 1,200: remove it for 1200 kWh/),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Use 1,200 kWh" }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: "Reload current values" }),
-    ).toHaveCount(0);
-    expect(submittedBodies).toHaveLength(1);
-    await page.getByRole("button", { name: "Use 1,200 kWh" }).click();
-    await expect(energyInput).toHaveValue("1200");
+        const [download] = await Promise.all([
+            page.waitForEvent("download"),
+            page
+                .getByRole("button", {
+                    name: tr ? "CSV indir" : "Download CSV",
+                })
+                .click(),
+        ]);
+        const csv = Papa.parse<string[]>(
+            await readFile(await download.path(), "utf8"),
+            { skipEmptyLines: true },
+        ).data;
+        expect(csv[0]).toContain(tr ? "Gerçekleşen (kWh)" : "Actual (kWh)");
+        expect(csv[1]).toContain("123.456");
 
-    await energyInput.fill("123.457");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
-        page.getByRole("button", { name: "Use 123.457 kWh" }),
-    ).toBeVisible();
-    expect(submittedBodies).toHaveLength(1);
+        const editBtn = page.getByRole("button", {
+            name: tr ? /11:00.*düzenle/i : /^Edit 11:00/,
+        });
+        const saveBtn = page.getByRole("button", {
+            name: tr ? "Kaydet" : "Save",
+            exact: true,
+        });
+        const reloadBtn = page.getByRole("button", {
+            name: tr ? "Güncel değerleri yükle" : "Reload current values",
+        });
 
-    await page.getByRole("button", { name: "Use 123.457 kWh" }).click();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect.poll(() => submittedBodies.length).toBe(2);
-    expect(submittedBodies[1]).toMatchObject({
-        unit: "kWh",
-        changes: [expect.objectContaining({ energy: 123.457 })],
-    });
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+        await editBtn.click();
+        const energyInput = page.getByLabel(
+            tr
+                ? /gerçekleşen üretim \(kWh\)/i
+                : /Actual production for .* \(kWh\)/,
+        );
+        await expect(energyInput).toHaveValue(tr ? "123,456" : "123.456");
+        await expect(
+            page.getByText(
+                tr ? "= 0,123456\u00a0MWh" : "= 0.123456\u00a0MWh",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? /sayaç değeri geçerli olur: 120\u00a0kWh/
+                    : /meter reading applies: 120\u00a0kWh/,
+            ),
+        ).toBeVisible();
 
-    // CSV import example and preview in kWh
-    await page.route("**/api/**/production/preview/", (route) =>
-        route.fulfill({
-            json: {
-                preview: [
-                    {
-                        starts_at: "2026-11-09T08:00:00Z",
-                        ends_at: "2026-11-09T09:00:00Z",
-                        current_energy_mwh: 0.123456,
-                        new_energy_mwh: 0.25,
-                    },
-                ],
-                changes: [
-                    {
-                        starts_at: "2026-11-09T08:00:00Z",
-                        ends_at: "2026-11-09T09:00:00Z",
-                        expected_revision_id: 10,
-                        action: "set",
-                        energy: 250,
-                        quality: "valid",
-                        source: "Entered",
-                    },
-                ],
-                warnings: [],
-            },
-        }),
-    );
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    await page.getByText("File format").click();
-    await expect(page.locator(".csv-example")).toContainText("Actual (kWh)");
-    await expect(page.locator(".csv-example")).toContainText("250");
-    await page.locator('input[type="file"]').setInputFiles({
-        name: "meter.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from(
-            "Start,End,Actual (kWh),Status,Source\n2026-11-09T11:00:00+03:00,2026-11-09T12:00:00+03:00,250,Normal,Entered\n",
-        ),
-    });
-    await expect(page.getByText(/meter\.csv/)).toBeVisible();
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(
-        page.getByRole("columnheader", { name: "Before (kWh)" }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("columnheader", { name: "After (kWh)" }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("cell", { name: "123.456", exact: true }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("cell", { name: "250", exact: true }),
-    ).toBeVisible();
-});
+        // Quality-only save on pre-filled 123.456 / 123,456 must succeed without D4 prompt
+        await page
+            .getByLabel(tr ? "Durum" : "Status")
+            .selectOption("curtailed");
+        await saveBtn.click();
+        await expect.poll(() => submittedBodies.length).toBe(1);
+        expect(submittedBodies[0]).toMatchObject({
+            unit: "kWh",
+            changes: [
+                expect.objectContaining({
+                    energy: 123.456,
+                    quality: "curtailed",
+                }),
+            ],
+        });
 
-test("P7 production editor in Turkish at 390 px accepts fractional comma directly and offers one-tap whole kWh first (V4, V5)", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await setupPlantApi(page, { language: "tr" });
-    const submittedBodies: unknown[] = [];
+        // Reopen and verify D4/V1/V4/V5 separator guards and whole-number-first choice
+        await editBtn.click();
+        await energyInput.fill("1.200");
+        await saveBtn.click();
+        const warningButtons = page.locator(".field-dot-warning button");
+        await expect(warningButtons.nth(0)).toHaveText(
+            tr ? "1.200 kWh kullan" : "Use 1,200 kWh",
+        );
+        await expect(warningButtons.nth(1)).toHaveText(
+            tr ? "1,2 kWh kullan" : "Use 1.2 kWh",
+        );
+        await expect(reloadBtn).toHaveCount(0);
+        expect(submittedBodies).toHaveLength(1);
 
-    await page.route("**/api/**/production/?*", (route) =>
-        route.fulfill({
-            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
-                {
-                    starts_at: "2026-11-09T08:00:00Z",
-                    ends_at: "2026-11-09T09:00:00Z",
-                    can_edit: true,
-                    revision_id: 10,
-                    effective: {
-                        energy_mwh: 0.123456,
-                        quality: "valid",
-                        source: "manual",
-                        source_kind: "manual",
-                        provisional: false,
-                        aggregated: false,
-                    },
-                    observation: {
-                        id: 10,
-                        configuration_id: 31,
-                        starts_at: "2026-11-09T08:00:00Z",
-                        ends_at: "2026-11-09T09:00:00Z",
-                        energy_mwh: 0.123456,
-                        quality: "valid",
-                        source: "manual",
-                        created_at: "2026-11-09T10:00:00Z",
-                        supersedes_id: null,
-                        is_reverted: false,
-                    },
+        if (tr) {
+            await warningButtons.nth(0).click();
+            await expect(energyInput).toHaveValue("1200");
+            // Turkish decimal comma saves directly with no extra click
+            await energyInput.fill("123,457");
+            await saveBtn.click();
+        } else {
+            await energyInput.fill("1,200");
+            await saveBtn.click();
+            await expect(
+                page.getByText(
+                    /Check the comma in 1,200: remove it for 1200 kWh/,
+                ),
+            ).toBeVisible();
+            await expect(reloadBtn).toHaveCount(0);
+            await page.getByRole("button", { name: "Use 1,200 kWh" }).click();
+            await expect(energyInput).toHaveValue("1200");
+
+            await energyInput.fill("123.457");
+            await saveBtn.click();
+            await page.getByRole("button", { name: "Use 123.457 kWh" }).click();
+            await saveBtn.click();
+        }
+        await expect.poll(() => submittedBodies.length).toBe(2);
+        expect(submittedBodies[1]).toMatchObject({
+            unit: "kWh",
+            changes: [expect.objectContaining({ energy: 123.457 })],
+        });
+        await expect(
+            page.getByText(tr ? "Kaydedildi." : "Saved.", { exact: true }),
+        ).toBeVisible();
+
+        // CSV import example and preview in kWh
+        await page.route("**/api/**/production/preview/", (route) =>
+            route.fulfill({
+                json: {
+                    preview: [
+                        {
+                            starts_at: "2026-11-09T08:00:00Z",
+                            ends_at: "2026-11-09T09:00:00Z",
+                            current_energy_mwh: 0.123456,
+                            new_energy_mwh: 0.25,
+                        },
+                    ],
+                    changes: [
+                        {
+                            starts_at: "2026-11-09T08:00:00Z",
+                            ends_at: "2026-11-09T09:00:00Z",
+                            expected_revision_id: 10,
+                            action: "set",
+                            energy: 250,
+                            quality: "valid",
+                            source: tr ? "Girilen" : "Entered",
+                        },
+                    ],
+                    warnings: [],
                 },
-            ]),
-        }),
-    );
-    await page.route("**/api/**/production/changes/", (route) => {
-        submittedBodies.push(route.request().postDataJSON());
-        return route.fulfill({ json: { saved: 1 } });
+            }),
+        );
+        await page
+            .getByRole("button", {
+                name: tr ? "CSV içe aktar" : "Import CSV",
+            })
+            .click();
+        await page.getByText(tr ? "Dosya biçimi" : "File format").click();
+        await expect(page.locator(".csv-example")).toContainText(
+            tr ? "Gerçekleşen (kWh)" : "Actual (kWh)",
+        );
+        await expect(page.locator(".csv-example")).toContainText("250");
+        await page.locator('input[type="file"]').setInputFiles({
+            name: "meter.csv",
+            mimeType: "text/csv",
+            buffer: Buffer.from(
+                tr
+                    ? "Başlangıç,Bitiş,Gerçekleşen (kWh),Durum,Kaynak\n2026-11-09T11:00:00+03:00,2026-11-09T12:00:00+03:00,250,Normal,Girilen\n"
+                    : "Start,End,Actual (kWh),Status,Source\n2026-11-09T11:00:00+03:00,2026-11-09T12:00:00+03:00,250,Normal,Entered\n",
+            ),
+        });
+        await expect(page.getByText(/meter\.csv/)).toBeVisible();
+        await page
+            .getByRole("button", {
+                name: tr ? "Önizle" : "Preview",
+                exact: true,
+            })
+            .click();
+        await expect(
+            page.getByRole("columnheader", {
+                name: tr ? "Önce (kWh)" : "Before (kWh)",
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("columnheader", {
+                name: tr ? "Sonra (kWh)" : "After (kWh)",
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("cell", {
+                name: tr ? "123,456" : "123.456",
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("cell", { name: "250", exact: true }),
+        ).toBeVisible();
+        await expectNoHorizontalOverflow(page);
     });
+}
 
-    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
-    await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
-    const energyInput = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
-    await expect(energyInput).toHaveValue("123,456");
+for (const { language, width, height } of MATRIX) {
+    const tr = language === "tr";
 
-    // Turkish decimal comma saves directly with no extra click
-    await energyInput.fill("123,457");
-    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
-    await expect(page.getByText("Kaydedildi.", { exact: true })).toBeVisible();
-    expect(submittedBodies[0]).toMatchObject({
-        unit: "kWh",
-        changes: [expect.objectContaining({ energy: 123.457 })],
-    });
-
-    // Turkish thousands dot offers whole number first, hides Reload, and applies in one tap
-    await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
-    await energyInput.fill("1.200");
-    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
-    const warningButtons = page.locator(".field-dot-warning button");
-    await expect(warningButtons.nth(0)).toHaveText("1.200 kWh kullan");
-    await expect(warningButtons.nth(1)).toHaveText("1,2 kWh kullan");
-    await expect(
-        page.getByRole("button", { name: "Güncel değerleri yükle" }),
-    ).toHaveCount(0);
-    await warningButtons.nth(0).click();
-    await expect(energyInput).toHaveValue("1200");
-    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
-    await expect(page.getByText("Kaydedildi.", { exact: true })).toBeVisible();
-    expect(submittedBodies[1]).toMatchObject({
-        unit: "kWh",
-        changes: [expect.objectContaining({ energy: 1200 })],
-    });
-});
-
-test("P7 outages and outage candidates render in kWh/kWp, refuse ambiguous 1.200 and land on saved outage", async ({
-    page,
-}) => {
-    await setupPlantApi(page, { language: "en" });
-    const outagePayloads: unknown[] = [];
-    const outages: Mock<Schemas["IncidentPage"]["results"][number]>[] = [
-        {
-            id: 50,
-            kind: "panels",
-            title: "Half roof off",
-            notes: "",
-            starts_at: "2026-11-08T00:00:00+03:00",
-            ends_at: null,
-            effect: "reduced_capacity",
-            stations_out: [],
-            available_dc_mw: 0.4,
-            status: "active",
-            revision: 1,
-            pending_request_id: null,
-        },
-    ];
-
-    await page.route("**/api/**/outages/", (route) => {
-        if (route.request().method() === "POST") {
-            const body = route.request().postDataJSON();
-            outagePayloads.push(body);
-            const created: Mock<Schemas["IncidentPage"]["results"][number]> = {
-                id: 99,
+    test(`P7 outages and outage candidates render in kWh/kWp, refuse ambiguous 1.200 and land on saved outage (${language}, ${width}px)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height });
+        await setupPlantApi(page, { language });
+        const outagePayloads: unknown[] = [];
+        const outages: Mock<Schemas["IncidentPage"]["results"][number]>[] = [
+            {
+                id: 50,
                 kind: "panels",
-                title: body.title,
+                title: "Half roof off",
                 notes: "",
-                starts_at: "2026-11-09T00:00:00+03:00",
+                starts_at: "2026-11-08T00:00:00+03:00",
                 ends_at: null,
                 effect: "reduced_capacity",
                 stations_out: [],
-                available_dc_mw: body.available_dc_mw,
+                available_dc_mw: 0.4,
                 status: "active",
                 revision: 1,
                 pending_request_id: null,
-            };
-            outages.push(created);
-            return route.fulfill({ status: 201, json: created });
-        }
-        return route.fulfill({
-            json: answer("IncidentPage", {
-                ...paged(outages),
-                can_propose: false,
-                proposal_unavailable_reason: "admin_edits_directly",
-            }),
-        });
-    });
-    await page.route("**/api/**/outage-candidates/", (route) =>
-        route.fulfill({
-            json: answer("OutageCandidatePage", {
-                ...paged([
+            },
+        ];
+
+        await page.route("**/api/**/outages/", (route) => {
+            if (route.request().method() === "POST") {
+                const body = route.request().postDataJSON();
+                outagePayloads.push(body);
+                const created: Mock<Schemas["IncidentPage"]["results"][number]> =
                     {
-                        id: 7,
-                        revision: 1,
-                        kind: "short_stop",
-                        status: "ongoing",
-                        review_status: "pending",
-                        priority: "red",
-                        starts_at: "2026-11-09T08:00:00Z",
+                        id: 99,
+                        kind: "panels",
+                        title: body.title,
+                        notes: "",
+                        starts_at: "2026-11-09T00:00:00+03:00",
                         ends_at: null,
-                        observed_through: "2026-11-09T11:00:00Z",
-                        actual_mwh: 0.1,
-                        expected_mwh: 1.5,
-                        severity: 0.9,
-                        evidence_start: "2026-11-09T08:00:00Z",
-                        evidence_end: "2026-11-09T11:00:00Z",
-                        evaluated_at: "2026-11-09T12:00:00Z",
-                        meter_sources: ["manual"],
-                        comparison_start: "2026-11-09T08:00:00Z",
-                        comparison_end: "2026-11-09T11:00:00Z",
-                        compared_hours: 3,
-                        expected_lower_mwh: 1.2,
-                        incident_id: null,
-                        reviewed_at: null,
-                        reviewed_by: null,
-                        decision_reason: "",
-                        provisional: false,
-                    },
-                ]),
-                data_status: "available",
-                evaluated_at: "2026-11-09T12:00:00Z",
-                last_usable_at: "2026-11-09T11:00:00Z",
-                processed_through: "2026-11-09T11:00:00Z",
+                        effect: "reduced_capacity",
+                        stations_out: [],
+                        available_dc_mw: body.available_dc_mw,
+                        status: "active",
+                        revision: 1,
+                        pending_request_id: null,
+                    };
+                outages.push(created);
+                return route.fulfill({ status: 201, json: created });
+            }
+            return route.fulfill({
+                json: answer("IncidentPage", {
+                    ...paged(outages),
+                    can_propose: false,
+                    proposal_unavailable_reason: "admin_edits_directly",
+                }),
+            });
+        });
+        await page.route("**/api/**/outage-candidates/", (route) =>
+            route.fulfill({
+                json: answer("OutageCandidatePage", {
+                    ...paged([
+                        {
+                            id: 7,
+                            revision: 1,
+                            kind: "short_stop",
+                            status: "ongoing",
+                            review_status: "pending",
+                            priority: "red",
+                            starts_at: "2026-11-09T08:00:00Z",
+                            ends_at: null,
+                            observed_through: "2026-11-09T11:00:00Z",
+                            actual_mwh: 0.1,
+                            expected_mwh: 1.5,
+                            severity: 0.9,
+                            evidence_start: "2026-11-09T08:00:00Z",
+                            evidence_end: "2026-11-09T11:00:00Z",
+                            evaluated_at: "2026-11-09T12:00:00Z",
+                            meter_sources: ["manual"],
+                            comparison_start: "2026-11-09T08:00:00Z",
+                            comparison_end: "2026-11-09T11:00:00Z",
+                            compared_hours: 3,
+                            expected_lower_mwh: 1.2,
+                            incident_id: null,
+                            reviewed_at: null,
+                            reviewed_by: null,
+                            decision_reason: "",
+                            provisional: false,
+                        },
+                    ]),
+                    data_status: "available",
+                    evaluated_at: "2026-11-09T12:00:00Z",
+                    last_usable_at: "2026-11-09T11:00:00Z",
+                    processed_through: "2026-11-09T11:00:00Z",
+                }),
             }),
-        }),
-    );
+        );
 
-    await page.goto("/app/w/1/plants/11/outages/");
-    await expect(page.getByText("400\u00a0kWp")).toBeVisible();
-    await expect(page.getByText("100\u00a0kWh")).toBeVisible();
-    await expect(page.getByText("1,500\u00a0kWh")).toBeVisible();
+        await page.goto("/app/w/1/plants/11/outages/");
+        await expect(page.getByText("400\u00a0kWp")).toBeVisible();
+        await expect(page.getByText("100\u00a0kWh")).toBeVisible();
+        await expect(
+            page.getByText(tr ? "1.500\u00a0kWh" : "1,500\u00a0kWh"),
+        ).toBeVisible();
+        await expectNoHorizontalOverflow(page);
 
-    await page.getByRole("button", { name: "Report outage" }).click();
-    await page.getByLabel("Title").fill("String trip");
-    await page.getByLabel("Effect").selectOption("reduced_capacity");
-    await expect(
-        page.getByText("Enter less than the panel capacity of 800 kWp."),
-    ).toBeVisible();
-    const panelsInput = page.getByLabel(
-        "Panel capacity still in service (kWp)",
-    );
-    await panelsInput.fill("1.200");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.locator(".field-dot-warning")).toContainText(
-        /Check the dot in 1\.200: remove it for 1200 kWp/,
-    );
-    expect(outagePayloads).toHaveLength(0);
+        await page
+            .getByRole("button", {
+                name: tr ? "Kesinti bildir" : "Report outage",
+            })
+            .click();
+        await page.getByLabel(tr ? "Başlık" : "Title").fill("String trip");
+        await page
+            .getByLabel(tr ? "Etki" : "Effect")
+            .selectOption("reduced_capacity");
+        await expect(
+            page.getByText(
+                tr
+                    ? "800 kWp panel gücünden az bir değer girin."
+                    : "Enter less than the panel capacity of 800 kWp.",
+            ),
+        ).toBeVisible();
+        const panelsInput = page.getByLabel(
+            tr
+                ? "Devrede kalan panel gücü (kWp)"
+                : "Panel capacity still in service (kWp)",
+        );
+        await panelsInput.fill("1.200");
+        await page
+            .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
+            .click();
+        await expect(page.locator(".field-dot-warning")).toContainText(
+            tr ? /1\.200 içindeki noktayı kontrol edin/ : /Check the dot in 1\.200/,
+        );
+        expect(outagePayloads).toHaveLength(0);
 
-    await panelsInput.fill("350");
-    await expect(page.getByText("= 0.35\u00a0MWp")).toBeVisible();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("String trip")).toBeVisible();
-    await expect(page.getByText("350\u00a0kWp")).toBeVisible();
-    expect(outagePayloads).toEqual([
-        expect.objectContaining({ available_dc_mw: 0.35 }),
-    ]);
-});
+        await panelsInput.fill("350");
+        await expect(
+            page.getByText(tr ? "= 0,35\u00a0MWp" : "= 0.35\u00a0MWp"),
+        ).toBeVisible();
+        await page
+            .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
+            .click();
+        await expect(page.getByText("String trip")).toBeVisible();
+        await expect(page.getByText("350\u00a0kWp")).toBeVisible();
+        expect(outagePayloads).toEqual([
+            expect.objectContaining({ available_dc_mw: 0.35 }),
+        ]);
+    });
 
-test("P7 Settings technical details renders kW AC, refuses ambiguous 1.200 and lands on saved AC value", async ({
-    page,
-}) => {
-    let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
-    await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
-    const paramPayloads: unknown[] = [];
+    test(`P7 Settings technical details renders kW AC, refuses ambiguous 1.200 and lands on saved AC value (${language}, ${width}px)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height });
+        let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
+        await setupPlantApi(page, { language, getPlant: () => livePlant });
+        const paramPayloads: unknown[] = [];
 
-    await page.route("**/api/**/plants/21/", (route) => {
-        if (route.request().method() === "PUT") {
+        await page.route("**/api/**/plants/21/", (route) => {
+            if (route.request().method() === "PUT") {
+                const body = route.request().postDataJSON();
+                paramPayloads.push(body);
+                livePlant = {
+                    ...livePlant,
+                    parameters_revision: 2,
+                    parameters: {
+                        ...livePlant.parameters!,
+                        inverter_capacity_mw: body.inverter_capacity_mw,
+                    },
+                    capacity: {
+                        ...livePlant.capacity!,
+                        revision: 3,
+                        rows: [
+                            {
+                                ...livePlant.capacity!.rows![0]!,
+                                inverter_capacity_mw: body.inverter_capacity_mw,
+                            },
+                        ],
+                    },
+                };
+                return route.fulfill({ json: livePlant });
+            }
+            return route.fallback();
+        });
+
+        await page.goto("/app/w/1/plants/11/settings/");
+        await expect(page.getByText("700\u00a0kW AC")).toBeVisible();
+        const invInput = page.getByLabel(
+            tr
+                ? "İnverter gücü (kW AC, isteğe bağlı)"
+                : "Inverter capacity (kW AC, optional)",
+        );
+        await expect(invInput).toHaveValue("700");
+        await expect(
+            page.getByText(tr ? "= 0,7\u00a0MW AC" : "= 0.7\u00a0MW AC"),
+        ).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+
+        await invInput.fill("1.200");
+        await page
+            .getByRole("button", {
+                name: tr ? "Teknik bilgileri kaydet" : "Save technical details",
+            })
+            .click();
+        await expect(page.locator(".field-dot-warning")).toContainText(
+            tr
+                ? /1\.200 içindeki noktayı kontrol edin/
+                : /Check the dot in 1\.200: remove it for 1200 kW AC/,
+        );
+        expect(paramPayloads).toHaveLength(0);
+
+        await invInput.fill("750");
+        await page
+            .getByRole("button", {
+                name: tr ? "Teknik bilgileri kaydet" : "Save technical details",
+            })
+            .click();
+        await expect(
+            page.getByText(tr ? "Kaydedildi." : "Saved.", { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText("750\u00a0kW AC")).toBeVisible();
+        expect(paramPayloads).toEqual([
+            expect.objectContaining({ inverter_capacity_mw: 0.75 }),
+        ]);
+    });
+
+    test(`P7 Settings capacity guards V3 cross-check and separator rules and lands on updated panel capacity (${language}, ${width}px)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height });
+        let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
+        await setupPlantApi(page, { language, getPlant: () => livePlant });
+        const capacityPayloads: unknown[] = [];
+
+        await page.route("**/api/**/capacity/", (route) => {
             const body = route.request().postDataJSON();
-            paramPayloads.push(body);
+            capacityPayloads.push(body);
             livePlant = {
                 ...livePlant,
-                parameters_revision: 2,
-                parameters: {
-                    ...livePlant.parameters!,
-                    inverter_capacity_mw: body.inverter_capacity_mw,
-                },
                 capacity: {
-                    ...livePlant.capacity!,
                     revision: 3,
                     rows: [
                         {
                             ...livePlant.capacity!.rows![0]!,
-                            inverter_capacity_mw: body.inverter_capacity_mw,
+                            dc_capacity_mw: body.dc_capacity_mw,
+                            export_limit_mw: body.export_limit_mw,
                         },
                     ],
                 },
             };
             return route.fulfill({ json: livePlant });
+        });
+
+        await page.goto("/app/w/1/plants/11/settings/");
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? /Veriş sınırı 600 kW · Panel gücü 800 kWp/
+                    : /Export limit 600 kW · Panel capacity 800 kWp/,
+            })
+            .click();
+        const dcInput = page.getByLabel(
+            tr ? "Panel kurulu gücü (kWp)" : "Panel capacity (kWp)",
+        );
+        await expect(
+            page.getByLabel(
+                tr ? "Şebekeye veriş sınırı (kW)" : "Grid export limit (kW)",
+            ),
+        ).toHaveValue("600");
+        await expect(dcInput).toHaveValue("800");
+        await expect(
+            page.getByText(tr ? "= 0,8\u00a0MWp" : "= 0.8\u00a0MWp"),
+        ).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+
+        const saveBtn = page.getByRole("button", {
+            name: tr ? "Kaydet" : "Save",
+            exact: true,
+        });
+        const crossCheckText = tr
+            ? "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin."
+            : "Export limit exceeds panel capacity. Check both values.";
+
+        // V3: pending 1.200 must not trigger contradictory limit-above-panels warning
+        await dcInput.fill("1.200");
+        await expect(page.getByText(crossCheckText)).toHaveCount(0);
+        await saveBtn.click();
+        await expect(page.locator(".field-dot-warning")).toContainText(
+            tr
+                ? /1\.200 içindeki noktayı kontrol edin/
+                : /Check the dot in 1\.200: remove it for 1200 kWp/,
+        );
+        expect(capacityPayloads).toHaveLength(0);
+
+        if (tr) {
+            await dcInput.fill("1.000");
+            await expect(page.getByText(crossCheckText)).toHaveCount(0);
+            await saveBtn.click();
+            await page
+                .getByRole("button", { name: "1.000 kWp kullan" })
+                .click();
+            await expect(dcInput).toHaveValue("1000");
+        } else {
+            // V1: English thousands comma 1,000 must be refused (never silently saved as 0.001 MW)
+            await dcInput.fill("1,000");
+            await expect(page.getByText(crossCheckText)).toHaveCount(0);
+            await saveBtn.click();
+            await expect(page.locator(".field-dot-warning")).toContainText(
+                /Check the comma in 1,000: remove it for 1000 kWp/,
+            );
+            expect(capacityPayloads).toHaveLength(0);
+            await page.getByRole("button", { name: "Use 1,000 kWp" }).click();
+            await expect(dcInput).toHaveValue("1000");
         }
-        return route.fallback();
+
+        await saveBtn.click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Veriş sınırı 600\u00a0kW · Panel gücü 1.000\u00a0kWp"
+                    : "Export limit 600\u00a0kW · Panel capacity 1,000\u00a0kWp",
+            ),
+        ).toBeVisible();
+        expect(capacityPayloads).toEqual([
+            expect.objectContaining({
+                dc_capacity_mw: 1,
+                export_limit_mw: 0.6,
+            }),
+        ]);
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
-    await expect(page.getByText("700\u00a0kW AC")).toBeVisible();
-    const invInput = page.getByLabel("Inverter capacity (kW AC, optional)");
-    await expect(invInput).toHaveValue("700");
-    await expect(page.getByText("= 0.7\u00a0MW AC")).toBeVisible();
+    test(`P7 Settings licence and sales refuses ambiguous 1.200 and renders conflict diff in kW (${language}, ${width}px, D10)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height });
+        let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
+        await setupPlantApi(page, { language, getPlant: () => livePlant });
+        let regimeCalls = 0;
 
-    await invInput.fill("1.200");
-    await page.getByRole("button", { name: "Save technical details" }).click();
-    await expect(page.locator(".field-dot-warning")).toContainText(
-        /Check the dot in 1\.200: remove it for 1200 kW AC/,
-    );
-    expect(paramPayloads).toHaveLength(0);
-
-    await invInput.fill("750");
-    await page.getByRole("button", { name: "Save technical details" }).click();
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
-    await expect(page.getByText("750\u00a0kW AC")).toBeVisible();
-    expect(paramPayloads).toEqual([
-        expect.objectContaining({ inverter_capacity_mw: 0.75 }),
-    ]);
-});
-
-test("P7 Settings capacity guards V3 cross-check and V1 English comma and lands on updated panel capacity", async ({
-    page,
-}) => {
-    let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
-    await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
-    const capacityPayloads: unknown[] = [];
-
-    await page.route("**/api/**/capacity/", (route) => {
-        const body = route.request().postDataJSON();
-        capacityPayloads.push(body);
-        livePlant = {
-            ...livePlant,
-            capacity: {
-                revision: 3,
-                rows: [
-                    {
-                        ...livePlant.capacity!.rows![0]!,
-                        dc_capacity_mw: body.dc_capacity_mw,
-                        export_limit_mw: body.export_limit_mw,
+        await page.route("**/api/**/regime/", (route) => {
+            regimeCalls += 1;
+            if (regimeCalls === 1) {
+                livePlant = {
+                    ...ROOF_800_PLANT,
+                    regime: {
+                        revision: 2,
+                        rows: [
+                            {
+                                ...ROOF_800_PLANT.regime!.rows![0]!,
+                                connection_power_mw: 0.8,
+                            },
+                        ],
                     },
-                ],
-            },
-        };
-        return route.fulfill({ json: livePlant });
+                };
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        ...errorBody("regime_entry_changed", "Regime changed."),
+                        current: livePlant,
+                    },
+                });
+            }
+            return route.fulfill({ json: livePlant });
+        });
+
+        await page.goto("/app/w/1/plants/11/settings/?view=sales");
+        await expect(
+            page.getByText(
+                tr ? "Bağlantı gücü (kW)" : "Connection power (kW)",
+            ),
+        ).toBeVisible();
+        await expect(page.getByText("600\u00a0kW")).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+
+        await page
+            .getByRole("button", {
+                name: tr ? "Bu kaydı düzelt" : "Fix this entry",
+            })
+            .click();
+        const connInput = page.getByLabel(
+            tr ? "Bağlantı gücü (kW)" : "Connection power (kW)",
+        );
+        await expect(connInput).toHaveValue("600");
+        await expect(
+            page.getByText(tr ? "= 0,6\u00a0MW" : "= 0.6\u00a0MW"),
+        ).toBeVisible();
+
+        const saveBtn = page.getByRole("button", {
+            name: tr
+                ? "Lisans ve satış bilgilerini kaydet"
+                : "Save licence and sales",
+        });
+        await connInput.fill("1.200");
+        await saveBtn.click();
+        await expect(page.locator(".field-dot-warning")).toContainText(
+            tr
+                ? /1\.200 içindeki noktayı kontrol edin/
+                : /Check the dot in 1\.200: remove it for 1200 kW/,
+        );
+        expect(regimeCalls).toBe(0);
+
+        await connInput.fill("650");
+        await saveBtn.click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bağlantı gücü (kW): 600 → 800"
+                    : "Connection power (kW): 600 → 800",
+            ),
+        ).toBeVisible();
     });
-
-    await page.goto("/app/w/1/plants/11/settings/");
-    await page
-        .getByRole("button", {
-            name: /Export limit 600 kW · Panel capacity 800 kWp/,
-        })
-        .click();
-    const dcInput = page.getByLabel("Panel capacity (kWp)");
-    await expect(page.getByLabel("Grid export limit (kW)")).toHaveValue("600");
-    await expect(dcInput).toHaveValue("800");
-    await expect(page.getByText("= 0.8\u00a0MWp")).toBeVisible();
-
-    // V3: pending 1.200 must not trigger contradictory "Export limit exceeds panel capacity" warning
-    await dcInput.fill("1.200");
-    await expect(
-        page.getByText(
-            "Export limit exceeds panel capacity. Check both values.",
-        ),
-    ).toHaveCount(0);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.locator(".field-dot-warning")).toContainText(
-        /Check the dot in 1\.200: remove it for 1200 kWp/,
-    );
-    expect(capacityPayloads).toHaveLength(0);
-
-    // V1: English thousands comma 1,000 must be refused (never silently saved as 0.001 MW)
-    await dcInput.fill("1,000");
-    await expect(
-        page.getByText(
-            "Export limit exceeds panel capacity. Check both values.",
-        ),
-    ).toHaveCount(0);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.locator(".field-dot-warning")).toContainText(
-        /Check the comma in 1,000: remove it for 1000 kWp/,
-    );
-    expect(capacityPayloads).toHaveLength(0);
-    await page.getByRole("button", { name: "Use 1,000 kWp" }).click();
-    await expect(dcInput).toHaveValue("1000");
-
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
-        page.getByText(
-            "Export limit 600\u00a0kW · Panel capacity 1,000\u00a0kWp",
-        ),
-    ).toBeVisible();
-    expect(capacityPayloads).toEqual([
-        expect.objectContaining({
-            dc_capacity_mw: 1,
-            export_limit_mw: 0.6,
-        }),
-    ]);
-});
-
-test("P7 Settings licence and sales refuses ambiguous 1.200 and renders conflict diff in kW (D10)", async ({
-    page,
-}) => {
-    let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
-    await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
-    let regimeCalls = 0;
-
-    await page.route("**/api/**/regime/", (route) => {
-        regimeCalls += 1;
-        if (regimeCalls === 1) {
-            livePlant = {
-                ...ROOF_800_PLANT,
-                regime: {
-                    revision: 2,
-                    rows: [
-                        {
-                            ...ROOF_800_PLANT.regime!.rows![0]!,
-                            connection_power_mw: 0.8,
-                        },
-                    ],
-                },
-            };
-            return route.fulfill({
-                status: 409,
-                json: {
-                    ...errorBody("regime_entry_changed", "Regime changed."),
-                    current: livePlant,
-                },
-            });
-        }
-        return route.fulfill({ json: livePlant });
-    });
-
-    await page.goto("/app/w/1/plants/11/settings/?view=sales");
-    await expect(page.getByText("Connection power (kW)")).toBeVisible();
-    await expect(page.getByText("600\u00a0kW")).toBeVisible();
-    await page.getByRole("button", { name: "Fix this entry" }).click();
-    const connInput = page.getByLabel("Connection power (kW)");
-    await expect(connInput).toHaveValue("600");
-    await expect(page.getByText("= 0.6\u00a0MW")).toBeVisible();
-
-    await connInput.fill("1.200");
-    await page.getByRole("button", { name: "Save licence and sales" }).click();
-    await expect(page.locator(".field-dot-warning")).toContainText(
-        /Check the dot in 1\.200: remove it for 1200 kW/,
-    );
-    expect(regimeCalls).toBe(0);
-
-    await connInput.fill("650");
-    await page.getByRole("button", { name: "Save licence and sales" }).click();
-    await expect(
-        page.getByText("Connection power (kW): 600 → 800"),
-    ).toBeVisible();
-});
+}
 
 test("P9 operational inbox renders production and reduced-capacity outage proposals in request.display_units", async ({
     page,
@@ -1941,6 +2093,13 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
     await triggerPoll(page, apiMock.sitesReads);
+
+    await expect(
+        page.getByText(
+            "This plant's display unit changed to kWh. Values in this open form are still in MWh.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/0\.456\u00a0MWh/)).toBeVisible();
 
     await page.getByLabel("Reason").fill("Checked meter");
     await page.getByRole("button", { name: "Send for approval" }).click();
