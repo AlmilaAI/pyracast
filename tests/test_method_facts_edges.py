@@ -8,7 +8,11 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    WeatherHistoryLoad,
+    WeatherHistoryStatus,
+)
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import inputs as forecast_inputs
 from pyracast.method_forecasts import operator, weather_history_reconcile
@@ -40,6 +44,7 @@ from pyracast.plants.models import (
     MountingType,
     Plant,
     PlantMethodFacts,
+    ProductionObservation,
 )
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -49,8 +54,9 @@ from pyracast.regions.operations import (
     request_location_change,
     submit_region,
 )
-from pyracast.trash import trash_region
+from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
+from tests.support.concurrency import paused_in
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -329,3 +335,76 @@ def test_history_planner_propagates_non_lock_operational_errors(
     monkeypatch.setattr(weather_history_reconcile, "lock_history_plant", connection_dropped)
     with pytest.raises(OperationalError, match="connection lost"):
         planner.reconcile(candidate, QUIET_NOW)
+
+
+@pytest.mark.parametrize("race", ["open_load", "purged"])
+def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
+    monkeypatch: pytest.MonkeyPatch, race: str
+) -> None:
+    now = QUIET_NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    planner = weather_history_reconcile._Planner()
+    monkeypatch.setattr(weather_history_reconcile, "_planner", planner)
+
+    member, _, tenant, region, plant = _make_site(label=f"planner-race-{race}")
+    assert plant.current_configuration is not None
+    day_start = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=plant.current_configuration,
+        starts_at=day_start,
+        ends_at=day_start + timedelta(hours=1),
+        energy_mwh=25.0,
+        quality="valid",
+        source="manual",
+        is_current=True,
+        recorded_by=member,
+    )
+
+    if race == "open_load":
+
+        def commit_open_load() -> int:
+            return int(
+                WeatherHistoryLoad.objects.create(
+                    plant=plant,
+                    region_revision=region.revision,
+                    latitude=coordinate_decimal(region.latitude),
+                    longitude=coordinate_decimal(region.longitude),
+                    mode=Mode.PAID,
+                    first_day=START,
+                    until=now,
+                    planned=1,
+                    calls=0,
+                    status=WeatherHistoryStatus.QUEUED,
+                    created_at=now,
+                ).pk
+            )
+
+        _, first_load_id = paused_in(
+            monkeypatch,
+            weather_history_reconcile,
+            "lock_history_plant",
+            lambda: weather_history_reconcile.reconcile_weather_history(now),
+            commit_open_load,
+        )
+        assert list(
+            WeatherHistoryLoad.objects.filter(plant=plant).values_list("pk", flat=True)
+        ) == [first_load_id]
+        assert plant.pk not in planner.no_work
+    else:
+
+        def purge_site() -> None:
+            trash_region(WorkspaceMember(member), tenant.pk, region.pk)
+            purge_expired(now + RETENTION + timedelta(seconds=1))
+
+        paused_in(
+            monkeypatch,
+            weather_history_reconcile,
+            "lock_history_plant",
+            lambda: weather_history_reconcile.reconcile_weather_history(now),
+            purge_site,
+        )
+        assert not Plant.objects.filter(pk=plant.pk).exists()
+        assert not WeatherHistoryLoad.objects.filter(plant_id=plant.pk).exists()
+
+    assert planner.failures.active(now) == []
