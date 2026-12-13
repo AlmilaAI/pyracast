@@ -21,7 +21,7 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
     Site,
 )
-from pyracast.forecast_method.method import open_blend_v2
+from pyracast.forecast_method.method import forecast as method_forecast
 from pyracast.forecast_method.open_blend import World
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -163,7 +163,7 @@ def test_an_unrecorded_day_keeps_its_forecast_and_email(
         synthetic = fixed_weather_inputs(
             inputs.target_days, 77, Site(39, 35, 1000), inputs.plant.timezone
         )
-        return open_blend_v2(synthetic)
+        return method_forecast(version, synthetic)
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
     morning.hold_previous()

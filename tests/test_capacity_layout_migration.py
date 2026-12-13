@@ -89,7 +89,7 @@ FIXED_PROVENANCE = {
     "thermal_class": "assumed",
 }
 
-BASELINE_ISSUES_SHA = "ad2c52bb65524cd4b8f4176639cdc84aaaca3f268b62947401c5111085ae3081"
+BASELINE_ISSUES_SHA = "4dd9bc82e7009c84098afc64ec04e146d5543fce1db7ce1c4592d001ba98248b"
 BASELINE_REF_A = {
     "configuration": {
         "dc_capacity_mw": 130.48,
