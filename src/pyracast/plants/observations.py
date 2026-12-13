@@ -1,5 +1,5 @@
 from bisect import bisect_left, bisect_right
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from functools import reduce
 from operator import or_
@@ -9,10 +9,16 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from pyracast.plants.models import ProductionObservation
 
 
-def manual_observation_scope(plant_id: int, measurement_basis: str, code_run: int) -> Q:
-    if code_run == 0:
-        return Q(plant_id=plant_id, measurement_basis=measurement_basis, code_run=0)
-    return Q(plant_id=plant_id, measurement_basis=measurement_basis, code_run__in=(code_run, 0))
+def manual_observation_scope(
+    plant_id: int, measurement_basis: str | Collection[str], code_run: int
+) -> Q:
+    basis_filter = (
+        Q(measurement_basis=measurement_basis)
+        if isinstance(measurement_basis, str)
+        else Q(measurement_basis__in=measurement_basis)
+    )
+    run_filter = Q(code_run=0) if code_run == 0 else Q(code_run__in=(code_run, 0))
+    return Q(plant_id=plant_id) & basis_filter & run_filter
 
 
 def observation_heads(

@@ -73,6 +73,7 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
             status=MethodIssueStatus.ISSUED,
             mode="paid",
             configuration__isnull=False,
+            configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
             issued_at__lt=F("cutoff_at"),
             issued_at__lte=now,
             target_date__range=(today - EARLIEST_TARGET, today - LATEST_TARGET),

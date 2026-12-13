@@ -902,3 +902,107 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
         (start1, 9.0),
         (start2, 2.5),
     ]
+
+
+def test_import_observations_replays_live_half_hour_over_earlier_reverted_hour_after_reapproval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.exceptions import ValidationError
+
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from pyracast.plants.production_changes import (
+        ObservationInput,
+        ProductionChange,
+        change_production,
+        import_observations,
+    )
+    from tests.support.domain import declared_start
+    from tests.support.plant_operations import saved_actuals
+    from tests.support.production_changes import revert_token
+
+    system, plant = make_plant(monkeypatch)
+    c1 = plant.current_configuration
+    assert c1 is not None
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    hour_start = start + timedelta(hours=8)
+    half = timedelta(minutes=30)
+    hour = timedelta(hours=1)
+    saved_actuals(system, DAY)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+
+    # Save [08:00, 09:00), revert it, then save a live [08:00, 08:30) replacement.
+    created_hour = change_production(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        changes=[ProductionChange(hour_start, hour_start + hour, None, "set", 2.0)],
+    )
+    reverted = change_production(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                hour_start,
+                hour_start + hour,
+                created_hour["ids"][0],
+                "revert",
+                expected_revert_token=revert_token(plant, hour_start),
+            )
+        ],
+    )
+    live_half = change_production(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                hour_start, hour_start + half, None, "set", 1.2, source="csv"
+            )
+        ],
+    )
+    assert reverted["ids"][0] < live_half["ids"][0]
+
+    # Re-approve on the same basis and code run.
+    revised = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            production_start=declared_start(plant) - timedelta(days=1),
+            name="Same basis reapproved",
+        ),
+    )
+    assert revised.current_configuration_id is not None
+    assert revised.current_configuration_id != c1.pk
+
+    # Re-importing the identical live half-hour must replay cleanly instead of hitting the
+    # lower-id reverted full-hour head.
+    replayed = import_observations(
+        *scope,
+        configuration_id=revised.current_configuration_id,
+        unit="MWh",
+        observations=[ObservationInput(hour_start, hour_start + half, 1.2, source="csv")],
+    )
+    assert replayed == {"created": 0, "existing": 1, "count": 1, "ids": live_half["ids"]}
+
+    # Differing value on the live half-hour and importing into the reverted-only second half
+    # both remain rejected as overlapping.
+    with pytest.raises(ValidationError, match="overlap in time"):
+        import_observations(
+            *scope,
+            configuration_id=revised.current_configuration_id,
+            unit="MWh",
+            observations=[ObservationInput(hour_start, hour_start + half, 1.5, source="csv")],
+        )
+    with pytest.raises(ValidationError, match="overlap in time"):
+        import_observations(
+            *scope,
+            configuration_id=revised.current_configuration_id,
+            unit="MWh",
+            observations=[
+                ObservationInput(hour_start + half, hour_start + hour, 0.9, source="csv")
+            ],
+        )

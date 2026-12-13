@@ -798,14 +798,18 @@ def import_observations(
         slots: list[tuple[Literal["existing", "new"], int]] = []
         for item in observations:
             start, end, value, quality, source = normalize_observation(item, unit, zone, now)
-            overlap = ProductionObservation.objects.filter(
-                plant=plant,
-                measurement_basis=configuration.measurement_basis,
-                code_run=configuration.code_run,
-                starts_at__lt=end,
-                ends_at__gt=start,
-                is_current=True,
-            ).first()
+            overlap = (
+                ProductionObservation.objects.filter(
+                    plant=plant,
+                    measurement_basis=configuration.measurement_basis,
+                    code_run=configuration.code_run,
+                    starts_at__lt=end,
+                    ends_at__gt=start,
+                    is_current=True,
+                )
+                .order_by("is_reverted", "pk")
+                .first()
+            )
             if overlap is not None:
                 if (
                     overlap.starts_at != start

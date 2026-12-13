@@ -611,3 +611,159 @@ def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
     row10 = _interval_by_start(history, slot10)
     assert row10["effective"] is None
     assert row10["other_basis_observations"] == []
+
+
+def test_ac_generation_configuration_ignores_epias_snapshot_stored_under_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        EpiasConnection,
+        EpiasJobStatus,
+        EpiasSnapshot,
+        EpiasSourceKind,
+    )
+    from pyracast.plants.measurements import select_provider_measurements
+    from pyracast.plants.performance import production_comparison
+    from pyracast.plants.production import native_production_days
+    from tests.support.plant_operations import set_plant_inverter
+
+    system, plant = make_plant(monkeypatch)
+    set_plant_inverter(plant, 100.0)
+    connect(plant, system.admin, client=_DualCodeClient(), identity=PROVIDER_PLANT)
+    plant = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name=plant.name,
+            production_start=declared_start(plant),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    c2 = plant.current_configuration
+    assert c2 is not None
+    assert c2.measurement_basis == MeasurementBasis.AC_GENERATION
+    connection = EpiasConnection.objects.get(plant=plant)
+    assert connection.enabled
+
+    # Store an EPİAŞ snapshot directly under the new ac_generation configuration.
+    zone = ZoneInfo(c2.timezone)
+    start, end = local_day_bounds(DAY, zone.key)
+    slot08 = start + 8 * HOUR
+    job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        configuration=c2,
+        connection=connection,
+        connection_revision=connection.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        scheduled_for=NOW - HOUR,
+        available_at=NOW - HOUR,
+        provider_plant={"id": connection.provider_plant_id, "eic": connection.eic},
+        status=EpiasJobStatus.SUCCEEDED,
+    )
+    snapshot = EpiasSnapshot.objects.create(
+        job=job,
+        attempt=1,
+        configuration=c2,
+        connection=connection,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=DAY,
+        collected_at=NOW - HOUR,
+        available_at=NOW - HOUR,
+        provider_plant={"id": connection.provider_plant_id, "eic": connection.eic},
+        normalization_policy="hour-start-istanbul-v1",
+        content_sha256="a" * 64,
+        complete=True,
+        readings=[
+            {
+                "period_start": slot08.isoformat(),
+                "period_end": (slot08 + HOUR).isoformat(),
+                "total_mwh": 4.2,
+                "reported": True,
+            }
+        ],
+        raw_payload={"items": []},
+    )
+
+    history = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    row08 = _interval_by_start(history, slot08)
+    assert row08["effective"] is None
+    assert row08["provider_originals"] == []
+    [native_day] = native_production_days(plant, DAY, DAY, NOW).days
+    assert native_day.total_mwh is None
+    assert all(slot.effective is None for slot in native_day.slots)
+    comparison = production_comparison(
+        plant,
+        start_date=DAY,
+        end_date=DAY,
+        verify_plan_replays=lambda *_args, **_kwargs: {},
+    )
+    assert comparison["days"][0]["measured_energy_mwh"] is None
+    assert select_provider_measurements(c2, start, end, NOW) == ([], [])
+    assert select_provider_measurements(
+        c2, start, end, NOW, production_snapshot_ids=[snapshot.pk]
+    ) == ([], [])
+
+
+def test_fully_covered_daylight_dual_basis_day_total_excludes_other_basis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.solar import daylight_window
+    from tests.support.plant_operations import set_plant_inverter
+
+    system, plant = make_plant(monkeypatch)
+    set_plant_inverter(plant, 100.0)
+    c1 = plant.current_configuration
+    assert c1 is not None
+    zone = ZoneInfo(c1.timezone)
+    day_start, day_end = local_day_bounds(DAY, zone.key)
+    daylight = daylight_window(DAY, zone.key, c1.latitude, c1.longitude)
+    hours = [
+        day_start + offset * HOUR
+        for offset in range(int((day_end - day_start) / HOUR))
+        if any(
+            day_start + offset * HOUR < finish and day_start + (offset + 1) * HOUR > begin
+            for begin, finish in daylight.windows
+        )
+    ]
+    assert len(hours) >= 3
+
+    # Populate every daylight hour on net_export with 1.1 MWh.
+    write(system, plant, [edit(hour_start, 1.1) for hour_start in hours])
+
+    # Switch basis to ac_generation.
+    plant = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name=plant.name,
+            production_start=declared_start(plant),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+
+    # Incomplete daylight coverage on ac_generation returns total_mwh=None even though net_export
+    # covers every daylight hour.
+    write(system, plant, [edit(hour_start, 2.0) for hour_start in hours[:-1]])
+    incomplete = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert incomplete["days"][0]["total_mwh"] is None
+    missing_row = _interval_by_start(incomplete, hours[-1])
+    assert missing_row["effective"] is None
+    assert [row["energy_mwh"] for row in missing_row["other_basis_observations"]] == [1.1]
+
+    # Completing daylight on ac_generation produces the current-basis-only total (excluding 1.1 MWh).
+    write(system, plant, [edit(hours[-1], 2.0)])
+    complete = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert complete["days"][0]["total_mwh"] == pytest.approx(2.0 * len(hours))
+    for hour_start in hours:
+        row = _interval_by_start(complete, hour_start)
+        assert row["effective"]["energy_mwh"] == pytest.approx(2.0)
+        assert [
+            (obs["measurement_basis"], obs["energy_mwh"])
+            for obs in row["other_basis_observations"]
+        ] == [(MeasurementBasis.NET_EXPORT, 1.1)]

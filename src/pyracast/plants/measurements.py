@@ -340,28 +340,33 @@ def select_production_measurements(
     end: datetime,
     cutoff: datetime,
 ) -> ProductionMeasurements:
-    all_heads = list(
-        observation_heads(cutoff=cutoff)
-        .filter(plant=plant, starts_at__lt=end, ends_at__gt=start)
-        .order_by("starts_at", "id")
-    )
     if configuration is None:
+        all_heads = list(
+            observation_heads(cutoff=cutoff)
+            .filter(plant=plant, starts_at__lt=end, ends_at__gt=start)
+            .order_by("starts_at", "id")
+        )
         return ProductionMeasurements(all_heads, MeasurementSelection([], [], []))
     run = configuration.code_run
     basis = configuration.measurement_basis
-    active_heads = [
-        row for row in all_heads if row.code_run == run and row.measurement_basis == basis
-    ]
-    current_candidates = [
-        row
-        for row in all_heads
-        if not row.is_reverted
-        and row.ends_at <= cutoff
-        and row.measurement_basis == basis
-        and (row.code_run == run or (run > 0 and row.code_run == 0))
-    ]
+    scoped_heads = list(
+        observation_heads(cutoff=cutoff)
+        .filter(
+            manual_observation_scope(plant.pk, MeasurementBasis.values, run),
+            starts_at__lt=end,
+            ends_at__gt=start,
+        )
+        .order_by("starts_at", "id")
+    )
+    active_heads: list[ProductionObservation] = []
+    live_by_basis: defaultdict[str, list[ProductionObservation]] = defaultdict(list)
+    for row in scoped_heads:
+        if row.code_run == run and row.measurement_basis == basis:
+            active_heads.append(row)
+        if not row.is_reverted and row.ends_at <= cutoff:
+            live_by_basis[row.measurement_basis].append(row)
     eligible_manual, manual = resolve_window_manual_observations(
-        current_candidates,
+        live_by_basis.get(basis, ()),
         plant.pk,
         basis,
         run,
@@ -369,28 +374,10 @@ def select_production_measurements(
         start=start,
         end=end,
     )
-    other_bases = sorted(
-        {
-            row.measurement_basis
-            for row in all_heads
-            if not row.is_reverted
-            and row.ends_at <= cutoff
-            and row.measurement_basis != basis
-            and (row.code_run == run or (run > 0 and row.code_run == 0))
-        }
-    )
     other_basis_rows: list[ProductionObservation] = []
-    for other_basis in other_bases:
-        candidates = [
-            row
-            for row in all_heads
-            if not row.is_reverted
-            and row.ends_at <= cutoff
-            and row.measurement_basis == other_basis
-            and (row.code_run == run or (run > 0 and row.code_run == 0))
-        ]
+    for other_basis in sorted(candidate for candidate in live_by_basis if candidate != basis):
         _, chosen = resolve_window_manual_observations(
-            candidates,
+            live_by_basis[other_basis],
             plant.pk,
             other_basis,
             run,
@@ -931,17 +918,24 @@ def _latest_meter_snapshots(
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, list[EpiasSnapshot]]:
     kinds = _source_kinds(policy)
+    grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     if production_snapshot_ids is None:
         snapshots = _current_meter_snapshots(configurations, cutoff, policy)
     else:
+        eligible = (
+            [row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT]
+            if policy == MEASUREMENT_POLICY
+            else configurations
+        )
+        if not eligible:
+            return grouped
         snapshots = EpiasSnapshot.objects.filter(
-            configuration__in=configurations,
+            configuration__in=eligible,
             source_kind__in=kinds,
             available_at__lte=cutoff,
             collected_at__lte=cutoff,
             pk__in=production_snapshot_ids,
         )
-    grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     for snapshot in _effective_snapshots(snapshots, start, end):
         grouped[snapshot.configuration_id].append(snapshot)
     return grouped
