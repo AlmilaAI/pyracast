@@ -624,3 +624,167 @@ def test_stale_production_proposal_answers_409_and_stores_nothing(
         ),
     }
     assert list(ChangeRequest.objects.values_list("pk", flat=True)) == stored
+
+
+def test_pending_production_request_follows_basis_and_code_run_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.epias import EpiasPlant
+    from pyracast.errors import ErrorCode
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from pyracast.plants.production_changes import DETAILS_CHANGED, ProductionChange
+    from tests.support.domain import declared_start
+    from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
+    from tests.support.production_changes import edit, revert_token, write
+
+    code_b = EpiasPlant(8, "40W000000000788C", "Solar plant B", "Solar")
+
+    class _DualClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (PROVIDER_PLANT, code_b)
+
+    # 1. Pending request with set + revert survives a same-basis, same-run re-approval (C1 -> C2).
+    case = make_request_case(monkeypatch)
+    c1 = case.plant.current_configuration
+    assert c1 is not None
+    slot1 = NOW - timedelta(hours=2)
+    slot2 = NOW - timedelta(hours=1)
+    obs1_id = write(case.system, case.plant, [edit(slot1, 2.0)])["ids"][0]
+    req = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=c1.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                slot1,
+                slot1 + timedelta(hours=1),
+                obs1_id,
+                "revert",
+                0.0,
+                expected_revert_token=revert_token(case.plant, slot1),
+            ),
+            ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 3.5),
+        ],
+        reason="Correct shift values",
+        idempotency_key=uuid4(),
+    )
+    revise_plant(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        case.system.region.pk,
+        case.plant.pk,
+        PlantParameters(
+            name="Same scope revision",
+            production_start=declared_start(case.plant) - timedelta(days=1),
+        ),
+    )
+    case.plant.refresh_from_db()
+    c2 = case.plant.current_configuration
+    assert c2 is not None
+    assert c2.pk != c1.pk
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, req.pk)
+    assert detail["conflict"] is None
+    approved = approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        req.pk,
+        review_fingerprint=detail["review_fingerprint"],
+    )
+    applied_ids = list(
+        approved.production_items.order_by("starts_at").values_list(
+            "applied_observation_id", flat=True
+        )
+    )
+    applied = list(ProductionObservation.objects.filter(pk__in=applied_ids).order_by("starts_at"))
+    assert len(applied) == 2
+    assert all(row.configuration_id == c2.pk for row in applied)
+    assert applied[0].is_reverted is True
+    assert applied[1].energy_mwh == 3.5
+
+    # 2. First EPİAŞ connection (in-place code_run 0 -> 1) invalidates a pre-connection fingerprint.
+    case2 = make_request_case(monkeypatch)
+    c_unconn = case2.plant.current_configuration
+    assert c_unconn is not None
+    req_conn = submit_production(
+        *case2.scope(case2.proposer),
+        configuration_id=c_unconn.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 1.5)],
+        reason="Pre-connection entry",
+        idempotency_key=uuid4(),
+    )
+    before_conn = request_detail(Member(case2.system.member), case2.system.tenant.pk, req_conn.pk)
+    connect(case2.plant, case2.system.admin, client=_DualClient(), identity=PROVIDER_PLANT)
+    with pytest.raises(ConflictError) as stale_fp:
+        approve_request(
+            Member(case2.system.member),
+            case2.system.tenant.pk,
+            req_conn.pk,
+            review_fingerprint=before_conn["review_fingerprint"],
+        )
+    assert stale_fp.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED
+
+    # 3. Switching basis refuses pending request with DETAILS_CHANGED.
+    case3 = make_request_case(monkeypatch)
+    c_net = case3.plant.current_configuration
+    assert c_net is not None
+    req_basis = submit_production(
+        *case3.scope(case3.proposer),
+        configuration_id=c_net.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 1.5)],
+        reason="Before basis switch",
+        idempotency_key=uuid4(),
+    )
+    revise_plant(
+        Member(case3.system.member),
+        case3.system.tenant.pk,
+        case3.system.region.pk,
+        case3.plant.pk,
+        PlantParameters(
+            name=case3.plant.name,
+            production_start=declared_start(case3.plant),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    basis_detail = request_detail(Member(case3.system.member), case3.system.tenant.pk, req_basis.pk)
+    assert str(DETAILS_CHANGED) in str(basis_detail["conflict"])
+    with pytest.raises(ConflictError) as basis_err:
+        approve_request(
+            Member(case3.system.member),
+            case3.system.tenant.pk,
+            req_basis.pk,
+            review_fingerprint=basis_detail["review_fingerprint"],
+        )
+    assert basis_err.value.code == ErrorCode.REQUEST_CONFLICT
+    assert str(DETAILS_CHANGED) in str(basis_err.value)
+
+    # 4. Switching EPİAŞ code (code_run 1 -> 2) refuses pending request with DETAILS_CHANGED.
+    case4 = make_request_case(monkeypatch)
+    connect(case4.plant, case4.system.admin, client=_DualClient(), identity=PROVIDER_PLANT)
+    case4.plant.refresh_from_db()
+    c_code1 = case4.plant.current_configuration
+    assert c_code1 is not None
+    assert c_code1.code_run == 1
+    req_code = submit_production(
+        *case4.scope(case4.proposer),
+        configuration_id=c_code1.pk,
+        unit="MWh",
+        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 1.5)],
+        reason="Before code switch",
+        idempotency_key=uuid4(),
+    )
+    connect(case4.plant, case4.system.admin, client=_DualClient(), identity=code_b)
+    code_detail = request_detail(Member(case4.system.member), case4.system.tenant.pk, req_code.pk)
+    assert str(DETAILS_CHANGED) in str(code_detail["conflict"])
+    with pytest.raises(ConflictError) as code_err:
+        approve_request(
+            Member(case4.system.member),
+            case4.system.tenant.pk,
+            req_code.pk,
+            review_fingerprint=code_detail["review_fingerprint"],
+        )
+    assert code_err.value.code == ErrorCode.REQUEST_CONFLICT
+    assert str(DETAILS_CHANGED) in str(code_err.value)
