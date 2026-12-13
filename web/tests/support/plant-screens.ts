@@ -3,6 +3,7 @@ import { expect, type Page } from "./test";
 import { errorBody } from "./errors";
 import {
     answer,
+    defaultDisplayUnits,
     mockApi,
     paged,
     tenantRow,
@@ -925,6 +926,7 @@ const pendingRequest = {
     review_fingerprint: "context-1",
     incident: null,
     production_items: [],
+    display_units: defaultDisplayUnits,
 } satisfies Mock<Schemas["ChangeRequestOutput"]>;
 
 // A decision applies once; a repeat of the same outcome answers with the decided request.

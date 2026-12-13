@@ -1,0 +1,1288 @@
+import { readFile } from "node:fs/promises";
+import Papa from "papaparse";
+import type { components } from "../src/lib/schema";
+import { errorBody } from "./support/errors";
+import { forecastIssue } from "./support/forecast-series";
+import { nativeProductionHistory } from "./support/native-production";
+import { expect, instant, test, type Page } from "./support/test";
+import {
+    accountWith,
+    answer,
+    defaultRowLayout,
+    licensed100MwUnits,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+    unlicensed30KwUnits,
+    unlicensed800KwUnits,
+    type Mock,
+} from "./support/workspace";
+
+type Schemas = components["schemas"];
+type Language = "en" | "tr";
+
+const ROOF_800_PLANT: Mock<Schemas["PlantOutput"]> = {
+    ...plant,
+    id: 21,
+    name: "Roof 800 kW",
+    display_units: unlicensed800KwUnits,
+    parameters: {
+        inverter_capacity_mw: 0.7,
+        measurement_basis: "ac_generation",
+        mounting_type: "fixed",
+        forecast_unavailable_reason: null,
+        production_start: "2026-01-01",
+    },
+    capacity: {
+        revision: 2,
+        rows: [
+            {
+                ...defaultRowLayout,
+                entry: 1,
+                first_day: "2026-01-01",
+                state: "current",
+                dc_capacity_mw: 0.8,
+                export_limit_mw: 0.6,
+                inverter_capacity_mw: 0.7,
+                inverter_station_count: null,
+            },
+        ],
+    },
+    regime: {
+        revision: 1,
+        rows: [
+            {
+                entry: 1,
+                first_day: "2026-01-01",
+                state: "current",
+                licence_kind: "unlicensed",
+                licence_power_mwe: null,
+                licence_power_mwm: null,
+                connection_power_mw: 0.6,
+                seller: "incumbent_supplier",
+                aggregator_name: null,
+                aggregator_code: null,
+                seller_other: null,
+                imbalance_cost_share_pct: null,
+                seller_fee_per_mwh: null,
+                seller_fee_currency: null,
+                scheme: "unlicensed_purchase",
+                scheme_other: null,
+                scheme_version: null,
+                has_scheme_addition: null,
+                scheme_addition: null,
+                scheme_ends_on: null,
+                call_letter_reference: null,
+                call_letter_date: null,
+                connection_agreement_date: null,
+                acceptance_date: null,
+                purchase_start: "2026-01-01",
+                grid_level: "distribution",
+                feeds_consumer_at_connection_point: true,
+                consumption_sites: [],
+                field_sources: { grid_level: "assumed" },
+                warnings: [],
+            },
+        ],
+    },
+};
+
+const ROOF_30_PLANT: Mock<Schemas["PlantOutput"]> = {
+    ...ROOF_800_PLANT,
+    id: 22,
+    name: "Roof 30 kW",
+    display_units: unlicensed30KwUnits,
+    parameters: {
+        ...ROOF_800_PLANT.parameters!,
+        inverter_capacity_mw: 0.025,
+    },
+    capacity: {
+        revision: 2,
+        rows: [
+            {
+                ...defaultRowLayout,
+                entry: 1,
+                first_day: "2026-01-01",
+                state: "current",
+                dc_capacity_mw: 0.03,
+                export_limit_mw: 0.025,
+                inverter_capacity_mw: 0.025,
+                inverter_station_count: null,
+            },
+        ],
+    },
+};
+
+function makeForecastPayload(
+    date: string,
+    totalMwh: number,
+    peakPowerMw: number,
+    affected?: { totalMwh: number; peakPowerMw: number },
+) {
+    return {
+        ...answer("PlantForecastOutput", {
+            date,
+            timezone: "Europe/Istanbul",
+            freshness: "fresh",
+            issue: forecastIssue,
+            selection: {
+                mode: "auto",
+                rule: "latest",
+                forecast_id: 1,
+                options: [
+                    {
+                        forecast_id: 1,
+                        fetched_at: forecastIssue.issued_at,
+                        slot_at: forecastIssue.slot_at,
+                    },
+                ],
+            },
+            result: {
+                complete: true,
+                energy_mwh: totalMwh,
+                resolution_minutes: 60,
+                intervals: [
+                    {
+                        start: `${date}T08:00:00Z`,
+                        end: `${date}T09:00:00Z`,
+                        energy_mwh: peakPowerMw,
+                        mean_power_mw: peakPowerMw,
+                    },
+                    {
+                        start: `${date}T09:00:00Z`,
+                        end: `${date}T10:00:00Z`,
+                        energy_mwh: peakPowerMw * 0.5,
+                        mean_power_mw: peakPowerMw * 0.5,
+                    },
+                ],
+            },
+            outage_scenario: affected
+                ? {
+                      status: "estimated",
+                      result: {
+                          complete: true,
+                          energy_mwh: affected.totalMwh,
+                          resolution_minutes: 60,
+                          intervals: [
+                              {
+                                  start: `${date}T08:00:00Z`,
+                                  end: `${date}T09:00:00Z`,
+                                  energy_mwh: affected.peakPowerMw,
+                                  mean_power_mw: affected.peakPowerMw,
+                              },
+                              {
+                                  start: `${date}T09:00:00Z`,
+                                  end: `${date}T10:00:00Z`,
+                                  energy_mwh: affected.peakPowerMw * 0.5,
+                                  mean_power_mw: affected.peakPowerMw * 0.5,
+                              },
+                          ],
+                      },
+                  }
+                : null,
+        }),
+        retrospective: null,
+    };
+}
+
+async function setupPlantApi(
+    page: Page,
+    {
+        currentPlant = ROOF_800_PLANT,
+        language = "en",
+        role = "admin",
+        getPlant,
+    }: {
+        currentPlant?: Mock<Schemas["PlantOutput"]>;
+        language?: Language;
+        role?: "admin" | "viewer";
+        getPlant?: () => Mock<Schemas["PlantOutput"]>;
+    } = {},
+) {
+    let sitesReads = 0;
+    await page.addInitScript((lang) => {
+        document.cookie = `pyracast_lang=${lang}; path=/`;
+    }, language);
+    await mockApi(page, {
+        account: { current: accountWith({ email: "operator@example.test" }) },
+    });
+    const resolvePlant = () => (getPlant ? getPlant() : currentPlant);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity({
+                    user: accountWith({ email: "operator@example.test" }).user,
+                    tag: "tag-a",
+                }),
+                language,
+            },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
+        }),
+    );
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        sitesReads += 1;
+        const p = resolvePlant();
+        return route.fulfill({
+            json: answer(
+                "PaginatedSiteOutputList",
+                paged([
+                    {
+                        ...region,
+                        id: 11,
+                        name: p.name,
+                        status: "approved",
+                        plant: p,
+                        reminder: null,
+                    },
+                ]),
+            ),
+        });
+    });
+    await page.route("**/api/tenants/1/regions/11/plants/", (route) => {
+        const p = resolvePlant();
+        return route.fulfill({
+            json: answer("PaginatedPlantOutputList", paged([p])),
+        });
+    });
+    return {
+        sitesReads: () => sitesReads,
+    };
+}
+
+async function triggerPoll(page: Page, getCount: () => number) {
+    const before = getCount();
+    await page.clock.fastForward(60_000);
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(getCount).toBeGreaterThan(before);
+}
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+
+    test(`P7 portfolio, forecast and CSV download render 800 kW unlicensed plant in kWp/kWh/kW (${language})`, async ({
+        page,
+    }) => {
+        await setupPlantApi(page, { language });
+        await page.route("**/api/**/forecast/**", (route) =>
+            route.fulfill({
+                json: makeForecastPayload("2026-11-11", 3.4567, 0.6424),
+            }),
+        );
+
+        await page.goto("/app/w/1/");
+        await expect(page.getByText("800\u00a0kWp")).toBeVisible();
+        await page.getByRole("button", { name: /Roof 800 kW/ }).click();
+
+        await expect(
+            page.getByText(tr ? "3.457\u00a0kWh" : "3,457\u00a0kWh"),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Ortalama güç (kW)" : "Average power (kW)"),
+        ).toBeVisible();
+        const table = page.getByRole("table", {
+            name: tr ? "Saatlik değerler" : "Hourly values",
+        });
+        await expect(table).toContainText("kWh");
+        await expect(table).toContainText("642");
+        await expect(table).not.toContainText("MWh");
+
+        const [download] = await Promise.all([
+            page.waitForEvent("download"),
+            page
+                .getByRole("button", {
+                    name: tr ? "CSV indir" : "Download CSV",
+                })
+                .click(),
+        ]);
+        const csv = Papa.parse<string[]>(
+            await readFile(await download.path(), "utf8"),
+            { skipEmptyLines: true },
+        ).data;
+        expect(csv[0]).toContain(tr ? "Tahmin (kWh)" : "Forecast (kWh)");
+        expect(csv[0]).toContain(
+            tr ? "Ortalama güç (kW)" : "Average power (kW)",
+        );
+        expect(csv[1]).toContain("642.4");
+    });
+}
+
+test("P7 30 kW unlicensed roof at 390 px renders peak chart bars at full height for normal and outage scenarios (D11)", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setupPlantApi(page, { currentPlant: ROOF_30_PLANT, language: "en" });
+
+    let scenario = false;
+    await page.route("**/api/**/forecast/**", (route) => {
+        const url = new URL(route.request().url());
+        const date = url.searchParams.get("date") ?? "2026-11-11";
+        return route.fulfill({
+            json: scenario
+                ? makeForecastPayload(date, 0.13684, 0.02436, {
+                      totalMwh: 0.06842,
+                      peakPowerMw: 0.01218,
+                  })
+                : makeForecastPayload(date, 0.13684, 0.02436),
+        });
+    });
+
+    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
+    await expect(page.getByText("136.8\u00a0kWh")).toBeVisible();
+    await expect(page.getByText("Average power (kW)")).toBeVisible();
+    const normalMaxHeight = await page.evaluate(() => {
+        const bars = Array.from(
+            document.querySelectorAll<HTMLElement>(".chart-column > div"),
+        );
+        return Math.max(
+            ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
+        );
+    });
+    expect(normalMaxHeight).toBe(100);
+
+    scenario = true;
+    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-12");
+    await expect(page.getByText("68.4\u00a0kWh")).toBeVisible();
+    const scenarioMaxHeight = await page.evaluate(() => {
+        const bars = Array.from(
+            document.querySelectorAll<HTMLElement>(".chart-column > div"),
+        );
+        return Math.max(
+            ...bars.map((bar) => Number.parseFloat(bar.style.height || "0")),
+        );
+    });
+    expect(scenarioMaxHeight).toBe(100);
+});
+
+test("P7 comparison distinguishes 4 kWh diffs (0.454/0.450 & 0.456/0.452) and multi-day 0.001 vs 0.004 MWh MAE (D3, D7)", async ({
+    page,
+}) => {
+    await setupPlantApi(page, { language: "en" });
+    await page.route("**/api/**/performance/**", (route) =>
+        route.fulfill({
+            json: answer("PerformanceOutput", {
+                display_units: unlicensed800KwUnits,
+                plant_id: 21,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: "2026-11-08",
+                end_date: "2026-11-09",
+                evaluated_at: "2026-11-10T10:00:00Z",
+                forecast_times: [],
+                forecast_time: null,
+                requested_days: 2,
+                matched_days: 2,
+                daily_mae_mwh: 0.004,
+                matched_hours: 4,
+                hourly_mae_mwh: 0.004,
+                plan_comparison: {
+                    mode: "automatic",
+                    source: "first_kgup",
+                    availability: "available",
+                    live_forecast_days: 2,
+                    historical_forecast_days: 0,
+                    historical_assumed_days: 0,
+                    incompatible_plan_days: 0,
+                    matched_hours: 4,
+                    planned_hours: 4,
+                    provisional_hours: 0,
+                    compared_hour_days: 2,
+                    forecast_closer_days: 2,
+                    plan_closer_days: 0,
+                    equal_days: 0,
+                    compared_plan_days: 2,
+                    forecast_hourly_mae_mwh: 0.004,
+                    plan_hourly_mae_mwh: 0.008,
+                    forecast_hourly_error_sum_mwh: 0.016,
+                    plan_hourly_error_sum_mwh: 0.032,
+                    forecast_daily_mae_mwh: 0.001,
+                    plan_daily_mae_mwh: 0.004,
+                    financial_scenario: null,
+                },
+                days: [
+                    {
+                        date: "2026-11-08",
+                        status: "matched",
+                        reason: null,
+                        issue: forecastIssue,
+                        forecast_slot_at: forecastIssue.slot_at,
+                        measured_energy_mwh: 0.454,
+                        predicted_energy_mwh: 0.45,
+                        error_mwh: -0.004,
+                        provisional_production: "none",
+                        matched_hours: 2,
+                        hourly_mae_mwh: 0.004,
+                        plan_comparison: {
+                            source: "first_kgup",
+                            measurement_basis: "ac_generation",
+                            measurement_basis_matches: true,
+                            decision_at: forecastIssue.issued_at,
+                            comparison_cutoff_at: forecastIssue.issued_at,
+                            retrieved_at: forecastIssue.issued_at,
+                            forecast_slot_at: forecastIssue.slot_at,
+                            forecast_issued_at: forecastIssue.issued_at,
+                            forecast_calculated_at: forecastIssue.issued_at,
+                            forecast_configuration_assumed: false,
+                            planned_hours: 2,
+                            matched_hours: 2,
+                            forecast_hourly_mae_mwh: 0.004,
+                            plan_hourly_mae_mwh: 0.008,
+                            planned_energy_mwh: 0.462,
+                            plan_error_mwh: 0.008,
+                            hours: [
+                                {
+                                    start: "2026-11-08T08:00:00Z",
+                                    end: "2026-11-08T09:00:00Z",
+                                    actual_energy_mwh: 0.454,
+                                    forecast_energy_mwh: 0.45,
+                                    planned_energy_mwh: 0.462,
+                                },
+                            ],
+                        },
+                        hours: [
+                            {
+                                start: "2026-11-08T08:00:00Z",
+                                end: "2026-11-08T09:00:00Z",
+                                measured_energy_mwh: 0.454,
+                                predicted_energy_mwh: 0.45,
+                                error_mwh: -0.004,
+                                provisional_production: false,
+                            },
+                        ],
+                    },
+                    {
+                        date: "2026-11-09",
+                        status: "matched",
+                        reason: null,
+                        issue: forecastIssue,
+                        forecast_slot_at: forecastIssue.slot_at,
+                        measured_energy_mwh: 0.456,
+                        predicted_energy_mwh: 0.452,
+                        error_mwh: -0.004,
+                        provisional_production: "none",
+                        matched_hours: 2,
+                        hourly_mae_mwh: 0.004,
+                        plan_comparison: {
+                            source: "first_kgup",
+                            measurement_basis: "ac_generation",
+                            measurement_basis_matches: true,
+                            decision_at: forecastIssue.issued_at,
+                            comparison_cutoff_at: forecastIssue.issued_at,
+                            retrieved_at: forecastIssue.issued_at,
+                            forecast_slot_at: forecastIssue.slot_at,
+                            forecast_issued_at: forecastIssue.issued_at,
+                            forecast_calculated_at: forecastIssue.issued_at,
+                            forecast_configuration_assumed: false,
+                            planned_hours: 2,
+                            matched_hours: 2,
+                            forecast_hourly_mae_mwh: 0.004,
+                            plan_hourly_mae_mwh: 0.008,
+                            planned_energy_mwh: 0.464,
+                            plan_error_mwh: 0.008,
+                            hours: [
+                                {
+                                    start: "2026-11-09T08:00:00Z",
+                                    end: "2026-11-09T09:00:00Z",
+                                    actual_energy_mwh: 0.456,
+                                    forecast_energy_mwh: 0.452,
+                                    planned_energy_mwh: 0.464,
+                                },
+                            ],
+                        },
+                        hours: [
+                            {
+                                start: "2026-11-09T08:00:00Z",
+                                end: "2026-11-09T09:00:00Z",
+                                measured_energy_mwh: 0.456,
+                                predicted_energy_mwh: 0.452,
+                                error_mwh: -0.004,
+                                provisional_production: false,
+                            },
+                        ],
+                    },
+                ],
+            }),
+        }),
+    );
+
+    await page.goto("/app/w/1/plants/11/production/?view=comparison&range=7d");
+    await expect(page.getByText(/3\u00a0kWh a day closer/)).toBeVisible();
+    await expect(
+        page.getByText("Pyracast was 4\u00a0kW closer to actual on average."),
+    ).toBeVisible();
+    const dailySection = page.locator("section.comparison-list");
+    await expect(dailySection).toContainText("Closer · average hour (kW)");
+    await expect(dailySection).toContainText("Closer · day total (kWh)");
+    await expect(dailySection).toContainText("Pyracast by 4");
+    await expect(dailySection).not.toContainText("MWh");
+
+    await dailySection.getByRole("button", { name: "8 Nov" }).click();
+    await expect(page.getByText("454").first()).toBeVisible();
+    await expect(page.getByText("450").first()).toBeVisible();
+    await expect(page.getByText("−4").first()).toBeVisible();
+
+    await dailySection.getByRole("button", { name: "9 Nov" }).click();
+    await expect(page.getByText("456").first()).toBeVisible();
+    await expect(page.getByText("452").first()).toBeVisible();
+    await expect(page.getByText("−4").first()).toBeVisible();
+});
+
+test("P7 production editor handles kWh display, D4 confirmation, quality-only save, CSV export and import preview", async ({
+    page,
+}) => {
+    await setupPlantApi(page, { language: "en" });
+    const submittedBodies: unknown[] = [];
+
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    can_revert: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.123456,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: 0.123456,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                    provider_originals: [
+                        {
+                            starts_at: "2026-11-09T08:00:00Z",
+                            ends_at: "2026-11-09T09:00:00Z",
+                            energy_mwh: 0.12,
+                            quality: "valid",
+                            source_kind: "settlement_injection",
+                            snapshot_id: 1,
+                            collected_at: "2026-11-09T10:00:00Z",
+                            available_at: "2026-11-09T10:00:00Z",
+                            content_sha256: "a".repeat(64),
+                            provisional: false,
+                        },
+                    ],
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: "2026-11-09T08:00:00Z",
+                                ends_at: "2026-11-09T09:00:00Z",
+                                energy_mwh: 0.12,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: "tok-1",
+                    },
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/production/changes/", (route) => {
+        submittedBodies.push(route.request().postDataJSON());
+        return route.fulfill({ json: { saved: 1 } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await expect(page.getByText("Daily total: 123\u00a0kWh")).toBeVisible();
+    await expect(page.getByText("Actual (kWh)")).toBeVisible();
+    await expect(page.getByText("Meter reading: 120\u00a0kWh")).toBeVisible();
+
+    const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("button", { name: "Download CSV" }).click(),
+    ]);
+    const csv = Papa.parse<string[]>(
+        await readFile(await download.path(), "utf8"),
+        { skipEmptyLines: true },
+    ).data;
+    expect(csv[0]).toContain("Actual (kWh)");
+    expect(csv[1]).toContain("123.456");
+
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    const energyInput = page.getByLabel(/Actual production for .* \(kWh\)/);
+    await expect(energyInput).toHaveValue("123.456");
+    await expect(page.getByText("= 0.123456\u00a0MWh")).toBeVisible();
+    await expect(
+        page.getByText(/meter reading applies: 120\u00a0kWh/),
+    ).toBeVisible();
+
+    // Quality-only save on pre-filled 123.456 must succeed without D4 prompt
+    await page.getByLabel("Status").selectOption("curtailed");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => submittedBodies.length).toBe(1);
+    expect(submittedBodies[0]).toMatchObject({
+        unit: "kWh",
+        changes: [
+            expect.objectContaining({
+                energy: 123.456,
+                quality: "curtailed",
+            }),
+        ],
+    });
+
+    // Reopen and test D4 refusal for unconfirmed 1.200, then confirm 123.457 via button
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await energyInput.fill("1.200");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText(/Check the dot in 1\.200: remove it for 1200 kWh/),
+    ).toBeVisible();
+    expect(submittedBodies).toHaveLength(1);
+
+    await energyInput.fill("123.457");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "Use 123.457 kWh" }),
+    ).toBeVisible();
+    expect(submittedBodies).toHaveLength(1);
+
+    await page.getByRole("button", { name: "Use 123.457 kWh" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => submittedBodies.length).toBe(2);
+    expect(submittedBodies[1]).toMatchObject({
+        unit: "kWh",
+        changes: [expect.objectContaining({ energy: 123.457 })],
+    });
+});
+
+test("P7 outages, outage candidates and settings capacity/technical/regime render and submit in kW/kWp/kW AC with conflict diff (D10)", async ({
+    page,
+}) => {
+    await setupPlantApi(page, { language: "en" });
+    const outagePayloads: unknown[] = [];
+    const capacityPayloads: unknown[] = [];
+    const paramPayloads: unknown[] = [];
+    let regimeCalls = 0;
+
+    await page.route("**/api/**/outages/", (route) => {
+        if (route.request().method() === "POST") {
+            outagePayloads.push(route.request().postDataJSON());
+            return route.fulfill({
+                status: 201,
+                json: {
+                    id: 99,
+                    kind: "panels",
+                    title: "String trip",
+                    notes: "",
+                    starts_at: "2026-11-09T00:00:00+03:00",
+                    ends_at: null,
+                    effect: "reduced_capacity",
+                    stations_out: [],
+                    available_dc_mw: 0.4,
+                    status: "active",
+                    revision: 1,
+                },
+            });
+        }
+        return route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([
+                    {
+                        id: 50,
+                        kind: "panels",
+                        title: "Half roof off",
+                        notes: "",
+                        starts_at: "2026-11-08T00:00:00+03:00",
+                        ends_at: null,
+                        effect: "reduced_capacity",
+                        stations_out: [],
+                        available_dc_mw: 0.4,
+                        status: "active",
+                        revision: 1,
+                        pending_request_id: null,
+                        configuration_changed: false,
+                    },
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        });
+    });
+    await page.route("**/api/**/outage-candidates/", (route) =>
+        route.fulfill({
+            json: answer("OutageCandidatePage", {
+                ...paged([
+                    {
+                        id: 7,
+                        revision: 1,
+                        kind: "short_stop",
+                        status: "ongoing",
+                        review_status: "pending",
+                        priority: "red",
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: null,
+                        observed_through: "2026-11-09T11:00:00Z",
+                        actual_mwh: 0.1,
+                        expected_mwh: 1.5,
+                        severity: 0.9,
+                        evidence_start: "2026-11-09T08:00:00Z",
+                        evidence_end: "2026-11-09T11:00:00Z",
+                        evaluated_at: "2026-11-09T12:00:00Z",
+                        meter_sources: ["manual"],
+                        comparison_start: "2026-11-09T08:00:00Z",
+                        comparison_end: "2026-11-09T11:00:00Z",
+                        compared_hours: 3,
+                        expected_lower_mwh: 1.2,
+                        incident_id: null,
+                        reviewed_at: null,
+                        reviewed_by: null,
+                        decision_reason: "",
+                        provisional: false,
+                    },
+                ]),
+                data_status: "available",
+                evaluated_at: "2026-11-09T12:00:00Z",
+                last_usable_at: "2026-11-09T11:00:00Z",
+                processed_through: "2026-11-09T11:00:00Z",
+            }),
+        }),
+    );
+    await page.route("**/api/**/capacity/", (route) => {
+        capacityPayloads.push(route.request().postDataJSON());
+        return route.fulfill({ json: ROOF_800_PLANT });
+    });
+    await page.route("**/api/**/plants/21/", (route) => {
+        if (route.request().method() === "PUT") {
+            paramPayloads.push(route.request().postDataJSON());
+            return route.fulfill({
+                json: { ...ROOF_800_PLANT, parameters_revision: 2 },
+            });
+        }
+        return route.fallback();
+    });
+    await page.route("**/api/**/regime/", (route) => {
+        regimeCalls += 1;
+        if (regimeCalls === 1) {
+            return route.fulfill({
+                status: 409,
+                json: {
+                    ...errorBody("regime_entry_changed", "Regime changed."),
+                    current: {
+                        ...ROOF_800_PLANT,
+                        regime: {
+                            revision: 2,
+                            rows: [
+                                {
+                                    ...ROOF_800_PLANT.regime!.rows![0]!,
+                                    connection_power_mw: 0.8,
+                                },
+                            ],
+                        },
+                    },
+                },
+            });
+        }
+        return route.fulfill({ json: ROOF_800_PLANT });
+    });
+
+    // Outages + Candidates
+    await page.goto("/app/w/1/plants/11/outages/");
+    await expect(page.getByText("400\u00a0kWp")).toBeVisible();
+    await expect(page.getByText("100\u00a0kWh")).toBeVisible();
+    await expect(page.getByText("1,500\u00a0kWh")).toBeVisible();
+
+    await page.getByRole("button", { name: "Report outage" }).click();
+    await page.getByLabel("Title").fill("String trip");
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await expect(
+        page.getByText("Enter less than the panel capacity of 800 kWp."),
+    ).toBeVisible();
+    await page.getByLabel("Panel capacity still in service (kWp)").fill("400");
+    await expect(page.getByText("= 0.4\u00a0MWp")).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => outagePayloads.length).toBe(1);
+    expect(outagePayloads[0]).toMatchObject({ available_dc_mw: 0.4 });
+
+    // Settings Technical Details + Capacity + Layout
+    await page.goto("/app/w/1/plants/11/settings/");
+    await expect(
+        page.getByText(
+            "Export limit 600\u00a0kW · Panel capacity 800\u00a0kWp",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText("700\u00a0kW AC")).toBeVisible();
+    const invInput = page.getByLabel("Inverter capacity (kW AC, optional)");
+    await expect(invInput).toHaveValue("700");
+    await expect(page.getByText("= 0.7\u00a0MW AC")).toBeVisible();
+    await invInput.fill("750");
+    await page.getByRole("button", { name: "Save technical details" }).click();
+    await expect.poll(() => paramPayloads.length).toBe(1);
+    expect(paramPayloads[0]).toMatchObject({ inverter_capacity_mw: 0.75 });
+
+    // Capacity edit
+    await page
+        .getByRole("button", {
+            name: /Export limit 600 kW · Panel capacity 800 kWp/,
+        })
+        .click();
+    await expect(page.getByLabel("Grid export limit (kW)")).toHaveValue("600");
+    await expect(page.getByLabel("Panel capacity (kWp)")).toHaveValue("800");
+    await expect(page.getByText("= 0.8\u00a0MWp")).toBeVisible();
+    await page.getByLabel("Panel capacity (kWp)").fill("850");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => capacityPayloads.length).toBe(1);
+    expect(capacityPayloads[0]).toMatchObject({
+        dc_capacity_mw: 0.85,
+        export_limit_mw: 0.6,
+    });
+
+    // Settings Licence and sales + conflict diff (D10)
+    await page.goto("/app/w/1/plants/11/settings/?view=sales");
+    await expect(page.getByText("Connection power (kW)")).toBeVisible();
+    await expect(page.getByText("600\u00a0kW")).toBeVisible();
+    await page.getByRole("button", { name: "Fix this entry" }).click();
+    const connInput = page.getByLabel("Connection power (kW)");
+    await expect(connInput).toHaveValue("600");
+    await expect(page.getByText("= 0.6\u00a0MW")).toBeVisible();
+    await connInput.fill("650");
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(
+        page.getByText("Connection power (kW): 600 → 800"),
+    ).toBeVisible();
+});
+
+test("P9 operational inbox renders production and reduced-capacity outage proposals in request.display_units", async ({
+    page,
+}) => {
+    await setupPlantApi(page, { language: "en" });
+    const prodRequest = answer("ChangeRequestOutput", {
+        id: 101,
+        kind: "production",
+        status: "pending",
+        plant_id: 21,
+        region_id: 11,
+        plant_name: "Roof 800 kW",
+        configuration_id: 31,
+        timezone: "Europe/Istanbul",
+        item_count: 1,
+        period_start: "2026-11-09T08:00:00+03:00",
+        period_end: "2026-11-09T09:00:00+03:00",
+        incident_action: null,
+        incident_title: null,
+        proposed_by: { name: "Member" },
+        created_at: "2026-11-09T12:00:00Z",
+        reason: "Roof meter check",
+        reviewed_by: null,
+        closed_at: null,
+        decision_reason: "",
+        former_member: false,
+        can_review: true,
+        can_withdraw: false,
+        unread: true,
+        conflict: null,
+        review_fingerprint: "fp-1",
+        incident: null,
+        display_units: unlicensed800KwUnits,
+        production_items: [
+            {
+                id: 1,
+                starts_at: "2026-11-09T05:00:00Z",
+                ends_at: "2026-11-09T06:00:00Z",
+                action: "set",
+                energy_mwh: 0.456,
+                quality: "valid",
+                source: "manual",
+                expected_revision_id: 10,
+                baseline_energy_mwh: 0.4,
+                baseline_source_kind: "manual",
+                current: {
+                    energy_mwh: 0.4,
+                    quality: "valid",
+                    source: "manual",
+                    source_kind: "manual",
+                    provisional: false,
+                    aggregated: false,
+                },
+                automatic: null,
+                proposed: {
+                    energy_mwh: 0.456,
+                    quality: "valid",
+                    source: "manual",
+                    source_kind: "manual",
+                    provisional: false,
+                    aggregated: false,
+                },
+                warnings: [],
+                provider_intervals: [],
+                revert_effective: null,
+                applied_observation_id: null,
+            },
+        ],
+    });
+    const outageRequest = answer("ChangeRequestOutput", {
+        ...prodRequest,
+        id: 102,
+        kind: "incident",
+        incident_action: "create",
+        incident_title: "Inverter string fault",
+        production_items: [],
+        incident: {
+            action: "create",
+            incident_id: null,
+            expected_revision: null,
+            values: {
+                kind: "panels",
+                title: "Inverter string fault",
+                notes: "",
+                starts_at: "2026-11-09T00:00:00+03:00",
+                ends_at: null,
+                effect: "reduced_capacity",
+                stations_out: [],
+                available_dc_mw: 0.4,
+            },
+            ends_at: null,
+            before: null,
+            applied_revision_id: null,
+        },
+    });
+    await page.route("**/api/tenants/1/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([prodRequest, outageRequest]) }),
+    );
+    await page.route("**/api/tenants/1/change-requests/101/", (route) =>
+        route.fulfill({ json: prodRequest }),
+    );
+    await page.route("**/api/tenants/1/change-requests/102/", (route) =>
+        route.fulfill({ json: outageRequest }),
+    );
+
+    await page.goto("/app/w/1/inbox/");
+    await page.getByRole("button", { name: "Review details" }).first().click();
+    await expect(page.getByText("456\u00a0kWh", { exact: true })).toBeVisible();
+    await expect(page.getByText("400\u00a0kWh", { exact: true })).toBeVisible();
+    await expect(page.getByText("Value when sent: 400\u00a0kWh")).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+
+    await page.getByRole("button", { name: "Review details" }).nth(1).click();
+    await expect(
+        page.getByText("Panel capacity still in service (kWp)"),
+    ).toBeVisible();
+    await expect(page.getByText("Requested value: 400")).toBeVisible();
+});
+
+test("P11b mid-edit regime switch keeps open production editor bound to MWh including UnconfirmedError retry (D1)", async ({
+    page,
+}) => {
+    await page.clock.install({ time: instant });
+    let livePlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        display_units: licensed100MwUnits,
+    };
+    const apiMock = await setupPlantApi(page, {
+        language: "en",
+        getPlant: () => livePlant,
+    });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.5,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: 0.5,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        }),
+    );
+
+    const payloads: unknown[] = [];
+    let attempt = 0;
+    await page.route("**/api/**/production/changes/", (route) => {
+        attempt += 1;
+        payloads.push(route.request().postDataJSON());
+        if (attempt === 1) return route.abort("failed");
+        return route.fulfill({ json: { saved: 1 } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await page.getByLabel(/Actual production for .* \(MWh\)/).fill("0.456");
+
+    // Flip server plant regime to unlicensed while editor is open and trigger refetch
+    livePlant = {
+        ...ROOF_800_PLANT,
+        display_units: unlicensed800KwUnits,
+        regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
+    };
+    await triggerPoll(page, apiMock.sitesReads);
+
+    await expect(
+        page.getByText(
+            "This plant's display unit changed to kWh. Values in this open form are still in MWh.",
+        ),
+    ).toBeVisible();
+
+    // First save fails with network drop (UnconfirmedError); retry must still send unit: "MWh", energy: 0.456
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Outcome unknown")).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => payloads.length).toBe(2);
+    expect(payloads[0]).toMatchObject({
+        unit: "MWh",
+        changes: [expect.objectContaining({ energy: 0.456 })],
+    });
+    expect(payloads[1]).toMatchObject({
+        unit: "MWh",
+        changes: [expect.objectContaining({ energy: 0.456 })],
+    });
+});
+
+test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1)", async ({
+    page,
+}) => {
+    await page.clock.install({ time: instant });
+    let livePlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        display_units: licensed100MwUnits,
+    };
+    const apiMock = await setupPlantApi(page, {
+        language: "en",
+        getPlant: () => livePlant,
+    });
+    const putPayloads: unknown[] = [];
+    await page.route("**/api/**/plants/21/", (route) => {
+        if (route.request().method() === "PUT") {
+            putPayloads.push(route.request().postDataJSON());
+            return route.fulfill({
+                json: { ...livePlant, parameters_revision: 2 },
+            });
+        }
+        return route.fallback();
+    });
+
+    await page.goto("/app/w/1/plants/11/settings/");
+    const invInput = page.getByLabel("Inverter capacity (MW AC, optional)");
+    await invInput.fill("0.8");
+
+    livePlant = {
+        ...ROOF_800_PLANT,
+        display_units: unlicensed800KwUnits,
+        regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
+    };
+    await triggerPoll(page, apiMock.sitesReads);
+
+    await expect(
+        page.getByText(
+            "This plant's display unit changed to kW AC. Values in this open form are still in MW AC.",
+        ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Save technical details" }).click();
+    await expect.poll(() => putPayloads.length).toBe(1);
+    expect(putPayloads[0]).toMatchObject({ inverter_capacity_mw: 0.8 });
+});
+
+test("P11c live Comparison precision transition suppresses stale rounded figures and refreshes or fails cleanly (D2)", async ({
+    page,
+}) => {
+    await page.clock.install({ time: instant });
+    let livePlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        display_units: licensed100MwUnits,
+    };
+    const apiMock = await setupPlantApi(page, {
+        language: "en",
+        getPlant: () => livePlant,
+    });
+
+    let perfCall = 0;
+    let releaseRefresh!: () => void;
+    let failNext = false;
+    const basePerf = {
+        plant_id: 21,
+        configuration_id: 31,
+        timezone: "Europe/Istanbul",
+        start_date: "2026-11-09",
+        end_date: "2026-11-09",
+        evaluated_at: "2026-11-10T10:00:00Z",
+        forecast_times: [],
+        forecast_time: null,
+        requested_days: 1,
+        matched_days: 1,
+        matched_hours: 1,
+        plan_comparison: {
+            mode: "automatic" as const,
+            source: "first_kgup" as const,
+            availability: "not_applicable" as const,
+            live_forecast_days: 1,
+            historical_forecast_days: 0,
+            historical_assumed_days: 0,
+            incompatible_plan_days: 0,
+            matched_hours: 0,
+            planned_hours: 0,
+            provisional_hours: 0,
+            compared_hour_days: 0,
+            forecast_closer_days: 0,
+            plan_closer_days: 0,
+            equal_days: 0,
+            compared_plan_days: 0,
+            forecast_hourly_mae_mwh: null,
+            plan_hourly_mae_mwh: null,
+            forecast_hourly_error_sum_mwh: null,
+            plan_hourly_error_sum_mwh: null,
+            forecast_daily_mae_mwh: null,
+            plan_daily_mae_mwh: null,
+            financial_scenario: null,
+        },
+    };
+    await page.route("**/performance/**", async (route) => {
+        perfCall += 1;
+        if (perfCall === 1) {
+            return route.fulfill({
+                json: answer("PerformanceOutput", {
+                    ...basePerf,
+                    display_units: licensed100MwUnits,
+                    daily_mae_mwh: 0.01,
+                    hourly_mae_mwh: 0.01,
+                    days: [
+                        {
+                            date: "2026-11-09",
+                            status: "matched",
+                            reason: null,
+                            issue: forecastIssue,
+                            forecast_slot_at: forecastIssue.slot_at,
+                            measured_energy_mwh: 0.46,
+                            predicted_energy_mwh: 0.45,
+                            error_mwh: -0.01,
+                            provisional_production: "none",
+                            matched_hours: 1,
+                            hourly_mae_mwh: 0.01,
+                            plan_comparison: null,
+                            hours: [
+                                {
+                                    start: "2026-11-09T08:00:00Z",
+                                    end: "2026-11-09T09:00:00Z",
+                                    measured_energy_mwh: 0.46,
+                                    predicted_energy_mwh: 0.45,
+                                    error_mwh: -0.01,
+                                    provisional_production: false,
+                                },
+                            ],
+                        },
+                    ],
+                }),
+            });
+        }
+        await new Promise<void>((resolve) => {
+            releaseRefresh = resolve;
+        });
+        if (failNext) {
+            return route.fulfill({
+                status: 500,
+                json: errorBody("server_error", "Comparison failed."),
+            });
+        }
+        return route.fulfill({
+            json: answer("PerformanceOutput", {
+                ...basePerf,
+                display_units: unlicensed800KwUnits,
+                daily_mae_mwh: 0.004,
+                hourly_mae_mwh: 0.004,
+                days: [
+                    {
+                        date: "2026-11-09",
+                        status: "matched",
+                        reason: null,
+                        issue: forecastIssue,
+                        forecast_slot_at: forecastIssue.slot_at,
+                        measured_energy_mwh: 0.456,
+                        predicted_energy_mwh: 0.452,
+                        error_mwh: -0.004,
+                        provisional_production: "none",
+                        matched_hours: 1,
+                        hourly_mae_mwh: 0.004,
+                        plan_comparison: null,
+                        hours: [
+                            {
+                                start: "2026-11-09T08:00:00Z",
+                                end: "2026-11-09T09:00:00Z",
+                                measured_energy_mwh: 0.456,
+                                predicted_energy_mwh: 0.452,
+                                error_mwh: -0.004,
+                                provisional_production: false,
+                            },
+                        ],
+                    },
+                ],
+            }),
+        });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?view=comparison");
+    await expect(page.getByText("0.46").first()).toBeVisible();
+    await expect(page.getByText("0.45").first()).toBeVisible();
+
+    // Switch plant to 800 kW unlicensed while refresh is held in flight
+    livePlant = {
+        ...ROOF_800_PLANT,
+        display_units: unlicensed800KwUnits,
+        regime: { ...ROOF_800_PLANT.regime!, revision: 2 },
+    };
+    await triggerPoll(page, apiMock.sitesReads);
+
+    await expect(page.getByText("Loading…")).toBeVisible();
+    await expect(page.getByText("460")).toHaveCount(0);
+    await expect(page.getByText("450")).toHaveCount(0);
+
+    // Release with fresh 800 kW precision
+    releaseRefresh();
+    await expect(page.getByText("456").first()).toBeVisible();
+    await expect(page.getByText("452").first()).toBeVisible();
+    await expect(page.getByText("−4").first()).toBeVisible();
+
+    // Switch again and fail refresh: must show failure with zero stale figures
+    failNext = true;
+    livePlant = {
+        ...ROOF_30_PLANT,
+        id: 21,
+        display_units: unlicensed30KwUnits,
+        capacity: { ...ROOF_30_PLANT.capacity!, revision: 5 },
+    };
+    await triggerPoll(page, apiMock.sitesReads);
+    await expect(page.getByText("Loading…")).toBeVisible();
+    releaseRefresh();
+    await expect(page.getByText("Comparison failed.")).toBeVisible();
+    await expect(page.getByText("456")).toHaveCount(0);
+});

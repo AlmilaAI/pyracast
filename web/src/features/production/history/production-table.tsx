@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { Fragment, type ReactNode, type RefObject } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
+import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { intervalKey, type Interval } from "./model";
 import { ProductionReading } from "./production-reading";
@@ -38,6 +39,7 @@ export function ProductionTable({
     renderEditor: (row: Interval) => ReactNode;
 }) {
     const t = useTranslations("ProductionHistory");
+    const units = usePlantUnits();
     const actions =
         canManage ||
         rows.some((row) => row.can_propose || row.pending_request_id != null);
@@ -48,7 +50,7 @@ export function ProductionTable({
                 <thead>
                     <tr>
                         <th>{t("local_interval")}</th>
-                        <th>{t("production_mwh")}</th>
+                        <th>{t("production_mwh", { unit: units.energy })}</th>
                         {actions && <th>{t("actions")}</th>}
                     </tr>
                 </thead>

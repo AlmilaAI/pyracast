@@ -81,24 +81,24 @@ const TEXTS = {
         scenarios: {
             estimated: {
                 baseTotal: "Without full outage",
-                baseColumn: "Without full outage (MWh)",
+                baseColumn: (unit) => `Without full outage (${unit})`,
                 total: "With full outage",
                 curve: "without and with the full outage",
                 legend: "Left bar: without full outage. Right bar: with full outage.",
-                column: "With full outage (MWh)",
+                column: (unit) => `With full outage (${unit})`,
             },
             other: {
                 baseTotal: "Without outages",
-                baseColumn: "Without outages (MWh)",
+                baseColumn: (unit) => `Without outages (${unit})`,
                 total: "With outages",
                 curve: "without and with outages",
                 legend: "Left bar: without outages. Right bar: with outages.",
-                column: "With outages (MWh)",
+                column: (unit) => `With outages (${unit})`,
             },
         },
         intervals: "Energy per interval",
         interval: "Time interval",
-        energy: "Energy (MWh)",
+        energy: (unit) => `Energy (${unit})`,
         noRows: "No interval data is saved for this day.",
         complete: { true: "Complete day", false: "Incomplete day" },
         quality: "Quality",
@@ -172,24 +172,24 @@ const TEXTS = {
         scenarios: {
             estimated: {
                 baseTotal: "Tam kesinti olmadan",
-                baseColumn: "Tam kesinti olmadan (MWh)",
+                baseColumn: (unit) => `Tam kesinti olmadan (${unit})`,
                 total: "Tam kesinti dahil",
                 curve: "tam kesinti olmadan ve dahil",
                 legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
-                column: "Tam kesinti dahil (MWh)",
+                column: (unit) => `Tam kesinti dahil (${unit})`,
             },
             other: {
                 baseTotal: "Kesinti olmadan",
-                baseColumn: "Kesinti olmadan (MWh)",
+                baseColumn: (unit) => `Kesinti olmadan (${unit})`,
                 total: "Kesintiler dahil",
                 curve: "kesinti olmadan ve kesintiler dahil",
                 legend: "Soldaki çubuk: kesinti olmadan. Sağdaki çubuk: kesintiler dahil.",
-                column: "Kesintiler dahil (MWh)",
+                column: (unit) => `Kesintiler dahil (${unit})`,
             },
         },
         intervals: "Aralık başına enerji",
         interval: "Zaman aralığı",
-        energy: "Enerji (MWh)",
+        energy: (unit) => `Enerji (${unit})`,
         noRows: "Bu gün için kayıtlı aralık verisi yok.",
         complete: { true: "Tam gün", false: "Eksik gün" },
         quality: "Nitelik",
@@ -564,7 +564,8 @@ function readCopy(database, limit, address, removal) {
                           held.tenant === address.tenant &&
                           held.site === address.site,
                   );
-        if (copy.plant) readDays(transaction, copy, address.kind);
+        if (copy.plant && copy.plant.refreshedAt !== null)
+            readDays(transaction, copy, address.kind);
     };
     return completed(transaction, () => {
         if (!removal) copy.readAt = Date.now();
@@ -738,6 +739,42 @@ function holderOf(value) {
         : undefined;
 }
 
+function displayUnitsOf(value) {
+    if (typeof value !== "object" || value === null) return null;
+    const validPair =
+        (value.energy === "MWh" && value.scale === 1) ||
+        (value.energy === "kWh" && value.scale === 1000);
+    if (
+        !validPair ||
+        !Number.isInteger(value.summary_decimals) ||
+        value.summary_decimals < 0 ||
+        value.summary_decimals > 5 ||
+        !Number.isInteger(value.hourly_decimals) ||
+        value.hourly_decimals < 0 ||
+        value.hourly_decimals > 5
+    )
+        return null;
+    return {
+        energy: value.energy,
+        scale: value.scale,
+        summary_decimals: value.summary_decimals,
+        hourly_decimals: value.hourly_decimals,
+    };
+}
+
+function scaleDecimal(value, scale) {
+    if (
+        value === null ||
+        value === undefined ||
+        !Number.isFinite(value) ||
+        value === 0 ||
+        scale === 1
+    )
+        return value;
+    const [mantissa = "0", exponent = "0"] = value.toExponential().split("e");
+    return Number(`${mantissa}e${Number(exponent) + 3}`);
+}
+
 function plantOf(value, key) {
     if (
         !matches(value, {
@@ -753,11 +790,14 @@ function plantOf(value, key) {
         !sameKey(key, [value.tenant, value.site, value.plant])
     )
         return undefined;
+    const displayUnits = displayUnitsOf(value.displayUnits);
+    if (value.refreshedAt !== null && displayUnits === null) return undefined;
     const timezone = isZone(value.timezone) ? value.timezone : null;
     return {
         ...value,
         timezone,
         readOn: timezone && isDate(value.readOn) ? value.readOn : null,
+        displayUnits,
     };
 }
 
@@ -1135,9 +1175,30 @@ function intervalFormat(language, day) {
         `${time.format(new Date(row.start))}–${time.format(new Date(row.end))}`;
 }
 
-function total(text, title, value, partial, format) {
+function unitFormatters(language, units) {
+    const summary = new Intl.NumberFormat(language, {
+        minimumFractionDigits: units.summary_decimals,
+        maximumFractionDigits: units.summary_decimals,
+    });
+    const hourly = new Intl.NumberFormat(language, {
+        maximumFractionDigits: units.hourly_decimals,
+    });
+    return {
+        unit: units.energy,
+        summary: (value) =>
+            value === null
+                ? "—"
+                : summary.format(scaleDecimal(value, units.scale)),
+        hourly: (value) =>
+            value === null
+                ? "—"
+                : hourly.format(scaleDecimal(value, units.scale)),
+    };
+}
+
+function total(text, title, value, partial, unitFormat) {
     return `<p class="total"><span>${escape(title)}</span>
-<strong>${escape(format.number(value))} <span>MWh</span></strong>
+<strong>${escape(unitFormat.summary(value))} <span>${escape(unitFormat.unit)}</span></strong>
 ${partial ? `<small>${escape(text.partial)}</small>` : ""}</p>
 `;
 }
@@ -1159,6 +1220,7 @@ function forecastDay(text, plant, day, format, language) {
     }
     if (past && day.freshness !== "archived")
         return forecastMark(text.checkOnline);
+    const unitFormat = unitFormatters(language, plant.displayUnits);
     const time = new Intl.DateTimeFormat(language, {
         ...DATE_TIME,
         timeZone: zone,
@@ -1178,28 +1240,33 @@ ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
           ]
         : null;
     const totals = `<div class="totals">
-${total(text, scenario ? scenario.baseTotal : text.total, day.total_mwh, day.partial, format)}
-${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, format) : ""}
+${total(text, scenario ? scenario.baseTotal : text.total, day.total_mwh, day.partial, unitFormat)}
+${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, unitFormat) : ""}
 </div>`;
     if (day.rows.length === 0)
         return `${totals}${provenance}${emptyChart(text, day)}`;
     const interval = intervalFormat(language, day);
     const head = [
         text.interval,
-        ...(affected ? [scenario.baseColumn, scenario.column] : [text.energy]),
+        ...(affected
+            ? [
+                  scenario.baseColumn(unitFormat.unit),
+                  scenario.column(unitFormat.unit),
+              ]
+            : [text.energy(unitFormat.unit)]),
     ];
     const rows = day.rows.map((row) => {
         const cells = [
             `<td>${escape(interval(row))}</td>`,
-            `<td class="number">${escape(format.number(row.mwh))}</td>`,
+            `<td class="number">${escape(unitFormat.hourly(row.mwh))}</td>`,
         ];
         if (affected)
             cells.push(
-                `<td class="number">${escape(format.number(row.affected_mwh))}</td>`,
+                `<td class="number">${escape(unitFormat.hourly(row.affected_mwh))}</td>`,
             );
         return `<tr>${cells.join("")}</tr>`;
     });
-    return `${totals}${provenance}${charts(text, plant, day, format, language, scenario)}${table(text, head, rows)}`;
+    return `${totals}${provenance}${charts(text, plant, day, format, language, scenario, unitFormat)}${table(text, head, rows)}`;
 }
 
 function table(text, head, rows) {
@@ -1275,7 +1342,7 @@ function chartTicks(first, last, dayStart) {
     return ticks;
 }
 
-function charts(text, plant, day, format, language, scenario) {
+function charts(text, plant, day, format, language, scenario, unitFormat) {
     const time = new Intl.DateTimeFormat(language, {
         timeZone: day.timezone,
         hour: "2-digit",
@@ -1313,7 +1380,7 @@ function charts(text, plant, day, format, language, scenario) {
             range,
             dayStart: full[0],
             top,
-            number: format.number,
+            number: unitFormat.hourly,
             clock,
             affected: scenario !== null,
         });
@@ -1339,7 +1406,7 @@ ${focus ? `<div class="focused-chart">${chart(focus)}</div>` : ""}`;
         text.marks,
     ].filter(Boolean);
     return `<div>
-<strong class="chart-title">${escape(text.intervals)} (MWh)</strong>
+<strong class="chart-title">${escape(text.intervals)} (${escape(unitFormat.unit)})</strong>
 ${plot}
 <div class="chart-note">${notes.map((note) => `<p>${escape(note)}</p>`).join("")}</div>
 </div>
@@ -1404,8 +1471,9 @@ function chartBar(value, x, width, kind, baseline, top) {
 }
 
 function productionDay(text, plant, day, format, language) {
+    const unitFormat = unitFormatters(language, plant.displayUnits);
     const lines = [
-        total(text, text.total, day.total_mwh, false, format),
+        total(text, text.total, day.total_mwh, false, unitFormat),
         `<p class="mark">${escape(text.complete[day.complete])}</p>\n`,
     ];
     if (day.rows.length === 0) {
@@ -1415,15 +1483,15 @@ function productionDay(text, plant, day, format, language) {
     const interval = intervalFormat(language, day);
     const rows = day.rows.map(
         (row) =>
-            `<tr><td>${escape(interval(row))}</td><td class="number">${escape(format.number(row.mwh))}</td><td>${escape(row.quality === null ? "—" : label(text.qualities, row.quality))}</td><td>${escape(row.source ?? "—")}</td><td>${escape(row.provisional ? text.provisional : "—")}</td></tr>`,
+            `<tr><td>${escape(interval(row))}</td><td class="number">${escape(unitFormat.hourly(row.mwh))}</td><td>${escape(row.quality === null ? "—" : label(text.qualities, row.quality))}</td><td>${escape(row.source ?? "—")}</td><td>${escape(row.provisional ? text.provisional : "—")}</td></tr>`,
     );
     lines.push(
-        charts(text, plant, day, format, language, null),
+        charts(text, plant, day, format, language, null, unitFormat),
         table(
             text,
             [
                 text.interval,
-                text.energy,
+                text.energy(unitFormat.unit),
                 text.quality,
                 text.productionSource,
                 text.mark,

@@ -899,6 +899,7 @@ test("an invalid typed energy fails in the editor instead of staging", () => {
 test("a staged change keeps the revision its editor opened on", () => {
     expect(staged.screen.draft).toEqual({
         day: DAY,
+        unit: "MWh",
         reason: "",
         send: { status: "idle" },
         batchPreview: { status: "idle" },
@@ -1007,6 +1008,7 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
     const editor: Editor = {
         status: "editing",
         key,
+        unit: "MWh",
         energy: "2",
         quality: "valid",
         opened: { energy: "2", quality: "valid" },
@@ -1040,6 +1042,7 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
                 status: "saving",
                 write: {
                     payload: "",
+                    unit: "MWh",
                     action: "set",
                     change: {
                         starts_at: row(DAY, 8).starts_at,

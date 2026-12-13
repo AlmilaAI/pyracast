@@ -6769,6 +6769,11 @@
     },
     "components": {
         "schemas": {
+            "AcPowerUnitEnum": {
+                "enum": ["MW AC", "kW AC"],
+                "type": "string",
+                "description": "* `MW AC` - MW AC\n* `kW AC` - kW AC"
+            },
             "AcceptedPlantCodeProposalOutput": {
                 "type": "object",
                 "properties": {
@@ -7546,6 +7551,9 @@
                         "type": "string",
                         "nullable": true
                     },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
                     "conflict": {
                         "allOf": [
                             {
@@ -7581,6 +7589,7 @@
                     "conflict",
                     "created_at",
                     "decision_reason",
+                    "display_units",
                     "former_member",
                     "id",
                     "incident",
@@ -7959,6 +7968,11 @@
                 },
                 "required": ["ends_at", "starts_at"]
             },
+            "DcPowerUnitEnum": {
+                "enum": ["MWp", "kWp"],
+                "type": "string",
+                "description": "* `MWp` - MWp\n* `kWp` - kWp"
+            },
             "DetectionDataStatusEnum": {
                 "enum": [
                     "pending",
@@ -7988,6 +8002,60 @@
                 ],
                 "type": "string",
                 "description": "* `collection` - Collection\n* `method` - Shadow forecasts\n* `reconcile` - Plant preparation\n* `background` - Background work\n* `outage_detection` - Outage detection\n* `notifications` - Notifications\n* `calibration` - Calibration\n* `retention` - Retention\n* `metering` - Metering"
+            },
+            "DisplayRegimeEnum": {
+                "enum": ["licensed", "unlicensed", "not_recorded"],
+                "type": "string",
+                "description": "* `licensed` - licensed\n* `unlicensed` - unlicensed\n* `not_recorded` - not_recorded"
+            },
+            "DisplayUnitsOutput": {
+                "type": "object",
+                "properties": {
+                    "regime": {
+                        "$ref": "#/components/schemas/DisplayRegimeEnum"
+                    },
+                    "energy": {
+                        "$ref": "#/components/schemas/UnitEnum"
+                    },
+                    "power": {
+                        "$ref": "#/components/schemas/PowerUnitEnum"
+                    },
+                    "dc_power": {
+                        "$ref": "#/components/schemas/DcPowerUnitEnum"
+                    },
+                    "ac_power": {
+                        "$ref": "#/components/schemas/AcPowerUnitEnum"
+                    },
+                    "scale": {
+                        "$ref": "#/components/schemas/ScaleEnum"
+                    },
+                    "summary_step": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "summary_decimals": {
+                        "type": "integer"
+                    },
+                    "hourly_step": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "hourly_decimals": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "ac_power",
+                    "dc_power",
+                    "energy",
+                    "hourly_decimals",
+                    "hourly_step",
+                    "power",
+                    "regime",
+                    "scale",
+                    "summary_decimals",
+                    "summary_step"
+                ]
             },
             "EarlierConfigurationObservationOutput": {
                 "type": "object",
@@ -10472,6 +10540,9 @@
                     "plan_comparison": {
                         "$ref": "#/components/schemas/PlanComparisonOutput"
                     },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
                     "days": {
                         "type": "array",
                         "items": {
@@ -10483,6 +10554,7 @@
                     "configuration_id",
                     "daily_mae_mwh",
                     "days",
+                    "display_units",
                     "end_date",
                     "evaluated_at",
                     "forecast_time",
@@ -10983,6 +11055,9 @@
                     "timezone": {
                         "type": "string"
                     },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
                     "forecast": {
                         "type": "array",
                         "items": {
@@ -10997,6 +11072,7 @@
                     }
                 },
                 "required": [
+                    "display_units",
                     "forecast",
                     "name",
                     "plant_id",
@@ -11254,6 +11330,14 @@
                         "nullable": true,
                         "readOnly": true
                     },
+                    "display_units": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/DisplayUnitsOutput"
+                            }
+                        ],
+                        "readOnly": true
+                    },
                     "created_at": {
                         "type": "string",
                         "format": "date-time",
@@ -11264,6 +11348,7 @@
                     "capacity",
                     "created_at",
                     "current_configuration",
+                    "display_units",
                     "id",
                     "market_code",
                     "name",
@@ -11543,6 +11628,11 @@
                     }
                 },
                 "required": ["end", "start"]
+            },
+            "PowerUnitEnum": {
+                "enum": ["MW", "kW"],
+                "type": "string",
+                "description": "* `MW` - MW\n* `kW` - kW"
             },
             "PreparedMessageFormatEnum": {
                 "enum": ["xlsx", "plain"],
@@ -13887,6 +13977,11 @@
                     "timezone",
                     "total_mwh"
                 ]
+            },
+            "ScaleEnum": {
+                "enum": [1, 1000],
+                "type": "integer",
+                "description": "* `1` - 1\n* `1000` - 1000"
             },
             "SchemeKindEnum": {
                 "enum": [

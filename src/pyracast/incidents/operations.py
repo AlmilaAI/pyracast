@@ -28,10 +28,11 @@ from pyracast.incidents.models import (
     OutageEffect,
     PlantIncident,
 )
-from pyracast.plants.capacity import capacity_rows, current_capacity
+from pyracast.plants.capacity import capacity_rows, current_capacity, with_latest_capacity
 from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant
 from pyracast.plants.preparation import incidents_changed
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 
 
@@ -60,10 +61,12 @@ def lock_incident_plant(
     tenant_id: int, region_id: int, plant_id: int, *, lock: bool = True
 ) -> Plant:
     regions = Region.objects.active()
-    plants = Plant.objects.select_related("current_configuration", "region")
+    plants: QuerySet[Plant] = Plant.objects.select_related("current_configuration", "region")
     if lock:
         regions = regions.select_for_update()
         plants = plants.select_for_update(of=("self",))
+    else:
+        plants = with_latest_regime(with_latest_capacity(plants))
     regions.get(pk=region_id, tenant_id=tenant_id)
     return plants.get(pk=plant_id, region_id=region_id)
 

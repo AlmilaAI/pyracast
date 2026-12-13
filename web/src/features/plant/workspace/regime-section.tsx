@@ -10,6 +10,13 @@ import {
     liftedInPlace,
 } from "@/lib/api/errors";
 import { useApiQuery } from "@/lib/api/query";
+import {
+    ambiguousThousandsDot,
+    scaleDecimal,
+    unscaleDecimal,
+    type ThousandsDotIssue,
+    type UnitScale,
+} from "@/lib/format/number";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
@@ -37,6 +44,16 @@ import {
     type FieldEntry,
 } from "@/ui/form";
 import { Resource } from "@/ui/resource";
+import {
+    sameDisplayUnits,
+    usePlantUnits,
+    type DisplayUnits,
+} from "@/ui/plant-units";
+import {
+    ThousandsDotWarning,
+    thousandsDotText,
+    useEquivalentHint,
+} from "@/ui/thousands-dot-warning";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -328,7 +345,11 @@ function newDraft(plant: Plant, timezone: string): RegimeDraft {
     };
 }
 
-function draftFromRow(row: RegimeRow, fmt: DecimalFmt): RegimeDraft {
+function draftFromRow(
+    row: RegimeRow,
+    fmt: DecimalFmt,
+    scale: UnitScale,
+): RegimeDraft {
     const unlicensed = row.licence_kind === "unlicensed";
     return {
         mode: "correct",
@@ -337,7 +358,12 @@ function draftFromRow(row: RegimeRow, fmt: DecimalFmt): RegimeDraft {
         licence_kind: row.licence_kind,
         licence_power_mwe: fmtInput(fmt, row.licence_power_mwe),
         licence_power_mwm: fmtInput(fmt, row.licence_power_mwm),
-        connection_power_mw: fmtInput(fmt, row.connection_power_mw),
+        connection_power_mw: fmtInput(
+            fmt,
+            row.connection_power_mw === null
+                ? null
+                : scaleDecimal(row.connection_power_mw, scale),
+        ),
         seller: row.seller,
         aggregator_name: row.aggregator_name ?? "",
         aggregator_code: row.aggregator_code ?? "",
@@ -601,6 +627,7 @@ export function RegimeSection({
                                         draft: draftFromRow(
                                             row,
                                             format.editableDecimal,
+                                            plant.display_units.scale,
                                         ),
                                         row,
                                     });
@@ -750,6 +777,7 @@ function RegimeRowCard({
 }) {
     const t = useTranslations("PlantRegime");
     const format = useFormat();
+    const units = usePlantUnits();
     const label = useLabel();
     const canManage = useCanManageWorkspace();
     const phase = purchasePhase(row, today);
@@ -834,11 +862,13 @@ function RegimeRowCard({
                             })}
                         </Fact>
                     )}
-                <Fact label={t("connectionPowerMw")}>
+                <Fact label={t("connectionPowerMw", { unit: units.power })}>
                     {row.connection_power_mw !== null
-                        ? t("mw", {
-                              value: format.recorded(row.connection_power_mw),
-                          })
+                        ? format.recordedQuantityScaled(
+                              row.connection_power_mw,
+                              units.power,
+                              units.scale,
+                          )
                         : t("notSet")}
                 </Fact>
                 {canManage && row.imbalance_cost_share_pct !== null && (
@@ -1005,12 +1035,21 @@ function RegimeEditor({
 }) {
     const t = useTranslations("PlantRegime");
     const common = useTranslations("Common");
+    const configText = useTranslations("PlantConfiguration");
     const format = useFormat();
+    const liveUnits = usePlantUnits();
     const label = useLabel();
     const writeErrorMessage = useWriteErrorMessage();
     const errorTitle = useErrorTitle();
 
     const [form, setForm] = useState<RegimeDraft>(initial);
+    const [inputUnits, setInputUnits] = useState<DisplayUnits>(liveUnits);
+    const [confirmedConnDecimal, setConfirmedConnDecimal] = useState<
+        string | null
+    >(null);
+    const [connDotIssue, setConnDotIssue] = useState<ThousandsDotIssue | null>(
+        null,
+    );
     const [shownRevision, setShownRevision] = useState<number | null>(
         initialRevision,
     );
@@ -1020,13 +1059,56 @@ function RegimeEditor({
     const [savingSub, setSavingSub] = useState<Submission | null>(null);
     const [alert, setAlert] = useState<EditorAlert | null>(null);
 
+    const saving = savingSub !== null;
+    if (
+        !dirty &&
+        !saving &&
+        !deletedConflict &&
+        !(alert?.error instanceof UnconfirmedError) &&
+        !sameDisplayUnits(inputUnits, liveUnits)
+    ) {
+        setInputUnits(liveUnits);
+        if (baseRow) {
+            setForm((c) => ({
+                ...c,
+                connection_power_mw: fmtInput(
+                    format.editableDecimal,
+                    baseRow.connection_power_mw === null
+                        ? null
+                        : scaleDecimal(
+                              baseRow.connection_power_mw,
+                              liveUnits.scale,
+                          ),
+                ),
+            }));
+        }
+    }
+    const initialConnText = baseRow
+        ? fmtInput(
+              format.editableDecimal,
+              baseRow.connection_power_mw === null
+                  ? null
+                  : scaleDecimal(baseRow.connection_power_mw, inputUnits.scale),
+          )
+        : "";
+    const connDotPending = ambiguousThousandsDot(
+        form.connection_power_mw,
+        inputUnits.scale,
+        initialConnText,
+        confirmedConnDecimal,
+    );
+    const connEquivalent = useEquivalentHint(
+        decimalValue(form.connection_power_mw),
+        inputUnits.power,
+        connDotPending !== null,
+    );
+
     const nextSiteKey = useRef(initial.consumption_sites.length + 1);
     const alertSeq = useRef(0);
     const editorRef = useRef<HTMLDivElement>(null);
     const formRef = useRef<HTMLFormElement>(null);
     const alertRef = useRef<HTMLDivElement>(null);
 
-    const saving = savingSub !== null;
     useSubmissionGuard(savingSub);
     useLeaveGuard(
         !saving && (dirty || alert?.error instanceof UnconfirmedError),
@@ -1166,11 +1248,17 @@ function RegimeEditor({
         }));
     }
 
-    function diffRows(prev: RegimeRow, next: RegimeRow): FieldChange[] {
+    function diffRows(
+        prev: RegimeRow,
+        next: RegimeRow,
+        diffUnits: DisplayUnits,
+    ): FieldChange[] {
         const unset = t("notSet");
         const day = (v: string | null) => (v ? format.longDay(v) : unset);
         const num = (v: number | null) =>
             v === null ? unset : format.recorded(v);
+        const scaledNum = (v: number | null) =>
+            v === null ? unset : format.recordedScaled(v, diffUnits.scale);
         const dec = (v: string | null) =>
             v === null ? unset : format.recorded(Number(v));
         const tri = (v: boolean | null) =>
@@ -1221,8 +1309,8 @@ function RegimeEditor({
             ],
             [
                 "connection_power_mw",
-                t("connectionPowerMw"),
-                (r) => num(r.connection_power_mw),
+                t("connectionPowerMw", { unit: diffUnits.power }),
+                (r) => scaledNum(r.connection_power_mw),
             ],
             [
                 "scheme",
@@ -1307,10 +1395,26 @@ function RegimeEditor({
         const mwm = licensed
             ? parseNum(form.licence_power_mwm, "licence_power_mwm")
             : null;
-        const connMw = parseNum(
+        const connDot = ambiguousThousandsDot(
             form.connection_power_mw,
-            "connection_power_mw",
+            inputUnits.scale,
+            initialConnText,
+            confirmedConnDecimal,
         );
+        setConnDotIssue(connDot);
+        if (connDot) {
+            fieldIssues.push([
+                "connection_power_mw",
+                thousandsDotText(connDot, inputUnits.power, format, configText),
+            ]);
+        }
+        const connParsed = connDot
+            ? null
+            : parseNum(form.connection_power_mw, "connection_power_mw");
+        const connMw =
+            connParsed === null
+                ? null
+                : unscaleDecimal(connParsed, inputUnits.scale);
         const feedsConsumer = unlicensed
             ? fromTri(form.feeds_consumer_at_connection_point)
             : null;
@@ -1435,10 +1539,22 @@ function RegimeEditor({
                     if (!serverRow) {
                         setDeletedConflict(true);
                     } else {
-                        if (baseRow) changes = diffRows(baseRow, serverRow);
+                        if (baseRow)
+                            changes = diffRows(
+                                baseRow,
+                                serverRow,
+                                current.display_units,
+                            );
                         setBaseRow(serverRow);
+                        setInputUnits(current.display_units);
+                        setConfirmedConnDecimal(null);
+                        setConnDotIssue(null);
                         setForm(
-                            draftFromRow(serverRow, format.editableDecimal),
+                            draftFromRow(
+                                serverRow,
+                                format.editableDecimal,
+                                current.display_units.scale,
+                            ),
                         );
                         setDirty(false);
                     }
@@ -1533,6 +1649,14 @@ function RegimeEditor({
                 onSubmit={(event) => void handleSubmit(event)}
                 noValidate
             >
+                {liveUnits.scale !== inputUnits.scale && (
+                    <Notice>
+                        {configText("unitChangedDuringEdit", {
+                            current: liveUnits.power,
+                            form: inputUnits.power,
+                        })}
+                    </Notice>
+                )}
                 {alert && (
                     <FormAlert
                         alertRef={alertRef}
@@ -1638,12 +1762,37 @@ function RegimeEditor({
                                     )}
                                 </>
                             )}
-                            {form.licence_kind &&
-                                text(
-                                    "connection_power_mw",
-                                    t("connectionPowerMw"),
-                                    { inputMode: "decimal" },
-                                )}
+                            {form.licence_kind && (
+                                <div>
+                                    <Field
+                                        label={t("connectionPowerMw", {
+                                            unit: inputUnits.power,
+                                        })}
+                                        name="connection_power_mw"
+                                        inputMode="decimal"
+                                        value={form.connection_power_mw}
+                                        hint={connEquivalent}
+                                        onChange={(e) => {
+                                            setConfirmedConnDecimal(null);
+                                            setConnDotIssue(null);
+                                            update(
+                                                "connection_power_mw",
+                                                e.currentTarget.value,
+                                            );
+                                        }}
+                                    />
+                                    {connDotIssue && (
+                                        <ThousandsDotWarning
+                                            issue={connDotIssue}
+                                            unit={inputUnits.power}
+                                            onConfirm={(typed) => {
+                                                setConfirmedConnDecimal(typed);
+                                                setConnDotIssue(null);
+                                            }}
+                                        />
+                                    )}
+                                </div>
+                            )}
                             {form.licence_kind && (
                                 <>
                                     <ChoiceSelect

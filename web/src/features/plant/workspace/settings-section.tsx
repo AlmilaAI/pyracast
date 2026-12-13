@@ -5,6 +5,12 @@ import { useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError } from "@/lib/api/errors";
+import {
+    ambiguousThousandsDot,
+    scaleDecimal,
+    unscaleDecimal,
+    type ThousandsDotIssue,
+} from "@/lib/format/number";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
@@ -22,6 +28,12 @@ import { ViewNav } from "@/ui/action";
 import { CsvDownload } from "@/ui/csv-download";
 import { ActionForm, Field, Select, formText } from "@/ui/form";
 import { Notice } from "@/ui/ui";
+import { sameDisplayUnits, usePlantUnits } from "@/ui/plant-units";
+import {
+    ThousandsDotWarning,
+    thousandsDotText,
+    useEquivalentHint,
+} from "@/ui/thousands-dot-warning";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { RegionSettings } from "../region-settings";
@@ -120,7 +132,11 @@ export function SettingsSection({
                             label={t("downloadPlantCSV")}
                             build={() =>
                                 plantExport(
-                                    { ...plant, timezone },
+                                    {
+                                        ...plant,
+                                        timezone,
+                                        displayUnits: plant.display_units,
+                                    },
                                     region,
                                     plant.parameters,
                                     plant.capacity,
@@ -244,10 +260,52 @@ function TechnicalDetails({
     const t = useTranslations("PlantWorkspace");
     const labels = useTranslations("PlantConfiguration");
     const format = useFormat();
+    const liveUnits = usePlantUnits();
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
-    if (!draft.edited && draft.base !== plant.parameters_revision)
+    if (
+        !draft.edited &&
+        (draft.base !== plant.parameters_revision ||
+            !sameDisplayUnits(draft.inputUnits, plant.display_units))
+    )
         setDraft(loadedDraft(plant, parameters, draft.key + 1));
     const values = draft.values;
+    const inputUnits = draft.inputUnits;
+    const initialInverter = format.editableDecimal(
+        values.inverter_capacity_mw == null
+            ? null
+            : scaleDecimal(values.inverter_capacity_mw, inputUnits.scale),
+    );
+    const [inverterField, setInverterField] = useState<{
+        key: number;
+        text: string;
+        confirmed: string | null;
+        dotIssue: ThousandsDotIssue | null;
+    }>(() => ({
+        key: draft.key,
+        text: initialInverter,
+        confirmed: null,
+        dotIssue: null,
+    }));
+    const invState =
+        inverterField.key === draft.key
+            ? inverterField
+            : {
+                  key: draft.key,
+                  text: initialInverter,
+                  confirmed: null,
+                  dotIssue: null,
+              };
+    const invDotPending = ambiguousThousandsDot(
+        invState.text,
+        inputUnits.scale,
+        initialInverter,
+        invState.confirmed,
+    );
+    const invEquivalent = useEquivalentHint(
+        decimalValue(invState.text),
+        inputUnits.ac_power,
+        invDotPending !== null,
+    );
     const acTargetRow =
         plant.capacity.rows.find((row) => row.state === "current") ??
         plant.capacity.rows[0];
@@ -265,11 +323,31 @@ function TechnicalDetails({
                 if (!draft.edited) setDraft({ ...draft, edited: true });
             }}
             onSubmit={async (data) => {
-                const inverter = decimalValue(
-                    formText(data, "inverter_capacity_mw"),
+                const rawInverter = formText(data, "inverter_capacity_mw");
+                const dot = ambiguousThousandsDot(
+                    rawInverter,
+                    inputUnits.scale,
+                    initialInverter,
+                    invState.confirmed,
                 );
+                if (dot) {
+                    setInverterField({ ...invState, dotIssue: dot });
+                    throw new DisplayError(
+                        thousandsDotText(
+                            dot,
+                            inputUnits.ac_power,
+                            format,
+                            labels,
+                        ),
+                    );
+                }
+                const inverter = decimalValue(rawInverter);
                 if (Number.isNaN(inverter))
                     throw new DisplayError(labels("invalidInverterCapacity"));
+                const inverterMw =
+                    inverter === undefined
+                        ? null
+                        : unscaleDecimal(inverter, inputUnits.scale);
                 const mounting =
                     draft.values.mounting_type === null
                         ? null
@@ -278,7 +356,7 @@ function TechnicalDetails({
                     name: formText(data, "name"),
                     mounting_type: mounting,
                     production_start: formText(data, "production_start"),
-                    inverter_capacity_mw: inverter ?? null,
+                    inverter_capacity_mw: inverterMw,
                     measurement_basis: meterPointInput(data),
                 };
                 try {
@@ -325,6 +403,14 @@ function TechnicalDetails({
                 return onChanged;
             }}
         >
+            {liveUnits.scale !== inputUnits.scale && (
+                <Notice>
+                    {labels("unitChangedDuringEdit", {
+                        current: liveUnits.ac_power,
+                        form: inputUnits.ac_power,
+                    })}
+                </Notice>
+            )}
             {draft.conflict && <ParameterConflict conflict={draft.conflict} />}
             <div className="form-grid" key={draft.key}>
                 <Field
@@ -345,27 +431,51 @@ function TechnicalDetails({
                     max={plantDay(timezone)}
                     required
                 />
-                <Field
-                    label={labels("inverterCapacityLabel")}
-                    name="inverter_capacity_mw"
-                    inputMode="decimal"
-                    defaultValue={format.editableDecimal(
-                        values.inverter_capacity_mw,
+                <div>
+                    <Field
+                        label={labels("inverterCapacityLabel", {
+                            unit: inputUnits.ac_power,
+                        })}
+                        name="inverter_capacity_mw"
+                        inputMode="decimal"
+                        value={invState.text}
+                        hint={
+                            stationAcWarning
+                                ? labels("stationAcClearedHint")
+                                : invEquivalent
+                        }
+                        onChange={(event) => {
+                            const control = event.currentTarget;
+                            control.setCustomValidity(
+                                Number.isNaN(decimalValue(control.value))
+                                    ? labels("invalidInverterCapacity")
+                                    : "",
+                            );
+                            setInverterField({
+                                key: draft.key,
+                                text: control.value,
+                                confirmed: null,
+                                dotIssue: null,
+                            });
+                        }}
+                    />
+                    {stationAcWarning && invEquivalent && (
+                        <p className="field-hint">{invEquivalent}</p>
                     )}
-                    hint={
-                        stationAcWarning
-                            ? labels("stationAcClearedHint")
-                            : undefined
-                    }
-                    onChange={(event) => {
-                        const control = event.currentTarget;
-                        control.setCustomValidity(
-                            Number.isNaN(decimalValue(control.value))
-                                ? labels("invalidInverterCapacity")
-                                : "",
-                        );
-                    }}
-                />
+                    {invState.dotIssue && (
+                        <ThousandsDotWarning
+                            issue={invState.dotIssue}
+                            unit={inputUnits.ac_power}
+                            onConfirm={(typed) =>
+                                setInverterField({
+                                    ...invState,
+                                    confirmed: typed,
+                                    dotIssue: null,
+                                })
+                            }
+                        />
+                    )}
+                </div>
                 <Select
                     label={labels("measurementPoint")}
                     name="measurement_basis"

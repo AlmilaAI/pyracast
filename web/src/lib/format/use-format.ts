@@ -4,12 +4,18 @@ import { useMemo } from "react";
 import {
     formatComputed,
     formatEditableDecimal,
+    formatHourly,
     formatPercent,
     formatRecorded,
     formatRecordedQuantity,
-    formatRounded,
+    formatRecordedQuantityScaled,
+    formatRecordedScaled,
     formatSigned,
-    type SummaryUnit,
+    formatSignedSummary,
+    formatSummary,
+    type HourlyPolicy,
+    type SummaryPolicy,
+    type UnitScale,
 } from "./number";
 import {
     daysZoneLabel,
@@ -34,13 +40,24 @@ export function useFormat() {
             recorded: (value: unknown) => formatRecorded(locale, value),
             recordedQuantity: (value: unknown, unit: string) =>
                 formatRecordedQuantity(locale, value, unit),
+            recordedScaled: (value: unknown, scale: UnitScale) =>
+                formatRecordedScaled(locale, value, scale),
+            recordedQuantityScaled: (
+                value: unknown,
+                unit: string,
+                scale: UnitScale,
+            ) => formatRecordedQuantityScaled(locale, value, unit, scale),
             editableDecimal: (value: number | null | undefined) =>
                 formatEditableDecimal(locale, value),
             computed: (value: unknown) => formatComputed(locale, value),
-            rounded: (value: unknown, unit: SummaryUnit) =>
-                formatRounded(locale, value, unit),
+            summary: (value: unknown, units: SummaryPolicy) =>
+                formatSummary(locale, value, units),
+            hourly: (value: unknown, units: HourlyPolicy) =>
+                formatHourly(locale, value, units),
             signed: (value: unknown, digits: number) =>
                 formatSigned(locale, value, digits),
+            signedSummary: (value: unknown, units: SummaryPolicy) =>
+                formatSignedSummary(locale, value, units),
             percent: (fraction: unknown, digits?: number) =>
                 formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),

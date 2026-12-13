@@ -11,6 +11,7 @@ import { refusalCases } from "./support/saved-copy";
 import { loadScript, SCOPE, type ScriptOptions } from "./support/worker-script";
 import { workerState } from "./support/worker-state";
 import { forecastIssue } from "./support/forecast-series";
+import { defaultDisplayUnits, unlicensed800KwUnits } from "./support/workspace";
 
 const NOW = instant.getTime();
 const HOUR = 3_600_000;
@@ -47,6 +48,7 @@ const plant = (overrides: Row = {}) => ({
     openedAt: NOW - 2 * HOUR,
     attemptedAt: NOW - 3 * HOUR,
     refreshedAt: NOW - 3 * HOUR,
+    displayUnits: defaultDisplayUnits,
     ...overrides,
 });
 
@@ -621,8 +623,8 @@ const LABELS: Record<Language, Record<string, string>> = {
         day: "Plant local time · UTC",
         data: "Forecast data: Nov 10, 2026, 06:00",
         stale: "Newer forecast data was not available.",
-        total: totalText("Without full outage", "1.735", "partial estimate"),
-        affected: totalText("With full outage", "1.2"),
+        total: totalText("Without full outage", "1.73", "partial estimate"),
+        affected: totalText("With full outage", "1.20"),
         curve: ", without and with the full outage. See the interval values",
         legend: "Left bar: without full outage. Right bar: with full outage.",
         baseColumn: '<th scope="col">Without full outage (MWh)</th>',
@@ -636,8 +638,8 @@ const LABELS: Record<Language, Record<string, string>> = {
         day: "Santral saati · UTC",
         data: "Tahmin verisi: 10 Kas 2026 06:00",
         stale: "Daha yeni tahmin verisi alınamadı.",
-        total: totalText("Tam kesinti olmadan", "1,735", "kısmi tahmin"),
-        affected: totalText("Tam kesinti dahil", "1,2"),
+        total: totalText("Tam kesinti olmadan", "1,73", "kısmi tahmin"),
+        affected: totalText("Tam kesinti dahil", "1,20"),
         curve: ", tam kesinti olmadan ve dahil. Ayrıntılar",
         legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
         baseColumn: '<th scope="col">Tam kesinti olmadan (MWh)</th>',
@@ -1061,7 +1063,7 @@ if (workerState === "figures")
                     }),
                 );
                 expect(body).toContain("Outage impact is unknown.");
-                expect(body).toContain(totalText("Without outages", "1.735"));
+                expect(body).toContain(totalText("Without outages", "1.73"));
                 expect(body).toContain(totalText("With outages", "—"));
                 expect(body).toContain(
                     '<th scope="col">Without outages (MWh)</th>',
@@ -1129,7 +1131,7 @@ if (workerState === "figures")
                 );
                 expect(body).toContain('<p class="mark">assumed</p>');
                 expect(body).toContain(
-                    totalText("With outages", "1", "partial estimate"),
+                    totalText("With outages", "1.00", "partial estimate"),
                 );
             });
 
@@ -1884,6 +1886,7 @@ if (workerState === "figures")
                     name: "North field",
                     today: "2026-11-11",
                     timezone: "Europe/Istanbul",
+                    display_units: defaultDisplayUnits,
                     forecast: [
                         {
                             date: "2026-11-12",
@@ -2352,8 +2355,8 @@ if (workerState === "figures")
                 const body = await (await answer).text();
                 expect(body).not.toContain(EXPIRED);
                 expect(shownDay(body)).toBe("2026-11-11");
-                expect(body).toContain(totalText("Day total", "4.2"));
-                expect(body).not.toContain(totalText("Day total", "1.735"));
+                expect(body).toContain(totalText("Day total", "4.20"));
+                expect(body).not.toContain(totalText("Day total", "1.73"));
                 expect(database.plants()).toHaveLength(1);
                 expect(database.days()).toHaveLength(1);
             });
@@ -2650,6 +2653,96 @@ if (workerState === "figures")
             await savedPage(`/app/?saved=remove&token=${TOKEN}`, database);
             expect(database.opens).toHaveLength(3);
             expect(database.openConnections()).toBe(0);
+        });
+
+        test("renders an 800 kW unlicensed plant in whole kWh for Forecast (normal & outage) and Production in EN and TR", async () => {
+            for (const language of ["en", "tr"] as const) {
+                const tr = language === "tr";
+                const fDay = forecastDay("2026-11-11", {
+                    total_mwh: 3.4567,
+                    affected: {
+                        status: "estimated",
+                        total_mwh: 2.1234,
+                        partial: false,
+                    },
+                    rows: hours("2026-11-11", 3).map((interval, index) => ({
+                        ...interval,
+                        mwh: [0.6424, 0.5, null][index],
+                        affected_mwh: [0.3212, 0.25, null][index],
+                    })),
+                });
+                const pDay = productionDay("2026-11-10", {
+                    total_mwh: 3.4567,
+                    rows: hours("2026-11-10", 3).map((interval, index) => ({
+                        ...interval,
+                        mwh: [0.6424, 0.5, null][index],
+                        quality: ["valid", "curtailed", null][index],
+                        source: ["epias", "manual", null][index],
+                        provisional: [false, true, null][index],
+                    })),
+                });
+                const database = copy({
+                    holder: holder({ language }),
+                    plants: [plant({ displayUnits: unlicensed800KwUnits })],
+                    days: [fDay, pDay],
+                });
+                const forecastHtml = await savedPage(
+                    plantAddress("forecast", "2026-11-11"),
+                    database,
+                );
+                expect(forecastHtml).toContain(
+                    tr ? "3.457 <span>kWh</span>" : "3,457 <span>kWh</span>",
+                );
+                expect(forecastHtml).toContain(
+                    tr ? "2.123 <span>kWh</span>" : "2,123 <span>kWh</span>",
+                );
+                expect(forecastHtml).toContain(
+                    tr
+                        ? "Tam kesinti olmadan (kWh)"
+                        : "Without full outage (kWh)",
+                );
+                expect(forecastHtml).toContain(
+                    tr ? "Tam kesinti dahil (kWh)" : "With full outage (kWh)",
+                );
+                expect(forecastHtml).toContain(
+                    tr
+                        ? "Aralık başına enerji (kWh)"
+                        : "Energy per interval (kWh)",
+                );
+                expect(forecastHtml).toContain('<td class="number">642</td>');
+                expect(forecastHtml).toContain('<td class="number">321</td>');
+                expect(forecastHtml).not.toContain("MWh");
+
+                const prodHtml = await savedPage(
+                    plantAddress("production", "2026-11-10"),
+                    database,
+                );
+                expect(prodHtml).toContain(
+                    tr ? "3.457 <span>kWh</span>" : "3,457 <span>kWh</span>",
+                );
+                expect(prodHtml).toContain(
+                    tr ? "Enerji (kWh)" : "Energy (kWh)",
+                );
+                expect(prodHtml).toContain('<td class="number">642</td>');
+                expect(prodHtml).not.toContain("MWh");
+            }
+        });
+
+        test("never guesses MWh for a legacy pre-SP1 saved plant missing displayUnits", async () => {
+            const legacy = plant();
+            delete (legacy as Record<string, unknown>).displayUnits;
+            const database = copy({
+                plants: [legacy],
+                days: [forecastDay("2026-11-11", { total_mwh: 3.4567 })],
+            });
+            const body = await savedPage(
+                plantAddress("forecast", "2026-11-11"),
+                database,
+            );
+            expect(body).toContain("Pyracast cannot be reached");
+            expect(body).not.toContain("MWh");
+            expect(body).not.toContain("3.457");
+            expect(body).not.toContain("1.735");
         });
     });
 

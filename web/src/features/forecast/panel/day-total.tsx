@@ -1,5 +1,6 @@
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 
 export function DayFigureNotice({
@@ -25,13 +26,14 @@ export function DayTotal({
     value: number | null | undefined;
 }) {
     const format = useFormat();
+    const units = usePlantUnits();
     return (
         <div className="stat">
             <span>{label}</span>
             <strong>
-                {format.rounded(value, "MWh")}
+                {format.summary(value, units)}
                 {"\u00a0"}
-                <small>MWh</small>
+                <small>{units.energy}</small>
             </strong>
         </div>
     );

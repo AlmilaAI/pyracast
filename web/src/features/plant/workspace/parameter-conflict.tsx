@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { ChangedFields } from "@/ui/changed-fields";
+import { usePlantUnits } from "@/ui/plant-units";
 import type { Conflict, ValueField, Values } from "./parameters-draft";
 
 const LABELS = {
@@ -24,7 +25,11 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
     const t = useTranslations("PlantWorkspace");
     const fields = useTranslations("PlantConfiguration");
     const format = useFormat();
-    const label = (field: ValueField) => fields(LABELS[field]);
+    const units = usePlantUnits();
+    const label = (field: ValueField) =>
+        field === "inverter_capacity_mw"
+            ? fields(LABELS[field], { unit: units.ac_power })
+            : fields(LABELS[field]);
     const show = (values: Values, field: ValueField): string => {
         if (field === "name") return values.name || MISSING;
         if (field === "measurement_basis")
@@ -35,7 +40,7 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
                 : fields(CHOICES[values.mounting_type]);
         if (field === "production_start")
             return format.day(values.production_start);
-        return format.recorded(values.inverter_capacity_mw);
+        return format.recordedScaled(values.inverter_capacity_mw, units.scale);
     };
     if (conflict.changed.length === 0) return null;
     return (

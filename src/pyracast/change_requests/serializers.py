@@ -14,6 +14,7 @@ from pyracast.incidents.api import IncidentInput
 from pyracast.plants.models import ObservationQuality
 from pyracast.plants.serializers import (
     AwareDateTime,
+    DisplayUnitsOutput,
     ProductionChangeRow,
     ProductionChangesInput,
     ProductionValueOutput,
@@ -143,6 +144,7 @@ class ChangeRequestSummaryOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class ChangeRequestOutput(ChangeRequestSummaryOutput):
+    display_units = DisplayUnitsOutput()
     conflict = ConflictOutput(allow_null=True)
     review_fingerprint = serializers.CharField(allow_null=True)
     production_items = ProductionItemOutput(many=True)

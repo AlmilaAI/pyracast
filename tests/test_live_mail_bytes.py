@@ -12,8 +12,8 @@ import openpyxl.writer.excel as excel_mod
 import pytest
 from django.utils import translation
 
-from pyracast.notifications import workbook as workbook_mod
 from pyracast.notifications.rendering import ForecastMail, render_forecast
+from pyracast.plants.display_units import display_units_for
 
 BASELINE = Path(__file__).parent / "fixtures" / "method_issues" / "live_mail_bytes.json"
 FIXED = dt.datetime(2026, 12, 5, 9, 0, tzinfo=dt.UTC)
@@ -161,22 +161,24 @@ def test_live_plant_mail_and_xlsx_archive_bytes_match_baseline(
 
 
 @pytest.mark.parametrize(
-    ("attribute", "mutated"),
-    [("_TOTAL", "#,##0"), ("_INTERVAL", "#,##0.00")],
+    ("field", "mutated"),
+    [("summary_decimals", 0), ("hourly_decimals", 2)],
     ids=["total_format", "hourly_format"],
 )
 def test_live_plant_byte_check_detects_number_format_drift(
-    monkeypatch: pytest.MonkeyPatch, attribute: str, mutated: str
+    monkeypatch: pytest.MonkeyPatch, field: str, mutated: int
 ) -> None:
     _pin_openpyxl(monkeypatch)
     expected_xlsx = base64.b64decode(
         json.loads(BASELINE.read_text(encoding="utf-8"))["normal_en"]["xlsx_base64"]
     )
-    monkeypatch.setattr(workbook_mod, attribute, mutated)
+    units: dict[str, object] = dict(display_units_for(100.0, "licensed").as_dict())
+    units[field] = mutated
+    context = {**_live_context(with_outage=False), "display_units": units}
     with translation.override("en"):
         rendered = render_forecast(
             prepared_at=FIXED,
-            report_context=_live_context(with_outage=False),
+            report_context=context,
             stale=False,
             mail=ForecastMail(footer="Footer", plant_url=PLANT_URL),
         )

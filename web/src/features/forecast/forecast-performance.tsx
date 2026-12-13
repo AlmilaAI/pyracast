@@ -6,8 +6,14 @@ import { useApiQuery, type Loaded } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import type { PlantAddress } from "@/lib/routes";
+import {
+    PlantUnits,
+    displayUnitsKey,
+    sameDisplayUnits,
+    usePlantUnits,
+} from "@/ui/plant-units";
 import { Resource } from "@/ui/resource";
-import { Notice } from "@/ui/ui";
+import { Notice, ReadFailed } from "@/ui/ui";
 import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonPeriod } from "./comparison-period";
 import { ComparisonExport } from "./comparison-export";
@@ -37,6 +43,9 @@ export function ForecastPerformance({
     keep: (next: PlantAddress) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const plantUnits = usePlantUnits();
+    const policyKey = displayUnitsKey(plantUnits);
+    const refreshedPolicyRef = useRef<string | null>(null);
     const periodPicker = useRef<HTMLSelectElement>(null);
     const timePicker = useRef<HTMLDivElement>(null);
     const { start: first, end: last, time } = address;
@@ -55,6 +64,17 @@ export function ForecastPerformance({
         },
     );
     const { data } = resource;
+    const policyMatches =
+        !data || sameDisplayUnits(data.display_units, plantUnits);
+    useEffect(() => {
+        if (policyMatches) {
+            refreshedPolicyRef.current = null;
+            return;
+        }
+        if (refreshedPolicyRef.current === policyKey) return;
+        refreshedPolicyRef.current = policyKey;
+        resource.discard();
+    }, [policyMatches, policyKey, resource]);
     useShownDays(data?.start_date, data?.end_date);
     const [lastTimes, setLastTimes] = useState<string[]>([]);
     if (data?.forecast_times && data.forecast_times !== lastTimes) {
@@ -125,17 +145,20 @@ export function ForecastPerformance({
                 }
             >
                 {timeControl}
-                {data && data.days.some(hasComparisonValues) && (
-                    <ComparisonExport
-                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}`}
-                        scope={scope}
-                        data={data}
-                        unavailable={navigationPending}
-                    />
-                )}
+                {data &&
+                    policyMatches &&
+                    data.days.some(hasComparisonValues) && (
+                        <ComparisonExport
+                            key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}`}
+                            scope={scope}
+                            data={data}
+                            unavailable={navigationPending}
+                        />
+                    )}
             </ComparisonPeriod>
             <PerformanceResults
                 resource={resource}
+                policyMatches={policyMatches}
                 selectedDay={address.day}
                 onChooseDay={(day) => keep({ day })}
             />
@@ -145,23 +168,32 @@ export function ForecastPerformance({
 
 function PerformanceResults({
     resource,
+    policyMatches,
     selectedDay,
     onChooseDay,
 }: {
     resource: Loaded<Performance>;
+    policyMatches: boolean;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
+    if (resource.data && !policyMatches) {
+        if (resource.error && !resource.loading)
+            return <ReadFailed resource={resource} />;
+        return <p role="status">{t("loading_performance")}</p>;
+    }
     return (
         <Resource resource={resource} loading={t("loading_performance")}>
             {(data) => (
-                <ComparisonResults
-                    key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}`}
-                    data={data}
-                    selectedDay={selectedDay}
-                    onChooseDay={onChooseDay}
-                />
+                <PlantUnits value={data.display_units}>
+                    <ComparisonResults
+                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}`}
+                        data={data}
+                        selectedDay={selectedDay}
+                        onChooseDay={onChooseDay}
+                    />
+                </PlantUnits>
             )}
         </Resource>
     );

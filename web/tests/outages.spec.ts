@@ -3,6 +3,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import {
     accountWith,
     answer,
+    defaultDisplayUnits,
     defaultRowLayout,
     missingPerformanceDay,
     mockApi,
@@ -107,6 +108,7 @@ async function workspace(
                         id: 21,
                         name: "Outage plant",
                         region_id: 11,
+                        display_units: defaultDisplayUnits,
                         current_configuration: configured
                             ? configuration
                             : null,

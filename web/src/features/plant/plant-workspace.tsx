@@ -28,6 +28,7 @@ import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
 import { useAnnounce } from "@/ui/live-region";
 import { usePageTitle } from "@/ui/page-title";
+import { PlantUnits } from "@/ui/plant-units";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
@@ -159,104 +160,124 @@ export function PlantWorkspace({
         workspace: tenant.name,
     });
     return (
-        <ExportPlant value={{ id: currentId, name: currentName, timezone }}>
-            <button className="back-button" onClick={() => navigate(portfolio)}>
-                {t("allPlants")}
-            </button>
-            {propose && (tab === "production" || tab === "outages") && (
-                <OwnPendingRequests tenantId={tenantId} plantId={currentId} />
-            )}
-            <div className="page-heading plant-identity">
-                <div>
-                    <p className="eyebrow">{t("solarPlant")}</p>
-                    <h1 ref={headingRef} tabIndex={-1}>
-                        {currentName}
-                    </h1>
+        <PlantUnits value={currentPlant.display_units}>
+            <ExportPlant
+                value={{
+                    id: currentId,
+                    name: currentName,
+                    timezone,
+                    displayUnits: currentPlant.display_units,
+                }}
+            >
+                <button
+                    className="back-button"
+                    onClick={() => navigate(portfolio)}
+                >
+                    {t("allPlants")}
+                </button>
+                {propose && (tab === "production" || tab === "outages") && (
+                    <OwnPendingRequests
+                        tenantId={tenantId}
+                        plantId={currentId}
+                    />
+                )}
+                <div className="page-heading plant-identity">
+                    <div>
+                        <p className="eyebrow">{t("solarPlant")}</p>
+                        <h1 ref={headingRef} tabIndex={-1}>
+                            {currentName}
+                        </h1>
+                    </div>
+                    <div className="button-group">
+                        <StatusTag group="RegionStatus" value={status} />
+                    </div>
                 </div>
-                <div className="button-group">
-                    <StatusTag group="RegionStatus" value={status} />
-                </div>
-            </div>
-            <p className="fine plant-time">
-                {t("plantTime", { zone: format.zone(timezone, shownDays) })}
-            </p>
-            <PlantConnectionNotice />
-            <ReviewNotice region={region} scope={scope} />
-            <ViewNav
-                tabs
-                label={t("plantSections")}
-                busy={navigating}
-                views={plantSections.map((section) => [section, t(section)])}
-                current={tab}
-                onSelect={selectTab}
-            />
-            <ShownDays value={setComparisonDays}>
-                <Suspense fallback={<p role="status">{t("loadingSection")}</p>}>
-                    {tab === "forecast" ? (
-                        awaitsFirstApproval ? (
-                            <PendingPlantSummary
-                                plant={currentPlant}
-                                region={region}
+                <p className="fine plant-time">
+                    {t("plantTime", { zone: format.zone(timezone, shownDays) })}
+                </p>
+                <PlantConnectionNotice />
+                <ReviewNotice region={region} scope={scope} />
+                <ViewNav
+                    tabs
+                    label={t("plantSections")}
+                    busy={navigating}
+                    views={plantSections.map((section) => [
+                        section,
+                        t(section),
+                    ])}
+                    current={tab}
+                    onSelect={selectTab}
+                />
+                <ShownDays value={setComparisonDays}>
+                    <Suspense
+                        fallback={<p role="status">{t("loadingSection")}</p>}
+                    >
+                        {tab === "forecast" ? (
+                            awaitsFirstApproval ? (
+                                <PendingPlantSummary
+                                    plant={currentPlant}
+                                    region={region}
+                                    scope={scope}
+                                />
+                            ) : (
+                                <ForecastSection
+                                    scope={scope}
+                                    timezone={timezone}
+                                    configurationId={configuration?.id}
+                                    date={forecastDate}
+                                    forecast={address.forecast}
+                                    show={show}
+                                    replaceCurrent={replaceCurrent}
+                                    navigationPending={navigationPending}
+                                />
+                            )
+                        ) : tab === "outages" ? (
+                            <Outages
+                                configuration={configuration}
+                                capacity={currentPlant.capacity}
                                 scope={scope}
+                                timezone={timezone}
+                                onChanged={changed}
+                            />
+                        ) : tab === "settings" ? (
+                            <SettingsSection
+                                plant={currentPlant}
+                                scope={scope}
+                                region={region}
+                                timezone={timezone}
+                                view={plantView("settings", address)}
+                                leaving={leaving("settings")}
+                                show={show}
+                                onSaved={(saved) =>
+                                    setSavedPlant((previous) =>
+                                        latestPlant(saved, previous),
+                                    )
+                                }
+                                onChanged={changed}
+                                onDeleted={async () => {
+                                    await changed();
+                                    navigate(portfolio);
+                                }}
                             />
                         ) : (
-                            <ForecastSection
+                            <ProductionSection
                                 scope={scope}
                                 timezone={timezone}
                                 configurationId={configuration?.id}
-                                date={forecastDate}
-                                forecast={address.forecast}
+                                view={productionView}
+                                address={address}
+                                baseDay={base.date}
+                                leaving={leaving("production")}
                                 show={show}
+                                keep={keep}
                                 replaceCurrent={replaceCurrent}
                                 navigationPending={navigationPending}
+                                onSaved={changed}
                             />
-                        )
-                    ) : tab === "outages" ? (
-                        <Outages
-                            configuration={configuration}
-                            capacity={currentPlant.capacity}
-                            scope={scope}
-                            timezone={timezone}
-                            onChanged={changed}
-                        />
-                    ) : tab === "settings" ? (
-                        <SettingsSection
-                            plant={currentPlant}
-                            scope={scope}
-                            region={region}
-                            timezone={timezone}
-                            view={plantView("settings", address)}
-                            leaving={leaving("settings")}
-                            show={show}
-                            onSaved={(saved) =>
-                                setSavedPlant((previous) =>
-                                    latestPlant(saved, previous),
-                                )
-                            }
-                            onChanged={changed}
-                            onDeleted={async () => {
-                                await changed();
-                                navigate(portfolio);
-                            }}
-                        />
-                    ) : (
-                        <ProductionSection
-                            scope={scope}
-                            timezone={timezone}
-                            configurationId={configuration?.id}
-                            view={productionView}
-                            address={address}
-                            baseDay={base.date}
-                            leaving={leaving("production")}
-                            show={show}
-                            keep={keep}
-                            replaceCurrent={replaceCurrent}
-                            navigationPending={navigationPending}
-                            onSaved={changed}
-                        />
-                    )}
-                </Suspense>
-            </ShownDays>
-        </ExportPlant>
+                        )}
+                    </Suspense>
+                </ShownDays>
+            </ExportPlant>
+        </PlantUnits>
     );
 }

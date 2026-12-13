@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits } from "@/ui/plant-units";
 import type { ScenarioNames } from "./model";
 
 export function ForecastChart({
@@ -16,17 +17,26 @@ export function ForecastChart({
     time: (value: string) => string;
 }) {
     const t = useTranslations("Forecast");
-    const { rounded } = useFormat();
+    const { summary } = useFormat();
+    const units = usePlantUnits();
     const [firstRow] = rows;
     const lastRow = rows.at(-1);
-    const title = t("power_across_the_day");
-    const unit = "MW";
-    const max = Math.max(
-        1,
-        ...rows.map((row) =>
-            typeof row.mean_power_mw === "number" ? row.mean_power_mw : 0,
-        ),
+    const unit = units.power;
+    const title = t("power_across_the_day", { unit });
+    const peak = Math.max(
+        0,
+        ...rows.flatMap((row) => [
+            typeof row.mean_power_mw === "number" && row.mean_power_mw > 0
+                ? row.mean_power_mw
+                : 0,
+            names &&
+            typeof row.affected_mean_power_mw === "number" &&
+            row.affected_mean_power_mw > 0
+                ? row.affected_mean_power_mw
+                : 0,
+        ]),
     );
+    const max = peak > 0 ? peak : 1;
     return (
         <>
             <div className="chart-title">
@@ -62,17 +72,17 @@ export function ForecastChart({
                                 ? t("scenario_tooltip", {
                                       time: time(row.start),
                                       without: names.without,
-                                      normal: rounded(row.mean_power_mw, unit),
+                                      normal: summary(row.mean_power_mw, units),
                                       with: names.with,
-                                      affected: rounded(
+                                      affected: summary(
                                           row.affected_mean_power_mw,
-                                          unit,
+                                          units,
                                       ),
                                       unit,
                                   })
                                 : t("interval_tooltip", {
                                       time: time(row.start),
-                                      value: rounded(row.mean_power_mw, unit),
+                                      value: summary(row.mean_power_mw, units),
                                       unit,
                                   })
                         }

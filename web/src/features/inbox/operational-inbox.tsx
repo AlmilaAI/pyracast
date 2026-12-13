@@ -25,6 +25,7 @@ import {
 } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { useRevertOutcomeText } from "@/ui/revert-outcome";
+import type { DisplayUnits } from "@/ui/plant-units";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
@@ -525,6 +526,7 @@ function RequestDetail({
                             key={row.id}
                             heading={proposalHeading}
                             row={row}
+                            units={item.display_units}
                             timezone={item.timezone}
                             closed={
                                 item.status === "approved" ||
@@ -536,6 +538,7 @@ function RequestDetail({
                         <IncidentProposal
                             heading={proposalHeading}
                             incident={item.incident}
+                            units={item.display_units}
                             pending={item.status === "pending"}
                             timezone={item.timezone}
                         />
@@ -661,17 +664,19 @@ function RequestDetail({
 function ProductionProposal({
     heading: Heading,
     row,
+    units,
     timezone,
     closed,
 }: {
     heading: ProposalHeading;
     row: ChangeRequest["production_items"][number];
+    units: DisplayUnits;
     timezone: string;
     closed: boolean;
 }) {
     const t = useTranslations("ChangeRequests");
     const format = useFormat();
-    const revertText = useRevertOutcomeText();
+    const revertText = useRevertOutcomeText(units);
     const ValueHeading = Heading === "h3" ? "h4" : "h5";
     const evidenceTime = (value: string) => format.zonedTime(value, timezone);
     const time = format.intervals(
@@ -718,13 +723,14 @@ function ProductionProposal({
                     <ValueHeading>
                         {t(closed ? "atDecision" : "current")}
                     </ValueHeading>
-                    <ReadingValue value={row.current} />
+                    <ReadingValue value={row.current} units={units} />
                 </div>
                 <div>
                     <ValueHeading>{t("proposed")}</ValueHeading>
                     {row.action === "revert" && row.revert_effective ? (
                         singleExactRevert ? (
                             <ReadingValue
+                                units={units}
                                 value={{
                                     energy_mwh: singleExactRevert.energy_mwh,
                                     quality: singleExactRevert.quality,
@@ -738,13 +744,14 @@ function ProductionProposal({
                         ) : row.revert_effective.intervals.length > 0 ? (
                             <RevertReadings
                                 intervals={row.revert_effective.intervals}
+                                units={units}
                                 intervalLabel={intervalLabel}
                             />
                         ) : (
-                            <ReadingValue value={null} />
+                            <ReadingValue value={null} units={units} />
                         )
                     ) : (
-                        <ReadingValue value={row.proposed} />
+                        <ReadingValue value={row.proposed} units={units} />
                     )}
                 </div>
             </div>
@@ -752,7 +759,11 @@ function ProductionProposal({
                 {t("atSubmission")}:{" "}
                 {row.baseline_energy_mwh === null
                     ? t("noReading")
-                    : format.recordedQuantity(row.baseline_energy_mwh, "MWh")}
+                    : format.recordedQuantityScaled(
+                          row.baseline_energy_mwh,
+                          units.energy,
+                          units.scale,
+                      )}
             </p>
             {(row.baseline_energy_mwh !== (row.current?.energy_mwh ?? null) ||
                 row.baseline_source_kind !==
@@ -777,9 +788,10 @@ function ProductionProposal({
                             >
                                 {evidenceTime(interval.starts_at)} –{" "}
                                 {evidenceTime(interval.ends_at)}:{" "}
-                                {format.recordedQuantity(
+                                {format.recordedQuantityScaled(
                                     interval.energy_mwh,
-                                    "MWh",
+                                    units.energy,
+                                    units.scale,
                                 )}
                             </li>
                         ))}
@@ -792,9 +804,11 @@ function ProductionProposal({
 
 function RevertReadings({
     intervals,
+    units,
     intervalLabel,
 }: {
     intervals: readonly RevertInterval[];
+    units: DisplayUnits;
     intervalLabel: (bounds: { starts_at: string; ends_at: string }) => string;
 }) {
     const t = useTranslations("ChangeRequests");
@@ -806,7 +820,11 @@ function RevertReadings({
                 <div key={`${entry.starts_at}:${entry.ends_at}`}>
                     <p className="fine">{intervalLabel(entry)}</p>
                     <p className="proposal-energy">
-                        {format.recordedQuantity(entry.energy_mwh, "MWh")}
+                        {format.recordedQuantityScaled(
+                            entry.energy_mwh,
+                            units.energy,
+                            units.scale,
+                        )}
                     </p>
                     <p>
                         {label("ObservationQuality", qualityOf(entry.quality))}{" "}
@@ -823,8 +841,10 @@ function RevertReadings({
 
 function ReadingValue({
     value,
+    units,
 }: {
     value: Pick<Reading, "energy_mwh" | "quality" | "source_kind"> | null;
+    units: DisplayUnits;
 }) {
     const t = useTranslations("ChangeRequests");
     const words = useTranslations("CsvFile.words");
@@ -833,7 +853,11 @@ function ReadingValue({
     return value ? (
         <>
             <p className="proposal-energy">
-                {format.recordedQuantity(value.energy_mwh, "MWh")}
+                {format.recordedQuantityScaled(
+                    value.energy_mwh,
+                    units.energy,
+                    units.scale,
+                )}
             </p>
             <p>
                 {value.quality === "mixed"
@@ -859,11 +883,13 @@ const EFFECT_FIELDS = {
 function IncidentProposal({
     heading: Heading,
     incident,
+    units,
     pending,
     timezone,
 }: {
     heading: ProposalHeading;
     incident: NonNullable<ChangeRequest["incident"]>;
+    units: DisplayUnits;
     pending: boolean;
     timezone: string;
 }) {
@@ -897,7 +923,10 @@ function IncidentProposal({
     ) => {
         if (value === null || value === undefined)
             return name === "ends_at" ? t("ongoing") : MISSING;
-        if (typeof value === "number") return format.recorded(value);
+        if (typeof value === "number")
+            return name === "available_dc_mw"
+                ? format.recordedScaled(value, units.scale)
+                : format.recorded(value);
         if (typeof value !== "string") return value.join(", ") || MISSING;
         if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
@@ -926,15 +955,19 @@ function IncidentProposal({
                             field === "ends_at" && incident.action === "resolve"
                                 ? incident.ends_at
                                 : proposed?.[field];
-                        const label =
+                        const fieldLabel =
                             field === "starts_at"
-                                ? "starts"
+                                ? t("starts")
                                 : field === "ends_at"
-                                  ? "ends"
-                                  : field;
+                                  ? t("ends")
+                                  : field === "available_dc_mw"
+                                    ? t("available_dc_mw", {
+                                          unit: units.dc_power,
+                                      })
+                                    : t(field);
                         return (
                             <div key={field}>
-                                <dt>{t(label)}</dt>
+                                <dt>{fieldLabel}</dt>
                                 <dd>
                                     {before && (
                                         <span>

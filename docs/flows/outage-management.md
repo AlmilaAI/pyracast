@@ -4,9 +4,9 @@ Recorded outages and the review of detected candidates (`src/pyracast/incidents/
 is in [outage-detection.md](outage-detection.md).
 
 - Every outage states one effect: full outage, inverter stations out (numbered within the station count),
-  less panel capacity in service (the absolute MWp still in service), or effect unknown. Periods are
-  half-open; an open outage has no end. Full and unknown-effect outages may not overlap each other; partial
-  ones cover whole plant days and may overlap anything.
+  less panel capacity in service (stored in MWp; shown and entered in the plant's `dc_power` display unit), or
+  effect unknown. Periods are half-open; an open outage has no end. Full and unknown-effect outages may not
+  overlap each other; partial ones cover whole plant days and may overlap anything.
 - A day's capacity in service is the row's panels scaled by the distinct stations out, capped by the lowest
   panel total; a day with every station out is refused. Capacity changes keep stations records within one
   count and panel totals under the row's panels. Training per effect:

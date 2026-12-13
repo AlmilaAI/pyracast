@@ -1,7 +1,8 @@
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
-import { MISSING, type SummaryUnit } from "@/lib/format/number";
+import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import {
     closer,
@@ -45,12 +46,14 @@ function Verdict({
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
+    const units = usePlantUnits();
     if (!result) return null;
-    const unit = measure === "hourly" ? "MW" : "MWh";
+    const unit = measure === "hourly" ? units.power : units.energy;
     const values = {
         closer: result.kind,
         margin:
-            result.kind === "equal" ? "" : format.rounded(result.margin, unit),
+            result.kind === "equal" ? "" : format.summary(result.margin, units),
+        unit,
     };
     if (share !== undefined && share >= 1) {
         return (
@@ -90,12 +93,13 @@ function ScoreBlock({
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
+    const units = usePlantUnits();
     if (forecast == null) return null;
-    const unit: SummaryUnit = measure === "hourly" ? "MW" : "MWh";
-    const outcome = closer(forecast, plan);
+    const unit = measure === "hourly" ? units.power : units.energy;
+    const outcome = closer(forecast, plan, units);
     const share =
         showShare && plan != null && outcome && outcome.kind !== "equal"
-            ? hourlyErrorShare(outcome.margin, forecast, plan)
+            ? hourlyErrorShare(outcome.margin, forecast, plan, units)
             : undefined;
     return (
         <section className="comparison-score">
@@ -110,7 +114,7 @@ function ScoreBlock({
                 <dt>{t("daily_forecast")}</dt>
                 <dd>
                     <CloserValue marked={outcome?.kind === "forecast"}>
-                        {format.rounded(forecast, unit)}
+                        {format.summary(forecast, units)}
                         {"\u00a0"}
                         {unit}
                     </CloserValue>
@@ -120,7 +124,7 @@ function ScoreBlock({
                         <dt>{t("plant_plan")}</dt>
                         <dd>
                             <CloserValue marked={outcome?.kind === "plan"}>
-                                {format.rounded(plan, unit)}
+                                {format.summary(plan, units)}
                                 {"\u00a0"}
                                 {unit}
                             </CloserValue>
@@ -144,9 +148,10 @@ function RangeHourlyTotals({
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
+    const units = usePlantUnits();
     const title = t("hourly_error_range");
-    const average = closer(forecast.average, plan.average);
-    const total = closer(forecast.total, plan.total);
+    const average = closer(forecast.average, plan.average, units);
+    const total = closer(forecast.total, plan.total, units);
     const coverage = rangeCoverage(hours, days, requested);
     const rows: (typeof forecast & {
         side: Exclude<Closer["kind"], "equal">;
@@ -165,8 +170,12 @@ function RangeHourlyTotals({
                     <thead>
                         <tr>
                             <td />
-                            <th scope="col">{t("average_column")}</th>
-                            <th scope="col">{t("total_column")}</th>
+                            <th scope="col">
+                                {t("average_column", { unit: units.power })}
+                            </th>
+                            <th scope="col">
+                                {t("total_column", { unit: units.energy })}
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
@@ -177,10 +186,10 @@ function RangeHourlyTotals({
                                     <CloserValue
                                         marked={average.kind === row.side}
                                     >
-                                        {format.rounded(row.average, "MW")}
+                                        {format.summary(row.average, units)}
                                     </CloserValue>
                                 </td>
-                                <td>{format.rounded(row.total, "MWh")}</td>
+                                <td>{format.summary(row.total, units)}</td>
                             </tr>
                         ))}
                     </tbody>
@@ -189,7 +198,8 @@ function RangeHourlyTotals({
             {average.kind === "equal" ? (
                 <p>
                     {t("hourly_average_tie", {
-                        value: format.rounded(forecast.average, "MW"),
+                        value: format.summary(forecast.average, units),
+                        unit: units.power,
                     })}
                 </p>
             ) : (
@@ -200,6 +210,7 @@ function RangeHourlyTotals({
                         average.margin,
                         forecast.average,
                         plan.average,
+                        units,
                     )}
                 />
             )}
@@ -208,7 +219,8 @@ function RangeHourlyTotals({
                     {t("hourly_total_verdict", {
                         ...coverage,
                         closer: total.kind,
-                        margin: format.rounded(total.margin, "MWh"),
+                        margin: format.summary(total.margin, units),
+                        unit: units.energy,
                     })}
                 </p>
             )}
@@ -301,6 +313,7 @@ function DayTotals({
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
+    const units = usePlantUnits();
     const plan = day.plan_comparison;
     if (
         day.measured_energy_mwh == null &&
@@ -309,8 +322,10 @@ function DayTotals({
     )
         return null;
     const difference = plan?.plan_error_mwh ?? null;
-    const outcome = headToHead(day) ? closer(day.error_mwh, difference) : null;
-    const title = t("day_total");
+    const outcome = headToHead(day)
+        ? closer(day.error_mwh, difference, units)
+        : null;
+    const title = t("day_total", { unit: units.energy });
 
     return (
         <section className="comparison-score">
@@ -329,23 +344,23 @@ function DayTotals({
                         <tr>
                             <th scope="row">{t("daily_actual")}</th>
                             <td>
-                                {format.rounded(day.measured_energy_mwh, "MWh")}
+                                {format.summary(day.measured_energy_mwh, units)}
                             </td>
                             <td />
                         </tr>
                         <tr>
                             <th scope="row">{t("daily_forecast")}</th>
                             <td>
-                                {format.rounded(
+                                {format.summary(
                                     day.predicted_energy_mwh,
-                                    "MWh",
+                                    units,
                                 )}
                             </td>
                             <td>
                                 <CloserValue
                                     marked={outcome?.kind === "forecast"}
                                 >
-                                    {format.signed(day.error_mwh, 2)}
+                                    {format.signedSummary(day.error_mwh, units)}
                                 </CloserValue>
                             </td>
                         </tr>
@@ -353,9 +368,9 @@ function DayTotals({
                             <tr>
                                 <th scope="row">{t("plant_plan")}</th>
                                 <td>
-                                    {format.rounded(
+                                    {format.summary(
                                         plan.planned_energy_mwh,
-                                        "MWh",
+                                        units,
                                     )}
                                 </td>
                                 <td>
@@ -364,7 +379,10 @@ function DayTotals({
                                     >
                                         {difference == null
                                             ? MISSING
-                                            : format.signed(difference, 2)}
+                                            : format.signedSummary(
+                                                  difference,
+                                                  units,
+                                              )}
                                     </CloserValue>
                                 </td>
                             </tr>

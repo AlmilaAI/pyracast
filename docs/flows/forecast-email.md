@@ -36,9 +36,11 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   starts a weather request.
 - Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
   one current and the full outages and outages of unknown effect known; a partial outage is in the issue's
-  figures. Only an issue of that moment's morning is current. An unknown effect is only said to be left out;
-  how to enter it stays on the Forecast screen, as the email may reach addresses outside the workspace.
-  Without the morning forecast it uses the newest issued one or says none is available.
+  figures. Totals, hourly rows, Excel headers and number formats follow the plant's `display_units`
+  ([plant-details](plant-details.md#display-units)). Only an issue of that moment's morning is current. An
+  unknown effect is only said to be left out; how to enter it stays on the Forecast screen, as the email may
+  reach addresses outside the workspace. Without the morning forecast it uses the newest issued one or says none
+  is available.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker

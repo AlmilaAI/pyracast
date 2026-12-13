@@ -3,6 +3,13 @@ import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
+    ambiguousThousandsDot,
+    scaleDecimal,
+    unscaleDecimal,
+    type ThousandsDotIssue,
+    type UnitScale,
+} from "@/lib/format/number";
+import {
     fromPlantDay,
     fromPlantInput,
     instant,
@@ -12,6 +19,7 @@ import {
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
 import type { components } from "@/lib/schema";
+import { decimalValue } from "@/features/portfolio/decimal";
 import {
     ActionForm,
     Field,
@@ -21,6 +29,12 @@ import {
     useFieldError,
     type Submitted,
 } from "@/ui/form";
+import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
+import {
+    ThousandsDotWarning,
+    thousandsDotText,
+    useEquivalentHint,
+} from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { isPartial, type Effect } from "@/lib/outages";
@@ -227,6 +241,7 @@ export function outageValues(
     data: FormData,
     timezone: string,
     t: Translate,
+    scale: UnitScale = 1,
 ): components["schemas"]["IncidentInput"] {
     const effect = EFFECTS.find((value) => value === data.get("effect"));
     if (!effect) throw new DisplayError(t("chooseAValidOutageType"));
@@ -256,7 +271,11 @@ export function outageValues(
             fields: { stations_out: t("chooseStations") },
         });
     const panels = formText(data, "available_dc_mw").trim();
-    if (effect === "reduced_capacity" && !panels)
+    const parsedPanels = decimalValue(panels);
+    if (
+        effect === "reduced_capacity" &&
+        (parsedPanels === undefined || Number.isNaN(parsedPanels))
+    )
         throw new DisplayError(t("capacityRequired"));
     return {
         kind,
@@ -266,7 +285,10 @@ export function outageValues(
         ends_at: ends,
         effect,
         stations_out: stations,
-        available_dc_mw: effect === "reduced_capacity" ? Number(panels) : null,
+        available_dc_mw:
+            effect === "reduced_capacity" && parsedPanels !== undefined
+                ? unscaleDecimal(parsedPanels, scale)
+                : null,
     };
 }
 
@@ -331,17 +353,44 @@ export function OutageFields({
     candidate,
     timezone,
     ceilings,
+    inputUnits,
+    confirmedDecimal,
+    dotIssue,
+    onPanelsChange,
+    onConfirmDecimal,
 }: {
     outage?: Outage;
     candidate?: { starts_at: string; ends_at: string | null; title: string };
     timezone: string;
     ceilings?: Ceilings;
+    inputUnits: DisplayUnits;
+    confirmedDecimal?: string | null;
+    dotIssue?: ThousandsDotIssue | null;
+    onPanelsChange?: () => void;
+    onConfirmDecimal?: (typed: string) => void;
 }) {
     const t = useTranslations("Outages");
     const format = useFormat();
     const label = useLabel();
     const [effect, setEffect] = useState<Effect>(
         outage?.effect ?? (candidate ? "unknown" : "plant_stopped"),
+    );
+    const initialPanels = format.editableDecimal(
+        outage?.available_dc_mw == null
+            ? null
+            : scaleDecimal(outage.available_dc_mw, inputUnits.scale),
+    );
+    const [panelsText, setPanelsText] = useState(initialPanels);
+    const panelsDotPending = ambiguousThousandsDot(
+        panelsText,
+        inputUnits.scale,
+        initialPanels,
+        confirmedDecimal,
+    );
+    const panelsEquivalent = useEquivalentHint(
+        decimalValue(panelsText),
+        inputUnits.dc_power,
+        panelsDotPending !== null,
     );
     const [period, setPeriod] = useState(() => ({
         starts: instant(
@@ -454,21 +503,49 @@ export function OutageFields({
             )}
             {effect === "reduced_capacity" && (
                 <>
-                    <Field
-                        label={t("availablePanelDCCapacityMW")}
-                        name="available_dc_mw"
-                        type="number"
-                        min={0}
-                        max={capacity?.dc_capacity_mw}
-                        hint={
-                            capacity &&
-                            t("capacityCeiling", {
-                                value: format.recorded(capacity.dc_capacity_mw),
-                            })
-                        }
-                        step="any"
-                        defaultValue={outage?.available_dc_mw ?? ""}
-                    />
+                    <div>
+                        <Field
+                            label={t("availablePanelDCCapacityMW", {
+                                unit: inputUnits.dc_power,
+                            })}
+                            name="available_dc_mw"
+                            inputMode="decimal"
+                            max={
+                                capacity
+                                    ? scaleDecimal(
+                                          capacity.dc_capacity_mw,
+                                          inputUnits.scale,
+                                      )
+                                    : undefined
+                            }
+                            hint={
+                                capacity
+                                    ? t("capacityCeiling", {
+                                          value: format.recordedScaled(
+                                              capacity.dc_capacity_mw,
+                                              inputUnits.scale,
+                                          ),
+                                          unit: inputUnits.dc_power,
+                                      })
+                                    : panelsEquivalent
+                            }
+                            value={panelsText}
+                            onChange={(event) => {
+                                setPanelsText(event.currentTarget.value);
+                                onPanelsChange?.();
+                            }}
+                        />
+                        {capacity && panelsEquivalent && (
+                            <p className="field-hint">{panelsEquivalent}</p>
+                        )}
+                        {dotIssue && onConfirmDecimal && (
+                            <ThousandsDotWarning
+                                issue={dotIssue}
+                                unit={inputUnits.dc_power}
+                                onConfirm={onConfirmDecimal}
+                            />
+                        )}
+                    </div>
                     <p className="fine">{t("panelsHelp")}</p>
                 </>
             )}
@@ -513,12 +590,25 @@ export function OutageEditor({
 }) {
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
+    const configText = useTranslations("PlantConfiguration");
+    const format = useFormat();
+    const liveUnits = usePlantUnits();
+    const [inputUnits] = useState(liveUnits);
+    const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
+        null,
+    );
+    const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
+    const initialPanels = format.editableDecimal(
+        outage?.available_dc_mw == null
+            ? null
+            : scaleDecimal(outage.available_dc_mw, inputUnits.scale),
+    );
     const section = useRef<HTMLElement>(null);
     const closeButton = useRef<HTMLButtonElement>(null);
     useHeldFocus(hold, section, closeButton);
     const heading = outage ? t("editOutage") : t("reportOutage");
     const changeOf = (data: FormData): OutageChange => {
-        const values = outageValues(data, timezone, t);
+        const values = outageValues(data, timezone, t, inputUnits.scale);
         const reason = formText(data, "reason");
         return outage
             ? { action: "update", outage, values, reason }
@@ -527,6 +617,14 @@ export function OutageEditor({
     return (
         <section aria-label={heading} ref={section}>
             <h3>{heading}</h3>
+            {liveUnits.scale !== inputUnits.scale && (
+                <Notice>
+                    {configText("unitChangedDuringEdit", {
+                        current: liveUnits.dc_power,
+                        form: inputUnits.dc_power,
+                    })}
+                </Notice>
+            )}
             {stale && (
                 <StaleChanges
                     stale={stale}
@@ -548,13 +646,48 @@ export function OutageEditor({
                         : proposals("send")
                 }
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
-                onSubmit={(data) => onSubmit(changeOf(data))}
+                onSubmit={(data) => {
+                    if (data.get("effect") === "reduced_capacity") {
+                        const dot = ambiguousThousandsDot(
+                            formText(data, "available_dc_mw"),
+                            inputUnits.scale,
+                            initialPanels,
+                            confirmedDecimal,
+                        );
+                        if (dot) {
+                            setDotIssue(dot);
+                            return Promise.reject(
+                                new DisplayError(
+                                    thousandsDotText(
+                                        dot,
+                                        inputUnits.dc_power,
+                                        format,
+                                        configText,
+                                    ),
+                                ),
+                            );
+                        }
+                    }
+                    setDotIssue(null);
+                    return onSubmit(changeOf(data));
+                }}
             >
                 {!direct && <ProposalReason />}
                 <OutageFields
                     outage={outage}
                     timezone={timezone}
                     ceilings={ceilings}
+                    inputUnits={inputUnits}
+                    confirmedDecimal={confirmedDecimal}
+                    dotIssue={dotIssue}
+                    onPanelsChange={() => {
+                        setConfirmedDecimal(null);
+                        setDotIssue(null);
+                    }}
+                    onConfirmDecimal={(typed) => {
+                        setConfirmedDecimal(typed);
+                        setDotIssue(null);
+                    }}
                 />
             </ActionForm>
             <div className="button-group">

@@ -1,5 +1,6 @@
 import {
     adminUser,
+    defaultDisplayUnits,
     paged,
     plant,
     region,
@@ -108,6 +109,7 @@ async function seed(page: Page, seeded: Seed) {
             refreshedAt: now - 2 * HOUR,
             timezone: "Europe/Istanbul",
             readOn: "2026-11-12",
+            displayUnits: defaultDisplayUnits,
         },
         days: [
             ...seeded.dates.map(forecastDay),

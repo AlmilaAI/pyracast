@@ -9,10 +9,11 @@ import { useFormat } from "@/lib/format/use-format";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { revertOutcome } from "@/lib/production";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import type { Interval } from "./model";
+import type { EnergyUnit, Interval } from "./model";
 import {
     batchPreviewOutcomes,
     effectiveRevertFor,
@@ -27,7 +28,7 @@ import type { Controls, Proposal, Screen, ScreenEvent } from "./screen";
 
 type ProposalBody = {
     configuration_id: number;
-    unit: "MWh";
+    unit: EnergyUnit;
     changes: ReturnType<typeof proposalChanges>;
     reason: string;
 };
@@ -67,10 +68,12 @@ export function ProposalDraft({
 }) {
     const t = useTranslations("ChangeRequests");
     const history = useTranslations("ProductionHistory");
+    const configText = useTranslations("PlantConfiguration");
     const format = useFormat();
+    const units = usePlantUnits();
     const draftDay = format.day(draft.day);
     const label = useLabel();
-    const revertText = useRevertOutcomeText();
+    const revertText = useRevertOutcomeText(units);
     const attempt = useAttempt<ProposalBody>();
     const headingId = useId();
     const heldId = useId();
@@ -87,6 +90,7 @@ export function ProposalDraft({
         batchPreview.status === "loading" ? batchPreview.attempt : 0;
     const requestPreview = useEffectEvent((signature: string) => {
         const snapshot = items;
+        const unit = draft.unit;
         return api
             .post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",
@@ -94,7 +98,7 @@ export function ProposalDraft({
                     path: scope,
                     body: {
                         configuration_id: configuration,
-                        unit: "MWh",
+                        unit,
                         changes: previewChanges(snapshot),
                     },
                 },
@@ -148,13 +152,14 @@ export function ProposalDraft({
     }, [send]);
 
     const bodyOf = ({
+        unit,
         items,
         reason,
         batchPreview,
     }: Proposal): ProposalBody => ({
         configuration_id: configuration,
-        unit: "MWh",
-        changes: proposalChanges(items, batchPreview),
+        unit,
+        changes: proposalChanges(items, batchPreview, unit),
         reason: serverTrim(reason),
     });
 
@@ -218,6 +223,14 @@ export function ProposalDraft({
             {controls.away && (
                 <Notice>{t("draftOtherDay", { day: draftDay })}</Notice>
             )}
+            {units.energy !== draft.unit && (
+                <Notice>
+                    {configText("unitChangedDuringEdit", {
+                        current: units.energy,
+                        form: draft.unit,
+                    })}
+                </Notice>
+            )}
             <ul className="production-proposal-items">
                 {items.map((item) => {
                     const interval = intervalLabel(item);
@@ -225,7 +238,12 @@ export function ProposalDraft({
                     const outcome =
                         item.action === "revert"
                             ? revertOutcome(
-                                  effectiveRevertFor(item, items, batchPreview),
+                                  effectiveRevertFor(
+                                      item,
+                                      items,
+                                      batchPreview,
+                                      draft.unit,
+                                  ),
                                   item,
                               )
                             : null;
@@ -234,7 +252,7 @@ export function ProposalDraft({
                             <span>
                                 <strong>{interval}</strong>{" "}
                                 {item.action === "set"
-                                    ? `${format.recordedQuantity(item.energy, "MWh")} · ${label("ObservationQuality", item.quality)}`
+                                    ? `${format.recordedQuantity(item.energy, draft.unit)} · ${label("ObservationQuality", item.quality)}`
                                     : history("remove_correction")}
                             </span>
                             {item.action === "revert" && outcome && (

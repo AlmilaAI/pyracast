@@ -1,7 +1,12 @@
 import { ApiError } from "@/lib/api/errors";
 import type { Quality } from "@/lib/production";
 import type { components } from "@/lib/schema";
-import { intervalKey, sameInterval, type Interval } from "./model";
+import {
+    intervalKey,
+    sameInterval,
+    type EnergyUnit,
+    type Interval,
+} from "./model";
 
 type ChangeRow = components["schemas"]["ProductionChangeRow"];
 type PreviewRow = components["schemas"]["ProductionChangePreviewRow"];
@@ -95,8 +100,12 @@ export function needsBatchPreview(items: readonly StagedChange[]) {
     return items.length > 1 && items.some((item) => item.action === "revert");
 }
 
-export function batchPreviewSignature(items: readonly StagedChange[]) {
-    return JSON.stringify(
+export function batchPreviewSignature(
+    items: readonly StagedChange[],
+    unit: EnergyUnit = "MWh",
+) {
+    return JSON.stringify([
+        unit,
         items.map((item) =>
             item.action === "set"
                 ? [
@@ -108,17 +117,18 @@ export function batchPreviewSignature(items: readonly StagedChange[]) {
                   ]
                 : [item.key, item.expectedRevision, item.action],
         ),
-    );
+    ]);
 }
 
 export function initialBatchPreview(
     items: readonly StagedChange[],
     attempt = 1,
+    unit: EnergyUnit = "MWh",
 ): BatchPreview {
     return needsBatchPreview(items)
         ? {
               status: "loading",
-              signature: batchPreviewSignature(items),
+              signature: batchPreviewSignature(items, unit),
               attempt,
           }
         : { status: "idle" };
@@ -128,10 +138,11 @@ export function effectiveRevertFor(
     item: Extract<StagedChange, { action: "revert" }>,
     items: readonly StagedChange[],
     preview: BatchPreview,
+    unit: EnergyUnit = "MWh",
 ): RevertEffective {
     if (!needsBatchPreview(items)) return item.revertEffective;
     return preview.status === "ready" &&
-        preview.signature === batchPreviewSignature(items)
+        preview.signature === batchPreviewSignature(items, unit)
         ? (preview.outcomes[item.key] ?? null)
         : null;
 }
@@ -169,6 +180,7 @@ export function previewChanges(items: readonly StagedChange[]): PreviewRow[] {
 export function proposalChanges(
     items: readonly StagedChange[],
     preview: BatchPreview = { status: "idle" },
+    unit: EnergyUnit = "MWh",
 ): ChangeRow[] {
     return items.map((item) => {
         if (item.action === "set")
@@ -181,7 +193,7 @@ export function proposalChanges(
                 quality: item.quality,
                 source: "operator",
             };
-        const effective = effectiveRevertFor(item, items, preview);
+        const effective = effectiveRevertFor(item, items, preview, unit);
         return {
             starts_at: item.starts_at,
             ends_at: item.ends_at,

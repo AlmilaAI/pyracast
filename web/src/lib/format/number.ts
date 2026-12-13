@@ -3,11 +3,14 @@ export const MISSING = "—";
 const UNIT_SPACE = " ";
 const MAX_FRACTION_DIGITS = 20;
 
-export type SummaryUnit = "MWh" | "MW";
+export type SummaryPolicy = {
+    scale: UnitScale;
+    summary_decimals: number;
+};
 
-const SUMMARY_DIGITS: Record<SummaryUnit, number> = {
-    MWh: 2,
-    MW: 2,
+export type HourlyPolicy = {
+    scale: UnitScale;
+    hourly_decimals: number;
 };
 
 const showsZero = ({ type, value }: Intl.NumberFormatPart) =>
@@ -92,15 +95,26 @@ export function formatComputed(locale: string, value: unknown): string {
     return numberText(locale, value, { maximumFractionDigits: 3 });
 }
 
-export function formatRounded(
+export function formatSummary(
     locale: string,
     value: unknown,
-    unit: SummaryUnit,
+    units: SummaryPolicy,
 ): string {
-    const digits = SUMMARY_DIGITS[unit];
-    return numberText(locale, value, {
-        minimumFractionDigits: digits,
-        maximumFractionDigits: digits,
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return numberText(locale, scaleDecimal(value, units.scale), {
+        minimumFractionDigits: units.summary_decimals,
+        maximumFractionDigits: units.summary_decimals,
+    });
+}
+
+export function formatHourly(
+    locale: string,
+    value: unknown,
+    units: HourlyPolicy,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return numberText(locale, scaleDecimal(value, units.scale), {
+        maximumFractionDigits: units.hourly_decimals,
     });
 }
 
@@ -114,6 +128,38 @@ export function formatSigned(
         maximumFractionDigits: fractionDigits,
         signDisplay: "exceptZero",
     }).replace("-", "−");
+}
+
+export function formatSignedSummary(
+    locale: string,
+    value: unknown,
+    units: SummaryPolicy,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return formatSigned(
+        locale,
+        scaleDecimal(value, units.scale),
+        units.summary_decimals,
+    );
+}
+
+export function formatRecordedScaled(
+    locale: string,
+    value: unknown,
+    scale: UnitScale,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return formatRecorded(locale, scaleDecimal(value, scale));
+}
+
+export function formatRecordedQuantityScaled(
+    locale: string,
+    value: unknown,
+    unit: string,
+    scale: UnitScale,
+): string {
+    const number = formatRecordedScaled(locale, value, scale);
+    return number === MISSING ? MISSING : `${number}${UNIT_SPACE}${unit}`;
 }
 
 export function formatPercent(

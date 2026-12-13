@@ -101,8 +101,8 @@ msgctxt "workbook sheet"
 msgid "Forecast"
 msgstr "Tahmin"
 
-msgid "Forecast (MWh)"
-msgstr "Tahmin (MWh)"
+msgid "Forecast (%(unit)s)"
+msgstr "Tahmin (%(unit)s)"
 
 msgid "Forecast data"
 msgstr "Tahmin verisi"
@@ -236,8 +236,8 @@ msgstr "Yarın"
 msgid "Unit"
 msgstr "Birim"
 
-msgid "Without full outage (MWh)"
-msgstr "Tam kesinti olmadan (MWh)"
+msgid "Without full outage (%(unit)s)"
+msgstr "Tam kesinti olmadan (%(unit)s)"
 
 msgid "You are no longer the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"

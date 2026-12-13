@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,6 +14,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastOption, update_times
+from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
     ComparedHour,
     compared_hours,
@@ -23,6 +25,7 @@ from pyracast.plants.compared_hours import (
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
 from pyracast.plants.day_reason import DayReason
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
@@ -45,6 +48,7 @@ from pyracast.plants.production import (
     native_production_days,
     plant_today,
 )
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 
 # Meter data usually arrives two days late.
@@ -68,7 +72,9 @@ def plant_production_comparison(
     with read_snapshot():
         include_costs = authorize(access, tenant_id).administrator
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
-        plants = Plant.objects.select_related("current_configuration")
+        plants = with_latest_regime(
+            with_latest_capacity(Plant.objects.select_related("current_configuration"))
+        )
         plant = plants.get(pk=plant_id, region=region)
         plant.region = region
         return production_comparison(
@@ -100,6 +106,8 @@ def production_comparison(
 ) -> dict[str, Any]:
     now = timezone.now()
     today = plant_today(plant, now)
+    units = plant_display_units(plant, today=today)
+    quantum = units.summary_quantum_mwh
     first, last = _validated_range(start_date, end_date, today)
     yesterday = today - timedelta(days=1)
     read_last = yesterday if last >= today - timedelta(days=DEFAULT_WINDOW_DAYS) else last
@@ -162,9 +170,10 @@ def production_comparison(
         )
         if plan_mode == "automatic"
         else None,
+        quantum=quantum,
     )
     days = [
-        _day(plant.pk, row, figures[row.date], waiting)
+        _day(plant.pk, row, figures[row.date], waiting, quantum=quantum)
         | {"plan_comparison": plan_days.get(row.date)}
         for row in production.days
     ]
@@ -172,8 +181,11 @@ def production_comparison(
         **plan_summary,
         # Only Automatic compares the plan with the forecast selected for the day.
         **head_to_head_summary(
-            (day["error_mwh"] if plan_mode == "automatic" else None, day["plan_comparison"])
-            for day in days
+            (
+                (day["error_mwh"] if plan_mode == "automatic" else None, day["plan_comparison"])
+                for day in days
+            ),
+            quantum=quantum,
         ),
     }
     return {
@@ -189,8 +201,9 @@ def production_comparison(
         else None,
         "forecast_times": [clock.isoformat(timespec="minutes") for clock in times],
         "requested_days": len(days),
-        **_accuracy(days),
+        **_accuracy(days, quantum=quantum),
         "plan_comparison": summary,
+        "display_units": units.as_dict(),
         "days": days,
     }
 
@@ -240,7 +253,11 @@ def _forecast_figures(
 
 
 def _forecast_hours(
-    plant_id: int, production: NativeProductionDay, intervals: tuple[dict[str, Any], ...]
+    plant_id: int,
+    production: NativeProductionDay,
+    intervals: tuple[dict[str, Any], ...],
+    *,
+    quantum: Decimal,
 ) -> tuple[ComparedHour, ...]:
     try:
         hours = compared_hours(intervals, production)
@@ -252,8 +269,8 @@ def _forecast_hours(
     return tuple(
         replace(
             hour,
-            measured_energy_mwh=rounded_mwh(hour.measured_energy_mwh),
-            predicted_energy_mwh=rounded_mwh(hour.predicted_energy_mwh),
+            measured_energy_mwh=rounded_mwh(hour.measured_energy_mwh, quantum=quantum),
+            predicted_energy_mwh=rounded_mwh(hour.predicted_energy_mwh, quantum=quantum),
         )
         for hour in hours
     )
@@ -273,10 +290,15 @@ def _waiting_days(days: tuple[NativeProductionDay, ...], yesterday: date) -> set
 
 
 def _day(
-    plant_id: int, production: NativeProductionDay, figure: Figure, waiting: set[date]
+    plant_id: int,
+    production: NativeProductionDay,
+    figure: Figure,
+    waiting: set[date],
+    *,
+    quantum: Decimal,
 ) -> dict[str, Any]:
-    measured = rounded_mwh(production.total_mwh)
-    predicted = rounded_mwh(figure.energy_mwh)
+    measured = rounded_mwh(production.total_mwh, quantum=quantum)
+    predicted = rounded_mwh(figure.energy_mwh, quantum=quantum)
     error = energy_difference(predicted, measured)
     reason = figure.reason
     if measured is None:
@@ -285,7 +307,11 @@ def _day(
             if production.date in waiting
             else DayReason.INCOMPLETE_OR_INVALID_DAY
         )
-    hours = _forecast_hours(plant_id, production, figure.intervals) if figure.intervals else ()
+    hours = (
+        _forecast_hours(plant_id, production, figure.intervals, quantum=quantum)
+        if figure.intervals
+        else ()
+    )
     return {
         "date": production.date,
         "status": "missing" if error is None else "matched",
@@ -297,14 +323,14 @@ def _day(
         "error_mwh": error,
         "provisional_production": production.provisional_production,
         "hours": hours,
-        **hourly_accuracy(hours),
+        **hourly_accuracy(hours, quantum=quantum),
     }
 
 
-def _accuracy(days: list[dict[str, Any]]) -> dict[str, Any]:
+def _accuracy(days: list[dict[str, Any]], *, quantum: Decimal) -> dict[str, Any]:
     errors = [abs(day["error_mwh"]) for day in days if day["error_mwh"] is not None]
     return {
         "matched_days": len(errors),
-        "daily_mae_mwh": rounded_mean(errors),
-        **hourly_accuracy(hour for day in days for hour in day["hours"]),
+        "daily_mae_mwh": rounded_mean(errors, quantum=quantum),
+        **hourly_accuracy((hour for day in days for hour in day["hours"]), quantum=quantum),
     }

@@ -51,7 +51,6 @@ import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
     clearCreatedPlantArrivalFor,
     markCreatedPlantArrival,
-    rememberPlantPowerUnit,
 } from "./power-unit-memory";
 import {
     canKeepDraft,
@@ -993,9 +992,6 @@ function Wizard({
             if (draftScope) clearDraft(draftScope);
             if (!open.current) return;
             own.confirm();
-            if (created.plant) {
-                rememberPlantPowerUnit(created.plant.id, powerUnit);
-            }
             if (!existing) markCreatedPlantArrival(tenant, created.id);
             setStatus({ kind: "saved" });
             onCreated(created);

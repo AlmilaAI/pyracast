@@ -4,8 +4,10 @@ import {
     type CsvColumn,
     type CsvExport,
     type CsvText,
+    type CsvUnits,
     type CsvWord,
 } from "./csv";
+import { scaleDecimal, type UnitScale } from "./format/number";
 import { plantTimestamp } from "./format/time";
 import { productionSource, qualityOf } from "./production";
 import type { components } from "./schema";
@@ -13,10 +15,23 @@ import type { components } from "./schema";
 export type { CsvExport } from "./csv";
 
 type Schemas = components["schemas"];
+type DisplayUnits = Schemas["DisplayUnitsOutput"];
 type Column<Row> = readonly [name: CsvColumn, value: (row: Row) => CsvCell];
 
 // Times are written on the plant's wall clock with their offset.
-export type PlantRef = { id: number; name: string; timezone: string };
+export type PlantRef = {
+    id: number;
+    name: string;
+    timezone: string;
+    displayUnits: DisplayUnits;
+};
+
+function scaleOpt(
+    value: number | null | undefined,
+    scale: UnitScale,
+): number | null {
+    return value == null ? null : scaleDecimal(value, scale);
+}
 
 export type ForecastRow = {
     start: string;
@@ -33,11 +48,13 @@ function table<Row>(
     filename: string,
     columns: readonly Column<Row>[],
     rows: readonly Row[],
+    units: CsvUnits,
 ): CsvExport {
     return {
         filename,
         header: columns.map(([name]) => name),
         rows: rows.map((row) => columns.map(([, value]) => value(row))),
+        units,
     };
 }
 
@@ -80,6 +97,7 @@ export function productionExport(
     kind: string,
 ): CsvExport {
     type Row = ProductionRow;
+    const { displayUnits } = plant;
     return table<Row>(
         plantFilename(plant.name, kind, date),
         [
@@ -88,7 +106,10 @@ export function productionExport(
                 (row) => row.interval.starts_at,
                 (row) => row.interval.ends_at,
             ),
-            ["actual_mwh", (row) => row.value.energy_mwh],
+            [
+                displayUnits.energy === "kWh" ? "actual_kwh" : "actual_mwh",
+                (row) => scaleDecimal(row.value.energy_mwh, displayUnits.scale),
+            ],
             [
                 "status",
                 (row) =>
@@ -111,6 +132,7 @@ export function productionExport(
         intervals.flatMap((interval) =>
             interval.effective ? [{ interval, value: interval.effective }] : [],
         ),
+        displayUnits,
     );
 }
 
@@ -120,6 +142,7 @@ export function outagesExport(
     kind: string,
 ): CsvExport {
     type Row = Schemas["IncidentOutput"];
+    const { displayUnits } = plant;
     return table<Row>(
         plantFilename(plant.name, kind),
         [
@@ -155,10 +178,14 @@ export function outagesExport(
                 }),
             ],
             ["stations_out", (row) => row.stations_out.join(" ") || null],
-            ["panels_in_service_mw", (row) => row.available_dc_mw],
+            [
+                "panels_in_service_mw",
+                (row) => scaleOpt(row.available_dc_mw, displayUnits.scale),
+            ],
             ["notes", (row) => row.notes],
         ],
         outages,
+        displayUnits,
     );
 }
 
@@ -167,20 +194,27 @@ type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
 // An estimated scenario holds only declared full outages, so its columns name the full outage.
 function forecastValues(
     scenario: ScenarioStatus | null,
+    scale: UnitScale,
 ): Column<ForecastRow>[] {
     if (!scenario)
         return [
-            ["forecast_mwh", (row) => row.energy_mwh ?? null],
-            ["power_mw", (row) => row.mean_power_mw ?? null],
+            ["forecast_mwh", (row) => scaleOpt(row.energy_mwh, scale)],
+            ["power_mw", (row) => scaleOpt(row.mean_power_mw, scale)],
         ];
     const outage = scenario === "estimated" ? "full_outage" : "outage";
     return [
-        [`without_${outage}_mwh`, (row) => row.energy_mwh ?? null],
-        [`with_${outage}_mwh`, (row) => row.affected_energy_mwh ?? null],
-        [`power_without_${outage}_mw`, (row) => row.mean_power_mw ?? null],
+        [`without_${outage}_mwh`, (row) => scaleOpt(row.energy_mwh, scale)],
+        [
+            `with_${outage}_mwh`,
+            (row) => scaleOpt(row.affected_energy_mwh, scale),
+        ],
+        [
+            `power_without_${outage}_mw`,
+            (row) => scaleOpt(row.mean_power_mw, scale),
+        ],
         [
             `power_with_${outage}_mw`,
-            (row) => row.affected_mean_power_mw ?? null,
+            (row) => scaleOpt(row.affected_mean_power_mw, scale),
         ],
     ];
 }
@@ -203,6 +237,7 @@ export function forecastExport(
         fetchedAt,
     }: { scenario: ScenarioStatus | null; file: string; fetchedAt?: string },
 ): CsvExport {
+    const { displayUnits } = plant;
     return table<ForecastRow>(
         plantFilename(
             plant.name,
@@ -217,9 +252,10 @@ export function forecastExport(
                 (row) => row.start,
                 (row) => row.end,
             ),
-            ...forecastValues(scenario),
+            ...forecastValues(scenario, displayUnits.scale),
         ],
         rows,
+        displayUnits,
     );
 }
 
@@ -229,6 +265,7 @@ export function retrospectiveExport(
     rows: readonly RetrospectiveRow[],
     file: string,
 ): CsvExport {
+    const { displayUnits } = plant;
     return table<RetrospectiveRow>(
         plantFilename(plant.name, file, date),
         [
@@ -238,10 +275,17 @@ export function retrospectiveExport(
                 (row) => row.start,
                 (row) => row.end,
             ),
-            ["model_forecast_mwh", (row) => row.energy_mwh ?? null],
-            ["power_mw", (row) => row.mean_power_mw ?? null],
+            [
+                "model_forecast_mwh",
+                (row) => scaleOpt(row.energy_mwh, displayUnits.scale),
+            ],
+            [
+                "power_mw",
+                (row) => scaleOpt(row.mean_power_mw, displayUnits.scale),
+            ],
         ],
         rows,
+        displayUnits,
     );
 }
 
@@ -270,6 +314,7 @@ export function plantExport(
     kind: string,
 ): CsvExport {
     const current = capacity.rows.find((row) => row.state === "current");
+    const { displayUnits } = plant;
     return table<null>(
         plantFilename(plant.name, kind),
         [
@@ -277,20 +322,29 @@ export function plantExport(
             ["latitude", () => location.latitude],
             ["longitude", () => location.longitude],
             ["time_zone", () => plant.timezone],
-            ["panel_capacity_mwp", () => current?.dc_capacity_mw ?? null],
+            [
+                "panel_capacity_mwp",
+                () => scaleOpt(current?.dc_capacity_mw, displayUnits.scale),
+            ],
             [
                 "inverter_capacity_mw",
                 () =>
-                    current?.inverter_capacity_mw ??
-                    settings?.inverter_capacity_mw ??
-                    null,
+                    scaleOpt(
+                        current?.inverter_capacity_mw ??
+                            settings?.inverter_capacity_mw,
+                        displayUnits.scale,
+                    ),
             ],
-            ["export_limit_mw", () => current?.export_limit_mw ?? null],
+            [
+                "export_limit_mw",
+                () => scaleOpt(current?.export_limit_mw, displayUnits.scale),
+            ],
             ["meter_point", () => settings && word(settings.measurement_basis)],
             ["mounting", () => mountingWord(settings, current)],
             ["production_start", () => settings?.production_start ?? null],
             ["eic", () => plant.market_code?.code || null],
         ],
         [null],
+        displayUnits,
     );
 }
