@@ -1,6 +1,5 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { scaleDecimal } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
@@ -99,7 +98,7 @@ export function InForceLayout({
             showShare &&
                 Number.isFinite(dc) &&
                 dc > 0 &&
-                `${format.computed(scaleDecimal(dc * shareValue, units.scale))}\u00a0${units.dc_power}`,
+                `${format.hourly(dc * shareValue, units)}\u00a0${units.dc_power}`,
             showShare && `${format.percent(shareValue, 2)}${badge(s.dc_share)}`,
             tilt !== null && `${t("tilt", { deg: fmt(tilt) })}${badge(s.tilt)}`,
             azimuth !== null &&

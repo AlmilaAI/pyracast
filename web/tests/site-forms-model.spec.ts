@@ -701,6 +701,33 @@ test("ambiguousThousandsDot allows unchanged pre-filled and confirmed decimals w
         whole: "1200000",
     });
     expect(ambiguousThousandsDot("123,457", 1000, "123,456")).toBeNull();
+    expect(
+        ambiguousThousandsDot("123,457", 1000, "123,456", null, "tr"),
+    ).toBeNull();
+    expect(ambiguousThousandsDot("1,000", 1000, "", null, "en")).toEqual({
+        kind: "single_comma",
+        typed: "1,000",
+        whole: "1000",
+        decimal: 1,
+    });
+    expect(ambiguousThousandsDot("1,200", 1000, "", null, "en")).toEqual({
+        kind: "single_comma",
+        typed: "1,200",
+        whole: "1200",
+        decimal: 1.2,
+    });
+    expect(ambiguousThousandsDot("1,200", 1000, "", "1,200", "en")).toBeNull();
+    expect(ambiguousThousandsDot("1,200,000", 1000, "", null, "en")).toEqual({
+        kind: "multi_comma",
+        typed: "1,200,000",
+        whole: "1200000",
+    });
+    expect(ambiguousThousandsDot("1,000", 1, "", null, "en")).toEqual({
+        kind: "single_comma",
+        typed: "1,000",
+        whole: "1000",
+        decimal: 1,
+    });
     expect(ambiguousThousandsDot("0.456", 1000, "")).toBeNull();
     expect(ambiguousThousandsDot("1.200", 1, "")).toBeNull();
 });

@@ -58,6 +58,7 @@
         "load_performance": "Göster",
         "production_or_reference_data_is_unavailable": "Bu günün verisi eksik",
         "loading_performance": "Yükleniyor…",
+        "policy_mismatch": "Bu santralin gösterim birimi yüklenirken değişti. Tekrar deneyin.",
         "daylight_energy_error": "Ortalama günlük hata",
         "daily_actual": "Gerçekleşen üretim",
         "daily_forecast": "Pyracast",

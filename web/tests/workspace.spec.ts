@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import {
     answer,
+    defaultDisplayUnits,
     region,
     plant,
     user,
@@ -1699,6 +1700,7 @@ function decidedRequest(
         can_review: false,
         can_withdraw: false,
         unread: false,
+        display_units: defaultDisplayUnits,
         conflict: null,
         review_fingerprint: null,
         incident: null,

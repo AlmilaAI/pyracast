@@ -211,8 +211,11 @@
         "positiveExportLimit": "Enter a number above 0.",
         "limitAbovePanels": "Export limit exceeds panel capacity. Check both values.",
         "ambiguousThousandsDot": "Check the dot in {typed}: remove it for {whole} {unit}, or confirm {decimal} {unit}.",
+        "ambiguousThousandsComma": "Check the comma in {typed}: remove it for {whole} {unit}, or confirm {decimal} {unit}.",
+        "confirmWholeValue": "Use {whole} {unit}",
         "confirmDecimalValue": "Use {decimal} {unit}",
         "multiDotThousands": "Remove the dots from {typed} (write {whole}).",
+        "multiCommaThousands": "Remove the commas from {typed} (write {whole}).",
         "unitChangedDuringEdit": "This plant's display unit changed to {current}. Values in this open form are still in {form}."
     },
     "PlantCode": {

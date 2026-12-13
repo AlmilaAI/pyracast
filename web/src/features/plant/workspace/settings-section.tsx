@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
@@ -259,6 +259,7 @@ function TechnicalDetails({
 }) {
     const t = useTranslations("PlantWorkspace");
     const labels = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
     const liveUnits = usePlantUnits();
     const [draft, setDraft] = useState(() => loadedDraft(plant, parameters, 0));
@@ -300,6 +301,7 @@ function TechnicalDetails({
         inputUnits.scale,
         initialInverter,
         invState.confirmed,
+        locale,
     );
     const invEquivalent = useEquivalentHint(
         decimalValue(invState.text),
@@ -329,6 +331,7 @@ function TechnicalDetails({
                     inputUnits.scale,
                     initialInverter,
                     invState.confirmed,
+                    locale,
                 );
                 if (dot) {
                     setInverterField({ ...invState, dotIssue: dot });
@@ -466,6 +469,14 @@ function TechnicalDetails({
                         <ThousandsDotWarning
                             issue={invState.dotIssue}
                             unit={inputUnits.ac_power}
+                            onUseWhole={(whole) =>
+                                setInverterField({
+                                    ...invState,
+                                    text: whole,
+                                    confirmed: null,
+                                    dotIssue: null,
+                                })
+                            }
                             onConfirm={(typed) =>
                                 setInverterField({
                                     ...invState,

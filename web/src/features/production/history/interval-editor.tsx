@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useRef } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
     ambiguousThousandsDot,
     otherUnitEquivalent,
@@ -11,6 +11,7 @@ import { UnconfirmedError } from "@/lib/api/errors";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
 import { useRevertOutcomeText } from "@/ui/revert-outcome";
+import { ThousandsDotWarning } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import {
@@ -52,6 +53,7 @@ export function IntervalEditor({
     const t = useTranslations("ProductionHistory");
     const proposals = useTranslations("ChangeRequests");
     const configText = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
     const units = usePlantUnits();
     const label = useLabel();
@@ -64,11 +66,16 @@ export function IntervalEditor({
         scale,
         editor.opened.energy,
         editor.confirmedDecimal,
+        locale,
     );
     const equivalent =
         dotPending === null
             ? otherUnitEquivalent(energyValue(editor.energy), editor.unit)
             : null;
+    const serverFailure =
+        editor.status === "failed" &&
+        editor.issue !== "invalid_energy" &&
+        !isThousandsDotIssue(editor.issue);
     // A failure ends the editor's writes until an edit or a reload, unless a write is still outstanding.
     const blocked =
         saving || (canManage && editor.status === "failed" && !editor.attempt);
@@ -180,43 +187,12 @@ export function IntervalEditor({
                         {t("invalid_energy", { unit: editor.unit })}
                     </Notice>
                 ) : isThousandsDotIssue(editor.issue) ? (
-                    <>
-                        <Notice error>
-                            {editor.issue.kind === "multi_dot"
-                                ? configText("multiDotThousands", {
-                                      typed: editor.issue.typed,
-                                      whole: editor.issue.whole,
-                                  })
-                                : configText("ambiguousThousandsDot", {
-                                      typed: editor.issue.typed,
-                                      whole: editor.issue.whole,
-                                      decimal: format.recorded(
-                                          editor.issue.decimal,
-                                      ),
-                                      unit: editor.unit,
-                                  })}
-                        </Notice>
-                        {editor.issue.kind === "single_dot" && (
-                            <button
-                                className="button secondary"
-                                type="button"
-                                onClick={() =>
-                                    onConfirmDecimal(
-                                        isThousandsDotIssue(editor.issue)
-                                            ? editor.issue.typed
-                                            : "",
-                                    )
-                                }
-                            >
-                                {configText("confirmDecimalValue", {
-                                    decimal: format.recorded(
-                                        editor.issue.decimal,
-                                    ),
-                                    unit: editor.unit,
-                                })}
-                            </button>
-                        )}
-                    </>
+                    <ThousandsDotWarning
+                        issue={editor.issue}
+                        unit={editor.unit}
+                        onUseWhole={(whole) => onChange({ energy: whole })}
+                        onConfirm={onConfirmDecimal}
+                    />
                 ) : (
                     <>
                         {!(editor.issue.error instanceof UnconfirmedError) && (
@@ -233,8 +209,7 @@ export function IntervalEditor({
                         )}
                     </>
                 ))}
-            {(editor.status === "failed" ||
-                (editor.status === "editing" && editor.attempt)) && (
+            {(serverFailure || Boolean(editor.attempt)) && (
                 <button
                     className="button secondary"
                     type="button"

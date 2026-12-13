@@ -285,7 +285,7 @@ export function ProductionHistory({
     }
     function stage(row: Interval, action: "set" | "revert") {
         const key = intervalKey(row);
-        const next = request({ type: "stage", row, action });
+        const next = request({ type: "stage", row, action, locale });
         if (next?.editor.status !== "closed") return;
         pendingFocus.current = key;
         setMessage(
@@ -341,6 +341,7 @@ export function ProductionHistory({
             row,
             action,
             confirmImplausible,
+            locale,
         })?.editor;
         if (sending?.status === "saving")
             void deliver(sending.write, sending.key);

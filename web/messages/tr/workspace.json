@@ -211,8 +211,11 @@
         "positiveExportLimit": "0'dan büyük bir sayı girin.",
         "limitAbovePanels": "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin.",
         "ambiguousThousandsDot": "{typed} içindeki noktayı kontrol edin: {whole} {unit} için noktayı kaldırın ya da {decimal} {unit} olarak onaylayın.",
+        "ambiguousThousandsComma": "{typed} içindeki virgülü kontrol edin: {whole} {unit} için virgülü kaldırın ya da {decimal} {unit} olarak onaylayın.",
+        "confirmWholeValue": "{whole} {unit} kullan",
         "confirmDecimalValue": "{decimal} {unit} kullan",
         "multiDotThousands": "{typed} içindeki noktaları kaldırın ({whole} yazın).",
+        "multiCommaThousands": "{typed} içindeki virgülleri kaldırın ({whole} yazın).",
         "unitChangedDuringEdit": "Bu santralin gösterim birimi {current} olarak değişti. Açık formdaki değerler hâlâ {form} cinsindendir."
     },
     "PlantCode": {

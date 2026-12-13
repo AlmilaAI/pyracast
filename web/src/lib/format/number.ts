@@ -228,21 +228,33 @@ export function otherUnitEquivalent(
 
 const MULTI_DOT_THOUSANDS = /^[1-9]\d*(?:\.\d{3}){2,}$/;
 const SINGLE_DOT_THOUSANDS = /^[1-9]\d*\.\d{3}$/;
+const MULTI_COMMA_THOUSANDS = /^[1-9]\d*(?:,\d{3}){2,}$/;
+const SINGLE_COMMA_THOUSANDS = /^[1-9]\d*,\d{3}$/;
 
 export type ThousandsDotIssue =
     | { kind: "multi_dot"; typed: string; whole: string }
-    | { kind: "single_dot"; typed: string; whole: string; decimal: number };
+    | { kind: "single_dot"; typed: string; whole: string; decimal: number }
+    | { kind: "multi_comma"; typed: string; whole: string }
+    | { kind: "single_comma"; typed: string; whole: string; decimal: number };
 
 export function ambiguousThousandsDot(
     text: string,
     scale: UnitScale,
     initialText?: string,
     confirmedDecimal?: string | null,
+    locale?: string,
 ): ThousandsDotIssue | null {
-    if (scale !== 1000) return null;
     const trimmed = text.trim();
     if (!trimmed) return null;
-    if (MULTI_DOT_THOUSANDS.test(trimmed)) {
+    const isEnglish = locale?.toLowerCase().startsWith("en") ?? false;
+    if (isEnglish && MULTI_COMMA_THOUSANDS.test(trimmed)) {
+        return {
+            kind: "multi_comma",
+            typed: trimmed,
+            whole: trimmed.replaceAll(",", ""),
+        };
+    }
+    if (scale === 1000 && MULTI_DOT_THOUSANDS.test(trimmed)) {
         return {
             kind: "multi_dot",
             typed: trimmed,
@@ -255,7 +267,15 @@ export function ambiguousThousandsDot(
     if (confirmedDecimal != null && trimmed === confirmedDecimal.trim()) {
         return null;
     }
-    if (SINGLE_DOT_THOUSANDS.test(trimmed)) {
+    if (isEnglish && SINGLE_COMMA_THOUSANDS.test(trimmed)) {
+        return {
+            kind: "single_comma",
+            typed: trimmed,
+            whole: trimmed.replaceAll(",", ""),
+            decimal: Number(trimmed.replace(",", ".")),
+        };
+    }
+    if (scale === 1000 && SINGLE_DOT_THOUSANDS.test(trimmed)) {
         return {
             kind: "single_dot",
             typed: trimmed,

@@ -58,6 +58,7 @@
         "load_performance": "Show",
         "production_or_reference_data_is_unavailable": "Data is missing for this day",
         "loading_performance": "Loading…",
+        "policy_mismatch": "This plant's display unit changed while loading. Try again.",
         "daylight_energy_error": "Average daily error",
         "daily_actual": "Actual production",
         "daily_forecast": "Pyracast",

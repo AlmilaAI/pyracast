@@ -72,6 +72,7 @@ export type ScreenEvent =
           type: "stage";
           row: Interval;
           action: "set" | "revert";
+          locale?: string;
       }
     | { type: "remove"; key: string }
     | { type: "discard" }
@@ -89,6 +90,7 @@ export type ScreenEvent =
           row: Interval;
           action: "set" | "revert";
           confirmImplausible?: boolean;
+          locale?: string;
       }
     | { type: "repeat" }
     | { type: "saved" }
@@ -523,6 +525,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     open.unit === "kWh" ? 1000 : 1,
                     open.opened.energy,
                     open.confirmedDecimal,
+                    event.locale,
                 );
                 if (dotIssue)
                     return {
@@ -668,6 +671,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     open.unit === "kWh" ? 1000 : 1,
                     open.opened.energy,
                     open.confirmedDecimal,
+                    event.locale,
                 );
                 if (dotIssue)
                     return {

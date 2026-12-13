@@ -39,7 +39,10 @@ export function isThousandsDotIssue(
     return (
         typeof issue === "object" &&
         "kind" in issue &&
-        (issue.kind === "single_dot" || issue.kind === "multi_dot")
+        (issue.kind === "single_dot" ||
+            issue.kind === "multi_dot" ||
+            issue.kind === "single_comma" ||
+            issue.kind === "multi_comma")
     );
 }
 

@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
@@ -370,6 +370,7 @@ export function OutageFields({
     onConfirmDecimal?: (typed: string) => void;
 }) {
     const t = useTranslations("Outages");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const [effect, setEffect] = useState<Effect>(
@@ -386,6 +387,7 @@ export function OutageFields({
         inputUnits.scale,
         initialPanels,
         confirmedDecimal,
+        locale,
     );
     const panelsEquivalent = useEquivalentHint(
         decimalValue(panelsText),
@@ -542,6 +544,10 @@ export function OutageFields({
                             <ThousandsDotWarning
                                 issue={dotIssue}
                                 unit={inputUnits.dc_power}
+                                onUseWhole={(whole) => {
+                                    setPanelsText(whole);
+                                    onPanelsChange?.();
+                                }}
                                 onConfirm={onConfirmDecimal}
                             />
                         )}
@@ -591,6 +597,7 @@ export function OutageEditor({
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
     const configText = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
     const liveUnits = usePlantUnits();
     const [inputUnits] = useState(liveUnits);
@@ -653,6 +660,7 @@ export function OutageEditor({
                             inputUnits.scale,
                             initialPanels,
                             confirmedDecimal,
+                            locale,
                         );
                         if (dot) {
                             setDotIssue(dot);

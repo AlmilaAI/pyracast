@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
@@ -1036,6 +1036,7 @@ function RegimeEditor({
     const t = useTranslations("PlantRegime");
     const common = useTranslations("Common");
     const configText = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
     const liveUnits = usePlantUnits();
     const label = useLabel();
@@ -1096,6 +1097,7 @@ function RegimeEditor({
         inputUnits.scale,
         initialConnText,
         confirmedConnDecimal,
+        locale,
     );
     const connEquivalent = useEquivalentHint(
         decimalValue(form.connection_power_mw),
@@ -1400,6 +1402,7 @@ function RegimeEditor({
             inputUnits.scale,
             initialConnText,
             confirmedConnDecimal,
+            locale,
         );
         setConnDotIssue(connDot);
         if (connDot) {
@@ -1785,6 +1788,14 @@ function RegimeEditor({
                                         <ThousandsDotWarning
                                             issue={connDotIssue}
                                             unit={inputUnits.power}
+                                            onUseWhole={(whole) => {
+                                                setConfirmedConnDecimal(null);
+                                                setConnDotIssue(null);
+                                                update(
+                                                    "connection_power_mw",
+                                                    whole,
+                                                );
+                                            }}
                                             onConfirm={(typed) => {
                                                 setConfirmedConnDecimal(typed);
                                                 setConnDotIssue(null);

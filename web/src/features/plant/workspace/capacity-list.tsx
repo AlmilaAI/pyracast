@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
@@ -62,6 +62,7 @@ type Target = {
     day: string;
     shown: Capacity;
     edits: Edits;
+    inputUnits?: DisplayUnits;
 };
 type Focus = "add" | "heading" | number;
 type SavePlant = (plant: Plant) => void;
@@ -110,13 +111,18 @@ export function CapacityList({
         )?.focus();
     }, [active, focus]);
 
-    function open(row?: CapacityRow, edits: Edits = {}) {
+    function open(
+        row?: CapacityRow,
+        edits: Edits = {},
+        inputUnits?: DisplayUnits,
+    ) {
         setReceipt(undefined);
         setTarget({
             row,
             shown: capacity,
             day: row?.first_day ?? plantDay(timezone),
             edits,
+            inputUnits,
         });
     }
 
@@ -381,19 +387,20 @@ function CapacityEditor({
     scope: PlantScope;
     productionStart: string;
     cancel: () => void;
-    correct: (row: CapacityRow, edits: Edits) => void;
+    correct: (row: CapacityRow, edits: Edits, inputUnits: DisplayUnits) => void;
     update: SavePlant;
     onChanged: () => Promise<unknown>;
     saved: (plant: Plant, day?: string) => void;
 }) {
     const t = useTranslations("PlantCapacity");
     const labels = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
     const liveUnits = usePlantUnits();
     const [draft, setDraft] = useState<Draft>({
         ...target,
         dayEdited: false,
-        inputUnits: plant.display_units,
+        inputUnits: target.inputUnits ?? plant.display_units,
     });
     const [attempt, setAttempt] = useState<Attempt>();
     const [confirmedDecimals, setConfirmedDecimals] = useState<
@@ -544,6 +551,7 @@ function CapacityEditor({
             inputUnits.scale,
             initialValues.dc_capacity_mw,
             confirmedDecimals.dc_capacity_mw,
+            locale,
         );
         const exportDot = lockedZeroExportLimit
             ? null
@@ -552,6 +560,7 @@ function CapacityEditor({
                   inputUnits.scale,
                   initialValues.export_limit_mw,
                   confirmedDecimals.export_limit_mw,
+                  locale,
               );
         if (dcDot || exportDot) {
             const nextIssues: Partial<
@@ -813,7 +822,8 @@ function CapacityEditor({
                             }
                             correct={
                                 duplicate
-                                    ? () => correct(duplicate, edits)
+                                    ? () =>
+                                          correct(duplicate, edits, inputUnits)
                                     : undefined
                             }
                         />

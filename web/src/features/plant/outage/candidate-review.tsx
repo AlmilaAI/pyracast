@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
@@ -124,6 +124,7 @@ export function CandidateReview({
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
     const configText = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
     const liveUnits = usePlantUnits();
     const headingId = useId();
@@ -182,6 +183,7 @@ export function CandidateReview({
                         entry.inputUnits.scale,
                         "",
                         confirmedDecimal,
+                        locale,
                     );
                     if (dot) {
                         setDotIssue(dot);

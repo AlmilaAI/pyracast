@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
     ambiguousThousandsDot,
@@ -96,6 +96,7 @@ export function CapacityValueFields({
     exportLimitUnknown?: boolean;
 }) {
     const t = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const panels = decimalValue(values.dc_capacity_mw);
     const limit = decimalValue(values.export_limit_mw);
     const dcDotPending = ambiguousThousandsDot(
@@ -103,12 +104,14 @@ export function CapacityValueFields({
         units.scale,
         initialValues?.dc_capacity_mw,
         confirmedDecimals?.dc_capacity_mw,
+        locale,
     );
     const exportDotPending = ambiguousThousandsDot(
         values.export_limit_mw,
         units.scale,
         initialValues?.export_limit_mw,
         confirmedDecimals?.export_limit_mw,
+        locale,
     );
     const dcEquivalent = useEquivalentHint(
         panels,
@@ -120,8 +123,12 @@ export function CapacityValueFields({
         units.power,
         exportDotPending !== null,
     );
+    const effectivePanels = dcDotPending === null ? panels : undefined;
+    const effectiveLimit = exportDotPending === null ? limit : undefined;
     const limitAboveHint =
-        panels !== undefined && limit !== undefined && limit > panels
+        effectivePanels !== undefined &&
+        effectiveLimit !== undefined &&
+        effectiveLimit > effectivePanels
             ? t("limitAbovePanels")
             : undefined;
     const exportWarningHint =
@@ -174,6 +181,7 @@ export function CapacityValueFields({
                         <ThousandsDotWarning
                             issue={dotIssue}
                             unit={unit}
+                            onUseWhole={(whole) => onChange(field, whole)}
                             onConfirm={(typed) =>
                                 onConfirmDecimal(field, typed)
                             }
@@ -206,6 +214,7 @@ export function CapacityValueFields({
                     <ThousandsDotWarning
                         issue={dotIssue}
                         unit={unit}
+                        onUseWhole={(whole) => onChange(field, whole)}
                         onConfirm={(typed) => onConfirmDecimal(field, typed)}
                     />
                 )}
