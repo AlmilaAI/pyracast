@@ -1276,3 +1276,233 @@ def test_layout_digest_pins_layout_while_pre_migration_issues_replay_equal(
     assert other_replay.manifest["facts_sha256"] == pinned.inputs["facts_sha256"]
     assert other_replay.manifest["layout_sha256"] != pinned.inputs["layout_sha256"]
     assert not recorded_inputs_match(pinned, other_replay)
+
+
+def _seed_real_history_for_replay(
+    replay: ReplayPlant,
+    *,
+    export_limit_mw: float,
+    dc_mw: float,
+    use_roof: bool,
+    record_version: str | None,
+) -> None:
+    from hashlib import sha256
+    from math import cos, pi
+
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.gate import gate_run
+    from pyracast.plants.capacity import CapacityArray
+    from pyracast.plants.models import ArrayPlacement, MountKind, ThermalClass
+    from tests.support.method_issues import TRACKING_ARRAYS
+
+    arrays: tuple[CapacityArray, ...]
+    if use_roof:
+        arrays = (
+            CapacityArray(
+                dc_share=Decimal("0.500000"),
+                placement=ArrayPlacement.ROOF,
+                mount=MountKind.FIXED,
+                tilt=10.0,
+                azimuth=90.0,
+                gamma_pdc=-0.0035,
+                thermal_class=ThermalClass.SEMI_INTEGRATED,
+            ),
+            CapacityArray(
+                dc_share=Decimal("0.500000"),
+                placement=ArrayPlacement.ROOF,
+                mount=MountKind.FIXED,
+                tilt=10.0,
+                azimuth=270.0,
+                gamma_pdc=-0.0035,
+                thermal_class=ThermalClass.SEMI_INTEGRATED,
+            ),
+        )
+    else:
+        arrays = TRACKING_ARRAYS
+
+    replay.capacity(
+        (Row(1, HISTORY_FROM, export_limit_mw, dc_mw, arrays=arrays),),
+        LIVE_SLOT - 3 * DAY,
+    )
+
+    def diurnal(first_hour: datetime, count: int) -> tuple[list[float], list[float], list[float]]:
+        ghi, dni, dhi = [], [], []
+        for offset in range(count):
+            local_hour_mid = ((first_hour + offset * HOUR).hour + 3) % 24 + 0.5
+            light = max(0.0, cos((local_hour_mid - 12.0) * pi / 12.0))
+            ghi.append(650.0 * light)
+            dni.append(725.0 * light)
+            dhi.append(120.0 * light)
+        return ghi, dni, dhi
+
+    history_days = 80
+    first_hist = LIVE_SLOT.date() - history_days * DAY
+    hist_runs: list[HostedRun] = []
+    for offset in range(history_days):
+        day_start = datetime.combine(first_hist + offset * DAY, datetime.min.time(), UTC)
+        ghi, dni, dhi = diurnal(day_start, 24)
+        for member in Member:
+            hist_runs.append(
+                HostedRun(
+                    model=member.value,
+                    kind="fixed_24h",
+                    first_hour=day_start,
+                    hour_count=24,
+                    latitude=39,
+                    longitude=35,
+                    mode="paid",
+                    cell_latitude=39,
+                    cell_longitude=35,
+                    elevation_m=1000,
+                    ghi=ghi,
+                    dni=dni,
+                    dhi=dhi,
+                    temperature_2m=[20.0] * 24,
+                    wind_speed_10m=[1.0] * 24,
+                    request={},
+                    fetched_at=day_start + 2 * DAY,
+                    sha256=sha256(f"{member.value}-{offset}".encode()).hexdigest(),
+                )
+            )
+    for member in Member:
+        run_time = gate_run(member, LIVE_SLOT)
+        ghi, dni, dhi = diurnal(run_time, 72)
+        hist_runs.append(
+            HostedRun(
+                model=member.value,
+                kind="single_run",
+                run_time=run_time,
+                first_hour=run_time,
+                hour_count=72,
+                latitude=39,
+                longitude=35,
+                mode="paid",
+                cell_latitude=39,
+                cell_longitude=35,
+                elevation_m=1000,
+                ghi=ghi,
+                dni=dni,
+                dhi=dhi,
+                temperature_2m=[20.0] * 72,
+                wind_speed_10m=[1.0] * 72,
+                request={},
+                fetched_at=LIVE_SLOT - HOUR,
+                sha256=sha256(f"gate-{member.value}".encode()).hexdigest(),
+            )
+        )
+    HostedRun.objects.bulk_create(hist_runs)
+
+    replay.at(LIVE_SLOT - 2 * DAY)
+    scale = dc_mw / 16.0
+    observations: list[ProductionObservation] = []
+    for offset in range(history_days):
+        day = first_hist + offset * DAY
+        for local_idx in range(24):
+            start = local_hour(day, local_idx)
+            light = max(0.0, cos((local_idx + 0.5 - 12.0) * pi / 12.0))
+            if light > 0.35:
+                energy = 8.0 * scale * light
+            elif light > 0.05:
+                energy = 0.0
+            elif light > 0.0:
+                energy = 2.0 * scale
+            else:
+                energy = 0.0
+            observations.append(
+                ProductionObservation(
+                    plant=replay.plant,
+                    configuration=replay.configuration,
+                    starts_at=start,
+                    ends_at=start + HOUR,
+                    energy_mwh=energy,
+                    quality="valid",
+                    source="Plant meter",
+                    recorded_by=replay.system.member,
+                )
+            )
+    ProductionObservation.objects.bulk_create(observations)
+
+    if record_version is not None:
+
+        def _pick(_layouts: object) -> str:
+            return record_version
+
+        with replay.monkeypatch.context() as recording:
+            recording.setattr(issue, "choose_version", _pick)
+            replay.morning()
+    else:
+        replay.morning()
+    stored = replay.issue_on(FIRST)
+    assert stored.status == "issued"
+    if record_version is not None:
+        assert stored.version == record_version
+    replay.meters(FIRST, value="4")
+    replay.meters(FIRST, kind="realtime_generation", value="4")
+    replay.at(READ_AT)
+
+
+def test_records_only_replay_preserves_recorded_v3_on_fourteen_mw_roof(
+    replay: ReplayPlant,
+) -> None:
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version="open-blend-v3"
+    )
+
+    document = replay.replay_json(
+        FIRST, FIRST, "--records-known-at", (LIVE_SLOT + HOUR).isoformat()
+    )
+
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    assert document["arms"]["a"]["version"] == "open-blend-v3"
+    assert document["arms"]["b"]["version"] == "open-blend-v3"
+    (day,) = document["days"]
+    assert day["a"]["status"] == day["b"]["status"] == "issued"
+    assert day["b"]["score"] == day["a"]["score"]
+    assert day["pairs"]["settlement_all_hours"]["error_change_mwh"] == 0.0
+
+
+def test_replay_accepts_candidate_v4_on_recorded_v3_roof_span(replay: ReplayPlant) -> None:
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version="open-blend-v3"
+    )
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v4")
+
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    assert document["arms"]["a"]["version"] == "open-blend-v3"
+    assert document["arms"]["b"]["version"] == "open-blend-v4"
+    (day,) = document["days"]
+    assert day["a"]["status"] == day["b"]["status"] == "issued"
+    assert (
+        day["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+        != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+    )
+
+
+def test_replay_accepts_candidate_v4_on_recorded_v2_tracker_span(replay: ReplayPlant) -> None:
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version="open-blend-v2"
+    )
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v4")
+
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    assert document["arms"]["a"]["version"] == "open-blend-v2"
+    assert document["arms"]["b"]["version"] == "open-blend-v4"
+    (day,) = document["days"]
+    assert day["a"]["status"] == day["b"]["status"] == "issued"
+    assert day["b"]["score"] == day["a"]["score"]
+
+
+def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
+    replay: ReplayPlant,
+) -> None:
+    two_arms = "Give --candidate or --records-known-at: the replay compares two arms."
+    replay.at(READ_AT)
+    assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v4") == two_arms
+
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version=None
+    )
+    assert replay.issue_on(FIRST).version == "open-blend-v4"
+    assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v4") == two_arms
