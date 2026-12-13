@@ -2619,12 +2619,17 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
 
     await openProduction(page);
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("22 intervals without a value")).toBeVisible();
+    await expect(row(page, "00:00–01:00")).toHaveCount(0);
     await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
     await expect(row(page, "08:00–09:00")).toContainText(
         "Energy delivered to the grid: 1.1\u00a0MWh",
     );
     await expect(row(page, "09:00–10:00")).toContainText("0.95 Entered");
+    await page.getByLabel("Show full day", { exact: true }).check();
+    await expect(row(page, "00:00–01:00")).toContainText("—");
+    await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
 
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download CSV" }).click();
@@ -2651,6 +2656,7 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(page.getByText("Günlük toplam: 2,15\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("22 aralıkta değer yok")).toBeVisible();
 });
 
 function basisSwitchHistory(
@@ -2660,7 +2666,7 @@ function basisSwitchHistory(
 ) {
     const at = (clock: string) => `${date}T${clock}:00+03:00`;
     const isGrid = configurationId === 31;
-    const intervals = isGrid
+    const measured = isGrid
         ? [
               {
                   starts_at: at("08:00"),
@@ -2850,6 +2856,36 @@ function basisSwitchHistory(
                   pending_request_id: null,
               },
           ];
+    const measuredByStart = new Map(measured.map((row) => [row.starts_at, row]));
+    const midnight = Date.parse(`${date}T00:00:00+03:00`);
+    const offsetIso = (ms: number) => {
+        const local = new Date(ms + 3 * 3_600_000);
+        return `${local.toISOString().slice(0, 19)}+03:00`;
+    };
+    const intervals = Array.from({ length: 24 }, (_, hour) => {
+        const starts_at = offsetIso(midnight + hour * 3_600_000);
+        const ends_at = offsetIso(midnight + (hour + 1) * 3_600_000);
+        return (
+            measuredByStart.get(starts_at) ?? {
+                starts_at,
+                ends_at,
+                revision_id: null,
+                observation: null,
+                other_basis_observations: [],
+                effective: null,
+                revert_effective: null,
+                provider_originals: [],
+                can_edit: true,
+                can_revert: false,
+                edit_unavailable_reason: null,
+                can_propose: true,
+                can_propose_revert: false,
+                proposal_unavailable_reason: null,
+                pending_request_id: null,
+            }
+        );
+    });
+    const recorded = intervals.filter((r) => r.observation).length;
     return {
         plant_id: 21,
         configuration_id: configurationId,
@@ -2866,8 +2902,8 @@ function basisSwitchHistory(
             {
                 date,
                 available_count: intervals.length,
-                recorded_count: intervals.filter((r) => r.observation).length,
-                missing_count: 0,
+                recorded_count: recorded,
+                missing_count: intervals.length - recorded,
                 sunrise: at("08:00"),
                 sunset: completeDaylight ? at("10:00") : at("17:00"),
                 daylight_status: "normal",
@@ -2878,7 +2914,7 @@ function basisSwitchHistory(
                     },
                 ],
                 total_mwh: completeDaylight ? (isGrid ? 2.0 : 2.15) : null,
-                complete: completeDaylight,
+                complete: false,
             },
         ],
         intervals,
