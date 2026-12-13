@@ -367,7 +367,11 @@ async function serveWorkspaceScreens(page: Page) {
                         : last === "regions" && rows.at(-2) === "trash"
                           ? snapshot.trash
                           : last === "production"
-                            ? snapshot.production
+                            ? {
+                                  ...snapshot.production,
+                                  configuration_id:
+                                      plant.current_configuration.id,
+                              }
                             : last === "production-source"
                               ? snapshot.source
                               : last === "outages"
