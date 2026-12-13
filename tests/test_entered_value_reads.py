@@ -1,14 +1,23 @@
-from datetime import UTC, date, datetime, timedelta
+import hashlib
+import math
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
+from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasPlant
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.assemble import meter_digest
@@ -18,14 +27,24 @@ from pyracast.method_forecasts.inputs import (
     prepare,
     recorded_call,
     recorded_inputs_match,
+    undated_plant_facts,
 )
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_eligibility import (
     history_site,
     manual_days,
     meter_evidence,
 )
+from pyracast.openmeteo import fetch as openmeteo_fetch
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import open_client
+from pyracast.openmeteo.series import VARIABLES, Model
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import register_actors
+from pyracast.plants.approval import approve_region
 from pyracast.plants.calibration_data import build_calibration_dataset
+from pyracast.plants.capacity import Values, latest_capacity
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 from pyracast.plants.measurements import (
     MeterHourPolicy,
@@ -39,11 +58,16 @@ from pyracast.plants.measurements import (
 from pyracast.plants.models import (
     CalibrationRun,
     MeasurementBasis,
+    MethodIssue,
     MethodIssueOrigin,
+    MethodIssueStatus,
+    MountingType,
+    Plant,
+    PlantMethodFacts,
     PlantSubmission,
     ProductionObservation,
 )
-from pyracast.plants.operations import revise_plant
+from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
@@ -51,9 +75,10 @@ from pyracast.plants.production_changes import (
     change_production,
     import_observations,
 )
+from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, declared_start
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
-from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant
+from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
 from tests.support.plant_operations import make_plant, saved_actuals
 from tests.support.production_changes import edit, revert_token, write
 from tests.support.provisional_measurements import DAY, acquisition
@@ -922,3 +947,309 @@ def test_net_export_preview_meter_selection_without_net_export_configurations(
         measurement_basis=MeasurementBasis.NET_EXPORT,
     )
     assert (rows, dropped) == ([], 0)
+
+
+_GUARD_REFERENCE = datetime(2026, 12, 10, 5, 40, tzinfo=UTC)
+_GUARD_START = date(2026, 9, 1)
+_GUARD_TODAY = date(2026, 12, 10)
+_GUARD_TOMORROW = date(2026, 12, 11)
+_GUARD_DAY = timedelta(days=1)
+_GUARD_TICK = timedelta(seconds=5)
+_GUARD_MODEL_FACTORS = {
+    Model.ICON_GLOBAL.value: 1.00,
+    Model.ECMWF_IFS025.value: 0.97,
+    Model.ECMWF_AIFS025_SINGLE.value: 1.03,
+    Model.GFS_GLOBAL.value: 0.95,
+}
+
+
+def _guard_solar_point(timestamp: datetime, model: str) -> tuple[float, float, float, float, float]:
+    local_hour = (timestamp.astimezone(UTC).hour + 3) % 24 + 0.5
+    if 6.0 < local_hour < 18.0:
+        curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
+        day_factor = 0.72 + 0.28 * ((timestamp.date().toordinal() % 7) / 6.0)
+        factor = _GUARD_MODEL_FACTORS.get(model, 1.0)
+        ghi = round(820.0 * curve * day_factor * factor, 2)
+        dni = round(650.0 * curve * day_factor * factor, 2)
+        dhi = round(170.0 * curve * (1.0 - 0.3 * day_factor), 2)
+        temp = round(18.0 + 6.0 * curve, 2)
+        return ghi, dni, dhi, temp, 3.0
+    return 0.0, 0.0, 0.0, 14.0, 2.5
+
+
+def _guard_solar_answer(request: httpx.Request) -> httpx.Response:
+    params = request.url.params
+    model = params["models"]
+    if "run" in params:
+        first = datetime.fromisoformat(params["run"]).replace(tzinfo=UTC)
+        hours = int(params["forecast_hours"])
+    else:
+        first = datetime.fromisoformat(params["start_hour"]).replace(tzinfo=UTC)
+        hours = 24
+    names = params["hourly"].split(",")
+    times = [first + offset * HOUR for offset in range(hours)]
+    samples = [_guard_solar_point(ts, model) for ts in times]
+    by_var = {
+        "shortwave_radiation": [s[0] for s in samples],
+        "direct_normal_irradiance": [s[1] for s in samples],
+        "diffuse_radiation": [s[2] for s in samples],
+        "temperature_2m": [s[3] for s in samples],
+        "wind_speed_10m": [s[4] for s in samples],
+    }
+    return httpx.Response(
+        200,
+        json={
+            "latitude": float(params["latitude"]),
+            "longitude": float(params["longitude"]),
+            "elevation": 1000,
+            "utc_offset_seconds": 0,
+            "hourly_units": {
+                "time": "iso8601",
+                **{name: variable.unit for name, variable in zip(names, VARIABLES, strict=True)},
+            },
+            "hourly": {
+                "time": [ts.replace(tzinfo=None).isoformat(timespec="minutes") for ts in times],
+                **{
+                    name: by_var.get(variable.value, [0.0] * hours)
+                    for name, variable in zip(names, VARIABLES, strict=True)
+                },
+            },
+        },
+    )
+
+
+def _seed_guard_tracker_with_net_export_history(
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+) -> tuple[User, Tenant, Plant, PlantMethodFacts]:
+    approved_at = _GUARD_REFERENCE - 4 * _GUARD_DAY
+    monkeypatch.setattr(timezone, "now", lambda: approved_at)
+    member = User.objects.create(username=f"guard-member-{label}")
+    admin = User.objects.create(username=f"guard-admin-{label}", is_staff=True, is_superuser=True)
+    tenant = Tenant.objects.create(name=f"Guard Tenant {label}")
+    Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
+    region = submit_region(
+        Member(member),
+        tenant.pk,
+        name=f"Guard Site {label}",
+        latitude=39.0,
+        longitude=35.0,
+    )
+    plant = create_plant(
+        Member(member),
+        tenant.pk,
+        region.pk,
+        PlantParameters(
+            production_start=_GUARD_START,
+            name=f"Guard Plant {label}",
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        ),
+        Values(
+            80,
+            100,
+            _GUARD_START,
+            mounting_type=MountingType.TRACKING,
+            inverter_capacity_mw=80.0,
+        ),
+    )
+    approve_region(admin, region.pk, None, approved_at, verified_market_code=False)
+    region.refresh_from_db()
+    plant.refresh_from_db()
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=1000.0,
+        latitude=region.latitude,
+        longitude=region.longitude,
+        history_from=_GUARD_START,
+        recorded_at=approved_at,
+        actor=admin,
+        reason="Initial enrollment",
+    )
+
+    configuration = plant.current_configuration
+    assert configuration is not None
+    observations: list[ProductionObservation] = []
+    day = _GUARD_START
+    while day <= _GUARD_TODAY - _GUARD_DAY:
+        day_start, day_end = local_day_bounds(day, configuration.timezone)
+        hour = day_start
+        while hour < day_end:
+            local_hour = (hour.astimezone(UTC).hour + 3) % 24 + 0.5
+            if 6.0 < local_hour < 18.0:
+                curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
+                day_factor = 0.72 + 0.28 * ((hour.date().toordinal() % 7) / 6.0)
+                energy = round(min(80.0, 68.0 * curve * day_factor), 3)
+            else:
+                energy = 0.0
+            observations.append(
+                ProductionObservation(
+                    plant=plant,
+                    configuration=configuration,
+                    measurement_basis=configuration.measurement_basis,
+                    starts_at=hour,
+                    ends_at=hour + HOUR,
+                    energy_mwh=energy,
+                    quality="valid",
+                    source="manual",
+                    is_current=True,
+                    recorded_by=member,
+                )
+            )
+            hour += HOUR
+        day += _GUARD_DAY
+    ProductionObservation.objects.bulk_create(observations, batch_size=2000)
+
+    lat = coordinate_decimal(39.0)
+    lon = coordinate_decimal(35.0)
+    weather_rows: list[HostedRun] = []
+    utc_day = _GUARD_START - _GUARD_DAY
+    while utc_day <= _GUARD_TODAY - _GUARD_DAY:
+        first_hour = datetime.combine(utc_day, time.min, UTC)
+        for model in Model:
+            samples = [
+                _guard_solar_point(first_hour + offset * HOUR, model.value) for offset in range(24)
+            ]
+            digest = hashlib.sha256(
+                f"{lat}:{lon}:{model.value}:fixed_24h:{first_hour.isoformat()}".encode()
+            ).hexdigest()
+            weather_rows.append(
+                HostedRun(
+                    model=model,
+                    kind="fixed_24h",
+                    run_time=None,
+                    first_hour=first_hour,
+                    hour_count=24,
+                    latitude=lat,
+                    longitude=lon,
+                    mode="paid",
+                    cell_latitude=float(lat),
+                    cell_longitude=float(lon),
+                    elevation_m=1000.0,
+                    ghi=[s[0] for s in samples],
+                    dni=[s[1] for s in samples],
+                    dhi=[s[2] for s in samples],
+                    temperature_2m=[s[3] for s in samples],
+                    wind_speed_10m=[s[4] for s in samples],
+                    request={},
+                    fetched_at=_GUARD_REFERENCE - 2 * HOUR,
+                    sha256=digest,
+                )
+            )
+        utc_day += _GUARD_DAY
+    HostedRun.objects.bulk_create(weather_rows, ignore_conflicts=True, batch_size=500)
+    return member, tenant, plant, facts
+
+
+def test_morning_guard_refuses_without_request_when_only_earlier_basis_values_exist(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    recorded_access(monkeypatch, settings)
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return _guard_solar_answer(request)
+
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(
+        openmeteo_fetch, "open_client", lambda _=None: open_client(transport=transport)
+    )
+
+    member, tenant, plant, facts = _seed_guard_tracker_with_net_export_history(
+        monkeypatch, "switched-basis"
+    )
+    switched_at = _GUARD_REFERENCE - HOUR
+    monkeypatch.setattr(timezone, "now", lambda: switched_at)
+    plant = revise_plant(
+        Member(member),
+        tenant.pk,
+        plant.region_id,
+        plant.pk,
+        PlantParameters(
+            production_start=_GUARD_START,
+            name=plant.name,
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    current = plant.current_configuration
+    assert current is not None
+    assert current.measurement_basis == MeasurementBasis.AC_GENERATION
+    assert current.created_at <= _GUARD_REFERENCE
+
+    now = _GUARD_REFERENCE + _GUARD_TICK
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    actors = register_actors(StubBroker())
+    dict(phases(actors, now))["method"]()
+    job = MethodSlotJob.objects.get(plant=plant, slot_at=_GUARD_REFERENCE)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    while job.status == SlotStatus.RETRY:
+        now = job.available_at + _GUARD_TICK
+        deliver_method_issue(job.pk)
+        job.refresh_from_db()
+
+    assert received == []
+    assert job.status == SlotStatus.SUCCEEDED
+    rows = list(
+        MethodIssue.objects.filter(plant=plant, slot_at=_GUARD_REFERENCE).order_by("target_date")
+    )
+    assert len(rows) == 3
+    assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in rows)
+
+    capacity = latest_capacity(plant.pk, as_of=_GUARD_REFERENCE)
+    assert capacity is not None
+    site_ac = WeatherSite(
+        undated_plant_facts(plant.region.latitude, plant.region.longitude, current.timezone, facts),
+        facts,
+        capacity,
+        _GUARD_REFERENCE,
+        Mode.PAID,
+        MeasurementBasis.AC_GENERATION,
+    )
+    prepared = prepare(site_ac, _GUARD_REFERENCE, {}, target_days=(_GUARD_TOMORROW,))
+    assert prepared.inputs.meter == ()
+
+
+def test_history_refusal_respects_explicit_site_measurement_basis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts import issue as forecast_issue
+    from pyracast.method_forecasts.inputs import history_refusal
+
+    _, _, plant, facts = _seed_guard_tracker_with_net_export_history(monkeypatch, "explicit-basis")
+    current = plant.current_configuration
+    assert current is not None
+    assert current.measurement_basis == MeasurementBasis.NET_EXPORT
+    capacity = latest_capacity(plant.pk, as_of=_GUARD_REFERENCE)
+    assert capacity is not None
+    plant_facts = undated_plant_facts(
+        plant.region.latitude, plant.region.longitude, current.timezone, facts
+    )
+    site_net = WeatherSite(
+        plant_facts,
+        facts,
+        capacity,
+        _GUARD_REFERENCE,
+        Mode.PAID,
+        MeasurementBasis.NET_EXPORT,
+    )
+    site_ac = WeatherSite(
+        plant_facts,
+        facts,
+        capacity,
+        _GUARD_REFERENCE,
+        Mode.PAID,
+        MeasurementBasis.AC_GENERATION,
+    )
+
+    assert (
+        history_refusal(
+            site_net, (_GUARD_TOMORROW,), forecast_issue.HISTORY_THRESHOLDS, as_of=_GUARD_REFERENCE
+        )
+        is None
+    )
+    assert history_refusal(
+        site_ac, (_GUARD_TOMORROW,), forecast_issue.HISTORY_THRESHOLDS, as_of=_GUARD_REFERENCE
+    ) == {_GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY}
