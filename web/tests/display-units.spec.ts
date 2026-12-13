@@ -1952,3 +1952,151 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
         }),
     ]);
 });
+
+test("N1 production editor hides Reload current values while an unconfirmed retry is in flight", async ({
+    page,
+}) => {
+    await setupPlantApi(page, { language: "en" });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.2,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: 0.2,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        }),
+    );
+
+    let writeAttempts = 0;
+    const retryStarted = Promise.withResolvers<void>();
+    const releaseRetry = Promise.withResolvers<void>();
+    await page.route("**/api/**/production/changes/", async (route) => {
+        writeAttempts += 1;
+        if (writeAttempts === 1) return route.abort("failed");
+        retryStarted.resolve();
+        await releaseRetry.promise;
+        return route.fulfill({
+            status: 500,
+            json: errorBody("server_error", "Retry failed."),
+        });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await page.getByLabel(/Actual production for .* \(kWh\)/).fill("250");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    await expect(page.getByText("Outcome unknown")).toBeVisible();
+    const reload = page.getByRole("button", {
+        name: "Reload current values",
+        exact: true,
+    });
+    await expect(reload).toBeVisible();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await retryStarted.promise;
+    await expect(reload).toHaveCount(0);
+
+    releaseRetry.resolve();
+    await expect(page.getByText("Retry failed.")).toBeVisible();
+    await expect(reload).toBeVisible();
+    await expect(reload).toBeEnabled();
+});
+
+test("N1 production editor hides Reload current values while reloading after an unconfirmed write", async ({
+    page,
+}) => {
+    await setupPlantApi(page, { language: "en" });
+    let holdReload = false;
+    const reloadStarted = Promise.withResolvers<void>();
+    const releaseReload = Promise.withResolvers<void>();
+    await page.route("**/api/**/production/?*", async (route) => {
+        if (holdReload) {
+            holdReload = false;
+            reloadStarted.resolve();
+            await releaseReload.promise;
+        }
+        return route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.2,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: 0.2,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        });
+    });
+
+    await page.route("**/api/**/production/changes/", (route) =>
+        route.abort("failed"),
+    );
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await page.getByLabel(/Actual production for .* \(kWh\)/).fill("250");
+    const rereadAfterDrop = page.waitForResponse((response) =>
+        response.url().includes("/production/?"),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await rereadAfterDrop;
+
+    await expect(page.getByText("Outcome unknown")).toBeVisible();
+    const reload = page.getByRole("button", {
+        name: "Reload current values",
+        exact: true,
+    });
+    await expect(reload).toBeVisible();
+
+    holdReload = true;
+    await reload.click();
+    await reloadStarted.promise;
+    await expect(reload).toHaveCount(0);
+
+    releaseReload.resolve();
+    await expect(reload).toBeVisible();
+    await expect(reload).toBeEnabled();
+});

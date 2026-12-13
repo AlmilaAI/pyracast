@@ -209,7 +209,7 @@ export function IntervalEditor({
                         )}
                     </>
                 ))}
-            {(serverFailure || Boolean(editor.attempt)) && (
+            {!saving && (serverFailure || Boolean(editor.attempt)) && (
                 <button
                     className="button secondary"
                     type="button"
