@@ -2062,6 +2062,29 @@ test("a lost import whose preview then fails is told beside the failure, and Try
     expect(server.applied()).toBe(4);
 });
 
+test("a throttled first import confirmation keeps its preview import_key across the retry", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(now);
+    await signIn(page);
+    await serveProduction(page, [{ can_edit: true }]);
+    const server = await serveImport(page, answers("throttled"), importHeads);
+    await openPlant(page, "Production");
+    const { importer, confirm } = await prepareImport(page);
+    await confirm.click();
+    await expect(
+        importer.getByRole("alert").filter({ hasText: "Too many requests." }),
+    ).toHaveCount(1);
+    await expect(
+        importer.getByRole("alert").filter({ hasText: texts.en.title }),
+    ).toHaveCount(0);
+    await confirm.click();
+    await expect(importer.getByText(labels.en.imported)).toBeVisible();
+    expect(server.requests).toHaveLength(2);
+    expect(server.requests[1]).toEqual(server.requests[0]);
+    expect(server.applied()).toBe(4);
+});
+
 test("a lost resolution whose outage list is then refused is told beside the refusal, and the list that recovers shows its form with the advice", async ({
     page,
 }) => {

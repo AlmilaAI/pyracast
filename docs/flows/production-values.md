@@ -43,8 +43,8 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
   invalidated when the basis or code run changes.
 - Mean power above `pyracast.plants.production_changes.PLAUSIBLE_CAPACITY_FACTOR` times the power ceiling
   needs confirming.
-- CSV import previews from one snapshot without row locks, mints an `import_key` per import attempt (preserving
-  it across an unconfirmed write's retry) and commits the revisions it returned through the same write path,
+- CSV import previews from one snapshot without row locks, mints an `import_key` per preview (reusing
+  an unconfirmed commit's key on identical re-previews) and commits the revisions it returned through the same write path,
   recording an immutable `ProductionImport` provenance row keyed by `(plant, import_key)` when new observations
   are written and linking every created observation to it.
   The preview drops rows equal to the meter reading shown for their slot, so a downloaded day imported again

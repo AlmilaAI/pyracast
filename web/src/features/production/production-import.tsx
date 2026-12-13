@@ -34,6 +34,7 @@ type Selection =
           status: "preview";
           fileName: string;
           sha256: string;
+          key: string;
           preview: Preview;
       } & ProductionFile);
 type ImportResult = components["schemas"]["ObservationImportOutput"];
@@ -223,6 +224,7 @@ export function ProductionImport({
                                 setSelection({
                                     ...selection,
                                     status: "preview",
+                                    key: crypto.randomUUID(),
                                     preview,
                                 });
                                 setPreviewRequest({ status: "idle" });
@@ -380,7 +382,7 @@ export function ProductionImport({
                                 configuration,
                                 data.has("confirm_implausible"),
                             );
-                            const sending = attempt.next(body);
+                            const sending = attempt.next(body, selection.key);
                             setConfirming(true);
                             try {
                                 const response = await api
