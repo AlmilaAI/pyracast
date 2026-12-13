@@ -258,7 +258,7 @@ class PlantRegistrationInput(InputSerializer):
         default=None,
     )
     seller_other = serializers.CharField(
-        max_length=300, required=False, allow_blank=True, allow_null=True, default=""
+        max_length=200, required=False, allow_blank=True, allow_null=True, default=""
     )
     eic = DeclaredEicField(required=False, allow_blank=True)
     dc_capacity_mw = CapacityValueField()

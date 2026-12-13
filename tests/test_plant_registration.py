@@ -954,3 +954,49 @@ def test_register_plant_succeeds_without_post_create_callback() -> None:
     )
     assert plant.name == "Direct Register"
     assert plant.region.name == "Direct Register"
+
+
+@pytest.mark.django_db
+def test_seller_other_over_200_characters_is_refused_without_writing() -> None:
+    tenant, _, client, _, _ = _tenant_clients("sellerlen")
+    payload = _registration_payload(
+        name="Long Seller",
+        latitude=38.45,
+        longitude=32.45,
+        licence_choice="licensed",
+        seller="other",
+        seller_other="x" * 201,
+    )
+    preview = client.post(
+        f"/api/tenants/{tenant.pk}/sites/preview/",
+        json.dumps(payload),
+        content_type="application/json",
+    )
+    assert preview.status_code == 400
+    assert "seller_other" in preview.json()["fields"]
+
+    created = client.post(
+        f"/api/tenants/{tenant.pk}/sites/",
+        json.dumps(payload),
+        content_type="application/json",
+    )
+    assert created.status_code == 400
+    assert "seller_other" in created.json()["fields"]
+    assert not Region.objects.filter(tenant=tenant).exists()
+    assert not Plant.objects.filter(region__tenant=tenant).exists()
+
+    # Exact 200 characters is accepted on preview and creation.
+    ok_payload = {**payload, "seller_other": "x" * 200}
+    ok_preview = client.post(
+        f"/api/tenants/{tenant.pk}/sites/preview/",
+        json.dumps(ok_payload),
+        content_type="application/json",
+    )
+    assert ok_preview.status_code == 200
+    ok_created = client.post(
+        f"/api/tenants/{tenant.pk}/sites/",
+        json.dumps(ok_payload),
+        content_type="application/json",
+    )
+    assert ok_created.status_code == 201
+    assert ok_created.json()["plant"]["regime"]["rows"][0]["seller_other"] == "x" * 200

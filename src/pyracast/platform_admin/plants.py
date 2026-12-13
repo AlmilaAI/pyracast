@@ -229,7 +229,7 @@ class NewSiteForm(_PlantFormBase):
     direction = forms.ChoiceField(
         label=gettext_lazy("Which way do the panels face?"),
         required=False,
-        choices=[("", gettext_lazy("Not applicable")), *PanelDirection.choices],
+        choices=[("", gettext_lazy("Choose")), *PanelDirection.choices],
         error_messages={"invalid_choice": CHOOSE_ONE},
     )
     mount_other = forms.CharField(
@@ -257,7 +257,7 @@ class NewSiteForm(_PlantFormBase):
     seller_other = forms.CharField(
         label=gettext_lazy("Describe in one sentence who sells the energy."),
         required=False,
-        max_length=300,
+        max_length=200,
     )
     dc_capacity_mw = _number(gettext_lazy("Total panel power (DC, MWp)"), error=POSITIVE_CAPACITY)
     permitted_power_mw = _number(

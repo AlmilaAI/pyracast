@@ -11364,7 +11364,7 @@
                         "type": "string",
                         "nullable": true,
                         "default": "",
-                        "maxLength": 300
+                        "maxLength": 200
                     },
                     "eic": {
                         "type": "string",
@@ -13210,7 +13210,7 @@
             "RegistrationWarningEnum": {
                 "enum": ["dc_capacity_high", "export_limit_above_panels"],
                 "type": "string",
-                "description": "* `dc_capacity_high` - Panel power is over 1,000 MWp.\n* `export_limit_above_panels` - Permitted power exceeds panel power."
+                "description": "* `dc_capacity_high` - Panel power is over 1,000 MWp.\n* `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power."
             },
             "RejectionInput": {
                 "type": "object",
@@ -14237,7 +14237,7 @@
                         "type": "string",
                         "nullable": true,
                         "default": "",
-                        "maxLength": 300
+                        "maxLength": 200
                     },
                     "eic": {
                         "type": "string",
@@ -14347,7 +14347,7 @@
                         "type": "string",
                         "nullable": true,
                         "default": "",
-                        "maxLength": 300
+                        "maxLength": 200
                     },
                     "eic": {
                         "type": "string",

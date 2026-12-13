@@ -38,7 +38,6 @@ from pyracast.plants.regime import (
     LICENSED_SELLERS,
     OTHER_SELLER_ONLY_FIELD,
     SELLER_OTHER_REQUIRED,
-    UNLICENSED_ONLY_FIELD,
     default_unlicensed_grid_level,
 )
 
@@ -54,6 +53,9 @@ MOUNT_OTHER_NOT_APPLICABLE = _(
     "A mounting description applies only when mounting is Something else."
 )
 SELLER_UNLICENSED_FORBIDDEN = _("Seller is derived automatically for an unlicensed plant.")
+SURPLUS_OWN_SITE_ONLY = _(
+    "This question applies only when the plant's own site uses the energy first."
+)
 OVERRIDES_NOT_ALLOWED = _("Technical assumptions for this mounting are maintained by Pyracast.")
 OVERRIDE_FIELD_INVALID = _("Enter a valid array override.")
 
@@ -114,7 +116,7 @@ class RegistrationWarning(models.TextChoices):
     DC_CAPACITY_HIGH = "dc_capacity_high", _("Panel power is over 1,000 MWp.")
     EXPORT_LIMIT_ABOVE_PANELS = (
         "export_limit_above_panels",
-        _("Permitted power exceeds panel power."),
+        _("The power in the licence or connection agreement is above the panel power."),
     )
 
 
@@ -509,7 +511,7 @@ def build_registration(
     if answers.licence_choice == RegistrationLicenceChoice.LICENSED:
         if answers.surplus_to_grid is not None:
             raise DomainError(
-                ErrorCode.INVALID_REQUEST, UNLICENSED_ONLY_FIELD, field="surplus_to_grid"
+                ErrorCode.INVALID_REQUEST, SURPLUS_OWN_SITE_ONLY, field="surplus_to_grid"
             )
         if answers.seller not in LICENSED_SELLERS:
             raise DomainError(ErrorCode.INVALID_REQUEST, LICENSED_SELLER_ERROR, field="seller")
@@ -554,7 +556,7 @@ def build_registration(
         if answers.licence_choice == RegistrationLicenceChoice.UNLICENSED_ALL_GRID:
             if answers.surplus_to_grid is not None:
                 raise DomainError(
-                    ErrorCode.INVALID_REQUEST, UNLICENSED_ONLY_FIELD, field="surplus_to_grid"
+                    ErrorCode.INVALID_REQUEST, SURPLUS_OWN_SITE_ONLY, field="surplus_to_grid"
                 )
             consumer_at_point = False
             seller = SellerKind.INCUMBENT_SUPPLIER

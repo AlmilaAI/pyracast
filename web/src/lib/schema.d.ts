@@ -3627,7 +3627,7 @@ export interface components {
         };
         /**
          * @description * `dc_capacity_high` - Panel power is over 1,000 MWp.
-         *     * `export_limit_above_panels` - Permitted power exceeds panel power.
+         *     * `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power.
          * @enum {string}
          */
         RegistrationWarningEnum:

@@ -2647,3 +2647,72 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
     assert "<dt>Domestic parts or other addition</dt><dd>Yes · Domestic panel</dd>" in en
     assert "<dt>Destek dönemi</dt><dd>2026-v1</dd>" in tr
     assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic panel</dd>" in tr
+
+
+def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_limit() -> None:
+    admin_client, _ = verified_admin()
+    system = make_system(approved=True)
+    url = f"/admin/workspaces/{system.tenant.pk}/plants/new/"
+
+    en_page = html.unescape(
+        admin_client.get(url, headers={"Accept-Language": "en"}).content.decode()
+    )
+    tr_page = html.unescape(
+        admin_client.get(url, headers={"Accept-Language": "tr"}).content.decode()
+    )
+
+    def _select_html(body: str, field_name: str) -> str:
+        return body.split(f'name="{field_name}"', 1)[1].split("</select>", 1)[0]
+
+    assert ">Choose</option>" in _select_html(en_page, "direction")
+    assert ">Not applicable</option>" not in _select_html(en_page, "direction")
+    assert ">Not applicable</option>" in _select_html(en_page, "seller")
+    assert ">Not applicable</option>" in _select_html(en_page, "surplus_to_grid")
+
+    assert ">Seçin</option>" in _select_html(tr_page, "direction")
+    assert ">Geçerli değil</option>" not in _select_html(tr_page, "direction")
+    assert ">Geçerli değil</option>" in _select_html(tr_page, "seller")
+    assert ">Geçerli değil</option>" in _select_html(tr_page, "surplus_to_grid")
+
+    assert 'name="seller_other"' in en_page
+    assert 'maxlength="200"' in en_page.split('name="seller_other"', 1)[1].split(">", 1)[0]
+
+    today = plant_today().isoformat()
+    base = {
+        "name": "All Grid Console",
+        "latitude": "38.6",
+        "longitude": "32.6",
+        "mount_card": "tracker",
+        "licence_choice": "unlicensed_all_grid",
+        "dc_capacity_mw": "10",
+        "permitted_power_mw": "8",
+        "surplus_to_grid": "yes",
+        "production_start": today,
+        "site_equipment": "none",
+    }
+    en_refused = html.unescape(
+        admin_client.post(url, base, headers={"Accept-Language": "en"}).content.decode()
+    )
+    assert (
+        "This question applies only when the plant's own site uses the energy first." in en_refused
+    )
+
+    tr_refused = html.unescape(
+        admin_client.post(url, base, headers={"Accept-Language": "tr"}).content.decode()
+    )
+    assert (
+        "Bu soru yaln\u0131zca enerjiyi önce kendi tesisi kullanan santraller için geçerlidir."
+        in tr_refused
+    )
+
+    licensed_refused = html.unescape(
+        admin_client.post(
+            url,
+            {**base, "licence_choice": "licensed", "seller": "self"},
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert (
+        "This question applies only when the plant's own site uses the energy first."
+        in licensed_refused
+    )

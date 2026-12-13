@@ -118,6 +118,9 @@ msgstr "Çağrı mektubu referansı"
 msgid "Capacity changed"
 msgstr "Kurulu güç değişti"
 
+msgid "Choose"
+msgstr "Seçin"
+
 msgid "Choose Market, YEKDEM, YEKA or Other for a licensed plant."
 msgstr ""
 "Lisanslı bir santral için Piyasa, YEKDEM, YEKA veya Diğer seçeneğini seçin."
@@ -569,9 +572,6 @@ msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlid
 msgid "Panel power is over 1,000 MWp."
 msgstr "Panel gücü 1.000 MWp'nin üzerinde."
 
-msgid "Permitted power exceeds panel power."
-msgstr "Anlaşma veya lisans gücü panel gücünü aşıyor."
-
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
 
@@ -762,6 +762,10 @@ msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
 msgid "The plant's own company"
 msgstr "Santralin kendi şirketi"
 
+msgid ""
+"The power in the licence or connection agreement is above the panel power."
+msgstr "Lisans veya bağlantı anlaşmasındaki güç panel gücünden büyük."
+
 msgid "The values are the same as the period after. Change a value."
 msgstr "Değerler sonraki dönemle aynı. Bir değeri değiştirin."
 
@@ -814,6 +818,12 @@ msgid ""
 msgstr ""
 "Bu santralin düzeni platform kaydından yönetilir ve bu formdan "
 "değiştirilemez."
+
+msgid ""
+"This question applies only when the plant's own site uses the energy first."
+msgstr ""
+"Bu soru yalnızca enerjiyi önce kendi tesisi kullanan santraller için "
+"geçerlidir."
 
 msgid "Three-time"
 msgstr "Üç zamanlı"
