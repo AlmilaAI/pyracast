@@ -897,7 +897,6 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        // (a) Typing 1.200 in kW mode is refused with invalid-number error; 1200 toggles cleanly to 1.2 MW.
         const dcInput = page.getByLabel(
             tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
         );
@@ -925,14 +924,22 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await expect(
             page.getByText(
-                tr ? "0'dan büyük bir değer girin." : "Enter a value above 0.",
+                tr
+                    ? "Noktasız 1200 yazın ya da MW seçin."
+                    : "Write 1200 without the dot, or choose MW.",
             ),
         ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr ? "0'dan büyük bir değer girin." : "Enter a value above 0.",
+            ),
+        ).toHaveCount(0);
 
         await dcInput.fill("1200");
         await page.getByLabel("MW / MWp").check();
-        await expect(dcInput).toHaveValue(/1[.,]2/);
+        await expect(dcInput).toHaveValue("1200");
         await page.getByLabel("kW / kWp").check();
+        await expect(dcInput).toHaveValue("1200");
 
         // (b) Surplus = No records 0 MW and does NOT list export_limit under Not known yet.
         await page
@@ -3185,7 +3192,7 @@ for (const language of ["en", "tr"] as const) {
         );
     });
 
-    test(`size step power inputs show equivalent-unit line and preserve physical power on unit switches (${language})`, async ({
+    test(`size step power inputs show equivalent-unit line and keep typed digits on unit switches (${language})`, async ({
         page,
     }) => {
         await setupRegistrationMock(page, { language });
@@ -3243,17 +3250,8 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
 
         await page.getByLabel("kW / kWp").check();
-        await expect(dcInput).toHaveValue("900000");
-        await expect(permittedInput).toHaveValue("800000");
-        await expect(
-            page.getByText("= 900\u00a0MWp", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByText("= 800\u00a0MW", { exact: true }),
-        ).toBeVisible();
-
-        await dcInput.fill("900");
-        await permittedInput.fill("800");
+        await expect(dcInput).toHaveValue("900");
+        await expect(permittedInput).toHaveValue("800");
         await expect(
             page.getByText(tr ? "= 0,9\u00a0MWp" : "= 0.9\u00a0MWp", {
                 exact: true,
@@ -3265,8 +3263,54 @@ for (const language of ["en", "tr"] as const) {
             }),
         ).toBeVisible();
 
+        await page.getByLabel("MW / MWp").check();
+        await expect(dcInput).toHaveValue("900");
+        await expect(permittedInput).toHaveValue("800");
+        await expect(
+            page.getByText(tr ? "= 900.000\u00a0kWp" : "= 900,000\u00a0kWp", {
+                exact: true,
+            }),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
+        await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
+        await page.locator('input[name="direction"][value="south"]').check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(page.getByLabel("MW / MWp")).toBeChecked();
+        await expect(dcInput).toHaveValue("900");
+
+        await page.getByLabel("kW / kWp").check();
         await dcInput.fill("1.200");
+        await permittedInput.fill("2.500");
         await expect(page.getByText(/^= .*MWp$/)).toHaveCount(0);
+        await expect(page.getByText(/^= .*MW$/)).toHaveCount(0);
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Noktasız 1200 yazın ya da MW seçin."
+                    : "Write 1200 without the dot, or choose MW.",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Noktasız 2500 yazın ya da MW seçin."
+                    : "Write 2500 without the dot, or choose MW.",
+            ),
+        ).toBeVisible();
     });
 
     test(`review and pending pages share the same row labels in the same order (${language})`, async ({
@@ -3623,8 +3667,17 @@ for (const language of ["en", "tr"] as const) {
                 ? "Bağlantı anlaşmasından alındı; farklıysa sonra Ayarlar'da düzeltin."
                 : "Taken from the connection agreement; edit separately in Settings later.",
         );
-        const changeInverter = page.getByRole("button", {
-            name: tr ? "Değiştir: İnverter gücü" : "Change: Inverter capacity",
+        await expect(
+            inverterRow.getByRole("button", {
+                name: tr
+                    ? "Değiştir: İnverter gücü"
+                    : "Change: Inverter capacity",
+            }),
+        ).toHaveCount(0);
+        const changeInverter = inverterRow.getByRole("button", {
+            name: tr
+                ? "Değiştir: Bağlantı anlaşmasındaki güç"
+                : "Change: Power in the connection agreement",
         });
         await expect(changeInverter).toBeVisible();
         await changeInverter.click();
@@ -3648,10 +3701,17 @@ for (const language of ["en", "tr"] as const) {
                 ? "Anlaşma ve fazla enerjiden alındı; farklıysa sonra Ayarlar'da düzeltin."
                 : "Taken from the agreement and surplus; edit separately in Settings later.",
         );
-        const changeExportLimit = page.getByRole("button", {
+        await expect(
+            exportLimitRow.getByRole("button", {
+                name: tr
+                    ? "Değiştir: Şebekeye veriş sınırı"
+                    : "Change: Grid export limit",
+            }),
+        ).toHaveCount(0);
+        const changeExportLimit = exportLimitRow.getByRole("button", {
             name: tr
-                ? "Değiştir: Şebekeye veriş sınırı"
-                : "Change: Grid export limit",
+                ? "Değiştir: Fazla enerji şebekeye veriliyor mu?"
+                : "Change: Does the surplus go to the grid?",
         });
         await expect(changeExportLimit).toBeVisible();
         await changeExportLimit.click();

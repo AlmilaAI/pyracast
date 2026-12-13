@@ -10,7 +10,7 @@ import {
     sameLocation,
 } from "../src/features/portfolio/site-location";
 import {
-    convertPowerText,
+    kwThousandsDotDigits,
     onboardingSteps,
     otherUnitPower,
     powerToMw,
@@ -257,7 +257,7 @@ test("five-screen registration steps follow where, mount, licence, size, review 
     expect(refusalTarget(["unknown_field"], false)).toBeNull();
 });
 
-test("power parsing, unit conversion, and decimalValue reject thousands dots and invalid numbers", () => {
+test("power parsing, thousands-dot detection, and decimalValue reject thousands dots and invalid numbers", () => {
     expect(decimalValue("  ")).toBeUndefined();
     expect(decimalValue("12,5")).toBe(12.5);
     expect(decimalValue("1e999")).toBeNaN();
@@ -269,11 +269,14 @@ test("power parsing, unit conversion, and decimalValue reject thousands dots and
     expect(powerToMw("1200", "kW")).toBe(1.2);
     expect(powerToMw("1.2", "MW")).toBe(1.2);
 
-    expect(convertPowerText("1200", "kW", "kW", ".")).toBe("1200");
-    expect(convertPowerText("", "kW", "MW", ".")).toBe("");
-    expect(convertPowerText("1.200", "kW", "MW", ".")).toBe("1.200");
-    expect(convertPowerText("1200", "kW", "MW", ",")).toBe("1,2");
-    expect(convertPowerText("1,2", "MW", "kW", ",")).toBe("1200");
+    expect(kwThousandsDotDigits("1.200", "kW")).toBe("1200");
+    expect(kwThousandsDotDigits("2.500", "kW")).toBe("2500");
+    expect(kwThousandsDotDigits("1.200.000", "kW")).toBe("1200000");
+    expect(kwThousandsDotDigits("1.200", "MW")).toBeNull();
+    expect(kwThousandsDotDigits("1200", "kW")).toBeNull();
+    expect(kwThousandsDotDigits("0.000", "kW")).toBeNull();
+    expect(kwThousandsDotDigits("-1.200", "kW")).toBeNull();
+    expect(kwThousandsDotDigits("abc.123", "kW")).toBeNull();
 });
 
 test("pendingRefusalReasons collects simultaneous refusals only when the server returned a primary reason", () => {

@@ -3,9 +3,10 @@
     "firstLoad": {
         "/app": 672528,
         "/app/w/[tenantId]": 714682,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 823864
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 814047
     },
     "onDemand": {
+        "PendingPlantSummary": 8189,
         "Outages": 19200,
         "OutageCard": 5360,
         "OutageCandidates": 9912,
@@ -15,10 +16,10 @@
         "ReminderEditor": 15373,
         "PlantCode": 7645,
         "RegimeSection": 28067,
-        "PlantOnboarding": 43331,
+        "PlantOnboarding": 43165,
         "copyState": 7747,
-        "english": 74598,
+        "english": 74820,
         "turkish": 80026
     },
-    "otherOnDemand": 33271
+    "otherOnDemand": 34324
 }

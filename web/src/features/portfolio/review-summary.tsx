@@ -1161,12 +1161,18 @@ export function ReviewSummary({
         term: string;
         value: string;
         onChange?: () => void;
+        changeSubject?: string;
         note?: string;
     }> => {
         const entries: Partial<
             Record<
                 RegistrationSummaryRowKey,
-                { value: string; onChange?: () => void; note?: string }
+                {
+                    value: string;
+                    onChange?: () => void;
+                    changeSubject?: string;
+                    note?: string;
+                }
             >
         > = {
             measurement_point: {
@@ -1190,6 +1196,7 @@ export function ReviewSummary({
             entries.inverter_capacity = {
                 value: formatPower(data.inverter_capacity_mw, " AC"),
                 onChange: () => onEditStep("size", "permitted_power_mw"),
+                changeSubject: powerQuestionLabel,
                 note: t("assumedInverterNote"),
             };
         if (
@@ -1199,6 +1206,7 @@ export function ReviewSummary({
             entries.export_limit = {
                 value: formatPower(data.export_limit_mw, ""),
                 onChange: () => onEditStep("size", "surplus_to_grid"),
+                changeSubject: rowLabels.surplus,
                 note: t("assumedExportLimitNote"),
             };
         return REGISTRATION_ASSUMED_ROW_ORDER.flatMap((key) => {
@@ -1271,7 +1279,13 @@ export function ReviewSummary({
                         </p>
                         <dl className="review-grid">
                             {assumedRows(shownData).map(
-                                ({ term, value, onChange, note }) => (
+                                ({
+                                    term,
+                                    value,
+                                    onChange,
+                                    changeSubject,
+                                    note,
+                                }) => (
                                     <div key={term} className="review-row">
                                         <dt>{term}</dt>
                                         <dd
@@ -1293,7 +1307,7 @@ export function ReviewSummary({
                                                         />
                                                     </span>
                                                     {renderChangeButton(
-                                                        term,
+                                                        changeSubject ?? term,
                                                         onChange,
                                                     )}
                                                 </span>
