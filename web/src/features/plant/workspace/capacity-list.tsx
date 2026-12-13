@@ -140,6 +140,7 @@ export function CapacityList({
     const hasCurrent = rows.some((row) => row.state === "current");
     const forecastUnavailableReason =
         plant.parameters?.forecast_unavailable_reason ?? null;
+    const measurementBasis = plant.parameters?.measurement_basis ?? null;
 
     return (
         <section className="panel capacity-panel" ref={panel}>
@@ -187,6 +188,7 @@ export function CapacityList({
                                         forecastUnavailableReason={
                                             forecastUnavailableReason
                                         }
+                                        measurementBasis={measurementBasis}
                                         canEnterInverterCapacity={
                                             canEnterInverterCapacity
                                         }
@@ -203,6 +205,7 @@ export function CapacityList({
                                   forecastUnavailableReason={
                                       forecastUnavailableReason
                                   }
+                                  measurementBasis={measurementBasis}
                                   canEnterInverterCapacity={
                                       canEnterInverterCapacity
                                   }

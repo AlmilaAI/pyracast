@@ -18,10 +18,14 @@ type FieldSource = "assumed" | "derived";
 export function InForceLayout({
     row,
     forecastUnavailableReason,
+    measurementBasis,
     canEnterInverterCapacity,
 }: {
     row: CapacityRow | undefined;
     forecastUnavailableReason: ForecastUnavailableReason | null;
+    measurementBasis:
+        | components["schemas"]["PlantParametersOutput"]["measurement_basis"]
+        | null;
     canEnterInverterCapacity: boolean;
 }) {
     const t = useTranslations("PlantLayout");
@@ -31,6 +35,7 @@ export function InForceLayout({
     const resolvedNotice = resolveForecastNotice({
         reason: forecastUnavailableReason,
         exportLimitMw: row ? row.export_limit_mw : undefined,
+        measurementBasis,
         mount: row?.arrays[0]?.mount ?? null,
         canWrite: canEnterInverterCapacity,
         context: "settings",

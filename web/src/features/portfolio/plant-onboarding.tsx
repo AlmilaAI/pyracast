@@ -41,6 +41,7 @@ import { checkEic, normalizeEic } from "./eic";
 import {
     convertPowerText,
     onboardingSteps,
+    otherUnitPower,
     powerToMw,
     refusalTarget,
     unplacedFields,
@@ -49,7 +50,7 @@ import {
 import { EicField } from "./plant-configuration-fields";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
-    consumeCreatedPlantArrival,
+    clearCreatedPlantArrivalFor,
     markCreatedPlantArrival,
     rememberPlantPowerUnit,
 } from "./power-unit-memory";
@@ -977,7 +978,7 @@ function Wizard({
         running.current = true;
         const own = submission();
         setStatus({ kind: "saving", submission: own });
-        markCreatedPlantArrival(tenant, existing?.id);
+        if (existing) markCreatedPlantArrival(tenant, existing.id);
         try {
             let created: Site;
             if (existing) {
@@ -1010,7 +1011,7 @@ function Wizard({
             setStatus({ kind: "saved" });
             onCreated(created);
         } catch (error) {
-            consumeCreatedPlantArrival(tenant, existing?.id);
+            if (existing) clearCreatedPlantArrivalFor(tenant, existing.id);
             if (!open.current) return;
             refuse(error, "save");
         } finally {
@@ -1059,6 +1060,23 @@ function Wizard({
         answers.permitted_power_mode === "enter"
             ? powerToMw(answers.permitted_power_text, powerUnit)
             : undefined;
+    const dcOther = otherUnitPower(answers.dc_capacity_text, powerUnit);
+    const dcEquivalent = dcOther
+        ? t("powerEquivalent", {
+              value: format.recorded(dcOther.value),
+              unit: `${dcOther.unit}p`,
+          })
+        : undefined;
+    const permittedOther =
+        answers.permitted_power_mode === "enter"
+            ? otherUnitPower(answers.permitted_power_text, powerUnit)
+            : null;
+    const permittedEquivalent = permittedOther
+        ? t("powerEquivalent", {
+              value: format.recorded(permittedOther.value),
+              unit: permittedOther.unit,
+          })
+        : undefined;
     const dcHighWarning =
         dcMw !== undefined && !Number.isNaN(dcMw) && dcMw > 1000
             ? t("warningDcHigh")
@@ -1450,6 +1468,7 @@ function Wizard({
                                     onChange={(dc_capacity_text) =>
                                         updateAnswers({ dc_capacity_text })
                                     }
+                                    equivalent={dcEquivalent}
                                     hint={t("dcPowerHint")}
                                     warning={dcHighWarning}
                                     error={fieldErrors.dc_capacity_mw}
@@ -1475,6 +1494,7 @@ function Wizard({
                                     onTextChange={(permitted_power_text) =>
                                         updateAnswers({ permitted_power_text })
                                     }
+                                    equivalent={permittedEquivalent}
                                     warning={permittedAboveWarning}
                                     error={fieldErrors.permitted_power_mw}
                                 />

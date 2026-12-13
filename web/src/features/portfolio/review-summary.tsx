@@ -15,6 +15,12 @@ import {
 } from "@/features/plant/forecast-notice";
 import { AssumedBadge } from "./assumed-badge";
 import { decimalValue } from "./decimal";
+import {
+    REGISTRATION_ANSWER_ROW_ORDER,
+    REGISTRATION_ASSUMED_ROW_ORDER,
+    registrationRowLabels,
+    type RegistrationSummaryRowKey,
+} from "./registration-summary-rows";
 import type {
     DraftAnswers,
     DraftOverride,
@@ -348,10 +354,19 @@ export function ReviewSummary({
 
     const dcUnit = powerUnit === "kW" ? "kWp" : "MWp";
     const acUnit = powerUnit === "kW" ? "kW" : "MW";
-    const powerQuestionLabel =
+    const rowLabels = registrationRowLabels(
+        t,
+        config,
+        layout,
         answers.licence_choice === "licensed"
-            ? t("licensedPowerQuestion")
-            : t("unlicensedPowerQuestion");
+            ? "licensed"
+            : answers.licence_choice === "unlicensed_own_site"
+              ? "unlicensed_own_site"
+              : answers.licence_choice
+                ? "unlicensed"
+                : null,
+    );
+    const powerQuestionLabel = rowLabels.permitted_power;
 
     const shownData =
         preview.kind === "ready"
@@ -370,7 +385,14 @@ export function ReviewSummary({
     const renderInlineRefreshError = (rowKey: string) =>
         refreshError && lastEditedRow === rowKey ? (
             <div className="review-error">
-                <Notice error>{t("refreshFailedKeepChange")}</Notice>
+                <Notice error>
+                    {t("refreshFailedKeepChange", {
+                        reason: displayMessage(
+                            refreshError,
+                            t("refreshFailed"),
+                        ),
+                    })}
+                </Notice>
                 <button
                     type="button"
                     className="button secondary"
@@ -380,6 +402,18 @@ export function ReviewSummary({
                 </button>
             </div>
         ) : null;
+
+    const renderInlineUpdating = (rowKey: string) => (
+        <p
+            className="fine review-row-updating"
+            role="status"
+            aria-atomic="true"
+        >
+            {isRefreshing && lastEditedRow === rowKey
+                ? t("updatingReview")
+                : ""}
+        </p>
+    );
 
     const renderChangeButton = (
         subject: string,
@@ -527,7 +561,8 @@ export function ReviewSummary({
                     }
                     if (
                         (reason === "unsupported_export_limit" &&
-                            data.export_limit_mw === null) ||
+                            data.export_limit_mw === null &&
+                            data.measurement_basis === "net_export") ||
                         reason === "missing_inverter_capacity"
                     ) {
                         return (
@@ -562,6 +597,7 @@ export function ReviewSummary({
                         resolveForecastNotice({
                             reason,
                             exportLimitMw: data.export_limit_mw,
+                            measurementBasis: data.measurement_basis,
                             mount: data.arrays[0]?.mount ?? null,
                             canWrite: true,
                             context: "registration",
@@ -592,12 +628,16 @@ export function ReviewSummary({
                 : t("trackerAxisFromNorth", {
                       deg: format.recorded(array.axis_azimuth ?? 180),
                   });
-        const gcrPercent =
-            array.gcr !== null
-                ? format.recorded(Math.round(array.gcr * 100))
-                : "45";
+        const gcrPercent = format.percent(array.gcr ?? 0.45, 2);
         return (
-            <details className="review-technical-details">
+            <details
+                className={
+                    isRefreshing
+                        ? "review-technical-details review-updating"
+                        : "review-technical-details"
+                }
+                aria-busy={isRefreshing || undefined}
+            >
                 <summary>{t("technicalAssumptions")}</summary>
                 <div className="review-technical-body">
                     <ul className="review-assumptions-list">
@@ -626,12 +666,9 @@ export function ReviewSummary({
                         {array.gamma_pdc !== null && (
                             <li>
                                 {t("heatLoss", {
-                                    value: format.recorded(
-                                        Number(
-                                            (
-                                                Math.abs(array.gamma_pdc) * 100
-                                            ).toFixed(6),
-                                        ),
+                                    value: format.percent(
+                                        Math.abs(array.gamma_pdc),
+                                        4,
                                     ),
                                 })}
                             </li>
@@ -730,7 +767,17 @@ export function ReviewSummary({
                                             />
                                         ) : (
                                             <>
-                                                <span className="review-value-row">
+                                                <span
+                                                    className={
+                                                        isRefreshing
+                                                            ? "review-value-row review-updating"
+                                                            : "review-value-row"
+                                                    }
+                                                    aria-busy={
+                                                        isRefreshing ||
+                                                        undefined
+                                                    }
+                                                >
                                                     <span>
                                                         {format.recorded(
                                                             displayTilt,
@@ -758,6 +805,9 @@ export function ReviewSummary({
                                                         `tilt:${array.position}`,
                                                     )}
                                                 </span>
+                                                {renderInlineUpdating(
+                                                    `tilt:${array.position}`,
+                                                )}
                                                 {renderInlineRefreshError(
                                                     `tilt:${array.position}`,
                                                 )}
@@ -778,7 +828,17 @@ export function ReviewSummary({
                                             )
                                         ) : (
                                             <>
-                                                <span className="review-value-row">
+                                                <span
+                                                    className={
+                                                        isRefreshing
+                                                            ? "review-value-row review-updating"
+                                                            : "review-value-row"
+                                                    }
+                                                    aria-busy={
+                                                        isRefreshing ||
+                                                        undefined
+                                                    }
+                                                >
                                                     <span>
                                                         {t(
                                                             `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
@@ -798,6 +858,9 @@ export function ReviewSummary({
                                                         `direction:${array.position}`,
                                                     )}
                                                 </span>
+                                                {renderInlineUpdating(
+                                                    `direction:${array.position}`,
+                                                )}
                                                 {renderInlineRefreshError(
                                                     `direction:${array.position}`,
                                                 )}
@@ -830,7 +893,7 @@ export function ReviewSummary({
                                   "assumed";
                         return (
                             <div className="review-row">
-                                <dt>{t("eastWestShareLabel")}</dt>
+                                <dt>{rowLabels.east_west_share}</dt>
                                 <dd>
                                     {editor.kind === "share" ? (
                                         <InlineNumberEditor
@@ -839,9 +902,9 @@ export function ReviewSummary({
                                             ariaLabel={t(
                                                 "eastSharePercentLabel",
                                             )}
-                                            cancelSubject={t(
-                                                "eastWestShareLabel",
-                                            )}
+                                            cancelSubject={
+                                                rowLabels.east_west_share
+                                            }
                                             unit="%"
                                             value={editor.firstPercent}
                                             error={editor.error}
@@ -861,7 +924,16 @@ export function ReviewSummary({
                                         />
                                     ) : (
                                         <>
-                                            <span className="review-value-row">
+                                            <span
+                                                className={
+                                                    isRefreshing
+                                                        ? "review-value-row review-updating"
+                                                        : "review-value-row"
+                                                }
+                                                aria-busy={
+                                                    isRefreshing || undefined
+                                                }
+                                            >
                                                 <span>
                                                     {format.percent(
                                                         firstShare,
@@ -879,7 +951,7 @@ export function ReviewSummary({
                                                     )}
                                                 </span>
                                                 {renderChangeButton(
-                                                    t("eastWestShareLabel"),
+                                                    rowLabels.east_west_share,
                                                     () =>
                                                         setEditor({
                                                             kind: "share",
@@ -894,6 +966,7 @@ export function ReviewSummary({
                                                     "share",
                                                 )}
                                             </span>
+                                            {renderInlineUpdating("share")}
                                             {renderInlineRefreshError("share")}
                                         </>
                                     )}
@@ -951,7 +1024,14 @@ export function ReviewSummary({
                                 )
                             ) : (
                                 <>
-                                    <span className="review-value-row">
+                                    <span
+                                        className={
+                                            isRefreshing
+                                                ? "review-value-row review-updating"
+                                                : "review-value-row"
+                                        }
+                                        aria-busy={isRefreshing || undefined}
+                                    >
                                         <span>
                                             {pendingAz !== undefined
                                                 ? t(
@@ -979,6 +1059,9 @@ export function ReviewSummary({
                                             `direction:${undeclared.position}`,
                                         )}
                                     </span>
+                                    {renderInlineUpdating(
+                                        `direction:${undeclared.position}`,
+                                    )}
                                     {renderInlineRefreshError(
                                         `direction:${undeclared.position}`,
                                     )}
@@ -1018,18 +1101,17 @@ export function ReviewSummary({
 
     const shownDirection = answeredDirection();
 
-    const answerRows: Array<{
-        term: string;
-        value: string;
-        step?: OnboardingStep;
-    }> = [
-        {
-            term: t("location"),
+    const answerValues: Partial<
+        Record<
+            RegistrationSummaryRowKey,
+            { value: string; step?: OnboardingStep }
+        >
+    > = {
+        location: {
             value: `${answers.name} · ${t("coordinatePair", locationDisplay)}`,
             step: existing ? undefined : "where",
         },
-        {
-            term: t("stepHeading.mount"),
+        mount: {
             value: [
                 mountTitle(answers.mount_card),
                 shownDirection,
@@ -1039,8 +1121,7 @@ export function ReviewSummary({
                 .join(" · "),
             step: "mount",
         },
-        {
-            term: t("stepHeading.licence"),
+        licence: {
             value: [
                 licenceTitle(answers.licence_choice),
                 answers.licence_choice === "licensed" && answers.seller
@@ -1058,13 +1139,11 @@ export function ReviewSummary({
                 .join(" · "),
             step: "licence",
         },
-        {
-            term: t("dcPowerLabel"),
+        dc_power: {
             value: formatEnteredPower(answers.dc_capacity_text, dcUnit),
             step: "size",
         },
-        {
-            term: powerQuestionLabel,
+        permitted_power: {
             value:
                 answers.permitted_power_mode === "enter"
                     ? formatEnteredPower(answers.permitted_power_text, acUnit)
@@ -1073,66 +1152,72 @@ export function ReviewSummary({
         },
         ...(answers.licence_choice === "unlicensed_own_site" &&
         answers.surplus_to_grid
-            ? [
-                  {
-                      term: t("surplusQuestion"),
+            ? {
+                  surplus: {
                       value: surplusTitle(answers.surplus_to_grid),
                       step: "size" as const,
                   },
-              ]
-            : []),
-        {
-            term: t("productionStartLabel"),
+              }
+            : {}),
+        production_start: {
             value: answers.production_start
                 ? format.longDay(answers.production_start)
                 : "",
             step: "size",
         },
-        {
-            term: t("equipmentLabel"),
+        equipment: {
             value: equipmentSummary(answers.site_equipment),
             step: "size",
         },
-    ];
+    };
+    const answerRows = REGISTRATION_ANSWER_ROW_ORDER.flatMap((key) => {
+        const entry = answerValues[key];
+        return entry ? [{ term: rowLabels[key], ...entry }] : [];
+    });
 
-    const assumedRows = (data: PreviewOutput): Array<[string, string]> => {
-        const rows: Array<[string, string]> = [
-            [
-                config("measurementPoint"),
-                config(
+    const assumedRows = (
+        data: PreviewOutput,
+    ): Array<{ term: string; value: string; onChange?: () => void }> => {
+        const entries: Partial<
+            Record<
+                RegistrationSummaryRowKey,
+                { value: string; onChange?: () => void }
+            >
+        > = {
+            measurement_point: {
+                value: config(
                     data.measurement_basis === "ac_generation"
                         ? "acGeneration"
                         : "netExport",
                 ),
-            ],
-        ];
+            },
+        };
         if (data.seller_source === "assumed")
-            rows.push([
-                t("assumedSellerLabel"),
-                label("SellerKind", data.seller),
-            ]);
+            entries.seller = { value: label("SellerKind", data.seller) };
         if (data.grid_level)
-            rows.push([
-                t("gridLevelLabel"),
-                label("GridLevel", data.grid_level),
-            ]);
+            entries.grid_level = {
+                value: label("GridLevel", data.grid_level),
+            };
         if (
             data.inverter_capacity_source === "assumed" &&
             data.inverter_capacity_mw !== null
         )
-            rows.push([
-                layout("inverterCapacity"),
-                formatPower(data.inverter_capacity_mw, " AC"),
-            ]);
+            entries.inverter_capacity = {
+                value: formatPower(data.inverter_capacity_mw, " AC"),
+                onChange: () => onEditStep("size", "permitted_power_mw"),
+            };
         if (
             data.export_limit_source === "assumed" &&
             data.export_limit_mw !== null
         )
-            rows.push([
-                t("exportLimitLabel"),
-                formatPower(data.export_limit_mw, ""),
-            ]);
-        return rows;
+            entries.export_limit = {
+                value: formatPower(data.export_limit_mw, ""),
+                onChange: () => onEditStep("size", "surplus_to_grid"),
+            };
+        return REGISTRATION_ASSUMED_ROW_ORDER.flatMap((key) => {
+            const entry = entries[key];
+            return entry ? [{ term: rowLabels[key], ...entry }] : [];
+        });
     };
 
     return (
@@ -1186,30 +1271,57 @@ export function ReviewSummary({
 
             {shownData && (
                 <>
-                    <section
-                        className={
-                            isRefreshing
-                                ? "review-block review-updating"
-                                : "review-block"
-                        }
-                        aria-busy={isRefreshing || undefined}
-                    >
+                    <section className="review-block">
                         <h3>{t("whatWeAssumed")}</h3>
-                        {isRefreshing && (
-                            <p className="fine" role="status">
-                                {t("updatingReview")}
-                            </p>
-                        )}
+                        <p
+                            className="fine review-row-updating"
+                            role="status"
+                            aria-atomic="true"
+                        >
+                            {isRefreshing && !lastEditedRow
+                                ? t("updatingReview")
+                                : ""}
+                        </p>
                         <dl className="review-grid">
-                            {assumedRows(shownData).map(([term, value]) => (
-                                <div key={term} className="review-row">
-                                    <dt>{term}</dt>
-                                    <dd>
-                                        {value}{" "}
-                                        <AssumedBadge label={t("assumed")} />
-                                    </dd>
-                                </div>
-                            ))}
+                            {assumedRows(shownData).map(
+                                ({ term, value, onChange }) => (
+                                    <div key={term} className="review-row">
+                                        <dt>{term}</dt>
+                                        <dd
+                                            className={
+                                                isRefreshing
+                                                    ? "review-updating"
+                                                    : undefined
+                                            }
+                                            aria-busy={
+                                                isRefreshing || undefined
+                                            }
+                                        >
+                                            {onChange ? (
+                                                <span className="review-value-row">
+                                                    <span>
+                                                        {value}{" "}
+                                                        <AssumedBadge
+                                                            label={t("assumed")}
+                                                        />
+                                                    </span>
+                                                    {renderChangeButton(
+                                                        term,
+                                                        onChange,
+                                                    )}
+                                                </span>
+                                            ) : (
+                                                <>
+                                                    {value}{" "}
+                                                    <AssumedBadge
+                                                        label={t("assumed")}
+                                                    />
+                                                </>
+                                            )}
+                                        </dd>
+                                    </div>
+                                ),
+                            )}
                             {(answers.mount_card === "roof" ||
                                 answers.mount_card === "ground_fixed") &&
                                 renderFixedAssumptions(shownData.arrays)}

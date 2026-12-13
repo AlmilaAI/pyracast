@@ -2142,6 +2142,12 @@ details details {
 .review-updating {
     opacity: 0.65;
 }
+.review-row-updating {
+    margin: 0;
+}
+.review-row-updating:not(:empty) {
+    margin-top: var(--space-1);
+}
 .review-value-row,
 .review-notice-row {
     display: flex;

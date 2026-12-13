@@ -91,3 +91,14 @@ export function convertPowerText(
             : Number((parsed * 1000).toPrecision(12));
     return String(converted).replace(".", decimal);
 }
+
+export function otherUnitPower(
+    text: string,
+    unit: PowerUnit,
+): { value: number; unit: PowerUnit } | null {
+    const parsed = parsePowerInput(text, unit);
+    if (parsed === undefined || Number.isNaN(parsed)) return null;
+    return unit === "kW"
+        ? { value: Number((parsed / 1000).toPrecision(12)), unit: "MW" }
+        : { value: Number((parsed * 1000).toPrecision(12)), unit: "kW" };
+}

@@ -32,6 +32,7 @@ export type ForecastNoticeResolution =
 export function resolveForecastNotice({
     reason,
     exportLimitMw: lim,
+    measurementBasis,
     mount,
     canWrite: w,
     context,
@@ -39,6 +40,9 @@ export function resolveForecastNotice({
 }: {
     reason: ForecastUnavailableReason | null;
     exportLimitMw?: number | null;
+    measurementBasis:
+        | components["schemas"]["PlantParametersOutput"]["measurement_basis"]
+        | null;
     mount?: string | null;
     canWrite: boolean;
     context: "registration" | "settings";
@@ -63,7 +67,7 @@ export function resolveForecastNotice({
             ? unk(!w ? "agreement" : lim === null ? "both" : "inverter")
             : cfg(w ? reason : "missing_inverter_capacity_readonly");
     if (reason === "unsupported_export_limit") {
-        if (lim === null)
+        if (lim === null && measurementBasis === "net_export")
             return reg
                 ? unk(
                       lk === "licensed"

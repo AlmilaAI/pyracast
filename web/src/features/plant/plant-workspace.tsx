@@ -141,11 +141,11 @@ export function PlantWorkspace({
     usePageTitle(`${t(tab)} · ${currentName}`);
     const arrivalAnnouncement = isPending ? t("resubmitted") : common("saved");
     useEffect(() => {
-        if (!consumeCreatedPlantArrival(tenantId, regionId)) return;
+        if (!consumeCreatedPlantArrival(tenantId, regionId, tab)) return;
         window.scrollTo(0, 0);
         headingRef.current?.focus({ preventScroll: true });
         announce(arrivalAnnouncement);
-    }, [tenantId, regionId, announce, arrivalAnnouncement]);
+    }, [tenantId, regionId, tab, announce, arrivalAnnouncement]);
     useShownPlant({
         tenant: tenantId,
         site: regionId,

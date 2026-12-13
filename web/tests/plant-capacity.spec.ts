@@ -1756,6 +1756,14 @@ for (const language of ["en", "tr"] as const) {
         await capacity
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
+        await expect(capacity.locator(".capacity-receipt")).toHaveText(
+            tr ? "Kaydedildi." : "Saved.",
+        );
+        await expect(
+            capacity.getByRole("button", {
+                name: tr ? /Veriş sınırı 2,5\s*MW/ : /Export limit 2\.5\s*MW/,
+            }),
+        ).toBeVisible();
         expect(capWrites).toHaveLength(1);
         expect(capWrites[0]?.export_limit_mw).toBe(2.5);
 
@@ -1807,6 +1815,123 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(scenario.want, { exact: true }),
             ).toBeVisible();
+        }
+    });
+
+    test(`settings capacity resolves null export limit to unknown-limit guidance only on net_export (${language})`, async ({
+        page,
+    }) => {
+        const unknownRow: Row = {
+            ...current,
+            export_limit_mw: null,
+            inverter_capacity_mw: 1.2,
+        };
+        let currentBasis: Schemas["PlantParametersOutput"]["measurement_basis"] =
+            "ac_generation";
+        let role: "admin" | "viewer" = "admin";
+        let supportVisitEditing: boolean | undefined;
+
+        const account = await mockApi(page);
+        await page.route("**/api/session/", (route) => {
+            const support = supportVisitEditing !== undefined;
+            account.current = accountWith({
+                language_preference: language,
+                is_platform_account: support,
+                can_admin: support,
+            });
+            return route.fulfill({
+                json: {
+                    ...sessionIdentity(account.current),
+                    language,
+                    ...(support
+                        ? {
+                              support: {
+                                  visit_id: 5,
+                                  tenant_id: 1,
+                                  workspace: "Sunfield Energy",
+                                  editing: supportVisitEditing,
+                                  ends_at: "2099-01-01T00:00:00Z",
+                              },
+                          }
+                        : {}),
+                },
+            });
+        });
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        status: "pending",
+                        plant: {
+                            ...snapshot([unknownRow]),
+                            current_configuration: null,
+                            parameters: {
+                                inverter_capacity_mw: 1.2,
+                                measurement_basis: currentBasis,
+                                mounting_type: "tracking",
+                                forecast_unavailable_reason:
+                                    "unsupported_export_limit",
+                                production_start: "2025-10-01",
+                            },
+                        },
+                        reminder: null,
+                    },
+                ]),
+            }),
+        );
+
+        const genericUnsupported = tr
+            ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
+            : "Forecasts are not yet available for this export limit.";
+        const actionableUnknown = tr
+            ? "Tahmin almak için şebekeye veriş sınırını girin."
+            : "Enter the grid export limit to receive forecasts.";
+        const readonlyUnknown = tr
+            ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girdiğinde tahminler başlar."
+            : "Forecasts start once the workspace administrator enters the grid export limit.";
+
+        const scenarios = [
+            { nextRole: "admin" as const, visitEdit: undefined },
+            { nextRole: "viewer" as const, visitEdit: undefined },
+            { nextRole: "admin" as const, visitEdit: false },
+            { nextRole: "admin" as const, visitEdit: true },
+        ];
+
+        // On ac_generation, a null in-force limit must show the generic refusal across all roles.
+        currentBasis = "ac_generation";
+        for (const scenario of scenarios) {
+            role = scenario.nextRole;
+            supportVisitEditing = scenario.visitEdit;
+            await page.goto(settings);
+            await expect(
+                page.getByText(genericUnsupported, { exact: true }),
+            ).toBeVisible();
+            await expect(page.getByText(actionableUnknown)).toHaveCount(0);
+            await expect(page.getByText(readonlyUnknown)).toHaveCount(0);
+        }
+
+        // On net_export, a null in-force limit shows actionable or read-only entry guidance by write capability.
+        currentBasis = "net_export";
+        for (const scenario of scenarios) {
+            role = scenario.nextRole;
+            supportVisitEditing = scenario.visitEdit;
+            const canWrite =
+                scenario.nextRole === "admin" && scenario.visitEdit !== false;
+            await page.goto(settings);
+            await expect(
+                page.getByText(canWrite ? actionableUnknown : readonlyUnknown, {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(page.getByText(genericUnsupported)).toHaveCount(0);
         }
     });
 }
