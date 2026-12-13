@@ -10,7 +10,6 @@ from openpyxl.compat import safe_string
 
 _TURKISH = str.maketrans("ıİşŞğĞüÜöÖçÇ", "iIsSgGuUoOcC")
 _SEPARATORS = re.compile(r"[^A-Za-z0-9]+")
-_CENT = Decimal("0.01")
 
 
 def day_text(day: date) -> str:
@@ -35,12 +34,15 @@ def utc_offset(moment: datetime) -> str:
     return f"UTC{'-' if minutes < 0 else '+'}{hours}" + (f":{rest:02d}" if rest else "")
 
 
-def energy_number(value: float) -> str:
+def energy_number(value: float, *, scale: int = 1, decimals: int = 2) -> str:
     """Half up from the number the workbook cell stores, as Excel displays that cell."""
     stored = Decimal(safe_string(value))
-    with localcontext(prec=max(28, stored.adjusted() + 4)):
-        rounded = stored.quantize(_CENT, ROUND_HALF_UP) + 0
-    return number_format(rounded, decimal_pos=2, force_grouping=True)
+    if scale == 1000:
+        stored = stored.scaleb(3)
+    quantum = Decimal(1).scaleb(-decimals)
+    with localcontext(prec=max(28, stored.adjusted() + decimals + 2)):
+        rounded = stored.quantize(quantum, ROUND_HALF_UP) + 0
+    return number_format(rounded, decimal_pos=decimals, force_grouping=True)
 
 
 def with_edition(subject: str, edition: str | None) -> str:

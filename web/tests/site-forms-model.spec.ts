@@ -19,6 +19,12 @@ import {
 } from "../src/features/portfolio/onboarding-steps";
 import { decimalValue } from "../src/features/portfolio/decimal";
 import {
+    ambiguousThousandsDot,
+    otherUnitEquivalent,
+    scaleDecimal,
+    unscaleDecimal,
+} from "../src/lib/format/number";
+import {
     clearCreatedPlantArrivalFor,
     consumeCreatedPlantArrival,
     discardAbandonedPlantArrival,
@@ -632,4 +638,69 @@ test("capitalizeValue respects locale casing rules including Turkish dotted i", 
     expect(capitalizeValue("inverter", "tr")).toBe("İnverter");
     expect(capitalizeValue("inverter", "en")).toBe("Inverter");
     expect(capitalizeValue("ışık", "tr")).toBe("Işık");
+});
+
+test("scaleDecimal and unscaleDecimal shift base-10 exponents without float drift", () => {
+    expect(scaleDecimal(1.001, 1000)).toBe(1001);
+    expect(scaleDecimal(1.005, 1000)).toBe(1005);
+    expect(scaleDecimal(0.8, 1000)).toBe(800);
+    expect(scaleDecimal(1.001, 1)).toBe(1.001);
+    expect(scaleDecimal(0, 1000)).toBe(0);
+    expect(unscaleDecimal(1234.56, 1000)).toBe(1.23456);
+    expect(unscaleDecimal(19.99, 1000)).toBe(0.01999);
+    expect(unscaleDecimal(800, 1000)).toBe(0.8);
+    expect(unscaleDecimal(1234.56, 1)).toBe(1234.56);
+    expect(unscaleDecimal(0, 1000)).toBe(0);
+});
+
+test("otherUnitEquivalent pairs kW/MW, kWp/MWp, kW AC/MW AC and kWh/MWh exactly", () => {
+    expect(otherUnitEquivalent(800, "kWp")).toEqual({
+        value: 0.8,
+        unit: "MWp",
+    });
+    expect(otherUnitEquivalent(1.001, "MW")).toEqual({
+        value: 1001,
+        unit: "kW",
+    });
+    expect(otherUnitEquivalent(1234.56, "kWh")).toEqual({
+        value: 1.23456,
+        unit: "MWh",
+    });
+    expect(otherUnitEquivalent(19.99, "kW AC")).toEqual({
+        value: 0.01999,
+        unit: "MW AC",
+    });
+    expect(otherUnitEquivalent(1.005, "MWh")).toEqual({
+        value: 1005,
+        unit: "kWh",
+    });
+    expect(otherUnitEquivalent(0, "kWh")).toBeNull();
+    expect(otherUnitEquivalent(null, "kW")).toBeNull();
+});
+
+test("ambiguousThousandsDot allows unchanged pre-filled and confirmed decimals while catching ambiguous kW/kWh dots", () => {
+    expect(ambiguousThousandsDot("123.456", 1000, "123.456")).toBeNull();
+    expect(ambiguousThousandsDot("123.457", 1000, "123.456")).toEqual({
+        kind: "single_dot",
+        typed: "123.457",
+        whole: "123457",
+        decimal: 123.457,
+    });
+    expect(
+        ambiguousThousandsDot("123.457", 1000, "123.456", "123.457"),
+    ).toBeNull();
+    expect(ambiguousThousandsDot("1.200", 1000, "")).toEqual({
+        kind: "single_dot",
+        typed: "1.200",
+        whole: "1200",
+        decimal: 1.2,
+    });
+    expect(ambiguousThousandsDot("1.200.000", 1000, "")).toEqual({
+        kind: "multi_dot",
+        typed: "1.200.000",
+        whole: "1200000",
+    });
+    expect(ambiguousThousandsDot("123,457", 1000, "123,456")).toBeNull();
+    expect(ambiguousThousandsDot("0.456", 1000, "")).toBeNull();
+    expect(ambiguousThousandsDot("1.200", 1, "")).toBeNull();
 });

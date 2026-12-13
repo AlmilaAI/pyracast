@@ -53,6 +53,9 @@ PLAN_AVAILABILITIES: tuple[str, ...] = get_args(PlanAvailability.__value__)
 HOUR = timedelta(hours=1)
 
 
+_DEFAULT_QUANTUM = Decimal("0.01")
+
+
 @dataclass(frozen=True, slots=True)
 class AutomaticPlanForecasts:
     picks: Mapping[date, int]
@@ -192,16 +195,18 @@ class _PlanHour:
             currency=self.currency,
         )
 
-    def report(self, *, priced_basis: bool) -> PlanComparisonHour:
+    def report(
+        self, *, priced_basis: bool, quantum: Decimal = _DEFAULT_QUANTUM
+    ) -> PlanComparisonHour:
         scenario_hour = self.scenario_hour() if priced_basis else None
         costs = scenario_hour_cost(scenario_hour) if scenario_hour is not None else None
         plan_cost, pyracast_cost, savings = costs or (None, None, None)
         return {
             "start": self.start,
             "end": self.end,
-            "planned_energy_mwh": rounded_mwh(self.planned),
-            "forecast_energy_mwh": rounded_mwh(self.forecast),
-            "actual_energy_mwh": rounded_mwh(self.actual),
+            "planned_energy_mwh": rounded_mwh(self.planned, quantum=quantum),
+            "forecast_energy_mwh": rounded_mwh(self.forecast, quantum=quantum),
+            "actual_energy_mwh": rounded_mwh(self.actual, quantum=quantum),
             "provisional_production": self.provisional,
             "plan_cost": plan_cost,
             "pyracast_cost": pyracast_cost,
@@ -258,6 +263,7 @@ def _day_report(
     timezone: str,
     *,
     configuration_assumed: bool | None,
+    quantum: Decimal = _DEFAULT_QUANTUM,
 ) -> PlanComparisonDay:
     start, end = local_day_bounds(plan.target_date, timezone)
     plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
@@ -265,11 +271,13 @@ def _day_report(
         moment == start + index * HOUR for index, moment in enumerate(plan_starts)
     )
     total = (
-        rounded_mwh(sum((amount.energy_mwh for amount in plan.amounts), Decimal(0)))
+        rounded_mwh(
+            sum((amount.energy_mwh for amount in plan.amounts), Decimal(0)), quantum=quantum
+        )
         if complete
         else None
     )
-    measured = rounded_mwh(production.total_mwh) if plan.basis_matches else None
+    measured = rounded_mwh(production.total_mwh, quantum=quantum) if plan.basis_matches else None
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
     return {
         "source": plan.source,
@@ -287,7 +295,7 @@ def _day_report(
         "matched_hours": len(matched),
         "planned_energy_mwh": total,
         "plan_error_mwh": energy_difference(total, measured),
-        **_errors(_absolute_errors(matched)),
+        **_errors(_absolute_errors(matched), quantum=quantum),
         "hours": hours,
     }
 
@@ -299,16 +307,16 @@ def _absolute_errors(hours: Sequence[_MatchedHour]) -> _HourlyErrors:
     )
 
 
-def _errors(errors: _HourlyErrors) -> _PlanErrors:
+def _errors(errors: _HourlyErrors, *, quantum: Decimal = _DEFAULT_QUANTUM) -> _PlanErrors:
     return {
-        "plan_hourly_mae_mwh": rounded_mean(errors.plan),
-        "forecast_hourly_mae_mwh": rounded_mean(errors.forecast),
+        "plan_hourly_mae_mwh": rounded_mean(errors.plan, quantum=quantum),
+        "forecast_hourly_mae_mwh": rounded_mean(errors.forecast, quantum=quantum),
     }
 
 
-def _error_sums(errors: _HourlyErrors) -> _PlanErrorSums:
-    plan_total = rounded_sum(errors.plan)
-    forecast_total = rounded_sum(errors.forecast)
+def _error_sums(errors: _HourlyErrors, *, quantum: Decimal = _DEFAULT_QUANTUM) -> _PlanErrorSums:
+    plan_total = rounded_sum(errors.plan, quantum=quantum)
+    forecast_total = rounded_sum(errors.forecast, quantum=quantum)
     if plan_total is None or forecast_total is None:
         plan_total = forecast_total = None
     return {
@@ -319,6 +327,8 @@ def _error_sums(errors: _HourlyErrors) -> _PlanErrorSums:
 
 def head_to_head_summary(
     days: Iterable[tuple[float | None, PlanComparisonDay | None]],
+    *,
+    quantum: Decimal = _DEFAULT_QUANTUM,
 ) -> _HeadToHeadSummary:
     compared_hour_days = forecast_closer_days = plan_closer_days = equal_days = 0
     forecast_errors: list[float] = []
@@ -351,8 +361,8 @@ def head_to_head_summary(
         "plan_closer_days": plan_closer_days,
         "equal_days": equal_days,
         "compared_plan_days": len(plan_errors),
-        "plan_daily_mae_mwh": rounded_mean(plan_errors),
-        "forecast_daily_mae_mwh": rounded_mean(forecast_errors),
+        "plan_daily_mae_mwh": rounded_mean(plan_errors, quantum=quantum),
+        "forecast_daily_mae_mwh": rounded_mean(forecast_errors, quantum=quantum),
     }
 
 
@@ -471,6 +481,7 @@ def plan_comparison(
     include_costs: bool,
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
+    quantum: Decimal = _DEFAULT_QUANTUM,
 ) -> tuple[_PlanSummary, dict[date, PlanComparisonDay]]:
     if mode == "automatic":
         source = "epias_first_kgup"
@@ -512,7 +523,8 @@ def plan_comparison(
             daylight_only=mode == "automatic",
         )
         reported_hours = tuple(
-            hour.report(priced_basis=plan.supports_cost and include_costs) for hour in hours
+            hour.report(priced_basis=plan.supports_cost and include_costs, quantum=quantum)
+            for hour in hours
         )
         matched: list[_MatchedHour] = []
         if plan.basis_matches:
@@ -547,6 +559,7 @@ def plan_comparison(
             day,
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
+            quantum=quantum,
         )
     errors = _absolute_errors(all_matched)
     return (
@@ -563,8 +576,8 @@ def plan_comparison(
             "matched_hours": len(all_matched),
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
-            **_errors(errors),
-            **_error_sums(errors),
+            **_errors(errors, quantum=quantum),
+            **_error_sums(errors, quantum=quantum),
             "financial_scenario": plan_financial_scenario(
                 scenario_hours, supported_basis=priced_basis
             )
