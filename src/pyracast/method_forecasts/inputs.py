@@ -258,8 +258,10 @@ def history_refusal(
         window.start,
         window.end,
         window.cutoff,
+        measurement_basis=site.measurement_basis,
         incident_revision_ids=revision_ids,
         meter_policy=MeterHourPolicy.COMPLETE_PAIRS,
+        policy=MEASUREMENT_POLICY,
     )
     meter_starts = tuple(row.starts_at for row in rows)
     weather: Iterable[StoredWeather] = _weather(site, as_of, None) if meter_starts else ()

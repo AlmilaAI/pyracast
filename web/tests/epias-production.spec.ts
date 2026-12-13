@@ -3576,12 +3576,22 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
         page.getByRole("columnheader", { name: "Gerçekleşen (MWh)" }),
     ).toBeVisible();
     await expect(page.getByText("Günlük toplam: 0,565\u00a0MWh")).toBeVisible();
-    await expect(row(page, "08:00–08:15")).toContainText("0,125 Girilen");
-    await expect(row(page, "08:00–08:15")).toContainText(
+    const trRow = (interval: string) =>
+        page
+            .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
+            .getByRole("row")
+            .filter({
+                has: page.getByRole("rowheader", {
+                    name: interval,
+                    exact: true,
+                }),
+            });
+    await expect(trRow("08:00–08:15")).toContainText("0,125 Girilen");
+    await expect(trRow("08:00–08:15")).toContainText(
         "İnverter çıkışındaki üretim",
     );
-    await expect(row(page, "08:00–08:15")).toContainText(
+    await expect(trRow("08:00–08:15")).toContainText(
         "Şebekeye verilen enerji: 0,118\u00a0MWh",
     );
-    await expect(row(page, "08:15–08:30")).toContainText("0,15 Girilen");
+    await expect(trRow("08:15–08:30")).toContainText("0,15 Girilen");
 });

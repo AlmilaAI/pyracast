@@ -205,6 +205,7 @@ def _record_meter(plant: Plant, day: date, hourly_mwh: dict[int, float], actor: 
                 plant=plant,
                 configuration=config,
                 code_run=config.code_run,
+                measurement_basis=config.measurement_basis,
                 starts_at=cursor,
                 ends_at=nxt,
                 energy_mwh=hourly_mwh.get(local_hour, 0.0),
