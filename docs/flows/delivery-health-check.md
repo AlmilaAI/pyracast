@@ -24,8 +24,8 @@ command and the console, which only reads it ([platform-console.md](platform-con
   issued row at its current location and whose current declaration is not refused by `LAYOUT_REFUSALS`, with
   no timing exemption. Approved plants refused by `LAYOUT_REFUSALS`, and forecastable plants in supported
   time zones waiting for weather data, method facts or warming up before their first live paid issue, appear
-  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing` and absent from
-  `steps_waiting_for_platform_admin`.
+  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`; waiting for weather data
+  or method facts adds no step to `steps_waiting_for_platform_admin`.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in
   `src/pyracast/orchestration/waiting_steps.py` and its console link in `STEP_ACTIONS`
   (`src/pyracast/platform_admin/read_models.py`); the check and the alert stay unchanged.

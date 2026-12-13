@@ -38,7 +38,8 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
 
 ## Which weather a day uses
 - A model's run is tried only after its inferred publication time
-  (`src/pyracast/forecast_method/availability.py`); adjust lags there when observed arrivals shift.
+  (`src/pyracast/forecast_method/availability.py`). The lags come from observed arrivals, not a provider
+  promise: adjust them there when arrivals shift.
 - Fallbacks move from newest published run to older ones down to a fixed floor
   (`src/pyracast/method_forecasts/gate.py`).
 - A run counts once radiation and air temperature cover every daylight hour; hours a model never delivers
@@ -46,13 +47,17 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
 - A refused weather key stops requests for the rest of the morning and computes from stored weather; a
   provider wait is never shortened.
 - Issues are immutable and pin facts, capacity, weather digests, dated facts (`facts_sha256`, per change of
-  in-service panel capacity or `method_cap_mw`), canonical dated layout (`layout_sha256`, checked on replay
-  when present), and outage revisions known at the meter's cutoff (slot, or a past-day estimate's time).
-  Replays read those revisions, never a time filter, so later edits never alter past issues.
-- Every check, retry and reclaim reads the same outage revisions: claims, outage writers and capacity saves
-  lock the plant row (`lock_incident_plant`) so no revision stamped by the slot appears after the first claim.
+  in-service panel capacity or `method_cap_mw`: a row changing only the station count adds none), canonical
+  dated layout (`layout_sha256`, checked on replay when present), and outage revisions known at the meter's
+  cutoff (slot, or a past-day estimate's time). Replays read those revisions, never a time filter, so later
+  edits never alter past issues; an issue made before outage pinning replays with the records known at its
+  cutoff.
+- Every check, retry and reclaim reads the same outage revisions: claims and outage writers lock the plant row
+  (`lock_incident_plant`) so no revision stamped by the slot appears after the first claim. A capacity save
+  takes the same lock, as it is checked against partial outages. A writer that skips that lock breaks this.
 - `forecast_method_status` shows a plant's mornings read-only (keep its input export out of the repository).
   `day_ahead_accuracy` scores each day's decision-time issue against meter and First KGÜP, read-only.
 - `replay_forecast_method` replays recorded inputs (other days are labelled stand-ins), compares two versions
   or record sets per slot, and fails when an issue does not reproduce; run
-  `bash deploy/one-off.sh pyracast replay_forecast_method` in a one-off container, never inside `api`.
+  `bash deploy/one-off.sh pyracast replay_forecast_method` in a one-off container that the watchdog ignores
+  and a release waits for, never inside `api`.
