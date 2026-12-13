@@ -23,6 +23,13 @@ import {
 } from "../src/features/portfolio/power-unit-memory";
 import { resolveForecastNotice } from "../src/features/plant/forecast-notice";
 import { pendingRefusalReasons } from "../src/features/plant/pending-refusals";
+import {
+    REGISTRATION_ANSWER_ROW_ORDER,
+    REGISTRATION_ASSUMED_ROW_ORDER,
+    capitalizeValue,
+    registrationRowLabels,
+    type RegistrationSummaryRowKey,
+} from "../src/features/portfolio/registration-summary-rows";
 import { matchesSearch } from "../src/features/portfolio/portfolio-search";
 import { coordinatePastes } from "./support/coordinate-pastes";
 import coordinateRows from "./support/coordinate-values.json";
@@ -476,4 +483,69 @@ test("created-plant arrival is consumed once per tenant and region and cleared o
     markCreatedPlantArrival(1, 903);
     expect(consumeCreatedPlantArrival(1, 903)).toBe(true);
     expect(consumeCreatedPlantArrival(1, 903)).toBe(false);
+});
+
+test("registration summary row order and labels share one canonical definition", () => {
+    expect(REGISTRATION_ANSWER_ROW_ORDER).toEqual([
+        "location",
+        "mount",
+        "licence",
+        "dc_power",
+        "permitted_power",
+        "surplus",
+        "production_start",
+        "equipment",
+    ]);
+    expect(REGISTRATION_ASSUMED_ROW_ORDER).toEqual([
+        "measurement_point",
+        "seller",
+        "grid_level",
+        "inverter_capacity",
+        "export_limit",
+        "east_west_share",
+    ]);
+
+    const onboarding = (key: string) => `onboarding:${key}`;
+    const config = (key: string) => `config:${key}`;
+    const layout = (key: string) => `layout:${key}`;
+
+    const licensed = registrationRowLabels(
+        onboarding,
+        config,
+        layout,
+        "licensed",
+    );
+    const unlicensed = registrationRowLabels(
+        onboarding,
+        config,
+        layout,
+        "unlicensed_own_site",
+    );
+    const fallback = registrationRowLabels(onboarding, config, layout, null);
+
+    expect(licensed.permitted_power).toBe("onboarding:licensedPowerQuestion");
+    expect(unlicensed.permitted_power).toBe(
+        "onboarding:unlicensedPowerQuestion",
+    );
+    expect(fallback.permitted_power).toBe("onboarding:exportLimitLabel");
+    expect(licensed.production_start).toBe("config:productionStart");
+    expect(licensed.measurement_point).toBe("config:measurementPoint");
+    expect(licensed.inverter_capacity).toBe("layout:inverterCapacity");
+
+    const allKeys: readonly RegistrationSummaryRowKey[] = [
+        ...REGISTRATION_ANSWER_ROW_ORDER,
+        ...REGISTRATION_ASSUMED_ROW_ORDER,
+    ];
+    expect(Object.keys(licensed)).toEqual(allKeys);
+});
+
+test("capitalizeValue respects locale casing rules including Turkish dotted i", () => {
+    expect(capitalizeValue("", "en")).toBe("");
+    expect(capitalizeValue("tilt 10°", "en")).toBe("Tilt 10°");
+    expect(capitalizeValue("facing south", "en")).toBe("Facing south");
+    expect(capitalizeValue("eğim 10°", "tr")).toBe("Eğim 10°");
+    expect(capitalizeValue("güneye dönük", "tr")).toBe("Güneye dönük");
+    expect(capitalizeValue("inverter", "tr")).toBe("İnverter");
+    expect(capitalizeValue("inverter", "en")).toBe("Inverter");
+    expect(capitalizeValue("ışık", "tr")).toBe("Işık");
 });

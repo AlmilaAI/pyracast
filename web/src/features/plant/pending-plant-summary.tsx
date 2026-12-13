@@ -10,6 +10,7 @@ import { routes } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { AssumedBadge } from "@/features/portfolio/assumed-badge";
 import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
 import { ContactText } from "./contact-text";
 import { formatForecastNotice, resolveForecastNotice } from "./forecast-notice";
@@ -72,7 +73,7 @@ export function PendingPlantSummary({
         source === "assumed" ? (
             <>
                 {value}
-                <span className="assumed-badge">{onboarding("assumed")}</span>
+                <AssumedBadge label={onboarding("assumed")} />
             </>
         ) : (
             value

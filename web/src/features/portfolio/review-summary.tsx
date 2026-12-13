@@ -13,6 +13,7 @@ import {
     resolveForecastNotice,
     type ForecastUnavailableReason,
 } from "@/features/plant/forecast-notice";
+import { AssumedBadge } from "./assumed-badge";
 import { decimalValue } from "./decimal";
 import type {
     DraftAnswers,
@@ -69,10 +70,6 @@ function azimuthToCompassWord(azimuth: number | null): CompassWord {
         (word) => COMPASS_AZIMUTH[word] === normalized,
     );
     return match ?? "south";
-}
-
-function AssumedBadge({ label }: { label: string }) {
-    return <span className="assumed-badge">{label}</span>;
 }
 
 function InlineNumberEditor({
