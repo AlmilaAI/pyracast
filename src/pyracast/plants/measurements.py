@@ -223,38 +223,25 @@ def latest_measurement_day(
     run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     if policy == MEASUREMENT_POLICY:
-        manual_heads = heads.filter(
-            manual_observation_scope(configuration.plant_id, configuration.measurement_basis, run),
-            ends_at__lte=completed_before,
-            is_reverted=False,
+        scope = manual_observation_scope(configuration.plant_id, configuration.measurement_basis, run)
+        active_run_scope = Q(
+            plant_id=configuration.plant_id,
+            measurement_basis=configuration.measurement_basis,
         )
-        if run > 0:
-            run_heads = heads.filter(
-                plant_id=configuration.plant_id,
-                measurement_basis=configuration.measurement_basis,
-                code_run=run,
-                is_reverted=False,
-                ends_at__lte=cutoff,
-                starts_at__lt=OuterRef("ends_at"),
-                ends_at__gt=OuterRef("starts_at"),
-            )
-            manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
     else:
-        manual_heads = heads.filter(
-            _legacy_manual_scope((configuration,), run, configuration.measurement_basis),
-            ends_at__lte=completed_before,
+        scope = _legacy_manual_scope((configuration,), run, configuration.measurement_basis)
+        active_run_scope = Q(configuration=configuration)
+    manual_heads = heads.filter(scope, ends_at__lte=completed_before, is_reverted=False)
+    if run > 0:
+        run_heads = heads.filter(
+            active_run_scope,
+            code_run=run,
             is_reverted=False,
+            ends_at__lte=cutoff,
+            starts_at__lt=OuterRef("ends_at"),
+            ends_at__gt=OuterRef("starts_at"),
         )
-        if run > 0:
-            run_heads = heads.filter(
-                configuration=configuration,
-                code_run=run,
-                is_reverted=False,
-                ends_at__lte=cutoff,
-                starts_at__lt=OuterRef("ends_at"),
-                ends_at__gt=OuterRef("starts_at"),
-            )
-            manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
+        manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
     last_manual = manual_heads.order_by("-ends_at").values_list("ends_at", flat=True).first()
     manual_day = (
         (last_manual - timedelta(microseconds=1)).astimezone(zone).date()

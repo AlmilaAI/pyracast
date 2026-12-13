@@ -45,13 +45,10 @@ class Command(BaseCommand):
         try:
             path = options["file"].resolve(strict=True)
             path.relative_to(Path.cwd().resolve())
-            if (
-                path.suffix.lower() != ".csv"
-                or not path.is_file()
-                or path.stat().st_size > 2 * 1024 * 1024
-            ):
+            if path.suffix.lower() != ".csv" or not path.is_file():
                 raise ValueError("Invalid file")
-            raw = path.read_bytes()
+            with path.open("rb") as handle:
+                raw = handle.read(2 * 1024 * 1024 + 1)
             if len(raw) > 2 * 1024 * 1024:
                 raise ValueError("Invalid file")
             file_sha256 = hashlib.sha256(raw).hexdigest()

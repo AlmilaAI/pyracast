@@ -43,19 +43,6 @@ def backfill_observation_basis(apps: Apps, schema_editor: BaseDatabaseSchemaEdit
             cursor.execute(
                 """
                 SELECT COUNT(*)
-                FROM plants_productionobservation
-                WHERE measurement_basis IS NULL
-                """
-            )
-            missing = int(cursor.fetchone()[0])
-            if missing > 0:
-                raise RuntimeError(
-                    "Production observation basis migration refused: "
-                    f"null measurement_basis={missing}"
-                )
-            cursor.execute(
-                """
-                SELECT COUNT(*)
                 FROM plants_productionobservation AS o
                 JOIN plants_productionobservation AS previous
                   ON previous.id = o.supersedes_id

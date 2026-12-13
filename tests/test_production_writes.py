@@ -820,8 +820,9 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     client = admin(system)
     url = production_url(system, plant) + "changes/"
 
-    # Missing file_name or file_sha256 on csv_import returns 400.
+    # Missing or blank file_name or file_sha256 on csv_import returns 400.
     for bad in (
+        {"file_sha256": "a" * 64, "import_key": str(uuid4())},
         {"file_name": "   ", "file_sha256": "a" * 64, "import_key": str(uuid4())},
         {"file_name": "meter.csv", "import_key": str(uuid4())},
     ):

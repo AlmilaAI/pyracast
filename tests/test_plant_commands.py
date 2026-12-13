@@ -375,6 +375,10 @@ def test_csv_path_and_header_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     outside.write_text("starts_at,ends_at,energy\n", encoding="utf-8")
     with pytest.raises(CommandError):
         call_command("import_production", file=outside, **params)
+    not_csv = tmp_path / "bad.txt"
+    not_csv.write_text("starts_at,ends_at,energy\n", encoding="utf-8")
+    with pytest.raises(CommandError):
+        call_command("import_production", file=not_csv, **params)
     path = tmp_path / "bad.csv"
     for content in (
         "starts_at,ends_at,energy,energy\n",

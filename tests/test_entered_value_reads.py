@@ -457,6 +457,26 @@ def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v3(
     assert v2_replay.inputs.meter == ()
     assert recorded_inputs_match(legacy_issue, v2_replay) is True
 
+    with pytest.raises(ValueError, match="measurement selection policy"):
+        prepare(site, SLOT, {}, meter_known_by=SLOT, measurement_selection_policy="unknown-policy")
+    for offset, bad_policy in ((20, "unknown-policy"), (30, 123)):
+        bad_slot = SLOT + timedelta(minutes=offset)
+        bad_issue = held_issue(
+            facts,
+            day=target_day,
+            slot=bad_slot,
+            reference_at=SLOT,
+            origin=MethodIssueOrigin.LIVE,
+            inputs={
+                **prepared.manifest,
+                "measurement_selection_policy": bad_policy,
+                "target_runs": prepared.target_runs[target_day.isoformat()],
+            },
+            issued_at=bad_slot,
+        )
+        with pytest.raises(ValueError, match="measurement selection policy"):
+            recorded_call(bad_issue)
+
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
@@ -653,9 +673,10 @@ def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
     assert conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
 
     # Boundary overlap: a run-1 30-min observation [08:30, 09:00) masks the run-0 [08:00, 09:00)
-    # observation even when querying only [08:00, 08:30).
+    # observation even when querying only [08:00, 08:30) under both v3 and legacy v2 replay.
     write(system, plant, [edit(slot08 + HALF, 0.8, minutes=30)])
     assert select_measurements(c_run1, slot08, slot08 + HALF, NOW)[0] == []
+    assert select_measurements(c_run1, slot08, slot08 + HALF, NOW, policy=V2_POLICY)[0] == []
 
     # Same boundary overlap rule holds for other_basis_heads on ac_generation.
     plant = revise_plant(
@@ -874,3 +895,30 @@ def test_fully_covered_daylight_dual_basis_day_total_excludes_other_basis(
         assert [(obs["measurement_basis"], obs["energy_mwh"]) for obs in other_rows] == [
             (MeasurementBasis.NET_EXPORT, 1.1)
         ]
+
+
+def test_net_export_preview_meter_selection_without_net_export_configurations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import PlantConfiguration
+
+    system, plant = make_plant(monkeypatch)
+    c1 = plant.current_configuration
+    assert c1 is not None
+    PlantConfiguration.objects.filter(pk=c1.pk).update(
+        measurement_basis=MeasurementBasis.AC_GENERATION
+    )
+    c1.refresh_from_db()
+    start, end = local_day_bounds(DAY, c1.timezone)
+    write(system, plant, [edit(start + 10 * HOUR, 2.5)])
+
+    # Previewing a net_export switch before any net_export configuration exists skips provider
+    # lookups and excludes ac_generation manual rows.
+    rows, dropped = select_plant_meter(
+        plant,
+        start,
+        end,
+        NOW,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    assert (rows, dropped) == ([], 0)
