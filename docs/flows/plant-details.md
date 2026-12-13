@@ -59,15 +59,13 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   two companies is a later change.
 
 ## Display units
-- One server function (`src/pyracast/plants/display_units.py`) derives each plant's customer display units and
-  rounding steps from today's in-force licence row and today's in-force `dc_capacity_mw`: `unlicensed` plants
-  show `kWh`/`kW`/`kWp`/`kW AC` (`scale=1000`; `0.1` step below `0.05 MW`, `1` at `0.05 MW` and above);
-  `licensed` and undeclared (`not_recorded`) plants show `MWh`/`MW`/`MWp`/`MW AC` (`scale=1`; `0.001` summary
-  step below `5 MW`, `0.01` at `5 MW` and above; `0.001` hourly step). Statutory fields (`MWe`, `MWm`,
-  `contract_power_kw`, `/MWh` fees) keep their legal or bill units.
-- API numeric fields stay in MW and MWh; `PlantOutput`, `PerformanceOutput`, `PlantDaysOutput` and
-  `ChangeRequestOutput` carry `display_units`. Open workspace edit forms bind the input unit when opened and
-  apply non-destructive thousands-dot disambiguation on kW/kWh inputs.
+- `src/pyracast/plants/display_units.py` derives display units from today's in-force licence row
+  (`unlicensed` → `kWh`/`kW`/`kWp`/`kW AC`; `licensed` or `not_recorded` → `MWh`/`MW`/`MWp`/`MW AC`) and
+  steps from today's `dc_capacity_mw` across four power-of-10 tiers (`>= 10`, `>= 0.1`, `>= 0.01`, `< 0.01` MW;
+  MWh hourly steps stay at `<= 0.001`). Statutory fields (`MWe`, `MWm`, `contract_power_kw`, `/MWh` fees) keep
+  their fixed units.
+- API figures stay in MW/MWh; `PlantOutput`, `PerformanceOutput`, `PlantDaysOutput` and `ChangeRequestOutput`
+  carry `display_units`. Open editors bind their input unit and guard ambiguous thousands separators.
 
 ## Location
 - A move needs platform approval and returns the plant to review, so forecasts stop until it is approved
