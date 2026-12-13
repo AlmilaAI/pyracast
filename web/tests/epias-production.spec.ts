@@ -268,6 +268,7 @@ const row = (page: Page, interval: string) =>
 
 function oneInterval(energy: number) {
     return {
+        configuration_id: 31,
         timezone: region.timezone,
         start_date: "2026-11-09",
         end_date: "2026-11-09",
@@ -679,6 +680,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
     await page.route("**/api/**/production/?*", (route) =>
         route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
@@ -1271,6 +1273,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
         });
         return route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: date,
                 end_date: date,
@@ -1792,6 +1795,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     await page.route("**/api/**/production/?*", (route) =>
         route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
@@ -2082,6 +2086,7 @@ test("editor shows bounded post-undo intervals and requires reload when the post
         const meterToken = settled ? "v1:settled-3" : "v1:provisional-2";
         return route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: date,
                 end_date: date,
@@ -2388,7 +2393,7 @@ test("production history shows other-basis observations under their basis name i
                         daylight_windows: [
                             { starts_at: at("07:00"), ends_at: at("17:00") },
                         ],
-                        total_mwh: 3.2,
+                        total_mwh: null,
                         complete: false,
                     },
                 ],
@@ -2499,7 +2504,7 @@ test("production history shows other-basis observations under their basis name i
     await expect(
         page.getByText(/Saved with earlier technical details/),
     ).toHaveCount(0);
-    await expect(page.getByText("Daily total: 3.20\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("Daily total: —")).toBeVisible();
 
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download CSV" }).click();
@@ -2578,7 +2583,606 @@ test("production history shows other-basis observations under their basis name i
     await expect(trRow("10:00–11:00")).not.toContainText(
         "İnverter çıkışındaki üretim",
     );
+    await expect(page.getByText("Günlük toplam: —")).toBeVisible();
     await expect(
         page.getByText(/Önceki teknik bilgilerle kaydedildi/),
     ).toHaveCount(0);
+});
+
+test("fully covered dual-basis daylight day shows and exports only the current-basis daily total", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const switchedPlant = {
+        ...plant,
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            measurement_basis: "ac_generation" as const,
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: switchedPlant, reminder: null }]),
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: basisSwitchHistory(date, 32, { completeDaylight: true }),
+        });
+    });
+
+    await openProduction(page);
+    await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("0.95 Entered");
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    const exported = await readFile(
+        await (await downloadPromise).path(),
+        "utf8",
+    );
+    const flatExport = Papa.parse<string[]>(exported.trim())
+        .data.flat()
+        .join(" ");
+    expect(flatExport).toContain("1.2");
+    expect(flatExport).toContain("0.95");
+    expect(flatExport).not.toContain("1.1");
+
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    await expect(page.getByText("Günlük toplam: 2,15\u00a0MWh")).toBeVisible();
+});
+
+function basisSwitchHistory(
+    date: string,
+    configurationId: 31 | 32,
+    { completeDaylight = false }: { completeDaylight?: boolean } = {},
+) {
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const isGrid = configurationId === 31;
+    const intervals = isGrid
+        ? [
+              {
+                  starts_at: at("08:00"),
+                  ends_at: at("09:00"),
+                  revision_id: 51,
+                  observation: {
+                      id: 51,
+                      configuration_id: 31,
+                      measurement_basis: "net_export",
+                      starts_at: at("08:00"),
+                      ends_at: at("09:00"),
+                      energy_mwh: 1.1,
+                      quality: "valid",
+                      source: "meter",
+                      created_at: "2026-11-09T11:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+                  other_basis_observations: [
+                      {
+                          id: 61,
+                          configuration_id: 32,
+                          measurement_basis: "ac_generation",
+                          starts_at: at("08:00"),
+                          ends_at: at("09:00"),
+                          energy_mwh: 1.2,
+                          quality: "valid",
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      },
+                  ],
+                  effective: {
+                      energy_mwh: 1.1,
+                      quality: "valid",
+                      source: "meter",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [],
+                  can_edit: true,
+                  can_revert: true,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+              {
+                  starts_at: at("09:00"),
+                  ends_at: at("10:00"),
+                  revision_id: null,
+                  observation: null,
+                  other_basis_observations: [
+                      {
+                          id: 62,
+                          configuration_id: 32,
+                          measurement_basis: "ac_generation",
+                          starts_at: at("09:00"),
+                          ends_at: at("10:00"),
+                          energy_mwh: 0.95,
+                          quality: "valid",
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      },
+                  ],
+                  effective: {
+                      energy_mwh: 0.9,
+                      quality: "valid",
+                      source: "epias",
+                      source_kind: "settlement_injection",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [
+                      {
+                          starts_at: at("09:00"),
+                          ends_at: at("10:00"),
+                          energy_mwh: 0.9,
+                          quality: "valid",
+                          source_kind: "settlement_injection",
+                          snapshot_id: 1,
+                          collected_at: "2026-11-10T00:00:00Z",
+                          provisional: false,
+                      },
+                  ],
+                  can_edit: true,
+                  can_revert: false,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+          ]
+        : [
+              {
+                  starts_at: at("08:00"),
+                  ends_at: at("09:00"),
+                  revision_id: 61,
+                  observation: {
+                      id: 61,
+                      configuration_id: 32,
+                      measurement_basis: "ac_generation",
+                      starts_at: at("08:00"),
+                      ends_at: at("09:00"),
+                      energy_mwh: 1.2,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: "2026-11-09T12:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+                  other_basis_observations: [
+                      {
+                          id: 51,
+                          configuration_id: 31,
+                          measurement_basis: "net_export",
+                          starts_at: at("08:00"),
+                          ends_at: at("09:00"),
+                          energy_mwh: 1.1,
+                          quality: "valid",
+                          source: "meter",
+                          created_at: "2026-11-09T11:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      },
+                  ],
+                  effective: {
+                      energy_mwh: 1.2,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [],
+                  can_edit: true,
+                  can_revert: true,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+              {
+                  starts_at: at("09:00"),
+                  ends_at: at("10:00"),
+                  revision_id: 62,
+                  observation: {
+                      id: 62,
+                      configuration_id: 32,
+                      measurement_basis: "ac_generation",
+                      starts_at: at("09:00"),
+                      ends_at: at("10:00"),
+                      energy_mwh: 0.95,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: "2026-11-09T12:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+                  other_basis_observations: [],
+                  effective: {
+                      energy_mwh: 0.95,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [],
+                  can_edit: true,
+                  can_revert: true,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+          ];
+    return {
+        plant_id: 21,
+        configuration_id: configurationId,
+        timezone: region.timezone,
+        available_start_date: date,
+        available_end_date: date,
+        start_date: date,
+        end_date: date,
+        resolution_minutes: 60,
+        native_intervals: true,
+        slot_scope: "full_day",
+        daylight_policy: "solar",
+        days: [
+            {
+                date,
+                available_count: intervals.length,
+                recorded_count: intervals.filter((r) => r.observation).length,
+                missing_count: 0,
+                sunrise: at("08:00"),
+                sunset: completeDaylight ? at("10:00") : at("17:00"),
+                daylight_status: "normal",
+                daylight_windows: [
+                    {
+                        starts_at: at("08:00"),
+                        ends_at: completeDaylight ? at("10:00") : at("17:00"),
+                    },
+                ],
+                total_mwh: completeDaylight ? (isGrid ? 2.0 : 2.15) : null,
+                complete: completeDaylight,
+            },
+        ],
+        intervals,
+    };
+}
+
+test("workspace basis switch hides cached old-basis rows on failed refresh and recovers on retry", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failHistory = false;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: paged([
+                      {
+                          ...region,
+                          plant: {
+                              ...plant,
+                              current_configuration: siteConfig,
+                          },
+                          reminder: null,
+                      },
+                  ]),
+              })
+            : route.fallback(),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        if (failHistory)
+            return route.fulfill({
+                status: 503,
+                json: errorBody(
+                    "busy",
+                    "Production is temporarily unavailable.",
+                ),
+            });
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Inverter output: 1.2\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("0.9 UEVM");
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Inverter output: 0.95\u00a0MWh",
+    );
+
+    // Workspace switches to configuration 32 (ac_generation) first while history refresh fails.
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    failHistory = true;
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+
+    // Cached configuration-31 rows (both manual and provider-only) must never render under Inverter output.
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Production is temporarily unavailable." }),
+    ).toBeVisible();
+    await expect(table(page)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("0.9 UEVM")).toHaveCount(0);
+
+    // Once history catches up to configuration 32, Try again shows the consistent ac_generation rows.
+    failHistory = false;
+    historyConfig = 32;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("0.95 Entered");
+    await expect(row(page, "09:00–10:00")).not.toContainText("UEVM");
+});
+
+test("history basis switch arriving before workspace hides mismatched rows, preserves unsent input and recovers", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failSites = false;
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (failSites)
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Sites are temporarily unavailable."),
+            });
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: { ...plant, current_configuration: siteConfig },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+
+    // History refreshes first to configuration 32 while /sites/ refresh fails (still holding 31 net_export).
+    historyConfig = 32;
+    failSites = true;
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+
+    // Must never display configuration-32 rows under net_export, never spin forever, and keep unsent editor guard.
+    await expect(table(page)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("Loading production…")).toHaveCount(0);
+    const workspaceAlert = page
+        .locator(".production-workspace")
+        .getByRole("alert");
+    await expect(workspaceAlert).toBeVisible();
+    await expect(
+        workspaceAlert.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    const asksLeave = await page.evaluate(() => {
+        const leaving = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(leaving);
+        return leaving.defaultPrevented;
+    });
+    expect(asksLeave).toBe(true);
+
+    // If workspace recovers with configuration 32, unsent entries are reported discarded and consistent rows load.
+    failSites = false;
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    await workspaceAlert.getByRole("button", { name: "Try again" }).click();
+    await expect(
+        page.getByText(
+            "The plant details changed; your unsent entries were discarded.",
+        ),
+    ).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+});
+
+test("staged proposal draft stays preserved when history switches basis before workspace refreshes", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "viewer" }),
+            ]),
+        }),
+    );
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failSites = false;
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (failSites)
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Sites are temporarily unavailable."),
+            });
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: { ...plant, current_configuration: siteConfig },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    const editor = page.locator(".production-row-editor");
+    await editor.getByRole("textbox").first().fill("2.5");
+    await editor
+        .getByRole("button", { name: "Add to change request", exact: true })
+        .click();
+    const draftRegion = page.getByRole("region", { name: "Change request" });
+    await expect(draftRegion).toBeVisible();
+
+    // Polling brings configuration 32 while /sites/ fails: rows hide, draft stays preserved, send is disabled.
+    historyConfig = 32;
+    failSites = true;
+    await page.clock.fastForward(30_000);
+
+    await expect(table(page)).toHaveCount(0);
+    await expect(draftRegion).toBeVisible();
+    await expect(
+        draftRegion.getByRole("button", {
+            name: "Send for approval",
+            exact: true,
+        }),
+    ).toBeDisabled();
+
+    // Workspace catches up on retry: draft is discarded with notice and configuration 32 rows display.
+    failSites = false;
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    await page
+        .locator(".production-workspace")
+        .getByRole("alert")
+        .getByRole("button", { name: "Try again" })
+        .click();
+    await expect(draftRegion).toHaveCount(0);
+    await expect(
+        page.getByText(
+            "The plant details changed; your unsent entries were discarded.",
+        ),
+    ).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
 });

@@ -1174,6 +1174,7 @@ test("changed production on the plant's screen reads the plant once five minutes
         productionReads += 1;
         return route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 available_start_date: null,
                 available_end_date: null,

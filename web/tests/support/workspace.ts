@@ -488,6 +488,7 @@ export async function mockApi(
             });
         } else if (path.endsWith("/production/"))
             data = answer("ProductionHistoryOutput", {
+                configuration_id: 31,
                 timezone: region.timezone,
                 available_start_date: null,
                 available_end_date: null,

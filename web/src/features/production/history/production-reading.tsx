@@ -18,20 +18,22 @@ export function ProductionReading({
     const t = useTranslations("ProductionHistory");
     const format = useFormat();
     const label = useLabel();
-    const entered =
-        row.observation != null || row.effective?.aggregated === true;
+    const effective = row.effective;
+    const entered = row.observation != null || effective?.aggregated === true;
     const originals = row.provider_originals;
     const other = row.other_basis_observations;
     const corrected = entered && originals.length > 0;
     const source = productionSource(row);
-    const quality = row.effective?.quality;
+    const quality = effective?.quality;
+    const basisName = (value: Vocabulary["MeasurementBasis"]) =>
+        label("MeasurementBasis", value);
     return (
         <>
             <div className="production-value">
-                {row.effective == null
+                {effective == null
                     ? t("missing")
-                    : format.recorded(row.effective.energy_mwh)}{" "}
-                {row.effective && (
+                    : format.recorded(effective.energy_mwh)}{" "}
+                {effective && (
                     <span className="fine">
                         {source === "settlement" ? (
                             <abbr title={t("settlement_title")}>
@@ -51,8 +53,8 @@ export function ProductionReading({
                     </>
                 )}
             </div>
-            {row.effective != null && other.length > 0 && basis && (
-                <div className="fine">{label("MeasurementBasis", basis)}</div>
+            {effective != null && other.length > 0 && basis && (
+                <div className="fine">{basisName(basis)}</div>
             )}
             {quality && quality !== "valid" && (
                 <div className="fine">
@@ -86,10 +88,7 @@ export function ProductionReading({
                             ? "other_basis"
                             : "other_basis_interval",
                         {
-                            basis: label(
-                                "MeasurementBasis",
-                                observation.measurement_basis,
-                            ),
+                            basis: basisName(observation.measurement_basis),
                             interval: `${time(observation.starts_at)}–${time(observation.ends_at)}`,
                             value: format.recordedQuantity(
                                 observation.energy_mwh,

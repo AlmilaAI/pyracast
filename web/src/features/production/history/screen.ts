@@ -322,6 +322,22 @@ function forget(send: ProposalSend, key: string): ProposalSend {
         : send;
 }
 
+function updatedDraft(
+    base: Proposal,
+    items: StagedChange[],
+    key: string,
+): Proposal {
+    return {
+        ...base,
+        items,
+        send: forget(base.send, key),
+        batchPreview: initialBatchPreview(
+            items,
+            nextAttempt(base.batchPreview),
+        ),
+    };
+}
+
 function heldKeys(items: readonly StagedChange[], rows: readonly Interval[]) {
     const held = new Set(
         rows.filter((row) => row.pending_request_id != null).map(intervalKey),
@@ -454,15 +470,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             return {
                 ...screen,
                 editor: CLOSED,
-                draft: {
-                    ...base,
-                    items,
-                    send: forget(base.send, open.key),
-                    batchPreview: initialBatchPreview(
-                        items,
-                        nextAttempt(base.batchPreview),
-                    ),
-                },
+                draft: updatedDraft(base, items, open.key),
             };
         }
         case "remove": {
@@ -472,15 +480,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             return {
                 ...screen,
                 draft: items.length
-                    ? {
-                          ...draft,
-                          items,
-                          send: forget(draft.send, event.key),
-                          batchPreview: initialBatchPreview(
-                              items,
-                              nextAttempt(draft.batchPreview),
-                          ),
-                      }
+                    ? updatedDraft(draft, items, event.key)
                     : null,
             };
         }
