@@ -1148,13 +1148,13 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
 def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_hour(
     replay: ReplayPlant,
 ) -> None:
-    from pyracast.forecast_method.contract import Site
+    from pyracast.forecast_method.contract import DatedFacts, Site
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.inputs import Prepared, WeatherSite
     from pyracast.method_forecasts.replay_reads import output_reproduced, run_arm
     from pyracast.openmeteo.access import Mode
     from pyracast.plants.comparison_figure import issued_hourly_forecast
-    from tests.support.method_issues import capacity_of
+    from tests.support.method_issues import TRACKING_ARRAYS, capacity_of
     from tests.support.open_blend import fixed_weather_inputs
 
     targets = (date(2026, 11, 30), date(2026, 12, 1))
@@ -1175,12 +1175,42 @@ def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_ho
         {day: {} for day in days},
         0,
     )
+    # At 70 MW, legacy v2 and v3 remain bit-identical to each other.
+    v2_70 = run_arm("open-blend-v2", prepared, site)
+    v3_70 = run_arm("open-blend-v3", prepared, site)
+    assert v2_70.error is None
+    assert v3_70.error is None
+    assert v2_70.days == v3_70.days
+
+    # At the first plant's 99.85 MW cap, v2, v3 and newly issued v4 all match hour-by-hour.
+    first_day = inputs.plant.facts_by_date[0].first_day
+    inputs_9985 = replace(
+        inputs,
+        plant=replace(inputs.plant, facts_by_date=(DatedFacts(first_day, 130.48, 99.85),)),
+    )
+    replay.capacity(
+        (Row(1, HISTORY_FROM, 99.85, 130.48, arrays=TRACKING_ARRAYS),),
+        inputs.slot_at - DAY,
+    )
+    site_9985 = WeatherSite(
+        inputs_9985.plant,
+        replay.facts,
+        capacity_of(replay.plant),
+        inputs.slot_at,
+        Mode.PAID,
+        "net_export",
+    )
+    prepared_9985 = Prepared(
+        inputs_9985,
+        {"as_of": inputs.slot_at.isoformat()},
+        {day: {} for day in days},
+        {day: {} for day in days},
+        0,
+    )
     replay.at(inputs.slot_at)
     MethodIssue.objects.bulk_create(
-        issue.compute_rows(site, replay.configuration, prepared, lambda: 0.0)
+        issue.compute_rows(site_9985, replay.configuration, prepared_9985, lambda: 0.0)
     )
-
-    candidate = run_arm("open-blend-v3", prepared, site)
 
     stored = list(
         MethodIssue.objects.filter(plant=replay.plant, status="issued").order_by("target_date")
@@ -1188,11 +1218,13 @@ def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_ho
     assert [(row.target_date, row.version) for row in stored] == [
         (target, VERSION) for target in targets
     ]
-    assert candidate.error is None
-    for row in stored:
-        figure = issued_hourly_forecast(row, context="replay_forecast_method")
-        assert figure
-        assert output_reproduced(row.steps, figure, candidate.days[row.target_date])
+    for version in ("open-blend-v2", "open-blend-v3", "open-blend-v4"):
+        candidate = run_arm(version, prepared_9985, site_9985)
+        assert candidate.error is None
+        for row in stored:
+            figure = issued_hourly_forecast(row, context="replay_forecast_method")
+            assert figure
+            assert output_reproduced(row.steps, figure, candidate.days[row.target_date])
 
 
 def test_the_command_offers_the_candidate_from_the_registry(replay: ReplayPlant) -> None:

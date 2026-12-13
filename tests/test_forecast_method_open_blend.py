@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from pyracast.forecast_method import open_blend
+from pyracast.forecast_method.analog import LEGACY_MIN_REFERENCE_MW
 from pyracast.forecast_method.contract import (
     SUB_STEPS,
     ChainMatrices,
@@ -76,7 +77,7 @@ def test_day_forecast_matches_the_synthetic_reference(parity: ParityFixture, nam
     inputs, world, chains, expected = prepared(parity, name)
 
     for day, expected_day in zip(inputs.target_days, expected, strict=True):
-        actual = issue_day(world, chains, day)
+        actual = issue_day(world, chains, day, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
         assert_expected(actual, expected_day)
         assert dict(actual.diagnostics.runs) == {
             run.member: run.initialised_at
@@ -94,7 +95,7 @@ def test_each_calculation_stage_matches_its_forecast_hours(
 ) -> None:
     inputs, world, chains, _ = prepared(parity, name)
     for day in inputs.target_days:
-        result = issue_day(world, chains, day)
+        result = issue_day(world, chains, day, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
         stages = result.stages
         assert stages is not None
         assert len(fields(stages)) == 7
@@ -143,7 +144,7 @@ def test_unity_reference_matches_a_blend_with_unity_levels(
 
     monkeypatch.setattr(open_blend, "fit_levels", unity)
     for day in inputs.target_days:
-        stages = issue_day(world, chains, day).stages
+        stages = issue_day(world, chains, day, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW).stages
         assert stages is not None
         assert stages.unity_mw == stages.blend_mw
 

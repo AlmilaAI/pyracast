@@ -303,9 +303,9 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
 
     registered_issues = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
     assert [(row.target_date, row.version, row.status) for row in registered_issues] == [
-        (TODAY, "open-blend-v2", "issued"),
-        (TOMORROW, "open-blend-v2", "issued"),
-        (AFTER, "open-blend-v2", "issued"),
+        (TODAY, "open-blend-v4", "issued"),
+        (TOMORROW, "open-blend-v4", "issued"),
+        (AFTER, "open-blend-v4", "issued"),
     ]
     prepared = prepare_recorded_issue(registered_issues[1])
     assert prepared.inputs.plant.layouts_by_date == (

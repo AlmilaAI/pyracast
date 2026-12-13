@@ -34,9 +34,14 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.forecast_method.method import OPEN_BLEND_V2, OPEN_BLEND_V3, choose_version
+    from pyracast.forecast_method.method import (
+        OPEN_BLEND_V2,
+        OPEN_BLEND_V3,
+        OPEN_BLEND_V4,
+        choose_version,
+    )
 
-    assert set(VERSIONS) == {OPEN_BLEND_V2, OPEN_BLEND_V3}
+    assert set(VERSIONS) == {OPEN_BLEND_V2, OPEN_BLEND_V3, OPEN_BLEND_V4}
     assert dict(CANDIDATES) == {}
 
     fixed = PanelArray(1.0, FixedMount(20.0, 180.0), -0.0035, 20.0, 0.0)
@@ -46,7 +51,7 @@ def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
     )
     custom_tracker = PanelArray(1.0, SingleAxisMount(200.0, 0.40, 60.0, False), -0.0035, 29.0, 0.0)
 
-    assert choose_version((DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),)) == OPEN_BLEND_V2
+    assert choose_version((DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),)) == OPEN_BLEND_V4
     assert (
         choose_version(
             (
@@ -54,11 +59,11 @@ def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
                 DatedLayout(date(2026, 6, 1), (OPEN_BLEND_V2_TRACKER,)),
             )
         )
-        == OPEN_BLEND_V2
+        == OPEN_BLEND_V4
     )
-    assert choose_version((DatedLayout(HISTORY_FROM, (fixed,)),)) == OPEN_BLEND_V3
-    assert choose_version((DatedLayout(HISTORY_FROM, ew),)) == OPEN_BLEND_V3
-    assert choose_version((DatedLayout(HISTORY_FROM, (custom_tracker,)),)) == OPEN_BLEND_V3
+    assert choose_version((DatedLayout(HISTORY_FROM, (fixed,)),)) == OPEN_BLEND_V4
+    assert choose_version((DatedLayout(HISTORY_FROM, ew),)) == OPEN_BLEND_V4
+    assert choose_version((DatedLayout(HISTORY_FROM, (custom_tracker,)),)) == OPEN_BLEND_V4
     assert (
         choose_version(
             (
@@ -66,16 +71,16 @@ def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
                 DatedLayout(date(2026, 6, 1), (fixed,)),
             )
         )
-        == OPEN_BLEND_V3
+        == OPEN_BLEND_V4
     )
-    assert choose_version(()) == OPEN_BLEND_V3
+    assert choose_version(()) == OPEN_BLEND_V4
 
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
 
-    # Tracker plant: compute_rows and failure_rows write exactly 1 row per target day (v2).
+    # Tracker plant: compute_rows and failure_rows write exactly 1 row per target day (v4).
     tracker_site = WeatherSite(
         plant_facts(system.region, facts),
         facts,
@@ -84,18 +89,20 @@ def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
         Mode.PAID,
         measurement_basis="net_export",
     )
-    prepared_v2 = prepare(tracker_site, SLOT, {})
-    v2_computed = issue.compute_rows(tracker_site, configuration, prepared_v2, lambda: 0.01)
-    assert len(v2_computed) == len(prepared_v2.inputs.target_days)
-    assert {row.version for row in v2_computed} == {OPEN_BLEND_V2}
+    prepared_tracker = prepare(tracker_site, SLOT, {})
+    tracker_computed = issue.compute_rows(
+        tracker_site, configuration, prepared_tracker, lambda: 0.01
+    )
+    assert len(tracker_computed) == len(prepared_tracker.inputs.target_days)
+    assert {row.version for row in tracker_computed} == {OPEN_BLEND_V4}
 
-    v2_failed = issue.failure_rows(
+    tracker_failed = issue.failure_rows(
         tracker_site, configuration, MethodIssueStatus.UNSUPPORTED_MOUNTING, {}
     )
-    assert len(v2_failed) == 3
-    assert {row.version for row in v2_failed} == {OPEN_BLEND_V2}
+    assert len(tracker_failed) == 3
+    assert {row.version for row in tracker_failed} == {OPEN_BLEND_V4}
 
-    # Fixed plant: compute_rows and failure_rows write exactly 1 row per target day (v3).
+    # Fixed plant: compute_rows and failure_rows write exactly 1 row per target day (v4).
     fixed_array = CapacityArray(
         dc_share=Decimal("1.000000"),
         placement=ArrayPlacement.ROOF,
@@ -121,16 +128,16 @@ def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
         Mode.PAID,
         measurement_basis="net_export",
     )
-    prepared_v3 = prepare(fixed_site, SLOT, {})
-    v3_computed = issue.compute_rows(fixed_site, configuration, prepared_v3, lambda: 0.01)
-    assert len(v3_computed) == len(prepared_v3.inputs.target_days)
-    assert {row.version for row in v3_computed} == {OPEN_BLEND_V3}
+    prepared_fixed = prepare(fixed_site, SLOT, {})
+    fixed_computed = issue.compute_rows(fixed_site, configuration, prepared_fixed, lambda: 0.01)
+    assert len(fixed_computed) == len(prepared_fixed.inputs.target_days)
+    assert {row.version for row in fixed_computed} == {OPEN_BLEND_V4}
 
-    v3_failed = issue.failure_rows(
+    fixed_failed = issue.failure_rows(
         fixed_site, configuration, MethodIssueStatus.UNSUPPORTED_MOUNTING, {}
     )
-    assert len(v3_failed) == 3
-    assert {row.version for row in v3_failed} == {OPEN_BLEND_V3}
+    assert len(fixed_failed) == 3
+    assert {row.version for row in fixed_failed} == {OPEN_BLEND_V4}
 
     # PostgreSQL forbids two versions for the same (plant, slot_at, target_date).
     target = SLOT.date() + timedelta(days=1)

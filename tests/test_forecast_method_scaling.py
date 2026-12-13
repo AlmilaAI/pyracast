@@ -431,7 +431,8 @@ def test_small_plant_counts_zero_meter_readings_and_excludes_missing() -> None:
     assert with_zero.status == "issued"
     assert with_zero.diagnostics.analog_history_hours == 400
     assert with_zero.hours[16].source == "low_sun"
-    assert with_zero.hours[16].power_mw == pytest.approx(0.03)
+    level = with_zero.diagnostics.levels[Member.ICON_GLOBAL]
+    assert with_zero.hours[16].power_mw == pytest.approx(0.01 * level + 0.02, rel=1e-12)
 
     world_missing_low_sun = replace(world_zero, meter_mwh=world_zero.meter_mwh.copy())
     world_missing_low_sun.meter_mwh[LEVEL_WARMUP_DAYS * 24 + 16] = np.nan
@@ -439,8 +440,9 @@ def test_small_plant_counts_zero_meter_readings_and_excludes_missing() -> None:
 
     assert missing_low_sun.status == "issued"
     assert missing_low_sun.diagnostics.analog_history_hours == 400
+    assert missing_low_sun.diagnostics.levels[Member.ICON_GLOBAL] == level
     assert missing_low_sun.hours[16].source == "low_sun"
-    assert missing_low_sun.hours[16].power_mw == pytest.approx(0.01)
+    assert missing_low_sun.hours[16].power_mw == pytest.approx(0.01 * level, rel=1e-12)
 
     world_missing_analog = replace(world_zero, meter_mwh=world_zero.meter_mwh.copy())
     world_missing_analog.meter_mwh[LEVEL_WARMUP_DAYS * 24 + 0] = np.nan

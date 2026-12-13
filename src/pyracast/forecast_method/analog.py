@@ -10,7 +10,8 @@ from .levels import METER_LAG_DAYS
 if TYPE_CHECKING:
     from .open_blend import World
 
-MIN_REFERENCE_MW = 2.0
+MIN_REFERENCE_SHARE = 2.0 / 99.85
+LEGACY_MIN_REFERENCE_MW = 2.0
 MIN_HISTORY_HOURS = 400
 MIN_LOW_SUN_HOURS = 100
 NEIGHBOURS = 300
@@ -127,13 +128,17 @@ def _low_sun(
     return np.where(low_sun[target], adjusted, np.nan), corrected
 
 
+def reference_boundary_mw(cap_mw: float) -> float:
+    return cap_mw * MIN_REFERENCE_SHARE
+
+
 def analog_day(
     world: World,
     blend: Blend,
     target: BoolArray,
     meter: FloatArray,
     *,
-    minimum_reference_mw: float = MIN_REFERENCE_MW,
+    minimum_reference_mw: float,
 ) -> AnalogDay:
     power = blend.power_mw.mean(axis=1)
     clear = blend.clear_mw.mean(axis=1)

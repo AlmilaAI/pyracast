@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 
 from . import chain, sun
+from .analog import LEGACY_MIN_REFERENCE_MW
 from .contract import (
     DatedFacts,
     DatedLayout,
@@ -35,6 +36,7 @@ from .open_blend import (
 
 OPEN_BLEND_V2 = "open-blend-v2"
 OPEN_BLEND_V3 = "open-blend-v3"
+OPEN_BLEND_V4 = "open-blend-v4"
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 _SHARE_SUM_TOLERANCE = 1e-9
@@ -251,9 +253,7 @@ def _open_blend(
         for member, runs in by_member.items()
     }
     days = tuple(
-        issue_day(world, chains, day)
-        if minimum_reference_mw is None
-        else issue_day(world, chains, day, minimum_reference_mw=minimum_reference_mw)
+        issue_day(world, chains, day, minimum_reference_mw=minimum_reference_mw)
         for day in inputs.target_days
     )
     return MethodOutput(version, days)
@@ -262,22 +262,28 @@ def _open_blend(
 def open_blend_v2(inputs: MethodInput) -> MethodOutput:
     if any(layout.arrays != (OPEN_BLEND_V2_TRACKER,) for layout in inputs.plant.layouts_by_date):
         raise ValueError(f"{OPEN_BLEND_V2} computes only its single-axis tracker")
-    return _open_blend(OPEN_BLEND_V2, inputs)
+    return _open_blend(OPEN_BLEND_V2, inputs, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
 
 
 def open_blend_v3(inputs: MethodInput) -> MethodOutput:
-    return _open_blend(OPEN_BLEND_V3, inputs)
+    return _open_blend(OPEN_BLEND_V3, inputs, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
+
+
+def open_blend_v4(inputs: MethodInput) -> MethodOutput:
+    return _open_blend(OPEN_BLEND_V4, inputs)
 
 
 VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]] = MappingProxyType(
-    {OPEN_BLEND_V2: open_blend_v2, OPEN_BLEND_V3: open_blend_v3}
+    {
+        OPEN_BLEND_V2: open_blend_v2,
+        OPEN_BLEND_V3: open_blend_v3,
+        OPEN_BLEND_V4: open_blend_v4,
+    }
 )
 
 
 def choose_version(layouts: Sequence[DatedLayout]) -> str:
-    if layouts and all(layout.arrays == (OPEN_BLEND_V2_TRACKER,) for layout in layouts):
-        return OPEN_BLEND_V2
-    return OPEN_BLEND_V3
+    return OPEN_BLEND_V4
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:

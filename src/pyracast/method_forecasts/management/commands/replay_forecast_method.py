@@ -8,12 +8,10 @@ from django.utils import timezone
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.candidates import replayable_versions
 from pyracast.operator_commands import active_plant, operator
-from pyracast.plants.capacity import capacity_rows, latest_capacity
-from pyracast.plants.layout import plant_version
 
 from ...assemble import canonical_json
 from ...operator import require_market_zone, require_past_days, require_span
-from ...replay_reads import ReplayArms, replay_report
+from ...replay_reads import ReplayArms, arm_a_versions, replay_report
 from ...replay_text import report_text
 
 MAX_SPAN_DAYS = 31
@@ -61,14 +59,14 @@ class Command(BaseCommand):
             plant = active_plant(options["plant_id"])
             require_market_zone(plant)
             require_past_days(last, plant, now)
-            if arms.records_known_at is None and arms.candidate is not None:
-                capacity = latest_capacity(plant.pk, as_of=now)
-                if capacity is not None and arms.candidate == plant_version(
-                    capacity_rows(capacity)
-                ):
-                    raise _refuse(
-                        "Give --candidate or --records-known-at: the replay compares two arms."
-                    )
+            if (
+                arms.records_known_at is None
+                and arms.candidate is not None
+                and arm_a_versions(plant, first, last, now) == {arms.candidate}
+            ):
+                raise _refuse(
+                    "Give --candidate or --records-known-at: the replay compares two arms."
+                )
             report = replay_report(plant, first, last, now, arms)
         self.stdout.write(
             canonical_json(asdict(report)) if options["json"] else report_text(report)

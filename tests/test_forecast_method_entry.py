@@ -48,6 +48,7 @@ from tests.support.open_blend import (
 
 VERSION = "open-blend-v2"
 CANDIDATE = "open-blend-v3"
+V4 = "open-blend-v4"
 PARITY_CASES = (
     "full",
     "icon_missing",
@@ -371,10 +372,11 @@ def test_open_blend_v2_and_v3_are_issued_and_replayable_versions(
     from pyracast.forecast_method.candidates import CANDIDATES, replayable_versions
     from pyracast.forecast_method.method import VERSIONS
 
-    assert set(VERSIONS) == {VERSION, CANDIDATE}
+    assert set(VERSIONS) == {VERSION, CANDIDATE, V4}
     assert set(CANDIDATES) == set()
-    assert set(replayable_versions()) == {VERSION, CANDIDATE}
+    assert set(replayable_versions()) == {VERSION, CANDIDATE, V4}
     assert method.forecast(CANDIDATE, full_inputs).version == CANDIDATE
+    assert method.forecast(V4, full_inputs).version == V4
 
 
 def _parity_inputs(parity: ParityFixture, name: str) -> MethodInput:
@@ -391,9 +393,15 @@ def _handed_to_issue_day(
 ) -> tuple[MethodOutput, list[Mapping[Member, ChainMatrices]]]:
     handed: list[Mapping[Member, ChainMatrices]] = []
 
-    def recording(world: World, chains: Mapping[Member, ChainMatrices], day: date) -> DayForecast:
+    def recording(
+        world: World,
+        chains: Mapping[Member, ChainMatrices],
+        day: date,
+        *,
+        minimum_reference_mw: float | None = None,
+    ) -> DayForecast:
         handed.append(chains)
-        return issue_day(world, chains, day)
+        return issue_day(world, chains, day, minimum_reference_mw=minimum_reference_mw)
 
     with monkeypatch.context() as patched:
         patched.setattr(method, "issue_day", recording)
@@ -446,7 +454,7 @@ def test_a_candidate_version_is_replayable_and_never_issued(
     with pytest.raises(ValueError, match="Unknown forecast version: candidate-v0"):
         method.forecast("candidate-v0", inputs)
     assert candidates.replay_forecast("candidate-v0", inputs) is output
-    assert set(candidates.replayable_versions()) == {VERSION, CANDIDATE, "candidate-v0"}
+    assert set(candidates.replayable_versions()) == {VERSION, CANDIDATE, V4, "candidate-v0"}
     with pytest.raises(ValueError, match="Unknown forecast version: elsewhere"):
         candidates.replay_forecast("elsewhere", inputs)
 
@@ -845,7 +853,7 @@ def test_shares_that_sum_to_one_are_used_as_given(
             np.testing.assert_array_equal(array.dc_mw, expected)
 
 
-@pytest.mark.parametrize("version", [VERSION, CANDIDATE])
+@pytest.mark.parametrize("version", [VERSION, CANDIDATE, V4])
 def test_a_negative_wind_is_accepted_where_no_array_reads_wind(
     wind_inputs: MethodInput, version: str
 ) -> None:

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from pyracast.forecast_method import open_blend
-from pyracast.forecast_method.analog import analog_day
+from pyracast.forecast_method.analog import LEGACY_MIN_REFERENCE_MW, analog_day
 from pyracast.forecast_method.blend import Blend
 from pyracast.forecast_method.contract import BoolArray, ChainMatrices, Member
 from pyracast.forecast_method.open_blend import World, build_world, issue_day, world_hours
@@ -152,7 +152,7 @@ def test_analog_issues_the_same_values_as_the_reference(case: str) -> None:
         blend.clear_mw[target] = 1.0
 
     expected = reference_analog_day(world, blend, target, meter)
-    actual = analog_day(world, blend, target, meter)
+    actual = analog_day(world, blend, target, meter, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
 
     assert np.array_equal(actual.p50_mw, expected.p50_mw, equal_nan=True)
     assert np.array_equal(actual.usable, expected.usable)
@@ -181,17 +181,43 @@ def test_censored_tail_uses_the_clear_sky_ceiling_without_decreasing_the_median(
     history = np.isfinite(meter) & (blend.hard_mw == 10.0)
     meter[history] = 70.0
     bare = analog_day(
-        replace(world, mid_elevation=np.full(len(target), 15.0)), blend, target, meter
+        replace(world, mid_elevation=np.full(len(target), 15.0)),
+        blend,
+        target,
+        meter,
+        minimum_reference_mw=LEGACY_MIN_REFERENCE_MW,
     )
 
     assert bare.history_hours == 400
     np.testing.assert_allclose(bare.p50_mw[:16], 13.0, atol=1e-10)
 
     all_censored = np.where(np.isfinite(meter), 70.0, np.nan)
-    with_fallback = analog_day(world, blend, target, all_censored)
+    with_fallback = analog_day(
+        world, blend, target, all_censored, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW
+    )
     np.testing.assert_allclose(with_fallback.p50_mw[:16], 10.5, atol=1e-10)
 
     meter[np.flatnonzero(history)[:135]] = 32
-    with_observations = analog_day(world, blend, target, meter)
+    with_observations = analog_day(
+        world, blend, target, meter, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW
+    )
 
     np.testing.assert_allclose(with_observations.p50_mw[:16], 25.0, atol=1e-8)
+
+
+def test_analog_day_boundary_is_inclusive_at_single_ulp() -> None:
+    boundary = 0.015625
+    world, blend, target = analog_world()
+    meter = np.where(world.day_index >= LEVEL_WARMUP_DAYS, world.meter_mwh, np.nan)
+    target_rows = np.flatnonzero(target)
+    below = float(np.nextafter(boundary, -np.inf))
+    above = float(np.nextafter(boundary, np.inf))
+    blend.clear_mw[target_rows[0], :] = below
+    blend.clear_mw[target_rows[1], :] = boundary
+    blend.clear_mw[target_rows[2], :] = above
+
+    result = analog_day(world, blend, target, meter, minimum_reference_mw=boundary)
+
+    assert result.usable[0] is np.bool_(False)
+    assert result.usable[1] is np.bool_(True)
+    assert result.usable[2] is np.bool_(True)

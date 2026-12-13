@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import numpy.typing as npt
 
-from .analog import MIN_REFERENCE_MW, AnalogDay, analog_day
+from .analog import AnalogDay, analog_day, reference_boundary_mw
 from .blend import MIN_MEMBERS, blend_members
 from .chain import ArrayInService, LayoutInService
 from .contract import (
@@ -195,7 +195,7 @@ def issue_day(
     chains: Mapping[Member, ChainMatrices],
     day: date,
     *,
-    minimum_reference_mw: float = MIN_REFERENCE_MW,
+    minimum_reference_mw: float | None = None,
 ) -> DayForecast:
     day_index = world.days.index(day)
     target = world.day_index == day_index
@@ -222,7 +222,12 @@ def issue_day(
         return DayForecast(day, "short_meter_history", used, (), diagnostics, EMPTY_STAGES)
 
     blend = blend_members(chains, levels, world.day_index, world.cap_mw)
-    analog = analog_day(world, blend, target, meter, minimum_reference_mw=minimum_reference_mw)
+    boundary = (
+        reference_boundary_mw(float(world.cap_mw[target][0]))
+        if minimum_reference_mw is None
+        else minimum_reference_mw
+    )
+    analog = analog_day(world, blend, target, meter, minimum_reference_mw=boundary)
     daylight = world.daylight[target]
     hard = blend.hard_mw[target]
     finite_daylight = hard[daylight & np.isfinite(hard)]

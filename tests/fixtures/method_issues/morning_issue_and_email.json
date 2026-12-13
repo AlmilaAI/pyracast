@@ -1003,7 +1003,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v2",
+          "model_version": "open-blend-v4",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -1011,7 +1011,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v2",
+            "series": "open-blend-v4",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [
@@ -1273,7 +1273,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v2",
+          "model_version": "open-blend-v4",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -1281,7 +1281,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v2",
+            "series": "open-blend-v4",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -1439,7 +1439,7 @@
         }
       ],
       "target_date": "2026-12-03",
-      "version": "open-blend-v2"
+      "version": "open-blend-v4"
     },
     {
       "cutoff_at": "2026-12-04T04:42:45.797Z",
@@ -2014,7 +2014,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v2",
+          "model_version": "open-blend-v4",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -2022,7 +2022,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v2",
+            "series": "open-blend-v4",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [
@@ -2284,7 +2284,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v2",
+          "model_version": "open-blend-v4",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -2292,7 +2292,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v2",
+            "series": "open-blend-v4",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -2450,7 +2450,7 @@
         }
       ],
       "target_date": "2026-12-04",
-      "version": "open-blend-v2"
+      "version": "open-blend-v4"
     },
     {
       "cutoff_at": "2026-12-05T04:43:41.343Z",
@@ -3025,7 +3025,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v2",
+          "model_version": "open-blend-v4",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -3033,7 +3033,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v2",
+            "series": "open-blend-v4",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [
@@ -3295,7 +3295,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v2",
+          "model_version": "open-blend-v4",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -3303,7 +3303,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v2",
+            "series": "open-blend-v4",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -3461,7 +3461,7 @@
         }
       ],
       "target_date": "2026-12-05",
-      "version": "open-blend-v2"
+      "version": "open-blend-v4"
     }
   ]
 }

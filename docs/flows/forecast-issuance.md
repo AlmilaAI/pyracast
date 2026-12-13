@@ -9,8 +9,8 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   plant review): a plant is served once every row has computable fixed or single-axis arrays with declared
   azimuth on fixed arrays, satisfies its meter basis's cap and equipment rules, has forecast details in the
   current weather grid cell, and is approved in a supported time zone.
-- `pyracast.forecast_method.method.choose_version` selects `open-blend-v2` for the default tracker and
-  `open-blend-v3` otherwise; `methodissue_slot_day_uniq` enforces one row per plant, slot and target day.
+- `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for every computable layout;
+  `methodissue_slot_day_uniq` enforces one row per plant, slot and target day.
 - Unmodelled declarations stop before compute by one status in `LAYOUT_REFUSALS` (`UNSUPPORTED_MOUNTING`,
   `UNDECLARED_ARRAY_DIRECTION`, `UNSUPPORTED_EXPORT_LIMIT`, `MISSING_INVERTER_CAPACITY`,
   `UNSUPPORTED_SITE_EQUIPMENT`; unknown equipment presence is assumed absent). A refused morning job ends

@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from pyracast.forecast_method.candidates import replay_forecast
 from pyracast.forecast_method.contract import DayForecast
-from pyracast.forecast_method.method import OPEN_BLEND_V2, choose_version
+from pyracast.forecast_method.method import choose_version
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.openmeteo.access import Mode
@@ -250,11 +250,7 @@ def _recorded_counterfactual(
         prepared = changed.prepare(incident_revision_ids=_ids(records))
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
-    output = run_arm(
-        _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
-        prepared,
-        changed.site,
-    )
+    output = run_arm(_arm_b_version(span, row.version), prepared, changed.site)
     return _from_output(output, day, capacity, known_at, known_at)
 
 
@@ -264,11 +260,7 @@ def _recorded_b(
     known_at = span.arms.records_known_at
     if known_at is not None:
         return _recorded_counterfactual(span, row, call, day, known_at)
-    output = run_arm(
-        _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
-        prepared,
-        call.site,
-    )
+    output = run_arm(_arm_b_version(span, row.version), prepared, call.site)
     return _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
 
 
@@ -457,10 +449,36 @@ def _stand_in_inputs(
     )
 
 
+def _span_days(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+
+
+def _arm_a_version_set(
+    recorded_count: int,
+    total_days: int,
+    recorded_versions: set[str],
+    capacity: PlantCapacity | None,
+) -> set[str]:
+    versions = set(recorded_versions)
+    if recorded_count < total_days:
+        versions.add(
+            plant_version(capacity_rows(capacity)) if capacity is not None else choose_version(())
+        )
+    return versions
+
+
+def arm_a_versions(plant: Plant, first: date, last: date, now: datetime) -> set[str]:
+    days = _span_days(first, last)
+    counted = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
+    recorded_versions = {row.version for row in counted.values()}
+    capacity = None if len(counted) == len(days) else latest_capacity(plant.pk, as_of=now)
+    return _arm_a_version_set(len(counted), len(days), recorded_versions, capacity)
+
+
 def _read_span(
     plant: Plant, first: date, last: date, now: datetime, arms: ReplayArms
 ) -> tuple[_Span, list[date]]:
-    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+    days = _span_days(first, last)
     counted = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
     recorded = (
         MethodIssue.objects.filter(pk__in=[issue.pk for issue in counted.values()])
@@ -504,14 +522,9 @@ def replay_report(
             mismatches.append(mismatch)
     recorded = len(span.counted)
     recorded_versions = {row.version for row in span.recorded.values()}
-    if len(recorded_versions) > 1:
-        arm_a_version = "/".join(sorted(recorded_versions))
-    elif recorded_versions:
-        arm_a_version = next(iter(recorded_versions))
-    elif span.capacity is not None:
-        arm_a_version = plant_version(capacity_rows(span.capacity))
-    else:
-        arm_a_version = OPEN_BLEND_V2
+    arm_a_version = "/".join(
+        sorted(_arm_a_version_set(recorded, len(days), recorded_versions, span.capacity))
+    )
     arm_b_version = arms.candidate if arms.candidate is not None else arm_a_version
     return ReplayReport(
         plant_id=plant.pk,
