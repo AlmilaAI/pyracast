@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { cadence, useApiList, useRefresh } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
@@ -121,6 +121,13 @@ export function Portfolio() {
     );
     const rows = sites.data?.results ?? [];
     const offerCreate = canManage && !creating && !savedDraft && !!sites.data;
+    const openRef = useRef(true);
+    useEffect(() => {
+        openRef.current = true;
+        return () => {
+            openRef.current = false;
+        };
+    }, []);
     const open = (site: number) => navigate(routes.plant(tenant.id, site));
     const filtered = rows.filter(
         (site) =>
@@ -224,7 +231,7 @@ export function Portfolio() {
                         onCreated={(site) =>
                             void (async () => {
                                 await refresh.workspace(tenant.id);
-                                open(site.id);
+                                if (openRef.current) open(site.id);
                             })()
                         }
                     />

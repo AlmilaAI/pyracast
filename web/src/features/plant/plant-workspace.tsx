@@ -31,7 +31,6 @@ import { usePageTitle } from "@/ui/page-title";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
-import { PendingPlantSummary } from "./pending-plant-summary";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
@@ -39,6 +38,12 @@ import { latestPlant } from "./workspace/latest-plant";
 import { usePlantNavigation } from "./workspace/navigation";
 import { SettingsSection } from "./workspace/settings-section";
 
+const PendingPlantSummary = dynamic(() =>
+    import("./pending-plant-summary").then(
+        (module) => module.PendingPlantSummary,
+        sectionUnavailable,
+    ),
+);
 const Outages = dynamic(() =>
     import("./outages").then((module) => module.Outages, sectionUnavailable),
 );
@@ -141,11 +146,11 @@ export function PlantWorkspace({
     usePageTitle(`${t(tab)} · ${currentName}`);
     const arrivalAnnouncement = isPending ? t("resubmitted") : common("saved");
     useEffect(() => {
-        if (!consumeCreatedPlantArrival(tenantId, regionId)) return;
+        if (!consumeCreatedPlantArrival(tenantId, regionId, tab)) return;
         window.scrollTo(0, 0);
         headingRef.current?.focus({ preventScroll: true });
         announce(arrivalAnnouncement);
-    }, [tenantId, regionId, announce, arrivalAnnouncement]);
+    }, [tenantId, regionId, tab, announce, arrivalAnnouncement]);
     useShownPlant({
         tenant: tenantId,
         site: regionId,

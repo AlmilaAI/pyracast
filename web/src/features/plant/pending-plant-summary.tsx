@@ -10,7 +10,15 @@ import { routes } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { AssumedBadge } from "@/features/portfolio/assumed-badge";
 import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
+import {
+    REGISTRATION_ANSWER_ROW_ORDER,
+    REGISTRATION_ASSUMED_ROW_ORDER,
+    capitalizeValue,
+    registrationRowLabels,
+    type RegistrationSummaryRowKey,
+} from "@/features/portfolio/registration-summary-rows";
 import { ContactText } from "./contact-text";
 import { formatForecastNotice, resolveForecastNotice } from "./forecast-notice";
 import { pendingRefusalReasons } from "./pending-refusals";
@@ -71,8 +79,7 @@ export function PendingPlantSummary({
     const withAssumed = (value: ReactNode, source?: string) =>
         source === "assumed" ? (
             <>
-                {value}
-                <span className="assumed-badge">{onboarding("assumed")}</span>
+                {value} <AssumedBadge label={onboarding("assumed")} />
             </>
         ) : (
             value
@@ -80,6 +87,7 @@ export function PendingPlantSummary({
 
     const isEastWest =
         arrays.length === 2 && a0?.mount === "fixed" && a1?.mount === "fixed";
+    const isSingleFixed = arrays.length === 1 && a0?.mount === "fixed";
 
     const joinNodes = (items: ReactNode[], sep: string) =>
         items.map((item, idx) => (
@@ -99,28 +107,12 @@ export function PendingPlantSummary({
                 : layout(`mount.${mount}`);
         if (a0.mount === "other")
             return `${onboarding("mountCard.other")}${a0.other_description ? `: ${a0.other_description}` : ""}`;
-        const tiltOf = (a: (typeof arrays)[number], p = "") =>
-            withAssumed(
-                `${p}${layout("tilt", { deg: fmt(a.tilt!) })}`,
-                a.field_sources.tilt,
-            );
         if (isEastWest)
-            return joinNodes(
-                [
-                    cardOf(a0),
-                    joinNodes(
-                        arrays.map((a) => {
-                            const s = onboarding(
-                                a.azimuth === 90 || a.position === 1
-                                    ? "eastSide"
-                                    : "westSide",
-                            );
-                            return a.tilt != null ? tiltOf(a, `${s}: `) : s;
-                        }),
-                        ", ",
-                    ),
-                ],
-                " · ",
+            return `${cardOf(a0)} · ${onboarding("directionOption.east_west")}`;
+        const tiltOf = (a: (typeof arrays)[number]) =>
+            withAssumed(
+                capitalizeValue(layout("tilt", { deg: fmt(a.tilt!) }), locale),
+                a.field_sources.tilt,
             );
         return joinNodes(
             arrays.map((a) => {
@@ -136,16 +128,19 @@ export function PendingPlantSummary({
                         arrays.length > 1 &&
                             layout("arrayNumber", { number: position }),
                         cardOf(a),
-                        tilt != null && tiltOf(a),
+                        !isSingleFixed && tilt != null && tiltOf(a),
                         mount === "fixed" &&
                         (az === null || fs.azimuth === "assumed")
                             ? onboarding("directionNotKnown")
                             : az != null &&
                               withAssumed(
-                                  formatLayoutDirection(
-                                      { kind: "facing", azimuth: az },
+                                  capitalizeValue(
+                                      formatLayoutDirection(
+                                          { kind: "facing", azimuth: az },
+                                          locale,
+                                          layout,
+                                      ),
                                       locale,
-                                      layout,
                                   ),
                                   fs.azimuth,
                               ),
@@ -160,36 +155,38 @@ export function PendingPlantSummary({
     const consumer = currentRegime?.feeds_consumer_at_connection_point;
     const isOwnSite = lk === "unlicensed" && consumer === true;
     const isAllGrid = lk === "unlicensed" && consumer === false;
-    const exportLimitLabel = onboarding("exportLimitLabel");
-    const powerQuestionSubject = isLicensed
-        ? onboarding("licensedPowerQuestion")
-        : isAllGrid || isOwnSite
-          ? onboarding("unlicensedPowerQuestion")
-          : exportLimitLabel;
+    const summaryLicenceKind = isLicensed
+        ? "licensed"
+        : isOwnSite
+          ? "unlicensed_own_site"
+          : isAllGrid
+            ? "unlicensed"
+            : null;
+    const rowLabels = registrationRowLabels(
+        onboarding,
+        config,
+        layout,
+        summaryLicenceKind,
+    );
+    const exportLimitLabel = rowLabels.export_limit;
+    const powerQuestionSubject = rowLabels.permitted_power;
 
-    const recordRows: Array<[string, ReactNode]> = [
-        [
-            onboarding("location"),
-            onboarding("coordinatePair", {
-                latitude: fmt(region.latitude),
-                longitude: fmt(region.longitude),
-            }),
-        ],
-        [onboarding("stepHeading.mount"), mountDescription()],
-    ];
-    const addRow = (term: string, value: ReactNode) =>
-        recordRows.push([term, value]);
-    if (isEastWest && a0 && a1)
-        addRow(
-            onboarding("eastWestShareLabel"),
-            withAssumed(
-                `${format.percent(Number(a0.dc_share), 2)} / ${format.percent(Number(a1.dc_share), 2)}`,
-                a0.field_sources.dc_share,
-            ),
-        );
     const lim = currentRow?.export_limit_mw;
     const inv = currentRow?.inverter_capacity_mw;
-    const invLabel = layout("inverterCapacity");
+    const invLabel = rowLabels.inverter_capacity;
+    const rowValues: Partial<Record<RegistrationSummaryRowKey, ReactNode>> = {
+        location: onboarding("coordinatePair", {
+            latitude: fmt(region.latitude),
+            longitude: fmt(region.longitude),
+        }),
+        mount: mountDescription(),
+    };
+    if (isEastWest && a0 && a1) {
+        rowValues.east_west_share = withAssumed(
+            `${format.percent(Number(a0.dc_share), 2)} / ${format.percent(Number(a1.dc_share), 2)}`,
+            a0.field_sources.dc_share,
+        );
+    }
     if (currentRow) {
         const {
             dc_capacity_mw: dc,
@@ -197,7 +194,7 @@ export function PendingPlantSummary({
             storage: { present: st },
             other_generation: { present: og },
         } = currentRow;
-        addRow(onboarding("dcPowerLabel"), formatPower(dc, "p"));
+        rowValues.dc_power = formatPower(dc, "p");
         if (inv != null) {
             const agreementMw =
                 currentRegime?.connection_power_mw ??
@@ -205,56 +202,42 @@ export function PendingPlantSummary({
                     ? inv
                     : null);
             if (isOwnSite && agreementMw != null)
-                addRow(powerQuestionSubject, formatPower(agreementMw));
-            addRow(
-                invLabel,
-                withAssumed(formatPower(inv, " AC"), s.inverter_capacity_mw),
+                rowValues.permitted_power = formatPower(agreementMw);
+            rowValues.inverter_capacity = withAssumed(
+                formatPower(inv, " AC"),
+                s.inverter_capacity_mw,
             );
         }
-        addRow(
-            s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid)
-                ? powerQuestionSubject
-                : exportLimitLabel,
-            withAssumed(
-                lim == null ? layout("notKnown") : formatPower(lim),
-                s.export_limit_mw,
-            ),
+        const limitNode = withAssumed(
+            lim == null ? layout("notKnown") : formatPower(lim),
+            s.export_limit_mw,
         );
+        if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
+            rowValues.permitted_power = limitNode;
+        else rowValues.export_limit = limitNode;
         if (isOwnSite)
-            addRow(
-                onboarding("surplusQuestion"),
-                onboarding(
-                    `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,
-                ),
+            rowValues.surplus = onboarding(
+                `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,
             );
         if (st != null && og != null)
-            addRow(
-                onboarding("equipmentLabel"),
-                onboarding(
-                    !st && !og
-                        ? "equipmentNoneSummary"
-                        : `equipmentOption.${st && og ? "both" : st ? "storage" : "other_generation"}`,
-                ),
+            rowValues.equipment = onboarding(
+                !st && !og
+                    ? "equipmentNoneSummary"
+                    : `equipmentOption.${st && og ? "both" : st ? "storage" : "other_generation"}`,
             );
     }
     if (params) {
-        addRow(
-            config("measurementPoint"),
-            withAssumed(
-                config(
-                    params.measurement_basis === "ac_generation"
-                        ? "acGeneration"
-                        : "netExport",
-                ),
-                plant.parameters_revision === 1 && currentRegime
-                    ? "assumed"
-                    : undefined,
+        rowValues.measurement_point = withAssumed(
+            config(
+                params.measurement_basis === "ac_generation"
+                    ? "acGeneration"
+                    : "netExport",
             ),
+            plant.parameters_revision === 1 && currentRegime
+                ? "assumed"
+                : undefined,
         );
-        addRow(
-            config("productionStart"),
-            format.longDay(params.production_start),
-        );
+        rowValues.production_start = format.longDay(params.production_start);
     }
     if (currentRegime) {
         const { seller, seller_other: so, field_sources: rs } = currentRegime;
@@ -265,20 +248,61 @@ export function PendingPlantSummary({
               : isAllGrid
                 ? "unlicensed_all_grid"
                 : null;
-        addRow(
-            onboarding("stepHeading.licence"),
-            card
-                ? onboarding(`licenceCard.${card}`)
-                : label("LicenceKind", currentRegime.licence_kind),
+        rowValues.licence = card
+            ? onboarding(`licenceCard.${card}`)
+            : label("LicenceKind", currentRegime.licence_kind);
+        rowValues.seller = withAssumed(
+            `${label("SellerKind", seller)}${seller === "other" && so ? ` (${so})` : ""}`,
+            rs.seller,
         );
-        addRow(
-            onboarding("assumedSellerLabel"),
-            withAssumed(
-                `${label("SellerKind", seller)}${seller === "other" && so ? ` (${so})` : ""}`,
-                rs.seller,
-            ),
-        );
+        if (currentRegime.grid_level)
+            rowValues.grid_level = withAssumed(
+                label("GridLevel", currentRegime.grid_level),
+                rs.grid_level,
+            );
     }
+    const tiltRows: Array<[string, ReactNode]> = isEastWest
+        ? arrays.flatMap((a) => {
+              if (a.tilt == null) return [];
+              const side = onboarding(
+                  a.azimuth === 90 || a.position === 1
+                      ? "eastSide"
+                      : "westSide",
+              );
+              return [
+                  [
+                      `${side} · ${onboarding("tiltLabel")}`,
+                      withAssumed(`${fmt(a.tilt)}°`, a.field_sources.tilt),
+                  ] as [string, ReactNode],
+              ];
+          })
+        : isSingleFixed && a0?.tilt != null
+          ? [
+                [
+                    onboarding("tiltLabel"),
+                    withAssumed(`${fmt(a0.tilt)}°`, a0.field_sources.tilt),
+                ],
+            ]
+          : [];
+    const recordRows: Array<[string, ReactNode]> = [
+        ...[
+            ...REGISTRATION_ANSWER_ROW_ORDER,
+            ...REGISTRATION_ASSUMED_ROW_ORDER.filter(
+                (key) => key !== "east_west_share",
+            ),
+        ].flatMap((key) => {
+            const value = rowValues[key];
+            return value === undefined
+                ? []
+                : ([[rowLabels[key], value]] as Array<[string, ReactNode]>);
+        }),
+        ...tiltRows,
+        ...(rowValues.east_west_share !== undefined
+            ? ([
+                  [rowLabels.east_west_share, rowValues.east_west_share],
+              ] as Array<[string, ReactNode]>)
+            : []),
+    ];
 
     const missingItems: Array<
         readonly ["export_limit" | "market_code", string]
@@ -340,6 +364,7 @@ export function PendingPlantSummary({
                         const resolved = resolveForecastNotice({
                             reason: item,
                             exportLimitMw: lim,
+                            measurementBasis: params?.measurement_basis ?? null,
                             mount: a0?.mount ?? null,
                             canWrite,
                             context: "registration",
@@ -407,12 +432,13 @@ export function PendingPlantSummary({
                                 <li key={key}>
                                     <span className="review-value-row">
                                         <span>
-                                            {onboarding(`notKnown.${key}`)}
+                                            {key === "export_limit"
+                                                ? t("missingExportLimit")
+                                                : onboarding(
+                                                      "notKnown.market_code",
+                                                  )}
                                         </span>
-                                        {settingsButton(
-                                            subject,
-                                            key === "market_code",
-                                        )}
+                                        {settingsButton(subject, true)}
                                     </span>
                                 </li>
                             ))}

@@ -58,6 +58,17 @@ export function unplacedFields(
 // In kW mode, a dot followed by exact three digits (e.g. "1.200") is a Turkish thousands separator
 // and is refused rather than silently misread as 1.2 kW.
 const KW_THOUSANDS_DOT = /\.\d{3}$/;
+const KW_THOUSANDS_INTEGER = /^[1-9]\d*(?:\.\d{3})+$/;
+
+export function kwThousandsDotDigits(
+    text: string,
+    unit: PowerUnit,
+): string | null {
+    if (unit !== "kW") return null;
+    const trimmed = text.trim();
+    if (!KW_THOUSANDS_INTEGER.test(trimmed)) return null;
+    return trimmed.replaceAll(".", "");
+}
 
 function parsePowerInput(text: string, unit: PowerUnit): number | undefined {
     const trimmed = text.trim();
@@ -76,18 +87,13 @@ export function powerToMw(text: string, unit: PowerUnit): number | undefined {
     return unit === "kW" ? Number((parsed / 1000).toPrecision(12)) : parsed;
 }
 
-export function convertPowerText(
+export function otherUnitPower(
     text: string,
-    from: PowerUnit,
-    to: PowerUnit,
-    decimal: string,
-): string {
-    if (from === to) return text;
-    const parsed = parsePowerInput(text, from);
-    if (parsed === undefined || Number.isNaN(parsed)) return text;
-    const converted =
-        from === "kW"
-            ? Number((parsed / 1000).toPrecision(12))
-            : Number((parsed * 1000).toPrecision(12));
-    return String(converted).replace(".", decimal);
+    unit: PowerUnit,
+): { value: number; unit: PowerUnit } | null {
+    const parsed = parsePowerInput(text, unit);
+    if (parsed === undefined || Number.isNaN(parsed)) return null;
+    return unit === "kW"
+        ? { value: Number((parsed / 1000).toPrecision(12)), unit: "MW" }
+        : { value: Number((parsed * 1000).toPrecision(12)), unit: "kW" };
 }

@@ -1,5 +1,5 @@
 "use client";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import {
     useCallback,
     useEffect,
@@ -12,7 +12,6 @@ import type { Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
 import { useApiList, useRefresh } from "@/lib/api/query";
-import { decimalMark } from "@/lib/format/number";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
@@ -39,8 +38,9 @@ import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
 import { checkEic, normalizeEic } from "./eic";
 import {
-    convertPowerText,
+    kwThousandsDotDigits,
     onboardingSteps,
+    otherUnitPower,
     powerToMw,
     refusalTarget,
     unplacedFields,
@@ -49,7 +49,7 @@ import {
 import { EicField } from "./plant-configuration-fields";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
-    consumeCreatedPlantArrival,
+    clearCreatedPlantArrivalFor,
     markCreatedPlantArrival,
     rememberPlantPowerUnit,
 } from "./power-unit-memory";
@@ -273,8 +273,6 @@ function Wizard({
     const config = useTranslations("PlantConfiguration");
     const coord = useTranslations("CoordinateField");
     const decision = useTranslations("PlantWorkspace");
-    const locale = useLocale();
-    const decimal = useMemo(() => decimalMark(locale), [locale]);
     const writeErrorMessage = useWriteErrorMessage();
     const format = useFormat();
     const label = useLabel();
@@ -662,21 +660,6 @@ function Wizard({
         setEntered(true);
         setClearedSnapshot(null);
         setPowerUnitExplicit(true);
-        setAnswers((current) => ({
-            ...current,
-            dc_capacity_text: convertPowerText(
-                current.dc_capacity_text,
-                powerUnit,
-                next,
-                decimal,
-            ),
-            permitted_power_text: convertPowerText(
-                current.permitted_power_text,
-                powerUnit,
-                next,
-                decimal,
-            ),
-        }));
         setPowerUnit(next);
         setLocalErrors({});
     }
@@ -875,19 +858,26 @@ function Wizard({
         return true;
     }
 
+    function powerFieldError(text: string): string | undefined {
+        const mw = powerToMw(text, powerUnit);
+        if (mw !== undefined && !Number.isNaN(mw)) return undefined;
+        const withoutDot = kwThousandsDotDigits(text, powerUnit);
+        return withoutDot
+            ? t("kwThousandsDot", { value: withoutDot })
+            : t("positiveNumberRequired");
+    }
+
     function validateSize(): boolean {
         const errors: FieldErrorMap = {};
-        const dcMw = powerToMw(answers.dc_capacity_text, powerUnit);
-        if (dcMw === undefined || Number.isNaN(dcMw)) {
-            errors.dc_capacity_mw = t("positiveNumberRequired");
-        }
+        const dcError = powerFieldError(answers.dc_capacity_text);
+        if (dcError) errors.dc_capacity_mw = dcError;
         if (!answers.permitted_power_mode) {
             errors.permitted_power_mw = t("chooseOne");
         } else if (answers.permitted_power_mode === "enter") {
-            const permMw = powerToMw(answers.permitted_power_text, powerUnit);
-            if (permMw === undefined || Number.isNaN(permMw)) {
-                errors.permitted_power_mw = t("positiveNumberRequired");
-            }
+            const permittedError = powerFieldError(
+                answers.permitted_power_text,
+            );
+            if (permittedError) errors.permitted_power_mw = permittedError;
         }
         if (
             answers.licence_choice === "unlicensed_own_site" &&
@@ -977,7 +967,7 @@ function Wizard({
         running.current = true;
         const own = submission();
         setStatus({ kind: "saving", submission: own });
-        markCreatedPlantArrival(tenant, existing?.id);
+        if (existing) markCreatedPlantArrival(tenant, existing.id);
         try {
             let created: Site;
             if (existing) {
@@ -1010,7 +1000,7 @@ function Wizard({
             setStatus({ kind: "saved" });
             onCreated(created);
         } catch (error) {
-            consumeCreatedPlantArrival(tenant, existing?.id);
+            if (existing) clearCreatedPlantArrivalFor(tenant, existing.id);
             if (!open.current) return;
             refuse(error, "save");
         } finally {
@@ -1059,6 +1049,17 @@ function Wizard({
         answers.permitted_power_mode === "enter"
             ? powerToMw(answers.permitted_power_text, powerUnit)
             : undefined;
+    const dcOther = otherUnitPower(answers.dc_capacity_text, powerUnit);
+    const dcEquivalent = dcOther
+        ? `= ${format.recorded(dcOther.value)}\u00a0${dcOther.unit}p`
+        : undefined;
+    const permittedOther =
+        answers.permitted_power_mode === "enter"
+            ? otherUnitPower(answers.permitted_power_text, powerUnit)
+            : null;
+    const permittedEquivalent = permittedOther
+        ? `= ${format.recorded(permittedOther.value)}\u00a0${permittedOther.unit}`
+        : undefined;
     const dcHighWarning =
         dcMw !== undefined && !Number.isNaN(dcMw) && dcMw > 1000
             ? t("warningDcHigh")
@@ -1450,6 +1451,7 @@ function Wizard({
                                     onChange={(dc_capacity_text) =>
                                         updateAnswers({ dc_capacity_text })
                                     }
+                                    equivalent={dcEquivalent}
                                     hint={t("dcPowerHint")}
                                     warning={dcHighWarning}
                                     error={fieldErrors.dc_capacity_mw}
@@ -1475,6 +1477,7 @@ function Wizard({
                                     onTextChange={(permitted_power_text) =>
                                         updateAnswers({ permitted_power_text })
                                     }
+                                    equivalent={permittedEquivalent}
                                     warning={permittedAboveWarning}
                                     error={fieldErrors.permitted_power_mw}
                                 />

@@ -10,19 +10,29 @@ import {
     sameLocation,
 } from "../src/features/portfolio/site-location";
 import {
-    convertPowerText,
+    kwThousandsDotDigits,
     onboardingSteps,
+    otherUnitPower,
     powerToMw,
     refusalTarget,
     unplacedFields,
 } from "../src/features/portfolio/onboarding-steps";
 import { decimalValue } from "../src/features/portfolio/decimal";
 import {
+    clearCreatedPlantArrivalFor,
     consumeCreatedPlantArrival,
+    discardAbandonedPlantArrival,
     markCreatedPlantArrival,
 } from "../src/features/portfolio/power-unit-memory";
 import { resolveForecastNotice } from "../src/features/plant/forecast-notice";
 import { pendingRefusalReasons } from "../src/features/plant/pending-refusals";
+import {
+    REGISTRATION_ANSWER_ROW_ORDER,
+    REGISTRATION_ASSUMED_ROW_ORDER,
+    capitalizeValue,
+    registrationRowLabels,
+    type RegistrationSummaryRowKey,
+} from "../src/features/portfolio/registration-summary-rows";
 import { matchesSearch } from "../src/features/portfolio/portfolio-search";
 import { coordinatePastes } from "./support/coordinate-pastes";
 import coordinateRows from "./support/coordinate-values.json";
@@ -247,7 +257,7 @@ test("five-screen registration steps follow where, mount, licence, size, review 
     expect(refusalTarget(["unknown_field"], false)).toBeNull();
 });
 
-test("power parsing, unit conversion, and decimalValue reject thousands dots and invalid numbers", () => {
+test("power parsing, thousands-dot detection, and decimalValue reject thousands dots and invalid numbers", () => {
     expect(decimalValue("  ")).toBeUndefined();
     expect(decimalValue("12,5")).toBe(12.5);
     expect(decimalValue("1e999")).toBeNaN();
@@ -259,11 +269,14 @@ test("power parsing, unit conversion, and decimalValue reject thousands dots and
     expect(powerToMw("1200", "kW")).toBe(1.2);
     expect(powerToMw("1.2", "MW")).toBe(1.2);
 
-    expect(convertPowerText("1200", "kW", "kW", ".")).toBe("1200");
-    expect(convertPowerText("", "kW", "MW", ".")).toBe("");
-    expect(convertPowerText("1.200", "kW", "MW", ".")).toBe("1.200");
-    expect(convertPowerText("1200", "kW", "MW", ",")).toBe("1,2");
-    expect(convertPowerText("1,2", "MW", "kW", ",")).toBe("1200");
+    expect(kwThousandsDotDigits("1.200", "kW")).toBe("1200");
+    expect(kwThousandsDotDigits("2.500", "kW")).toBe("2500");
+    expect(kwThousandsDotDigits("1.200.000", "kW")).toBe("1200000");
+    expect(kwThousandsDotDigits("1.200", "MW")).toBeNull();
+    expect(kwThousandsDotDigits("1200", "kW")).toBeNull();
+    expect(kwThousandsDotDigits("0.000", "kW")).toBeNull();
+    expect(kwThousandsDotDigits("-1.200", "kW")).toBeNull();
+    expect(kwThousandsDotDigits("abc.123", "kW")).toBeNull();
 });
 
 test("pendingRefusalReasons collects simultaneous refusals only when the server returned a primary reason", () => {
@@ -359,6 +372,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "unsupported_export_limit",
             exportLimitMw: null,
+            measurementBasis: "net_export",
             canWrite: true,
             context: "registration",
             licenceKind: "licensed",
@@ -373,6 +387,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "unsupported_export_limit",
             exportLimitMw: null,
+            measurementBasis: "net_export",
             canWrite: true,
             context: "registration",
             licenceKind: "unlicensed",
@@ -387,6 +402,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "unsupported_export_limit",
             exportLimitMw: null,
+            measurementBasis: "net_export",
             canWrite: false,
             context: "registration",
             licenceKind: "unlicensed",
@@ -401,6 +417,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "unsupported_export_limit",
             exportLimitMw: null,
+            measurementBasis: "net_export",
             canWrite: true,
             context: "settings",
             licenceKind: null,
@@ -413,6 +430,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "unsupported_export_limit",
             exportLimitMw: null,
+            measurementBasis: "net_export",
             canWrite: false,
             context: "settings",
             licenceKind: null,
@@ -421,10 +439,30 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         namespace: "PlantConfiguration",
         key: "forecastNotice.unknown_export_limit_readonly",
     });
+    for (const basis of ["ac_generation", null] as const) {
+        for (const context of ["settings", "registration"] as const) {
+            for (const canWrite of [true, false]) {
+                expect(
+                    resolveForecastNotice({
+                        reason: "unsupported_export_limit",
+                        exportLimitMw: null,
+                        measurementBasis: basis,
+                        canWrite,
+                        context,
+                        licenceKind: "unlicensed_own_site",
+                    }),
+                ).toEqual({
+                    namespace: "PlantConfiguration",
+                    key: "forecastNotice.unsupported_export_limit",
+                });
+            }
+        }
+    }
     expect(
         resolveForecastNotice({
             reason: "missing_inverter_capacity",
             exportLimitMw: null,
+            measurementBasis: "ac_generation",
             canWrite: true,
             context: "registration",
             licenceKind: "unlicensed_own_site",
@@ -439,6 +477,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "missing_inverter_capacity",
             exportLimitMw: 0,
+            measurementBasis: "ac_generation",
             canWrite: true,
             context: "registration",
             licenceKind: "unlicensed_own_site",
@@ -453,6 +492,7 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         resolveForecastNotice({
             reason: "missing_inverter_capacity",
             exportLimitMw: null,
+            measurementBasis: "ac_generation",
             canWrite: false,
             context: "registration",
             licenceKind: "unlicensed_own_site",
@@ -465,15 +505,131 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
     });
 });
 
-test("created-plant arrival is consumed once per tenant and region and cleared on refusal", () => {
-    expect(consumeCreatedPlantArrival(1, 901)).toBe(false);
+test("created-plant arrival is consumed once on forecast, discarded on non-landing sections and routes, and cleared only for matching refusal", () => {
+    expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(false);
     markCreatedPlantArrival(1, 901);
-    expect(consumeCreatedPlantArrival(1, 902)).toBe(false);
-    expect(consumeCreatedPlantArrival(2, 901)).toBe(false);
-    expect(consumeCreatedPlantArrival(1, 901)).toBe(true);
-    expect(consumeCreatedPlantArrival(1, 901)).toBe(false);
+    expect(consumeCreatedPlantArrival(1, 902, "forecast")).toBe(false);
+    expect(consumeCreatedPlantArrival(2, 901, "forecast")).toBe(false);
+    expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(true);
+    expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(false);
 
-    markCreatedPlantArrival(1, 903);
-    expect(consumeCreatedPlantArrival(1, 903)).toBe(true);
-    expect(consumeCreatedPlantArrival(1, 903)).toBe(false);
+    for (const section of ["settings", "production", "outages"] as const) {
+        markCreatedPlantArrival(1, 903);
+        expect(consumeCreatedPlantArrival(1, 903, section)).toBe(false);
+        expect(consumeCreatedPlantArrival(1, 903, "forecast")).toBe(false);
+    }
+
+    markCreatedPlantArrival(1, 901);
+    clearCreatedPlantArrivalFor(1, 901);
+    expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(false);
+
+    markCreatedPlantArrival(1, 905);
+    clearCreatedPlantArrivalFor(1, 901);
+    expect(consumeCreatedPlantArrival(1, 905, "forecast")).toBe(true);
+
+    for (const kept of [
+        "/app/w/1/plants/904/",
+        "/app/w/1/plants/904",
+        "/app/w/1/plants/904/forecast/",
+        "/app/w/1/plants/904/forecast",
+    ]) {
+        markCreatedPlantArrival(1, 904);
+        discardAbandonedPlantArrival(kept);
+        expect(consumeCreatedPlantArrival(1, 904, "forecast")).toBe(true);
+    }
+    for (const nonLanding of [
+        "/app/w/1/",
+        "/app/w/1/inbox/",
+        "/app/w/1/plants/905/forecast/",
+        "/app/w/2/plants/904/forecast/",
+        "/app/w/1/plants/904/settings/",
+    ]) {
+        markCreatedPlantArrival(1, 904);
+        discardAbandonedPlantArrival(nonLanding);
+        expect(consumeCreatedPlantArrival(1, 904, "forecast")).toBe(false);
+    }
+});
+
+test("otherUnitPower converts valid power figures to the complementary unit and rejects invalid forms", () => {
+    expect(otherUnitPower("900", "MW")).toEqual({
+        value: 900000,
+        unit: "kW",
+    });
+    expect(otherUnitPower("800", "kW")).toEqual({
+        value: 0.8,
+        unit: "MW",
+    });
+    expect(otherUnitPower("0,8", "MW")).toEqual({
+        value: 800,
+        unit: "kW",
+    });
+    expect(otherUnitPower("", "MW")).toBeNull();
+    expect(otherUnitPower("0", "MW")).toBeNull();
+    expect(otherUnitPower("-5", "MW")).toBeNull();
+    expect(otherUnitPower("1.200", "kW")).toBeNull();
+});
+
+test("registration summary row order and labels share one canonical definition", () => {
+    expect(REGISTRATION_ANSWER_ROW_ORDER).toEqual([
+        "location",
+        "mount",
+        "licence",
+        "dc_power",
+        "permitted_power",
+        "surplus",
+        "production_start",
+        "equipment",
+    ]);
+    expect(REGISTRATION_ASSUMED_ROW_ORDER).toEqual([
+        "measurement_point",
+        "seller",
+        "grid_level",
+        "inverter_capacity",
+        "export_limit",
+        "east_west_share",
+    ]);
+
+    const onboarding = (key: string) => `onboarding:${key}`;
+    const config = (key: string) => `config:${key}`;
+    const layout = (key: string) => `layout:${key}`;
+
+    const licensed = registrationRowLabels(
+        onboarding,
+        config,
+        layout,
+        "licensed",
+    );
+    const unlicensed = registrationRowLabels(
+        onboarding,
+        config,
+        layout,
+        "unlicensed_own_site",
+    );
+    const fallback = registrationRowLabels(onboarding, config, layout, null);
+
+    expect(licensed.permitted_power).toBe("onboarding:licensedPowerQuestion");
+    expect(unlicensed.permitted_power).toBe(
+        "onboarding:unlicensedPowerQuestion",
+    );
+    expect(fallback.permitted_power).toBe("onboarding:exportLimitLabel");
+    expect(licensed.production_start).toBe("config:productionStart");
+    expect(licensed.measurement_point).toBe("config:measurementPoint");
+    expect(licensed.inverter_capacity).toBe("layout:inverterCapacity");
+
+    const allKeys: readonly RegistrationSummaryRowKey[] = [
+        ...REGISTRATION_ANSWER_ROW_ORDER,
+        ...REGISTRATION_ASSUMED_ROW_ORDER,
+    ];
+    expect(Object.keys(licensed)).toEqual(allKeys);
+});
+
+test("capitalizeValue respects locale casing rules including Turkish dotted i", () => {
+    expect(capitalizeValue("", "en")).toBe("");
+    expect(capitalizeValue("tilt 10°", "en")).toBe("Tilt 10°");
+    expect(capitalizeValue("facing south", "en")).toBe("Facing south");
+    expect(capitalizeValue("eğim 10°", "tr")).toBe("Eğim 10°");
+    expect(capitalizeValue("güneye dönük", "tr")).toBe("Güneye dönük");
+    expect(capitalizeValue("inverter", "tr")).toBe("İnverter");
+    expect(capitalizeValue("inverter", "en")).toBe("Inverter");
+    expect(capitalizeValue("ışık", "tr")).toBe("Işık");
 });

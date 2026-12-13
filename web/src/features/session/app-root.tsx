@@ -43,6 +43,7 @@ import { Brand } from "@/ui/brand";
 import { useErrorMessage } from "@/ui/form";
 import { LiveRegion } from "@/ui/live-region";
 import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitation";
+import { discardAbandonedPlantArrival } from "@/features/portfolio/power-unit-memory";
 import { clearAllPlantDrafts } from "@/features/portfolio/registration-draft-clear";
 import { openProviderLanding } from "@/features/auth/provider-return";
 import { useLanguageHandoff } from "./language-handoff";
@@ -57,6 +58,10 @@ clearInvitationWith(clearWorkspaceInvitation);
 clearDraftsWith(clearAllPlantDrafts);
 
 export function AppRoot({ children }: { children: ReactNode }) {
+    const pathname = usePathname();
+    useEffect(() => {
+        discardAbandonedPlantArrival(pathname);
+    }, [pathname]);
     const [client] = useState(createQueryClient);
     useEffect(() => forgetSupportDataWith(() => client.clear()), [client]);
     const { session, failure, fail, clear, retry } = useSessionBootstrap();

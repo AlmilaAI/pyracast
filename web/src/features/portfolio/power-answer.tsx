@@ -50,6 +50,7 @@ export function NumberWithUnit({
     unit,
     value,
     onChange,
+    equivalent,
     hint,
     warning,
     error,
@@ -59,6 +60,7 @@ export function NumberWithUnit({
     unit: string;
     value: string;
     onChange: (next: string) => void;
+    equivalent?: string;
     hint?: string;
     warning?: string;
     error?: string;
@@ -66,6 +68,7 @@ export function NumberWithUnit({
     const id = useId();
     const describedBy =
         [
+            equivalent && `${id}-equivalent`,
             hint && `${id}-hint`,
             warning && `${id}-warning`,
             error && `${id}-error`,
@@ -93,6 +96,14 @@ export function NumberWithUnit({
                     {unit}
                 </span>
             </div>
+            {equivalent && (
+                <span
+                    className="field-hint field-equivalent"
+                    id={`${id}-equivalent`}
+                >
+                    {equivalent}
+                </span>
+            )}
             {hint && (
                 <span className="field-hint" id={`${id}-hint`}>
                     {hint}
@@ -119,6 +130,7 @@ export function PowerAnswer({
     text,
     onModeChange,
     onTextChange,
+    equivalent,
     warning,
     error,
 }: {
@@ -128,18 +140,30 @@ export function PowerAnswer({
     text: string;
     onModeChange: (next: "enter" | "not_sure") => void;
     onTextChange: (next: string) => void;
+    equivalent?: string;
     warning?: string;
     error?: string;
 }) {
     const t = useTranslations("PlantOnboarding");
     const id = useId();
     const enterLabel = t("enterPowerInUnit", { unit });
-    const describedBy =
+    const fieldsetDescribedBy =
         [warning && `${id}-warning`, error && `${id}-error`]
             .filter(Boolean)
             .join(" ") || undefined;
+    const inputDescribedBy =
+        [
+            equivalent && `${id}-equivalent`,
+            warning && `${id}-warning`,
+            error && `${id}-error`,
+        ]
+            .filter(Boolean)
+            .join(" ") || undefined;
     return (
-        <fieldset className="choice-cards" aria-describedby={describedBy}>
+        <fieldset
+            className="choice-cards"
+            aria-describedby={fieldsetDescribedBy}
+        >
             <legend>{legend}</legend>
             <div className="choice-cards-grid">
                 <label
@@ -172,7 +196,7 @@ export function PowerAnswer({
                                 aria-label={`${legend} (${unit})`}
                                 value={text}
                                 aria-invalid={error ? true : undefined}
-                                aria-describedby={describedBy}
+                                aria-describedby={inputDescribedBy}
                                 onChange={(event) =>
                                     onTextChange(event.currentTarget.value)
                                 }
@@ -181,6 +205,14 @@ export function PowerAnswer({
                                 {unit}
                             </span>
                         </div>
+                        {equivalent && (
+                            <span
+                                className="field-hint field-equivalent"
+                                id={`${id}-equivalent`}
+                            >
+                                {equivalent}
+                            </span>
+                        )}
                         {warning && (
                             <span
                                 className="field-hint field-warning"
