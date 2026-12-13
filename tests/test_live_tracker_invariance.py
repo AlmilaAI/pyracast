@@ -7,6 +7,7 @@ import pytest
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.serializers.json import DjangoJSONEncoder
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Member, Site
@@ -22,9 +23,11 @@ from pyracast.method_forecasts.outage_sources import current_reference_series
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.forecasting import forecast_payload
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, PlantMethodFacts
 from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.transfer import transfer_model
 from tests.support.method_issues import HISTORY_FROM, fake_version
@@ -347,3 +350,53 @@ def test_live_tracker_real_open_blend_v2_output_and_digests_stay_unchanged() -> 
     v3_output = open_blend_v3(inputs)
     assert v3_output.version == "open-blend-v3"
     assert repr(v3_output.days) == repr(output.days)
+
+
+def test_reconcile_leaves_enrolled_live_tracker_revisions_and_replay_digests_unchanged(
+    morning: Morning,
+) -> None:
+    morning.now = REFERENCE - HOUR
+    morning.meter_day(TODAY - 2 * DAY, 15.0)
+    morning.meter_day(TODAY - DAY, 18.0)
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    deliver_method_issue(morning.job().pk)
+
+    before_revisions = list(
+        PlantMethodFacts.objects.filter(plant=morning.plant)
+        .order_by("revision")
+        .values_list("pk", "revision", "altitude_m", "history_from", "actor_id", "reason")
+    )
+    issued = list(morning.rows())
+    before_digests = [
+        (
+            row.target_date,
+            row.inputs["history_sha256"],
+            row.inputs["meter_sha256"],
+            row.inputs["facts_sha256"],
+            row.inputs["layout_sha256"],
+        )
+        for row in issued
+    ]
+
+    quiet = REFERENCE + 4 * HOUR
+    morning.now = quiet
+    dict(phases(register_actors(StubBroker()), quiet))["reconcile"]()
+
+    after_revisions = list(
+        PlantMethodFacts.objects.filter(plant=morning.plant)
+        .order_by("revision")
+        .values_list("pk", "revision", "altitude_m", "history_from", "actor_id", "reason")
+    )
+    assert after_revisions == before_revisions
+    for row, expected in zip(issued, before_digests, strict=True):
+        replayed = prepare_recorded_issue(row)
+        assert recorded_inputs_match(row, replayed)
+        assert (
+            row.target_date,
+            replayed.manifest["history_sha256"],
+            replayed.manifest["meter_sha256"],
+            replayed.manifest["facts_sha256"],
+            replayed.manifest["layout_sha256"],
+        ) == expected

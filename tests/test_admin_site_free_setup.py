@@ -210,8 +210,8 @@ def test_lists_show_latest_forecast_and_hide_connection_for_a_plant_without_a_si
 @pytest.mark.parametrize(
     ("language", "latest", "empty", "missing"),
     [
-        ("en", "Latest forecast", "No forecast yet.", "Forecast details missing."),
-        ("tr", "Son tahmin", "Henüz tahmin yok.", "Tahmin bilgileri eksik."),
+        ("en", "Latest forecast", "No forecast yet.", "Waiting for weather data."),
+        ("tr", "Son tahmin", "Henüz tahmin yok.", "Hava verileri bekleniyor."),
     ],
 )
 def test_approved_plant_without_a_site_shows_its_first_issue(
@@ -247,16 +247,17 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
 
 
 @pytest.mark.parametrize(
-    ("language", "warning"),
-    [("en", "Forecast details missing."), ("tr", "Tahmin bilgileri eksik.")],
+    ("language", "waiting"),
+    [("en", "Waiting for weather data."), ("tr", "Hava verileri bekleniyor.")],
 )
-def test_missing_forecast_details_use_a_warning_callout(
-    site_free: SiteFree, language: str, warning: str
+def test_missing_forecast_details_use_a_plain_waiting_notice(
+    site_free: SiteFree, language: str, waiting: str
 ) -> None:
     assert approve_without_site(site_free).status_code == 302
     html = get_html(site_free.client, plant_url(site_free.region), language)
 
-    assert f'<p class="callout callout--warn">{warning}</p>' in html
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert f'<p class="callout callout--warn">{waiting}</p>' not in html
 
 
 @pytest.fixture

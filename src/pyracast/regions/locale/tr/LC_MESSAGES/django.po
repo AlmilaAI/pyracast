@@ -918,6 +918,9 @@ msgstr "İşlem gereken bağlantılar"
 msgid "Consumers"
 msgstr "Tüketiciler"
 
+msgid "Corrected by %(actor)s on %(date)s"
+msgstr "%(date)s tarihinde %(actor)s tarafından düzeltildi"
+
 msgid "Could not collect the plan: %(days)s"
 msgstr "Plan alınamadı: %(days)s"
 
@@ -1465,9 +1468,6 @@ msgstr "Tahmin kontrolü"
 msgid "Forecast details"
 msgstr "Tahmin bilgileri"
 
-msgid "Forecast details missing."
-msgstr "Tahmin bilgileri eksik."
-
 msgid "Forecast details saved."
 msgstr "Tahmin bilgileri kaydedildi."
 
@@ -1525,6 +1525,9 @@ msgstr "Başlangıç"
 
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"
+
+msgid "From weather data"
+msgstr "Hava verilerinden"
 
 msgid "Gathering initial history before first forecast."
 msgstr "İlk tahmin için başlangıç geçmişi toplanıyor."
@@ -3502,6 +3505,12 @@ msgstr ""
 "Günlük toplamayı yeniden başlatmak için doğrulanmış piyasa birimleriyle yeni"
 " bir geçerlilik tarihli eşleme oluşturun."
 
+msgid "Set automatically"
+msgstr "Otomatik belirlendi"
+
+msgid "Set by %(actor)s on %(date)s"
+msgstr "%(date)s tarihinde %(actor)s tarafından girildi"
+
 msgid "Settings"
 msgstr "Ayarlar"
 
@@ -4726,6 +4735,9 @@ msgstr "Üretim verisi bekleniyor"
 
 msgid "Waiting for provider publication"
 msgstr "Sağlayıcının yayımlaması bekleniyor"
+
+msgid "Waiting for weather data."
+msgstr "Hava verileri bekleniyor."
 
 msgid "Waiting messages"
 msgstr "Bekleyen mesajlar"

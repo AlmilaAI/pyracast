@@ -42,6 +42,8 @@ from pyracast.plants.layout import (
 )
 from pyracast.plants.models import (
     CapacityOrigin,
+    MethodIssue,
+    MethodIssueOrigin,
     MethodIssueStatus,
     MountKind,
     Plant,
@@ -809,7 +811,27 @@ def test_capacity_save_and_check_edge_branches(monkeypatch: pytest.MonkeyPatch) 
 def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    served_sys, _ = make_plant(monkeypatch, mounting_type="tracking", label="served")
+    served_sys, served_plant = make_plant(monkeypatch, mounting_type="tracking", label="served")
+    served_facts = enroll(served_sys, served_plant, monkeypatch, at=NOW)
+    MethodIssue.objects.create(
+        plant=served_plant,
+        configuration=served_plant.current_configuration,
+        facts=served_facts,
+        capacity=current_capacity(served_plant.pk),
+        version="open-blend-v4",
+        slot_at=NOW,
+        reference_at=NOW,
+        target_date=NOW.date(),
+        cutoff_at=NOW,
+        issued_at=NOW,
+        mode="paid",
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        payloads={},
+        steps=[],
+        outage_scenarios={},
+        inputs={},
+    )
     make_plant(monkeypatch, mounting_type="fixed", label="fixed-unserved")
     zero_sys, zero_plant = make_plant(monkeypatch, mounting_type="tracking", label="zero-export")
     equip_sys, equip_plant = make_plant(monkeypatch, mounting_type="tracking", label="with-storage")

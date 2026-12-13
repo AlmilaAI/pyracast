@@ -11,7 +11,9 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Open-Meteo bills one call per 10 variables and two weeks of hours
   ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
 - Stored runs are immutable; a refetch adds a version. Runs belong to a grid point, not a plant: plants in one
-  cell (`src/pyracast/hosted_weather/points.py`) share them, and a move out of the cell needs new history.
+  cell (`src/pyracast/hosted_weather/points.py`) share them, and a move out of the cell needs new history. A
+  cell's earliest-fetched held run supplies a plant's automatic altitude and is protected (`PROTECT`) while
+  referenced by `PlantMethodFacts`.
 
 ## History loads
 - Approving a plant admitted by `pyracast.plants.layout.layout_refusal` in a supported time zone opens a

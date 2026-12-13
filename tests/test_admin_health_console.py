@@ -144,7 +144,7 @@ def test_operations_lists_calibrations_behind_their_health_check(
 
     overview = client.get("/admin/")
     checks = {check.key: check for check in overview.context["health_summary"].checks}
-    assert set(checks) == {"failed_calibrations"}
+    assert set(checks) == {"failed_calibrations", "plants_not_forecast_yet"}
     assert checks["failed_calibrations"].action_url == (
         "/admin/operations/?issue=failed_calibrations#calibrations-title"
     )
@@ -651,7 +651,11 @@ def test_running_calibrations_are_not_a_health_problem(monkeypatch: pytest.Monke
     )
     client = console("en")
 
-    assert client.get("/admin/").context["health_summary"].checks == ()
+    page = client.get("/admin/")
+    assert page.context["health"].healthy is True
+    assert [check.key for check in page.context["health_summary"].checks] == [
+        "plants_not_forecast_yet"
+    ]
 
 
 WAITING_STEP_TEXTS = {

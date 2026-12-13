@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from dramatiq import Actor
 
 from pyracast.background.deadlines import PUBLISH_BATCH
@@ -51,6 +51,7 @@ from pyracast.update_clock import (
 from .assemble import slot_day
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
+from .inputs import facts_in_cell_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .slots import WAITING, claimable_slots, issuable, morning_to_open
 
@@ -85,12 +86,17 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
 
 
 def _schedule_enrolled(now: datetime) -> None:
-    opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=morning_of(now))
+    reference = morning_of(now)
+    opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=reference)
     enrolled = (
-        PlantMethodFacts.objects.filter(active_plant("plant__"), ~Exists(opened))
+        facts_in_cell_queryset(
+            coordinate_decimal_sql("plant__region__latitude"),
+            coordinate_decimal_sql("plant__region__longitude"),
+        )
+        .filter(active_plant("plant__"), ~Exists(opened), recorded_at__lte=reference)
         .exclude(plant_id__in=DEFERRED.active(now))
         .select_related("plant__region")
-        .order_by("plant_id", "recorded_at", "pk")
+        .order_by("plant_id", "-revision")
         .distinct("plant_id")
     )
     isolate(
@@ -139,7 +145,9 @@ def _ever_issued_live_paid(now: datetime) -> QuerySet[MethodIssue]:
 
 def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     reference = missing_tomorrow_reference(now)
-    enrolled = PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=reference)
+    enrolled = facts_in_cell_queryset(OuterRef("cell_latitude"), OuterRef("cell_longitude")).filter(
+        plant_id=OuterRef("pk"), recorded_at__lte=reference
+    )
     ever_issued = _ever_issued_live_paid(now)
     saved = ever_issued.filter(reference_at__gte=reference)
     missing = Q()
@@ -149,6 +157,10 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     filters = layout_filters()
     return (
         with_latest_capacity_id(Plant.objects.active())
+        .alias(
+            cell_latitude=coordinate_decimal_sql("region__latitude"),
+            cell_longitude=coordinate_decimal_sql("region__longitude"),
+        )
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
@@ -162,32 +174,11 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
 
 
 def not_forecast_yet_region_ids(now: datetime) -> QuerySet[Plant, int]:
-    open_history = WeatherHistoryLoad.objects.filter(
-        plant_id=OuterRef("pk"),
-        region_revision=OuterRef("region__revision"),
-        status__in=OPEN_WEATHER_HISTORY_STATUSES,
-    )
     ever_issued = _ever_issued_live_paid(now)
-    latest_facts = (
-        PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now)
-        .order_by("-revision")
-        .annotate(
-            lat_d=coordinate_decimal_sql("latitude"),
-            lon_d=coordinate_decimal_sql("longitude"),
-        )
-    )
     filters = layout_filters()
-    facts_in_cell = Q(
-        latest_facts_lat=coordinate_decimal_sql("region__latitude"),
-        latest_facts_lon=coordinate_decimal_sql("region__longitude"),
-    )
-    warming_up = filters.computable & ~Exists(ever_issued) & (Exists(open_history) | facts_in_cell)
+    warming_up = filters.computable & Q(region__timezone__in=QUALIFIED_ZONES) & ~Exists(ever_issued)
     return (
         with_latest_capacity_id(Plant.objects.active())
-        .alias(
-            latest_facts_lat=Subquery(latest_facts.values("lat_d")[:1]),
-            latest_facts_lon=Subquery(latest_facts.values("lon_d")[:1]),
-        )
         .filter(region__status=RegionStatus.APPROVED)
         .filter(filters.refusal | warming_up)
         .values_list("region_id", flat=True)

@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from html.parser import HTMLParser
 from importlib import import_module
 
 import pytest
@@ -6,11 +7,16 @@ from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import Client
 from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
+from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import (
     DeclareLayout,
@@ -44,9 +50,9 @@ def plant_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def approved_plant(
-    *, mounting_type: str = "tracking", first_day: date = START
+    *, mounting_type: str = "tracking", first_day: date = START, label: str = ""
 ) -> tuple[System, Plant]:
-    system = make_system(approved=True)
+    system = make_system(approved=True, label=label)
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -430,3 +436,274 @@ def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> Non
         operator.proposed_facts(plant, NOW.date())
 
     assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+
+
+def _seed_cell_run(latitude: float, longitude: float, elevation: float) -> HostedRun:
+    lat, lon = coordinate_decimal(latitude), coordinate_decimal(longitude)
+    return HostedRun.objects.create(
+        model="icon_global",
+        kind="fixed_24h",
+        first_hour=NOW.replace(hour=0, minute=0),
+        hour_count=24,
+        latitude=lat,
+        longitude=lon,
+        mode="paid",
+        cell_latitude=float(lat),
+        cell_longitude=float(lon),
+        elevation_m=elevation,
+        ghi=[100] * 24,
+        dni=[100] * 24,
+        dhi=[100] * 24,
+        temperature_2m=[20] * 24,
+        wind_speed_10m=[3] * 24,
+        request={},
+        fetched_at=NOW - timedelta(hours=1),
+        sha256="c" * 64,
+    )
+
+
+class _ForecastDetailsParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_section = False
+        self._section_depth = 0
+        self._in_facts = False
+        self._tag: str | None = None
+        self._buffer: list[str] = []
+        self._term: str | None = None
+        self.entries: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "section":
+            if self._in_section:
+                self._section_depth += 1
+            elif attr_map.get("aria-labelledby") == "forecast-details-title":
+                self._in_section = True
+                self._section_depth = 1
+        elif self._in_section and tag == "dl" and "facts" in (attr_map.get("class") or "").split():
+            self._in_facts = True
+        elif self._in_facts and tag in ("dt", "dd"):
+            self._tag = tag
+            self._buffer = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "section" and self._in_section:
+            self._section_depth -= 1
+            if self._section_depth == 0:
+                self._in_section = False
+                self._in_facts = False
+        elif tag == "dl" and self._in_facts:
+            self._in_facts = False
+        elif self._in_facts and tag == self._tag:
+            text = " ".join("".join(self._buffer).split())
+            if tag == "dt":
+                self._term = text
+            elif tag == "dd" and self._term is not None:
+                self.entries[self._term] = text
+                self._term = None
+            self._tag = None
+            self._buffer = []
+
+    def handle_data(self, data: str) -> None:
+        if self._tag is not None:
+            self._buffer.append(data)
+
+
+def _forecast_detail_entries(html: str) -> dict[str, str]:
+    parser = _ForecastDetailsParser()
+    parser.feed(html)
+    return parser.entries
+
+
+@pytest.mark.parametrize(
+    (
+        "language",
+        "altitude_label",
+        "history_label",
+        "waiting",
+        "old_missing",
+        "from_weather",
+        "set_auto",
+        "set_by",
+        "corrected_by",
+    ),
+    [
+        (
+            "en",
+            "Altitude (m)",
+            "Use data from",
+            "Waiting for weather data.",
+            "Forecast details missing.",
+            "From weather data",
+            "Set automatically",
+            "Set by {actor} on {date}",
+            "Corrected by {actor} on {date}",
+        ),
+        (
+            "tr",
+            "Rak\u0131m (m)",
+            "Verilerin kullan\u0131laca\u011f\u0131 ilk g\u00fcn",
+            "Hava verileri bekleniyor.",
+            "Tahmin bilgileri eksik.",
+            "Hava verilerinden",
+            "Otomatik belirlendi",
+            "{date} tarihinde {actor} taraf\u0131ndan girildi",
+            "{date} tarihinde {actor} taraf\u0131ndan d\u00fczeltildi",
+        ),
+    ],
+)
+def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    altitude_label: str,
+    history_label: str,
+    waiting: str,
+    old_missing: str,
+    from_weather: str,
+    set_auto: str,
+    set_by: str,
+    corrected_by: str,
+) -> None:
+    quiet_now = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: quiet_now)
+    date_today = "10 December 2026" if language == "en" else "10 Aral\u0131k 2026"
+    date_yesterday = "9 December 2026" if language == "en" else "9 Aral\u0131k 2026"
+    auto_history_text = "10 December 2025" if language == "en" else "10 Aral\u0131k 2025"
+    new_history_text = "12 December 2025" if language == "en" else "12 Aral\u0131k 2025"
+    migrated_history_text = "4 December 2025" if language == "en" else "4 Aral\u0131k 2025"
+
+    # State 1: brand-new waiting plant (plain waiting text, no warning callout, no edit form).
+    system, plant = approved_plant()
+    CollectionJob.objects.update(status=CollectionJobStatus.SUCCEEDED)
+    client1, admin1 = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert old_missing not in html
+    assert f'<p class="callout callout--warn">{waiting}</p>' not in html
+    assert "save_forecast_details" not in html
+    assert _forecast_detail_entries(html) == {}
+
+    # State 2: system rev 1 written via reconcile -> weather/automatic provenance and edit form.
+    _seed_cell_run(system.region.latitude, system.region.longitude, 812.0)
+    dict(phases(register_actors(StubBroker()), quiet_now))["reconcile"]()
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert waiting not in html
+    assert _forecast_detail_entries(html) == {
+        altitude_label: f"812 \u00b7 {from_weather}",
+        history_label: f"{auto_history_text} \u00b7 {set_auto}",
+    }
+    assert "save_forecast_details" in html
+
+    # State 3a: admin1 corrects altitude only (812 -> 830); history_from stays automatic.
+    auto_history = PlantMethodFacts.objects.get(plant=plant, revision=1).history_from
+    fields = form_fields(html.encode(), ACTION)
+    saved = client1.post(
+        path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "830",
+            "facts-history_from": auto_history.isoformat(),
+            "facts-reason": "Survey altitude",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    admin1_corrected = corrected_by.format(actor=admin1.username, date=date_today)
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert _forecast_detail_entries(html) == {
+        altitude_label: f"830 \u00b7 {admin1_corrected}",
+        history_label: f"{auto_history_text} \u00b7 {set_auto}",
+    }
+    assert from_weather not in html
+
+    # State 3b: admin2 edits history_from only; altitude stays attributed to admin1.
+    client2, admin2 = verified_admin()
+    admin2_corrected = corrected_by.format(actor=admin2.username, date=date_today)
+    fields = form_fields(html.encode(), ACTION)
+    new_history = (auto_history + timedelta(days=2)).isoformat()
+    saved = client2.post(
+        path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "830",
+            "facts-history_from": new_history,
+            "facts-reason": "Adjust history start",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client2.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert _forecast_detail_entries(html) == {
+        altitude_label: f"830 \u00b7 {admin1_corrected}",
+        history_label: f"{new_history_text} \u00b7 {admin2_corrected}",
+    }
+    assert set_auto not in html
+
+    # State 3c: admin2 reverts altitude back to 812; stays attributed to admin2, not weather data.
+    fields = form_fields(html.encode(), ACTION)
+    saved = client2.post(
+        path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "812",
+            "facts-history_from": new_history,
+            "facts-reason": "Revert to weather altitude",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client2.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert from_weather not in html
+    assert _forecast_detail_entries(html) == {
+        altitude_label: f"812 \u00b7 {admin2_corrected}",
+        history_label: f"{new_history_text} \u00b7 {admin2_corrected}",
+    }
+
+    # State 1b: moved plant without cell-B facts shows plain waiting text and keeps edit form.
+    move(system)
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert f'<span class="muted">{waiting}</span>' in html
+    assert _forecast_detail_entries(html) == {
+        altitude_label: waiting,
+        history_label: f"{new_history_text} \u00b7 {admin2_corrected}",
+    }
+    assert old_missing not in html
+    assert "save_forecast_details" in html
+
+    # State 4: initial person revision (migrated live-plant shape) uses "Set by ...", never
+    # "Corrected by ...", and a second admin editing altitude only leaves history_from "Set by ...".
+    live_system, live_plant = approved_plant(label="live")
+    facts(live_plant, admin1, revision=1)
+    admin1_set = set_by.format(actor=admin1.username, date=date_yesterday)
+    live_path = f"/admin/plants/{live_system.region.pk}/"
+    html = client1.get(live_path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert _forecast_detail_entries(html) == {
+        altitude_label: f"812 \u00b7 {admin1_set}",
+        history_label: f"{migrated_history_text} \u00b7 {admin1_set}",
+    }
+    assert corrected_by.format(actor=admin1.username, date=date_yesterday) not in html
+
+    fields = form_fields(html.encode(), ACTION)
+    saved = client2.post(
+        live_path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "845",
+            "facts-history_from": HISTORY.isoformat(),
+            "facts-reason": "Second survey",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client2.get(live_path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert _forecast_detail_entries(html) == {
+        altitude_label: f"845 \u00b7 {admin2_corrected}",
+        history_label: f"{migrated_history_text} \u00b7 {admin1_set}",
+    }

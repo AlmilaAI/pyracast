@@ -2,11 +2,11 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, QuerySet
 from django.utils import timezone
+from psycopg.errors import LockNotAvailable
 
-from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.hosted_weather.models import (
     OPEN_WEATHER_HISTORY_STATUSES,
@@ -22,9 +22,9 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.layout import served_plant_ids
 from pyracast.plants.models import Plant
 from pyracast.regions.models import approved_at_current_revision
-from pyracast.update_clock import QUALIFIED_ZONES, update_windows
+from pyracast.update_clock import QUALIFIED_ZONES
 
-from .retrospective_throttle import live_priority
+from .background_admission import quiet_for_planning
 from .weather_history_eligibility import (
     HistorySite,
     MeterEvidence,
@@ -86,45 +86,52 @@ class _Planner:
         return _PlantIdentity(*selected)
 
     def reconcile(self, candidate: _PlantIdentity, now: datetime) -> None:
-        with transaction.atomic():
-            plant = lock_history_plant(candidate.tenant_id, candidate.region_id, candidate.plant_id)
-            if plant is None or _open_loads().filter(plant=plant).exists():
-                return
-            now = _fresh_time(now)
-            if not _quiet_for_planning(now) or (site := history_site(plant, now)) is None:
-                return
-            meter = meter_evidence(plant, site, now)
-            days = memoized_manual_days(plant, site, meter, now, remember=True) | meter.expected
-            point = site.point
-            lat, lon = coordinate_decimal(point.latitude), coordinate_decimal(point.longitude)
-            last_acquisition = (
-                HostedRun.objects.filter(latitude=lat, longitude=lon, mode=Mode.PAID)
-                .order_by("-pk")
-                .values_list("pk", flat=True)
-                .first()
-                if days
-                else None
-            )
-            previous = self.no_work.get(plant.pk)
-            if previous is not None and (
-                previous.site,
-                previous.meter,
-                previous.last_acquisition,
-            ) == (site, meter, last_acquisition):
-                return
-            if not _quiet_for_planning(_fresh_time(now)):
-                return
-            plan = _plan_load(plant, WeatherScope(site, days), now)
-            if isinstance(plan, WeatherHistoryLoad):
-                _inherit_trial_state(plan)
-                if _quiet_for_planning(_fresh_time(now)):
-                    plan.save()
-                    self.no_work.pop(plant.pk, None)
-                return
-            _, publication = publication_boundary(now)
-            _, midnight = local_day_bounds(site.today, site.zone.key)
-            reconsider_at = min(publication, midnight, plan.deferred_until or midnight)
-            self.no_work[plant.pk] = _NoWork(site, meter, last_acquisition, reconsider_at)
+        try:
+            with transaction.atomic():
+                plant = lock_history_plant(
+                    candidate.tenant_id, candidate.region_id, candidate.plant_id, nowait=True
+                )
+                if plant is None or _open_loads().filter(plant=plant).exists():
+                    return
+                now = _fresh_time(now)
+                if not quiet_for_planning(now) or (site := history_site(plant, now)) is None:
+                    return
+                meter = meter_evidence(plant, site, now)
+                days = memoized_manual_days(plant, site, meter, now, remember=True) | meter.expected
+                point = site.point
+                lat, lon = coordinate_decimal(point.latitude), coordinate_decimal(point.longitude)
+                last_acquisition = (
+                    HostedRun.objects.filter(latitude=lat, longitude=lon, mode=Mode.PAID)
+                    .order_by("-pk")
+                    .values_list("pk", flat=True)
+                    .first()
+                    if days
+                    else None
+                )
+                previous = self.no_work.get(plant.pk)
+                if previous is not None and (
+                    previous.site,
+                    previous.meter,
+                    previous.last_acquisition,
+                ) == (site, meter, last_acquisition):
+                    return
+                if not quiet_for_planning(_fresh_time(now)):
+                    return
+                plan = _plan_load(plant, WeatherScope(site, days), now)
+                if isinstance(plan, WeatherHistoryLoad):
+                    _inherit_trial_state(plan)
+                    if quiet_for_planning(_fresh_time(now)):
+                        plan.save()
+                        self.no_work.pop(plant.pk, None)
+                    return
+                _, publication = publication_boundary(now)
+                _, midnight = local_day_bounds(site.today, site.zone.key)
+                reconsider_at = min(publication, midnight, plan.deferred_until or midnight)
+                self.no_work[plant.pk] = _NoWork(site, meter, last_acquisition, reconsider_at)
+        except OperationalError as error:
+            if not isinstance(error.__cause__, LockNotAvailable):
+                raise
+            return
 
 
 _planner = _Planner()
@@ -197,10 +204,6 @@ def _open_loads() -> QuerySet[WeatherHistoryLoad]:
     return WeatherHistoryLoad.objects.filter(status__in=OPEN_WEATHER_HISTORY_STATUSES)
 
 
-def _quiet_for_planning(now: datetime) -> bool:
-    return not update_windows(now, LEASE) and not live_priority(now)
-
-
 def _fresh_time(now: datetime) -> datetime:
     return max(now, timezone.now())
 
@@ -235,7 +238,7 @@ def reconcile_weather_history(now: datetime) -> None:
     except ItemsFailedError as error:
         failures = error.count
     now = _fresh_time(now)
-    if _quiet_for_planning(now) and (candidate := _planner.candidate(now)) is not None:
+    if quiet_for_planning(now) and (candidate := _planner.candidate(now)) is not None:
         try:
             isolate(
                 (candidate,),
