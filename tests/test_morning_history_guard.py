@@ -707,6 +707,54 @@ def _seed_live_shaped_tracker(label: str, *, latitude: float, longitude: float) 
     return plant
 
 
+def _request_signature(request: httpx.Request) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
+    return (
+        request.method,
+        request.url.host,
+        request.url.path,
+        tuple(
+            sorted(
+                (key, value) for key, value in request.url.params.multi_items() if key != "apikey"
+            )
+        ),
+    )
+
+
+def _normalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(payload)
+    if isinstance(normalized.get("configuration"), dict):
+        normalized["configuration"] = {
+            key: value for key, value in normalized["configuration"].items() if key != "id"
+        }
+    if isinstance(normalized.get("provenance"), dict):
+        normalized["provenance"] = {
+            key: (
+                len(value) if key == "incident_revision_ids" and isinstance(value, list) else value
+            )
+            for key, value in normalized["provenance"].items()
+        }
+    return normalized
+
+
+def _normalize_scenario(scenario: dict[str, Any] | None) -> dict[str, Any] | None:
+    if scenario is None:
+        return None
+    return {
+        "evaluated_at": scenario["evaluated_at"],
+        "status": scenario["status"],
+        "incident_revision_count": len(scenario["incident_revision_ids"]),
+        "incidents": [
+            {
+                key: value
+                for key, value in incident.items()
+                if key not in ("id", "incident_id", "revision_id")
+            }
+            for incident in scenario["incidents"]
+        ],
+        "result": _normalize_payload(scenario["result"]),
+    }
+
+
 def _issue_snapshot(plant: Plant) -> list[dict[str, Any]]:
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
     return [
@@ -714,12 +762,40 @@ def _issue_snapshot(plant: Plant) -> list[dict[str, Any]]:
             "target_date": row.target_date,
             "version": row.version,
             "status": row.status,
-            "energy_mwh": row.payloads["60"]["energy_mwh"] if row.payloads else None,
-            "history_sha256": row.inputs["history_sha256"],
-            "meter_sha256": row.inputs["meter_sha256"],
-            "facts_sha256": row.inputs["facts_sha256"],
-            "layout_sha256": row.inputs["layout_sha256"],
-            "target_models": sorted(row.inputs["target_runs"]),
+            "mode": row.mode,
+            "origin": row.origin,
+            "slot_at": row.slot_at,
+            "reference_at": row.reference_at,
+            "cutoff_at": row.cutoff_at,
+            "payloads": (
+                None
+                if row.payloads is None
+                else {res: _normalize_payload(body) for res, body in row.payloads.items()}
+            ),
+            "steps": row.steps,
+            "stages": row.stages,
+            "outage_scenarios": (
+                None
+                if row.outage_scenarios is None
+                else {res: _normalize_scenario(body) for res, body in row.outage_scenarios.items()}
+            ),
+            "inputs": {
+                key: (
+                    len(value)
+                    if key in ("weather_ids", "meter_snapshot_ids", "incident_revision_ids")
+                    and isinstance(value, list)
+                    else {
+                        member: {k: v for k, v in meta.items() if k != "id"}
+                        for member, meta in value.items()
+                    }
+                    if key == "target_runs" and isinstance(value, dict)
+                    else value
+                )
+                for key, value in row.inputs.items()
+            },
+            "diagnostics": {
+                key: value for key, value in row.diagnostics.items() if key != "compute_seconds"
+            },
         }
         for row in rows
     ]
@@ -764,7 +840,7 @@ def test_live_shaped_tracker_matches_zero_threshold_bypass(
     assert real_thresholds.min_history_hours > 0
 
     _run_morning_schedule(guarded, monkeypatch)
-    guarded_reqs = [(r.url.params["models"], r.url.params.get("run")) for r in received]
+    guarded_reqs = [_request_signature(request) for request in received]
     guarded_snapshot = _issue_snapshot(guarded)
     assert len(guarded_reqs) == 4
     received.clear()
@@ -775,7 +851,7 @@ def test_live_shaped_tracker_matches_zero_threshold_bypass(
     bypassed = _seed_live_shaped_tracker("live-bypassed", latitude=39.0, longitude=35.0)
     monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     _run_morning_schedule(bypassed, monkeypatch)
-    bypassed_reqs = [(r.url.params["models"], r.url.params.get("run")) for r in received]
+    bypassed_reqs = [_request_signature(request) for request in received]
     bypassed_snapshot = _issue_snapshot(bypassed)
 
     assert guarded_reqs == bypassed_reqs

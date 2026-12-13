@@ -93,8 +93,10 @@ def test_method_facts_origin_migration_preserves_rows_keeps_default_and_stays_im
         forward()
 
     after = row_values(PlantMethodFacts.objects.filter(pk=facts_id))
-    assert after.pop("origin") == "person"
-    assert after.pop("source_run_id") is None
+    origin = after.pop("origin")
+    source_run_id = after.pop("source_run_id")
+    assert origin == "person"
+    assert source_run_id is None
     assert after == before
     assert {"plantmethodfacts_origin_chk", "plantmethodfacts_source_chk"} <= checks(
         "plants_plantmethodfacts"

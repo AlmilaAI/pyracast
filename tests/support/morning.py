@@ -22,6 +22,8 @@ from pyracast.hosted_weather.store import store_series
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -220,6 +222,7 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     clock = SimpleNamespace(now=lambda _: scenario.now)
     monkeypatch.setattr("pyracast.forecasts.runtime.datetime", clock)
     monkeypatch.setattr("pyracast.notifications.runtime.datetime", clock)
+    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     scenario.transport()
     return scenario
 
