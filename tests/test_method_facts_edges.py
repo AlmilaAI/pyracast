@@ -11,7 +11,7 @@ from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import inputs as forecast_inputs
-from pyracast.method_forecasts import operator
+from pyracast.method_forecasts import operator, weather_history_reconcile
 from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.assemble import (
     history_refusal as assemble_history_refusal,
@@ -314,3 +314,18 @@ def test_console_provenance_shows_automatic_for_clamped_moved_history_from(
     assert "Waiting for weather data." in html
     assert "1 March 2026" in html
     assert "Set automatically" in html
+
+
+def test_history_planner_propagates_non_lock_operational_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, tenant, region, plant = _make_site(label="planner-op-err")
+    planner = weather_history_reconcile._Planner()
+    candidate = weather_history_reconcile._PlantIdentity(plant.pk, region.pk, tenant.pk)
+
+    def connection_dropped(*_args: object, **_kwargs: object) -> Plant | None:
+        raise OperationalError("connection lost")
+
+    monkeypatch.setattr(weather_history_reconcile, "lock_history_plant", connection_dropped)
+    with pytest.raises(OperationalError, match="connection lost"):
+        planner.reconcile(candidate, QUIET_NOW)

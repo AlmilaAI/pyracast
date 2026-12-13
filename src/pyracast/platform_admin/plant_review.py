@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -44,9 +44,10 @@ from pyracast.metering.plant_codes import (
     propose_code,
     remove_code,
 )
-from pyracast.method_forecasts.inputs import recorded_in_cell
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
+    ValueOrigin,
+    facts_provenance,
     method_served_at_approved_location,
     proposed_facts,
     store_facts,
@@ -72,9 +73,7 @@ from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
     MeasurementBasis,
-    MethodFactsOrigin,
     Plant,
-    PlantMethodFacts,
     PlantRegimeEvidence,
     PlantSubmission,
     SchemeKind,
@@ -220,25 +219,16 @@ def _action_initial(region: Region, binding: SiteBinding | None) -> dict[str, An
     }
 
 
-def _person_revision_label(revision: PlantMethodFacts, region: Region, *, initial: bool) -> str:
-    actor = cast(User, revision.actor).username
-    recorded = date_format(local_day(revision.recorded_at, region.timezone), "j F Y")
+def _origin_label(origin: ValueOrigin, region: Region, system_label: str) -> str:
+    if origin == "system":
+        return system_label
+    recorded = date_format(local_day(origin.recorded_at, region.timezone), "j F Y")
     template = (
-        _("Set by %(actor)s on %(date)s") if initial else _("Corrected by %(actor)s on %(date)s")
+        _("Set by %(actor)s on %(date)s")
+        if origin.initial
+        else _("Corrected by %(actor)s on %(date)s")
     )
-    return template % {"actor": actor, "date": recorded}
-
-
-def _value_origin_revision[T](
-    revisions: Sequence[PlantMethodFacts], read: Callable[[PlantMethodFacts], T]
-) -> PlantMethodFacts:
-    target = read(revisions[-1])
-    origin = revisions[-1]
-    for revision in reversed(revisions[:-1]):
-        if read(revision) != target:
-            break
-        origin = revision
-    return origin
+    return template % {"actor": origin.actor, "date": recorded}
 
 
 def _forecast_provenance(
@@ -246,36 +236,13 @@ def _forecast_provenance(
 ) -> tuple[str, str]:
     if plant is None or details is None:
         return "", ""
-    revisions = list(
-        PlantMethodFacts.objects.filter(plant=plant).select_related("actor").order_by("revision")
+    provenance = facts_provenance(plant, region, details)
+    altitude_source = (
+        ""
+        if provenance.altitude is None
+        else _origin_label(provenance.altitude, region, _("From weather data"))
     )
-    current = details.current_facts
-    altitude_source = ""
-    if current is not None:
-        cell_revisions = [
-            row
-            for row in revisions
-            if row.revision <= current.revision
-            and recorded_in_cell(row, region.latitude, region.longitude)
-        ]
-        origin_rev = _value_origin_revision(cell_revisions, lambda row: row.altitude_m)
-        if origin_rev.origin == MethodFactsOrigin.SYSTEM:
-            altitude_source = _("From weather data")
-        else:
-            altitude_source = _person_revision_label(
-                origin_rev, region, initial=origin_rev.pk == cell_revisions[0].pk
-            )
-    active = current or revisions[-1]
-    if details.history_from != active.history_from:
-        return altitude_source, _("Set automatically")
-    up_to_active = [row for row in revisions if row.revision <= active.revision]
-    history_rev = _value_origin_revision(up_to_active, lambda row: row.history_from)
-    if history_rev.origin == MethodFactsOrigin.SYSTEM:
-        history_source = _("Set automatically")
-    else:
-        history_source = _person_revision_label(
-            history_rev, region, initial=history_rev.pk == revisions[0].pk
-        )
+    history_source = _origin_label(provenance.history_from, region, _("Set automatically"))
     return altitude_source, history_source
 
 

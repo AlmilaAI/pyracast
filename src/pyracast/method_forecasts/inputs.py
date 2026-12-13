@@ -104,10 +104,13 @@ def latest_facts_in_cell(
     longitude: float,
     *,
     as_of: datetime | None = None,
+    max_revision: int | None = None,
 ) -> PlantMethodFacts | None:
     rows = facts_in_cell_queryset(latitude, longitude).filter(plant_id=plant_id)
     if as_of is not None:
         rows = rows.filter(recorded_at__lte=as_of)
+    if max_revision is not None:
+        rows = rows.filter(revision__lte=max_revision)
     return rows.order_by("-revision").first()
 
 

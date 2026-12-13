@@ -1,9 +1,10 @@
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from math import isfinite
-from typing import cast
+from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -33,7 +34,7 @@ from pyracast.regions.models import Region, RegionStatus, approved_at_current_re
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .background_admission import quiet_for_planning
-from .inputs import facts_in_cell_queryset, latest_facts_in_cell
+from .inputs import facts_in_cell_queryset, latest_facts_in_cell, recorded_in_cell
 
 logger = logging.getLogger(__name__)
 FACTS_DEFERRED = Deferrals(BACK_OFF)
@@ -77,6 +78,22 @@ class ProposedFacts:
     current_facts: PlantMethodFacts | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PersonOrigin:
+    actor: str
+    recorded_at: datetime
+    initial: bool
+
+
+type ValueOrigin = Literal["system"] | PersonOrigin
+
+
+@dataclass(frozen=True, slots=True)
+class FactsProvenance:
+    altitude: ValueOrigin | None
+    history_from: ValueOrigin
+
+
 def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
     configuration = plant.current_configuration
     return bool(
@@ -98,8 +115,16 @@ def latest_recorded_facts(plant: Plant) -> PlantMethodFacts | None:
 
 def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
     region = plant.region
-    current = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
     last = latest_recorded_facts(plant)
+    current = (
+        None
+        if last is None
+        else last
+        if recorded_in_cell(last, region.latitude, region.longitude)
+        else latest_facts_in_cell(
+            plant.pk, region.latitude, region.longitude, max_revision=last.revision
+        )
+    )
     if current is not None:
         return ProposedFacts(
             cast(PlantMethodFacts, last).revision,
@@ -132,6 +157,50 @@ def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
         source_run_id,
         None,
     )
+
+
+def _value_origin_revision[T](
+    revisions: Sequence[PlantMethodFacts], read: Callable[[PlantMethodFacts], T]
+) -> PlantMethodFacts:
+    target = read(revisions[-1])
+    origin = revisions[-1]
+    for revision in reversed(revisions[:-1]):
+        if read(revision) != target:
+            break
+        origin = revision
+    return origin
+
+
+def _revision_origin(revision: PlantMethodFacts, *, initial: bool) -> ValueOrigin:
+    if revision.origin == MethodFactsOrigin.SYSTEM:
+        return "system"
+    return PersonOrigin(cast(User, revision.actor).username, revision.recorded_at, initial=initial)
+
+
+def facts_provenance(plant: Plant, region: Region, details: ProposedFacts) -> FactsProvenance:
+    revisions = list(
+        PlantMethodFacts.objects.filter(plant=plant, revision__lte=details.revision)
+        .select_related("actor")
+        .order_by("revision")
+    )
+    current = details.current_facts
+    altitude: ValueOrigin | None = None
+    if current is not None:
+        cell_revisions = [
+            row
+            for row in revisions
+            if row.revision <= current.revision
+            and recorded_in_cell(row, region.latitude, region.longitude)
+        ]
+        origin_rev = _value_origin_revision(cell_revisions, lambda row: row.altitude_m)
+        altitude = _revision_origin(origin_rev, initial=origin_rev.pk == cell_revisions[0].pk)
+    active = current or revisions[-1]
+    if details.history_from != active.history_from:
+        return FactsProvenance(altitude, "system")
+    up_to_active = [row for row in revisions if row.revision <= active.revision]
+    history_rev = _value_origin_revision(up_to_active, lambda row: row.history_from)
+    history = _revision_origin(history_rev, initial=history_rev.pk == revisions[0].pk)
+    return FactsProvenance(altitude, history)
 
 
 def _valid_altitude(altitude_m: float) -> bool:

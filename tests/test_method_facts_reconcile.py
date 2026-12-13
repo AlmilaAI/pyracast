@@ -23,7 +23,7 @@ from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.method_forecasts.operator import store_facts
+from pyracast.method_forecasts.operator import proposed_facts, store_facts
 from pyracast.method_forecasts.runtime import Scope, _claim
 from pyracast.method_forecasts.slots import plant_morning_to_open
 from pyracast.method_forecasts.weather_history_eligibility import history_site
@@ -65,7 +65,12 @@ from pyracast.regions.operations import (
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
-from tests.support.concurrency import behind_open_transaction, row_locked_elsewhere
+from tests.support.concurrency import (
+    behind_open_transaction,
+    committed_elsewhere,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.delivery_health import answering_broker
 from tests.support.method_issues import capacity_of
 
@@ -829,3 +834,128 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     clamped = PlantMethodFacts.objects.get(plant=clamp_plant, revision=2)
     assert clamped.history_from == later_start
     assert clamped.altitude_m == 640.0
+
+
+def test_proposed_facts_keeps_values_and_expected_revision_from_one_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = QUIET_NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    member, admin, tenant, region, plant = _make_site(
+        latitude=CELL_A[0], longitude=CELL_A[1], label="r1-snap"
+    )
+    _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
+    _run_phase("reconcile", now)
+    store_facts(
+        admin,
+        plant,
+        820.0,
+        START,
+        "First survey",
+        expected_revision=1,
+        region_revision=region.revision,
+    )
+
+    def read_with_concurrent_edit(
+        new_altitude: float, expected_revision: int
+    ) -> tuple[Any, PlantMethodFacts]:
+        interleaved = False
+        concurrent: list[PlantMethodFacts] = []
+
+        def intercept(
+            execute: Any, sql: str, params: Any, many: bool, context: dict[str, Any]
+        ) -> Any:
+            nonlocal interleaved
+            result = execute(sql, params, many, context)
+            if not interleaved and '"plants_plantmethodfacts"' in sql:
+                interleaved = True
+                concurrent.append(
+                    committed_elsewhere(
+                        lambda: store_facts(
+                            admin,
+                            plant,
+                            new_altitude,
+                            START,
+                            "Concurrent altitude edit",
+                            expected_revision=expected_revision,
+                            region_revision=region.revision,
+                        )
+                    )
+                )
+            return result
+
+        with connection.execute_wrapper(intercept):
+            proposal = proposed_facts(plant, now.date())
+        assert len(concurrent) == 1
+        return proposal, concurrent[0]
+
+    # Case 1: concurrent revision 3 committed between reads at the same cell.
+    proposal, rev3 = read_with_concurrent_edit(830.0, expected_revision=2)
+    assert (proposal.revision, proposal.altitude_m) == (2, 820.0)
+    with pytest.raises(ConflictError) as conflict:
+        store_facts(
+            admin,
+            plant,
+            proposal.altitude_m,
+            START + DAY,
+            "History-only edit on stale form",
+            expected_revision=proposal.revision,
+            region_revision=region.revision,
+        )
+    assert conflict.value.code == ErrorCode.CONFLICT
+    assert (
+        PlantMethodFacts.objects.get(plant=plant, revision=3).altitude_m == rev3.altitude_m == 830.0
+    )
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == 3
+
+    # Case 2: A -> B -> A return with concurrent revision 5 committed at A between reads.
+    _move_and_reapprove(
+        member, admin, tenant, region, CELL_B[0], CELL_B[1], at=now + timedelta(minutes=1)
+    )
+    _seed_run(CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10))
+    _run_phase("reconcile", now + timedelta(minutes=2))
+    assert PlantMethodFacts.objects.get(plant=plant, revision=4).altitude_m == 640.0
+    _move_and_reapprove(
+        member, admin, tenant, region, CELL_A[0], CELL_A[1], at=now + timedelta(minutes=3)
+    )
+    plant.refresh_from_db()
+    region.refresh_from_db()
+    plant.region = region
+
+    returned_proposal, rev5 = read_with_concurrent_edit(845.0, expected_revision=4)
+    assert (returned_proposal.revision, returned_proposal.altitude_m) == (4, 830.0)
+    with pytest.raises(ConflictError) as conflict:
+        store_facts(
+            admin,
+            plant,
+            returned_proposal.altitude_m,
+            START + DAY,
+            "History-only edit after return",
+            expected_revision=returned_proposal.revision,
+            region_revision=region.revision,
+        )
+    assert conflict.value.code == ErrorCode.CONFLICT
+    assert (
+        PlantMethodFacts.objects.get(plant=plant, revision=5).altitude_m == rev5.altitude_m == 845.0
+    )
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == 5
+
+
+def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = QUIET_NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    planner = weather_history_reconcile._Planner()
+    monkeypatch.setattr(weather_history_reconcile, "_planner", planner)
+    _, _, tenant, _, plant = _make_site(latitude=CELL_A[0], longitude=CELL_A[1], label="sole-busy")
+    _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
+
+    with row_locked_elsewhere(Tenant, tenant.pk), short_lock_timeout():
+        _run_phase("reconcile", now)
+
+    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+    assert planner.failures.active(now) == []
+
+    _run_phase("reconcile", now)
+    assert PlantMethodFacts.objects.get(plant=plant, revision=1).altitude_m == 812.0
