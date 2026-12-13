@@ -25,7 +25,7 @@ from pyracast.plants.compared_hours import (
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.display_units import plant_display_units
+from pyracast.plants.display_units import plant_display_units_and_configuration
 from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
@@ -106,7 +106,9 @@ def production_comparison(
 ) -> dict[str, Any]:
     now = timezone.now()
     today = plant_today(plant, now)
-    units = plant_display_units(plant, today=today)
+    units, configuration = plant_display_units_and_configuration(
+        plant, today=today, configuration=configuration
+    )
     quantum = units.summary_quantum_mwh
     first, last = _validated_range(start_date, end_date, today)
     yesterday = today - timedelta(days=1)

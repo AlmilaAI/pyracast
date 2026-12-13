@@ -4,11 +4,21 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal, TypedDict
 
+from django.db.models import Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from pyracast.plants.capacity import in_force, local_day, plant_capacity
-from pyracast.plants.models import LicenceKind, Plant
-from pyracast.plants.regime import plant_regime
+from pyracast.plants.capacity import decode_capacity_rows, in_force, local_day
+from pyracast.plants.models import (
+    LicenceKind,
+    Plant,
+    PlantCapacity,
+    PlantCapacityRow,
+    PlantConfiguration,
+    PlantRegime,
+    PlantRegimeRow,
+)
+from pyracast.plants.regime import decode_regime_rows
 
 type DisplayRegime = Literal["licensed", "unlicensed", "not_recorded"]
 type EnergyUnit = Literal["MWh", "kWh"]
@@ -150,12 +160,93 @@ def display_units_for(dc_capacity_mw: float | None, licence_kind: str | None) ->
     )
 
 
+def _annotated_dc_mw(plant: Plant, day: date) -> float | None:
+    version = getattr(plant, "capacity_version", None)
+    if version is None:
+        return None
+    rows = decode_capacity_rows(version["rows"])
+    row = in_force(rows, day) or (rows[0] if rows else None)
+    return row.dc_capacity_mw if row is not None else None
+
+
+def _annotated_licence_kind(plant: Plant, day: date) -> str | None:
+    version = getattr(plant, "regime_version", None)
+    if version is None:
+        return None
+    row = in_force(decode_regime_rows(version["rows"]), day)
+    return row.licence_kind if row is not None else None
+
+
+def _scalar_expressions(plant_id: int, day: date) -> tuple[Any, Any]:
+    latest_capacity = (
+        PlantCapacity.objects.filter(plant_id=plant_id).order_by("-revision").values("pk")[:1]
+    )
+    in_force_dc = (
+        PlantCapacityRow.objects.filter(capacity_id=Subquery(latest_capacity), first_day__lte=day)
+        .order_by("-first_day")
+        .values("dc_capacity_mw")[:1]
+    )
+    earliest_dc = (
+        PlantCapacityRow.objects.filter(capacity_id=Subquery(latest_capacity))
+        .order_by("first_day")
+        .values("dc_capacity_mw")[:1]
+    )
+    latest_regime = (
+        PlantRegime.objects.filter(plant_id=plant_id).order_by("-revision").values("pk")[:1]
+    )
+    in_force_licence = (
+        PlantRegimeRow.objects.filter(regime_id=Subquery(latest_regime), first_day__lte=day)
+        .order_by("-first_day")
+        .values("licence_kind")[:1]
+    )
+    return Coalesce(Subquery(in_force_dc), Subquery(earliest_dc)), Subquery(in_force_licence)
+
+
+def _scalar_inputs(plant_id: int, day: date) -> tuple[float | None, str | None]:
+    dc_expr, licence_expr = _scalar_expressions(plant_id, day)
+    row = Plant.objects.filter(pk=plant_id).values_list(dc_expr, licence_expr).first()
+    return (row[0], row[1]) if row is not None else (None, None)
+
+
 def plant_display_units(plant: Plant, *, today: date | None = None) -> DisplayUnits:
     day = today if today is not None else local_day(timezone.now(), plant.region.timezone)
-    _, capacity_rows = plant_capacity(plant)
-    capacity_row = in_force(capacity_rows, day) or (capacity_rows[0] if capacity_rows else None)
-    dc_mw = capacity_row.dc_capacity_mw if capacity_row is not None else None
-    loaded_regime = plant_regime(plant)
-    regime_row = in_force(loaded_regime[1], day) if loaded_regime is not None else None
-    licence_kind = regime_row.licence_kind if regime_row is not None else None
+    has_capacity = hasattr(plant, "capacity_version")
+    has_regime = hasattr(plant, "regime_version")
+    if has_capacity and has_regime:
+        dc_mw = _annotated_dc_mw(plant, day)
+        licence_kind = _annotated_licence_kind(plant, day)
+    else:
+        dc_mw, licence_kind = _scalar_inputs(plant.pk, day)
+        if has_capacity:
+            dc_mw = _annotated_dc_mw(plant, day)
+        if has_regime:
+            licence_kind = _annotated_licence_kind(plant, day)
     return display_units_for(dc_mw, licence_kind)
+
+
+def plant_display_units_and_configuration(
+    plant: Plant,
+    *,
+    today: date,
+    configuration: PlantConfiguration | None,
+) -> tuple[DisplayUnits, PlantConfiguration | None]:
+    has_capacity = hasattr(plant, "capacity_version")
+    has_regime = hasattr(plant, "regime_version")
+    if configuration is not None or (has_capacity and has_regime):
+        return plant_display_units(plant, today=today), configuration
+    dc_expr, licence_expr = _scalar_expressions(plant.pk, today)
+    loaded = (
+        Plant.objects.filter(pk=plant.pk)
+        .select_related("current_configuration")
+        .annotate(_display_dc_mw=dc_expr, _display_licence_kind=licence_expr)
+        .first()
+    )
+    if loaded is None:
+        return display_units_for(None, None), None
+    dc_mw = _annotated_dc_mw(plant, today) if has_capacity else getattr(loaded, "_display_dc_mw")
+    licence_kind = (
+        _annotated_licence_kind(plant, today)
+        if has_regime
+        else getattr(loaded, "_display_licence_kind")
+    )
+    return display_units_for(dc_mw, licence_kind), loaded.current_configuration

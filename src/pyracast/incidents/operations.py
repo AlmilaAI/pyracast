@@ -29,6 +29,7 @@ from pyracast.incidents.models import (
     PlantIncident,
 )
 from pyracast.plants.capacity import capacity_rows, current_capacity, with_latest_capacity
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant
 from pyracast.plants.preparation import incidents_changed
@@ -104,6 +105,7 @@ def _check_partial(plant: Plant, row: PlantIncident) -> None:
         partial_outage(row),
         live_partial_outages(plant.pk, excluding=row.pk),
         plant.region.timezone,
+        units=plant_display_units(plant),
     )
 
 

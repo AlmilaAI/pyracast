@@ -10,7 +10,9 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from openpyxl import load_workbook
 
@@ -37,8 +39,9 @@ from pyracast.plants.capacity import (
     assumed_array_for_mounting,
     capacity_rows,
     record_capacity,
+    with_latest_capacity,
 )
-from pyracast.plants.display_units import DisplayUnits, display_units_for
+from pyracast.plants.display_units import DisplayUnits, display_units_for, plant_display_units
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     CapacityOrigin,
@@ -58,7 +61,7 @@ from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ProductionChange
-from pyracast.plants.regime import InitialRegime
+from pyracast.plants.regime import InitialRegime, with_latest_regime
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.regions.zones import ISTANBUL_ZONE
@@ -1036,3 +1039,120 @@ def test_display_units_for_covers_micro_plant_and_payload_round_trip() -> None:
     assert DisplayUnits.from_payload(micro) is micro
     assert DisplayUnits.from_payload(micro.as_dict()) == micro
     assert DisplayUnits.from_payload(None) == display_units_for(None, None)
+
+
+def test_plant_display_units_without_capacity_or_annotations_uses_single_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    bare_plant = Plant.objects.create(region=system.region, name="Bare Plant")
+
+    annotated = with_latest_regime(
+        with_latest_capacity(Plant.objects.select_related("region"))
+    ).get(pk=bare_plant.pk)
+    with CaptureQueriesContext(connection) as annotated_queries:
+        units = plant_display_units(annotated)
+    assert len(annotated_queries) == 0
+    assert units == display_units_for(None, None)
+
+    plain = Plant.objects.select_related("region").get(pk=bare_plant.pk)
+    with CaptureQueriesContext(connection) as plain_queries:
+        units_plain = plant_display_units(plain)
+    assert len(plain_queries) == 1
+    assert units_plain == display_units_for(None, None)
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_unlicensed_outage_and_capacity_validation_errors_use_plant_units(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    plant = create_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(
+            production_start=date(2026, 1, 1),
+            name="Roof 800 kW",
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        ),
+        Values(0.8, 0.8, mounting_type="fixed"),
+        regime=InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        ),
+    )
+    client = Client()
+    client.force_login(system.member)
+    today = local_day(0)
+    starts_at = local_day_bounds(today, ISTANBUL_ZONE)[0].isoformat()
+    outages_path = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
+    )
+    capacity_path = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/capacity/"
+    )
+    headers = {"Accept-Language": language}
+
+    exceeded = client.post(
+        outages_path,
+        {
+            "kind": "panels",
+            "title": "Inverter check",
+            "notes": "",
+            "starts_at": starts_at,
+            "ends_at": None,
+            "effect": "reduced_capacity",
+            "available_dc_mw": 0.8,
+        },
+        content_type="application/json",
+        headers=headers,
+    )
+    assert exceeded.status_code == 400
+    expected_exceeded = (
+        "Enter less than the panel capacity of 800 kWp."
+        if language == "en"
+        else "800 kWp panel gücünden az bir değer girin."
+    )
+    assert exceeded.json()["fields"]["available_dc_mw"] == expected_exceeded
+    assert "MWp" not in exceeded.json()["message"]
+
+    created = client.post(
+        outages_path,
+        {
+            "kind": "panels",
+            "title": "Partial outage",
+            "notes": "",
+            "starts_at": starts_at,
+            "ends_at": None,
+            "effect": "reduced_capacity",
+            "available_dc_mw": 0.6,
+        },
+        content_type="application/json",
+        headers=headers,
+    )
+    assert created.status_code == 201
+
+    too_small = client.post(
+        capacity_path,
+        {
+            "revision": 1,
+            "operation": "correct",
+            "entry": 1,
+            "first_day": "2026-01-01",
+            "dc_capacity_mw": 0.5,
+            "export_limit_mw": 0.5,
+            "inverter_station_count": None,
+        },
+        content_type="application/json",
+        headers=headers,
+    )
+    assert too_small.status_code == 400
+    field_error = too_small.json()["fields"]["dc_capacity_mw"]
+    assert "600 kWp" in field_error
+    assert "MWp" not in field_error
+

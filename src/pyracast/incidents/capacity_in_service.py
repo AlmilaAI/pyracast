@@ -15,6 +15,7 @@ from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, covering, first_difference, local_day
+from pyracast.plants.display_units import DisplayUnits, display_units_for
 from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.layout import method_cap_mw
 
@@ -253,7 +254,20 @@ def _check_station_numbers(rows: Sequence[Row], outage: PartialOutage, zone: str
         )
 
 
-def check_partial_outage(rows: Sequence[Row], outage: PartialOutage, zone: str) -> None:
+def _dc_value(value_mw: float, units: DisplayUnits) -> str:
+    scaled = Decimal(repr(value_mw))
+    if units.scale == 1000:
+        scaled = scaled.scaleb(3)
+    return str(localize(scaled.normalize()))
+
+
+def check_partial_outage(
+    rows: Sequence[Row],
+    outage: PartialOutage,
+    zone: str,
+    *,
+    units: DisplayUnits | None = None,
+) -> None:
     """The record's own rules: whole local days from the first capacity row, a panel total below
     the panels of its first day, and stations named within one station count."""
     if not _is_midnight(outage.starts_at, zone):
@@ -269,10 +283,11 @@ def check_partial_outage(rows: Sequence[Row], outage: PartialOutage, zone: str) 
     if outage.panels_mw is not None:
         capacity = covering(rows, first).dc_capacity_mw
         if not isfinite(outage.panels_mw) or not 0 < outage.panels_mw < capacity:
+            active_units = units or display_units_for(None, None)
             raise DomainError(
                 ErrorCode.INCIDENT_CAPACITY_EXCEEDED,
-                gettext("Enter less than the panel capacity of %(value)s MWp.")
-                % {"value": localize(Decimal(str(capacity)).normalize())},
+                gettext("Enter less than the panel capacity of %(value)s %(unit)s.")
+                % {"value": _dc_value(capacity, active_units), "unit": active_units.dc_power},
                 field="available_dc_mw",
             )
     if outage.stations:
@@ -302,21 +317,37 @@ def check_capacity_in_service(
 
 
 def check_partial_outages(
-    rows: Sequence[Row], written: PartialOutage, others: Sequence[PartialOutage], zone: str
+    rows: Sequence[Row],
+    written: PartialOutage,
+    others: Sequence[PartialOutage],
+    zone: str,
+    *,
+    units: DisplayUnits | None = None,
 ) -> None:
-    check_partial_outage(rows, written, zone)
+    check_partial_outage(rows, written, zone, units=units)
     field = "stations_out" if written.stations else "available_dc_mw"
     check_capacity_in_service(rows, (*others, written), zone, field=field)
 
 
-def _check_panel_total_kept(rows: Sequence[Row], outage: PartialOutage, first: date) -> None:
+def _check_panel_total_kept(
+    rows: Sequence[Row],
+    outage: PartialOutage,
+    first: date,
+    *,
+    units: DisplayUnits | None = None,
+) -> None:
     if outage.panels_mw is not None and outage.panels_mw >= covering(rows, first).dc_capacity_mw:
+        active_units = units or display_units_for(None, None)
         raise _refuse(
             gettext(
-                "An outage record states %(value)s MWp of panels in service from %(date)s. "
+                "An outage record states %(value)s %(unit)s of panels in service from %(date)s. "
                 "Enter more panel capacity than that."
             )
-            % {"value": localize(Decimal(str(outage.panels_mw)).normalize()), "date": _day(first)},
+            % {
+                "value": _dc_value(outage.panels_mw, active_units),
+                "unit": active_units.dc_power,
+                "date": _day(first),
+            },
             "dc_capacity_mw",
         )
 
@@ -340,7 +371,12 @@ def _check_station_count_kept(
 
 
 def check_capacity_change(
-    before: Sequence[Row], after: Sequence[Row], outages: Sequence[PartialOutage], zone: str
+    before: Sequence[Row],
+    after: Sequence[Row],
+    outages: Sequence[PartialOutage],
+    zone: str,
+    *,
+    units: DisplayUnits | None = None,
 ) -> None:
     """A capacity save keeps every partial record valid: on or after the first row, its panel
     total below its first day's panels, its station count unchanged, capacity left in service."""
@@ -352,7 +388,7 @@ def check_capacity_change(
                 % {"date": _day(first)},
                 "first_day",
             )
-        _check_panel_total_kept(after, outage, first)
+        _check_panel_total_kept(after, outage, first, units=units)
         if outage.stations:
             _check_station_count_kept(before, after, outage, first, zone)
     check_capacity_in_service(after, outages, zone, field="dc_capacity_mw")

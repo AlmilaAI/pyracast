@@ -343,10 +343,10 @@ msgstr ""
 "30 veya 60 dakikalık periyot bilgisi gerekli. Dosyada yoksa periyodu seçin."
 
 msgid ""
-"An outage record states %(value)s MWp of panels in service from %(date)s. "
+"An outage record states %(value)s %(unit)s of panels in service from %(date)s. "
 "Enter more panel capacity than that."
 msgstr ""
-"Bir kesinti kaydı %(date)s gününden itibaren devrede %(value)s MWp panel "
+"Bir kesinti kaydı %(date)s gününden itibaren devrede %(value)s %(unit)s panel "
 "gücü belirtiyor. Bundan daha fazla panel gücü girin."
 
 msgid ""
@@ -1283,8 +1283,8 @@ msgstr "Başlangıç ve bitiş tarihlerini birlikte girin."
 msgid "Enter either DC share for every array or DC power for every array."
 msgstr "Her dizi için yalnızca DC payı ya da yalnızca DC gücü girin."
 
-msgid "Enter less than the panel capacity of %(value)s MWp."
-msgstr "%(value)s MWp panel gücünden az bir değer girin."
+msgid "Enter less than the panel capacity of %(value)s %(unit)s."
+msgstr "%(value)s %(unit)s panel gücünden az bir değer girin."
 
 msgid "Enter less than the plant's panel capacity."
 msgstr "Santralin panel gücünden az bir değer girin."
