@@ -19,8 +19,7 @@ import {
 import { decimalValue } from "../src/features/portfolio/decimal";
 import {
     consumeCreatedPlantArrival,
-    rememberCreatedPlant,
-    wasCreatedSeveralDirections,
+    markCreatedPlantArrival,
 } from "../src/features/portfolio/power-unit-memory";
 import { resolveForecastNotice } from "../src/features/plant/forecast-notice";
 import { pendingRefusalReasons } from "../src/features/plant/pending-refusals";
@@ -366,7 +365,8 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         }),
     ).toEqual({
         namespace: "PlantOnboarding",
-        key: "unknownExportLimitPendingNotice",
+        key: "unknownPowerNotice",
+        pending: true,
         field: "licensed",
     });
     expect(
@@ -379,7 +379,8 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         }),
     ).toEqual({
         namespace: "PlantOnboarding",
-        key: "unknownExportLimitPendingNotice",
+        key: "unknownPowerNotice",
+        pending: true,
         field: "unlicensed",
     });
     expect(
@@ -392,7 +393,8 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
         }),
     ).toEqual({
         namespace: "PlantOnboarding",
-        key: "unknownExportLimitNotice",
+        key: "unknownPowerNotice",
+        pending: false,
         field: "unlicensed",
     });
     expect(
@@ -404,20 +406,74 @@ test("resolveForecastNotice selects the licence-specific and write-aware unknown
             licenceKind: null,
         }),
     ).toEqual({
+        namespace: "PlantConfiguration",
+        key: "forecastNotice.unknown_export_limit_settings",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: false,
+            context: "settings",
+            licenceKind: null,
+        }),
+    ).toEqual({
+        namespace: "PlantConfiguration",
+        key: "forecastNotice.unknown_export_limit_readonly",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "missing_inverter_capacity",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "unlicensed_own_site",
+        }),
+    ).toEqual({
         namespace: "PlantOnboarding",
-        key: "unknownExportLimitPendingNotice",
-        field: "generic",
+        key: "unknownPowerNotice",
+        pending: true,
+        field: "both",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "missing_inverter_capacity",
+            exportLimitMw: 0,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "unlicensed_own_site",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: true,
+        field: "inverter",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "missing_inverter_capacity",
+            exportLimitMw: null,
+            canWrite: false,
+            context: "registration",
+            licenceKind: "unlicensed_own_site",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: false,
+        field: "agreement",
     });
 });
 
-test("created-plant arrival is consumed once and tracks several-directions display", () => {
-    expect(consumeCreatedPlantArrival(901)).toBe(false);
-    expect(wasCreatedSeveralDirections(901)).toBe(false);
-    rememberCreatedPlant(901, true);
-    expect(consumeCreatedPlantArrival(901)).toBe(true);
-    expect(consumeCreatedPlantArrival(901)).toBe(false);
-    expect(wasCreatedSeveralDirections(901)).toBe(true);
-    rememberCreatedPlant(901, false);
-    expect(wasCreatedSeveralDirections(901)).toBe(false);
-    expect(consumeCreatedPlantArrival(901)).toBe(true);
+test("created-plant arrival is consumed once per tenant and region and cleared on refusal", () => {
+    expect(consumeCreatedPlantArrival(1, 901)).toBe(false);
+    markCreatedPlantArrival(1, 901);
+    expect(consumeCreatedPlantArrival(1, 902)).toBe(false);
+    expect(consumeCreatedPlantArrival(2, 901)).toBe(false);
+    expect(consumeCreatedPlantArrival(1, 901)).toBe(true);
+    expect(consumeCreatedPlantArrival(1, 901)).toBe(false);
+
+    markCreatedPlantArrival(1, 903);
+    expect(consumeCreatedPlantArrival(1, 903)).toBe(true);
+    expect(consumeCreatedPlantArrival(1, 903)).toBe(false);
 });

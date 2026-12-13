@@ -130,7 +130,10 @@ function InlineNumberEditor({
                 <button
                     type="button"
                     className="text-button"
-                    aria-label={t("cancelSubject", { subject: cancelSubject })}
+                    aria-label={t("actionSubject", {
+                        action: t("cancel"),
+                        subject: cancelSubject,
+                    })}
                     onClick={onCancel}
                 >
                     {t("cancel")}
@@ -334,10 +337,11 @@ export function ReviewSummary({
     }
 
     const openDirectionFromNotice = (array: PreviewArray) => {
+        const pendingAz = pendingOverrideFor(array.position)?.azimuth;
         setEditor({
             kind: "direction",
             position: array.position,
-            word: azimuthToCompassWord(array.azimuth),
+            word: azimuthToCompassWord(pendingAz ?? array.azimuth),
         });
         directionRowRef.current?.scrollIntoView({
             behavior: "smooth",
@@ -389,7 +393,10 @@ export function ReviewSummary({
             ref={rowKey ? setChangeRef(rowKey) : undefined}
             type="button"
             className="text-button"
-            aria-label={t("changeSubject", { subject })}
+            aria-label={t("actionSubject", {
+                action: t("change"),
+                subject,
+            })}
             onClick={onClick}
         >
             {t("change")}
@@ -434,7 +441,10 @@ export function ReviewSummary({
                 <button
                     type="button"
                     className="text-button"
-                    aria-label={t("cancelSubject", { subject })}
+                    aria-label={t("actionSubject", {
+                        action: t("cancel"),
+                        subject,
+                    })}
                     onClick={() => cancelEditor(`direction:${position}`)}
                 >
                     {t("cancel")}
@@ -457,15 +467,14 @@ export function ReviewSummary({
                 answers.direction === "several_directions")
         ) {
             const single = shownData.arrays[0];
-            if (
-                single &&
-                single.azimuth !== null &&
-                single.field_sources.azimuth !== "assumed"
-            ) {
-                return t(
-                    `directionOption.${azimuthToCompassWord(single.azimuth)}`,
-                );
-            }
+            const az = single
+                ? (pendingOverrideFor(single.position)?.azimuth ??
+                  (single.field_sources.azimuth !== "assumed"
+                      ? single.azimuth
+                      : null))
+                : null;
+            if (az !== null)
+                return t(`directionOption.${azimuthToCompassWord(az)}`);
         }
         return directionTitle(answers.direction);
     };
@@ -495,9 +504,13 @@ export function ReviewSummary({
                         return (
                             <p key={reason} className="review-notice-row">
                                 <span>
-                                    {answers.direction === "several_directions"
-                                        ? t("setMainDirectionNotice")
-                                        : t("setDirectionNotice")}
+                                    {t("setDirectionNotice", {
+                                        several:
+                                            answers.direction ===
+                                            "several_directions"
+                                                ? "yes"
+                                                : "no",
+                                    })}
                                 </span>
                                 {undeclaredArray && (
                                     <button
@@ -516,8 +529,9 @@ export function ReviewSummary({
                         );
                     }
                     if (
-                        reason === "unsupported_export_limit" &&
-                        data.export_limit_mw === null
+                        (reason === "unsupported_export_limit" &&
+                            data.export_limit_mw === null) ||
+                        reason === "missing_inverter_capacity"
                     ) {
                         return (
                             <p key={reason} className="review-notice-row">
@@ -525,12 +539,16 @@ export function ReviewSummary({
                                     {formatForecastNotice(
                                         {
                                             namespace: "PlantOnboarding",
-                                            key: "unknownExportLimitNotice",
+                                            key: "unknownPowerNotice",
+                                            pending: false,
                                             field:
-                                                answers.licence_choice ===
-                                                "licensed"
-                                                    ? "licensed"
-                                                    : "unlicensed",
+                                                reason ===
+                                                "missing_inverter_capacity"
+                                                    ? "agreement"
+                                                    : answers.licence_choice ===
+                                                        "licensed"
+                                                      ? "licensed"
+                                                      : "unlicensed",
                                         },
                                         t,
                                         config,
@@ -674,10 +692,10 @@ export function ReviewSummary({
                         editor.kind === "direction" &&
                         editor.position === array.position;
                     const tiltSubject = isEastWest
-                        ? t("sideTilt", { side: sideLabel(array) })
+                        ? `${sideLabel(array)} · ${t("tiltLabel")}`
                         : t("tiltLabel");
                     const dirSubject = isEastWest
-                        ? t("sideDirection", { side: sideLabel(array) })
+                        ? `${sideLabel(array)} · ${t("directionLabel")}`
                         : t("directionLabel");
                     return (
                         <Fragment key={array.position}>
@@ -891,11 +909,20 @@ export function ReviewSummary({
     };
 
     const renderNotKnown = (data: PreviewOutput) => {
+        const reasons = refusalList(data);
         const unknownLimitRefused =
             data.export_limit_mw === null &&
-            refusalList(data).includes("unsupported_export_limit");
+            reasons.includes("unsupported_export_limit");
+        const missingAgreementRefused =
+            data.inverter_capacity_mw === null &&
+            reasons.includes("missing_inverter_capacity");
         const items = data.not_known.filter(
-            (item) => !(item === "export_limit" && unknownLimitRefused),
+            (item): item is "export_limit" | "market_code" =>
+                item !== "inverter_capacity" &&
+                !(
+                    item === "export_limit" &&
+                    (unknownLimitRefused || missingAgreementRefused)
+                ),
         );
         const undeclared =
             answers.mount_card === "roof" ||
@@ -985,7 +1012,12 @@ export function ReviewSummary({
     const warningLine = (warning: PreviewOutput["warnings"][number]): string =>
         warning === "dc_capacity_high"
             ? t("warningDcHigh")
-            : t("warningPermittedAbovePanels");
+            : t("warningPermittedAbovePanels", {
+                  kind:
+                      answers.licence_choice === "licensed"
+                          ? "licensed"
+                          : "unlicensed",
+              });
 
     const shownDirection = answeredDirection();
 

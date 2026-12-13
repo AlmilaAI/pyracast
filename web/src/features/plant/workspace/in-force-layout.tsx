@@ -5,7 +5,6 @@ import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { ContactText } from "../contact-text";
 import {
-    formatForecastNotice,
     resolveForecastNotice,
     type ForecastUnavailableReason,
 } from "../forecast-notice";
@@ -15,12 +14,6 @@ import { formatLayoutDirection } from "./layout-direction";
 type LayoutArray = components["schemas"]["CapacityArrayOutput"];
 type LayoutStation = components["schemas"]["CapacityStationOutput"];
 type FieldSource = "assumed" | "derived";
-
-function hasAssumedSource(row: CapacityRow): boolean {
-    return [row, ...row.arrays, ...row.stations].some((item) =>
-        Object.values(item.field_sources).includes("assumed"),
-    );
-}
 
 export function InForceLayout({
     row,
@@ -33,7 +26,6 @@ export function InForceLayout({
 }) {
     const t = useTranslations("PlantLayout");
     const config = useTranslations("PlantConfiguration");
-    const onboarding = useTranslations("PlantOnboarding");
     const locale = useLocale();
     const format = useFormat();
     const resolvedNotice = resolveForecastNotice({
@@ -43,27 +35,34 @@ export function InForceLayout({
         canWrite: canEnterInverterCapacity,
         context: "settings",
     });
-    const forecastNoticeText = formatForecastNotice(
-        resolvedNotice,
-        onboarding,
-        config,
-        locale,
+    const forecastNoticeText =
+        resolvedNotice?.namespace === "PlantConfiguration"
+            ? config(resolvedNotice.key)
+            : null;
+
+    const notice = forecastNoticeText && (
+        <p className="field-warning capacity-layout-forecast-notice">
+            {forecastNoticeText}
+        </p>
     );
 
-    if (!row) {
+    if (!row)
         return (
             <div className="capacity-layout">
-                {forecastNoticeText && (
-                    <p className="field-warning capacity-layout-forecast-notice">
-                        {forecastNoticeText}
-                    </p>
-                )}
+                {notice}
                 <p className="capacity-layout-empty">{t("notSetYet")}</p>
             </div>
         );
-    }
 
-    const { storage, other_generation: other, arrays, stations } = row;
+    const {
+        storage,
+        other_generation: other,
+        arrays,
+        stations,
+        dc_capacity_mw: dc,
+        inverter_capacity_mw: inv,
+        field_sources: rowSources,
+    } = row;
     const fmt = format.recorded;
     const badge = (source: FieldSource | undefined): string =>
         source === "assumed" ? ` ${t("assumedBadge")}` : "";
@@ -85,7 +84,6 @@ export function InForceLayout({
                 : t(`mount.${mount}`);
         const shareValue = Number(share);
         const showShare = multiGroup && Number.isFinite(shareValue);
-        const dc = row.dc_capacity_mw;
         return [
             multiGroup && t("arrayNumber", { number: position }),
             `${mountLabel}${badge(s.mount)}`,
@@ -119,7 +117,7 @@ export function InForceLayout({
             .filter(Boolean)
             .join(" · ");
 
-    const yesNo = (value: boolean) => (value ? t("yes") : t("no"));
+    const yesNo = (value: boolean) => t(value ? "yes" : "no");
     const equipmentLine = (
         {
             present,
@@ -202,11 +200,7 @@ export function InForceLayout({
         if (maxAngle !== null)
             add(t("rotationLimit"), `${fmt(maxAngle)}°`, s.max_angle);
         if (backtrack !== null)
-            add(
-                t("shadeAvoidance"),
-                backtrack ? t("on") : t("off"),
-                s.backtrack,
-            );
+            add(t("shadeAvoidance"), t(backtrack ? "on" : "off"), s.backtrack);
         if (bifacial !== null) add(t("bifacial"), yesNo(bifacial), s.bifacial);
         if (bifaciality !== null)
             add(t("bifaciality"), fmt(bifaciality), s.bifaciality);
@@ -230,18 +224,13 @@ export function InForceLayout({
     const arraysWithDetails = arrays
         .map((array) => [array.position, arrayDetailRows(array)] as const)
         .filter(([, rows]) => rows.length > 0);
-    const inv = row.inverter_capacity_mw;
     const factsCls = "capacity-layout-facts";
     const listCls = "capacity-layout-list";
     const wideCls = "capacity-layout-wide";
 
     return (
         <div className="capacity-layout">
-            {forecastNoticeText && (
-                <p className="field-warning capacity-layout-forecast-notice">
-                    {forecastNoticeText}
-                </p>
-            )}
+            {notice}
             <div className="capacity-layout-group">
                 <p className="capacity-layout-heading">{t("panelArrays")}</p>
                 <ul className={listCls}>
@@ -258,7 +247,7 @@ export function InForceLayout({
                         {inv === null
                             ? t("notKnown")
                             : `${fmt(inv)}\u00a0MW AC`}
-                        {badge(row.field_sources.inverter_capacity_mw)}
+                        {badge(rowSources.inverter_capacity_mw)}
                     </dd>
                 </div>
                 {stations.length > 0 && (
@@ -313,7 +302,9 @@ export function InForceLayout({
                 </details>
             )}
 
-            {hasAssumedSource(row) && (
+            {[row, ...arrays, ...stations].some((item) =>
+                Object.values(item.field_sources).includes("assumed"),
+            ) && (
                 <p className="fine capacity-layout-note">
                     <ContactText
                         text={t("assumedSupportNote", {

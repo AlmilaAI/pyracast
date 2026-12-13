@@ -49,7 +49,8 @@ import {
 import { EicField } from "./plant-configuration-fields";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
-    rememberCreatedPlant,
+    consumeCreatedPlantArrival,
+    markCreatedPlantArrival,
     rememberPlantPowerUnit,
 } from "./power-unit-memory";
 import {
@@ -608,58 +609,52 @@ function Wizard({
                   })
             : "";
 
-    function updateAnswers(patch: Partial<DraftAnswers>) {
+    function updateAnswers(
+        patch: Partial<DraftAnswers> | ((cur: DraftAnswers) => DraftAnswers),
+    ) {
         setEntered(true);
         setClearedSnapshot(null);
-        setAnswers((current) => ({ ...current, ...patch }));
+        setAnswers((cur) =>
+            typeof patch === "function" ? patch(cur) : { ...cur, ...patch },
+        );
         setLocalErrors({});
         if (status.kind === "error") setStatus({ kind: "idle" });
     }
 
     function changeMountCard(next: MountCardValue) {
-        setEntered(true);
-        setClearedSnapshot(null);
-        setAnswers((current) => ({
-            ...current,
+        updateAnswers((cur) => ({
+            ...cur,
             mount_card: next,
             direction:
-                next === "roof" || next === "ground_fixed"
-                    ? current.direction
-                    : "",
-            mount_other: next === "other" ? current.mount_other : "",
+                next === "roof" || next === "ground_fixed" ? cur.direction : "",
+            mount_other: next === "other" ? cur.mount_other : "",
         }));
         setOverrides([]);
-        if (!powerUnitExplicit) {
+        if (
+            !powerUnitExplicit &&
+            !answers.dc_capacity_text.trim() &&
+            !answers.permitted_power_text.trim()
+        ) {
             setPowerUnit(next === "roof" ? "kW" : "MW");
         }
-        setLocalErrors({});
-        if (status.kind === "error") setStatus({ kind: "idle" });
     }
 
     function changeDirection(next: PanelDirectionValue) {
-        setEntered(true);
-        setClearedSnapshot(null);
-        setAnswers((current) => ({ ...current, direction: next }));
+        updateAnswers({ direction: next });
         setOverrides([]);
-        setLocalErrors({});
-        if (status.kind === "error") setStatus({ kind: "idle" });
     }
 
     function changeLicenceChoice(next: RegistrationLicenceValue) {
-        setEntered(true);
-        setClearedSnapshot(null);
-        setAnswers((current) => ({
-            ...current,
+        updateAnswers((cur) => ({
+            ...cur,
             licence_choice: next,
-            seller: next === "licensed" ? current.seller : "",
-            seller_other: next === "licensed" ? current.seller_other : "",
-            eic: next === "licensed" ? current.eic : "",
+            seller: next === "licensed" ? cur.seller : "",
+            seller_other: next === "licensed" ? cur.seller_other : "",
+            eic: next === "licensed" ? cur.eic : "",
             surplus_to_grid:
-                next === "unlicensed_own_site" ? current.surplus_to_grid : "",
+                next === "unlicensed_own_site" ? cur.surplus_to_grid : "",
         }));
         if (next !== "licensed") setEicResetKey((key) => key + 1);
-        setLocalErrors({});
-        if (status.kind === "error") setStatus({ kind: "idle" });
     }
 
     function changePowerUnit(next: PowerUnit) {
@@ -982,6 +977,7 @@ function Wizard({
         running.current = true;
         const own = submission();
         setStatus({ kind: "saving", submission: own });
+        markCreatedPlantArrival(tenant, existing?.id);
         try {
             let created: Site;
             if (existing) {
@@ -1004,31 +1000,17 @@ function Wizard({
                     },
                 });
             }
+            if (draftScope) clearDraft(draftScope);
             if (!open.current) return;
             own.confirm();
             if (created.plant) {
                 rememberPlantPowerUnit(created.plant.id, powerUnit);
-                const row =
-                    created.plant.capacity.rows.find(
-                        (r) => r.state === "current",
-                    ) ?? created.plant.capacity.rows[0];
-                rememberCreatedPlant(
-                    created.plant.id,
-                    answers.direction === "several_directions" &&
-                        Boolean(
-                            row?.arrays.some(
-                                (a) =>
-                                    a.mount === "fixed" &&
-                                    (a.azimuth === null ||
-                                        a.field_sources.azimuth === "assumed"),
-                            ),
-                        ),
-                );
             }
-            if (draftScope) clearDraft(draftScope);
+            if (!existing) markCreatedPlantArrival(tenant, created.id);
             setStatus({ kind: "saved" });
             onCreated(created);
         } catch (error) {
+            consumeCreatedPlantArrival(tenant, existing?.id);
             if (!open.current) return;
             refuse(error, "save");
         } finally {
@@ -1087,7 +1069,12 @@ function Wizard({
         permittedMw !== undefined &&
         !Number.isNaN(permittedMw) &&
         permittedMw > dcMw
-            ? t("warningPermittedAbovePanels")
+            ? t("warningPermittedAbovePanels", {
+                  kind:
+                      answers.licence_choice === "licensed"
+                          ? "licensed"
+                          : "unlicensed",
+              })
             : undefined;
 
     const TitleHeading = existing ? "h1" : "h2";
@@ -1106,6 +1093,19 @@ function Wizard({
               longitude: format.recorded(parsedLocation.longitude),
           }
         : { latitude: answers.latitude, longitude: answers.longitude };
+
+    const nameField = (
+        <Field
+            name="name"
+            label={t("plantName")}
+            hint={t("plantNameHint")}
+            maxLength={200}
+            value={answers.name}
+            onChange={(event) =>
+                updateAnswers({ name: event.currentTarget.value })
+            }
+        />
+    );
 
     return (
         <section className="panel onboarding onboarding-panel">
@@ -1173,10 +1173,10 @@ function Wizard({
 
             {existing && currentStep === "mount" && (
                 <p className="fine">
-                    {t("keptLocation", {
+                    {`${t("location")}: ${t("coordinatePair", {
                         latitude: format.recorded(existing.latitude),
                         longitude: format.recorded(existing.longitude),
-                    })}
+                    })}`}
                 </p>
             )}
 
@@ -1286,72 +1286,34 @@ function Wizard({
                                 }}
                             >
                                 <div className="form-grid">
-                                    <CoordinateField
-                                        axis="latitude"
-                                        label={t("latitude")}
-                                        defaultValue={
-                                            answers.latitude
-                                                ? (() => {
-                                                      const v = coordinateValue(
-                                                          "latitude",
-                                                          answers.latitude,
-                                                      );
-                                                      return Number.isNaN(v)
-                                                          ? undefined
-                                                          : v;
-                                                  })()
-                                                : undefined
-                                        }
-                                    />
-                                    <CoordinateField
-                                        axis="longitude"
-                                        label={t("longitude")}
-                                        defaultValue={
-                                            answers.longitude
-                                                ? (() => {
-                                                      const v = coordinateValue(
-                                                          "longitude",
-                                                          answers.longitude,
-                                                      );
-                                                      return Number.isNaN(v)
-                                                          ? undefined
-                                                          : v;
-                                                  })()
-                                                : undefined
-                                        }
-                                    />
+                                    {(["latitude", "longitude"] as const).map(
+                                        (axis) => {
+                                            const raw = answers[axis];
+                                            const parsed = raw
+                                                ? coordinateValue(axis, raw)
+                                                : Number.NaN;
+                                            return (
+                                                <CoordinateField
+                                                    key={axis}
+                                                    axis={axis}
+                                                    label={t(axis)}
+                                                    defaultValue={
+                                                        Number.isNaN(parsed)
+                                                            ? undefined
+                                                            : parsed
+                                                    }
+                                                />
+                                            );
+                                        },
+                                    )}
                                 </div>
-                                <Field
-                                    name="name"
-                                    label={t("plantName")}
-                                    hint={t("plantNameHint")}
-                                    maxLength={200}
-                                    value={answers.name}
-                                    onChange={(event) =>
-                                        updateAnswers({
-                                            name: event.currentTarget.value,
-                                        })
-                                    }
-                                />
+                                {nameField}
                             </div>
                         )}
 
                         {currentStep === "mount" && (
                             <div className="onboarding-fields">
-                                {existing && (
-                                    <Field
-                                        name="name"
-                                        label={t("plantName")}
-                                        hint={t("plantNameHint")}
-                                        maxLength={200}
-                                        value={answers.name}
-                                        onChange={(event) =>
-                                            updateAnswers({
-                                                name: event.currentTarget.value,
-                                            })
-                                        }
-                                    />
-                                )}
+                                {existing && nameField}
                                 <ChoiceCards
                                     name="mount_card"
                                     legend={t("stepHeading.mount")}
@@ -1448,7 +1410,7 @@ function Wizard({
                                             <Field
                                                 name="seller_other"
                                                 label={t("sellerOtherLabel")}
-                                                maxLength={300}
+                                                maxLength={200}
                                                 value={answers.seller_other}
                                                 onChange={(event) =>
                                                     updateAnswers({
@@ -1462,6 +1424,8 @@ function Wizard({
                                         <EicField
                                             key={eicResetKey}
                                             initial={answers.eic}
+                                            label={t("marketCodeLabel")}
+                                            hint={t("marketCodeHint")}
                                             validateInitial
                                             onValueChange={(eic) =>
                                                 updateAnswers({ eic })

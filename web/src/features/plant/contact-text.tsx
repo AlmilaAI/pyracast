@@ -3,7 +3,6 @@ import { contactEmail } from "@/lib/public-metadata";
 
 export function ContactText({ text }: { text: string }) {
     const parts = text.split(contactEmail);
-    if (parts.length < 2) return <>{text}</>;
     return (
         <>
             {parts.map((part, index) => (

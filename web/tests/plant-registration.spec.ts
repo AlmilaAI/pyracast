@@ -1090,7 +1090,7 @@ test("Review preview gating, compass-word direction correction, tilt override an
     // V1/V2: Several-directions notice asks for main direction or explains waiting for Pyracast, and Set direction focuses the select.
     await expect(
         page.getByText(
-            "This plant faces several directions. Choose the main direction below to receive forecasts now. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
+            "This plant faces several directions. Choose the main direction below so forecasts do not wait for it. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
         ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Set direction" }).click();
@@ -1431,7 +1431,7 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     // V1: honest notice explaining forecasts wait until you write to Pyracast.
     await expect(
         page.getByText(
-            "This plant faces several directions. Choose the main direction below to receive forecasts now. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
+            "This plant faces several directions. Choose the main direction below so forecasts do not wait for it. If you send as-is, forecasts wait until you write to Pyracast with the direction.",
         ),
     ).toBeVisible();
 
@@ -1456,7 +1456,9 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
 
     // Undeclared direction appears under "Not known yet" instead of assumed "South" under "What we assumed".
     await expect(
-        page.getByText("Several directions, main direction not known yet"),
+        page.getByText(
+            "The panels face several directions. The main direction is not known yet.",
+        ),
     ).toBeVisible();
     await expect(
         page.locator(".review-block").filter({
@@ -1749,7 +1751,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     ).toBeVisible();
     await expect(
         page.getByText(
-            "Permitted power exceeds panel power. Check both values.",
+            "The power in the licence is above the panel power. Check both values.",
         ),
     ).toBeVisible();
     await page
@@ -1781,7 +1783,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     ).toBeVisible();
     await expect(
         page.getByText(
-            "Permitted power exceeds panel power. Check both values.",
+            "The power in the licence is above the panel power. Check both values.",
         ),
     ).toBeVisible();
     await expect(page.getByText(/Other \(Partner Energy\)/)).toBeVisible();
@@ -1851,20 +1853,22 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(
         page.getByText(
-            "Inverter power (AC): not known; Settings → Technical details",
+            "No forecasts until we know the power in the connection agreement.",
         ),
     ).toBeVisible();
 
-    // Submit and exercise PendingPlantSummary navigation buttons (missing-fact Change, Open Licence and sales, Open Technical details).
+    // Submit and exercise PendingPlantSummary navigation buttons (missing-fact Add, Open Licence and sales, Open Technical details).
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByText(
-            "Inverter power (AC): not known; Settings → Technical details",
+            "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit) in Settings → Technical details.",
         ),
     ).toBeVisible();
     await expect(page.getByText("A battery")).toBeVisible();
     await page
-        .getByRole("button", { name: "Change: Inverter capacity" })
+        .getByRole("button", {
+            name: "Add: Power in the connection agreement",
+        })
         .click();
     await expect(page).toHaveURL(/\/settings\/$/);
 
@@ -2010,7 +2014,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
         has: page.getByRole("heading", { name: "Not known yet" }),
     });
     await expect(notKnownSection).toContainText(
-        "Several directions, main direction not known yet",
+        "The panels face several directions. The main direction is not known yet.",
     );
     await page.getByRole("button", { name: "Set direction" }).click();
     await expect(
@@ -2027,15 +2031,16 @@ test("undeclared direction shows not known yet instead of assumed South on revie
             hasText: /^How is the plant built\?$/,
         }),
     });
-    await expect(mountRow).toContainText(
-        "Several directions, main direction not known yet",
-    );
+    await expect(mountRow).toContainText("Direction not known yet");
     await expect(mountRow).not.toContainText(/south/i);
     await expect(
         page.getByText(
             "Forecasts start once Pyracast approves the plant and has its production data.",
         ),
     ).toHaveCount(0);
+    await page.reload();
+    await expect(mountRow).toContainText("Direction not known yet");
+    await expect(mountRow).not.toContainText(/south/i);
 });
 
 test("unknown agreement or licence power names the administrator's question once on review and pending pages", async ({
@@ -2241,4 +2246,485 @@ test("missing market code waits for the code query and uses Add on the pending p
         page.getByText("Forecasts do not wait for them."),
     ).toBeVisible();
     await expect(page.getByText(neededText)).toHaveCount(0);
+});
+
+test("changing mount card from Review never alters the power unit under typed figures", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+
+    // Direction 1: Land (MW) -> type 14 MWp & 12 MW -> Review -> Change Mount to Roof -> back to Land -> Send.
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.8");
+    await page.getByLabel("Longitude (°)").fill("32.8");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Unit Lock Land First");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, fixed/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("14");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("12");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+
+    // Change Mount to Roof: unit must stay MW.
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+
+    // Reload restored draft and switch back to Land: unit must still stay MW.
+    await page.reload();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    await page.getByLabel(/On land, fixed/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads.length).toBe(1);
+    expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(14);
+    expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(12);
+
+    // Direction 2: Roof (kW) -> type 800 kWp & 600 kW -> Review -> Change Mount to Land -> Send.
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.9");
+    await page.getByLabel("Longitude (°)").fill("32.9");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Unit Lock Roof First");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("800");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("600");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("800\u00a0kWp")).toBeVisible();
+    await expect(page.getByText("600\u00a0kW", { exact: true })).toBeVisible();
+
+    // Change Mount to Land (tracker): unit must stay kW.
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("800\u00a0kWp")).toBeVisible();
+    await expect(page.getByText("600\u00a0kW", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads.length).toBe(2);
+    expect(calls.createdPayloads[1]?.dc_capacity_mw).toBe(0.8);
+    expect(calls.createdPayloads[1]?.permitted_power_mw).toBe(0.6);
+
+    // Start over resets both power texts so choosing Roof preselects kW again.
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("39.0");
+    await page.getByLabel("Longitude (°)").fill("33.0");
+    await page.getByLabel("Plant name", { exact: true }).fill("Reset Check");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByRole("button", { name: "Start over" }).click();
+    await page.getByLabel("Latitude (°)").fill("39.0");
+    await page.getByLabel("Longitude (°)").fill("33.0");
+    await page.getByLabel("Plant name", { exact: true }).fill("After Reset");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByLabel("Enter power (kW)")).toBeVisible();
+});
+
+for (const lang of ["en", "tr"] as const) {
+    const tr = lang === "tr";
+
+    test(`own-site plant with unknown agreement power names the connection agreement once (${lang})`, async ({
+        page,
+    }) => {
+        await setupRegistrationMock(page, { language: lang });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/app/");
+
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.6");
+        await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("32.6");
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Own Site Unknown");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
+        await page.getByLabel(tr ? /^Güney$/ : /^South$/).check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByLabel(
+                tr
+                    ? /Lisanssız, enerjiyi önce kendi tesisi kullanıyor/
+                    : /Unlicensed, its own site uses the energy first/,
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByLabel(
+                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
+            )
+            .fill("500");
+        await page
+            .locator('input[name="permitted_power_mode"][value="not_sure"]')
+            .check();
+        await page
+            .locator('input[name="surplus_to_grid"][value="yes"]')
+            .check();
+        await page
+            .getByLabel(
+                tr
+                    ? "Santral ne zaman üretime başladı?"
+                    : "When did the plant start producing?",
+            )
+            .fill("2025-10-01");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bağlantı anlaşmasındaki güç bilinmeden tahmin yapılamaz."
+                    : "No forecasts until we know the power in the connection agreement.",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bu ölçüm noktasında tahmin almak için inverter gücünü girin."
+                    : "Enter the inverter capacity to receive forecasts for this meter point.",
+            ),
+        ).toHaveCount(0);
+        await expect(page.locator(".review-not-known-list")).toHaveCount(0);
+
+        // Notice Change opens Size step at the connection agreement power question.
+        await page
+            .locator(".notice")
+            .getByRole("button", {
+                name: tr
+                    ? "Değiştir: Bağlantı anlaşmasındaki güç"
+                    : "Change: Power in the connection agreement",
+            })
+            .click();
+        await expect(
+            page.locator(
+                'input[name="permitted_power_mode"][value="not_sure"]',
+            ),
+        ).toBeFocused();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Bağlantı anlaşmasındaki güç (inverter gücü, şebekeye veriş sınırı) Ayarlar → Teknik bilgiler bölümünden girilene kadar tahmin yapılamaz."
+                    : "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit) in Settings → Technical details.",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.locator(".pending-plant-summary .review-not-known-list"),
+        ).toHaveCount(0);
+    });
+}
+
+test("stored site arrival survives a slow POST overtaken by a background sites read", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    const existingSite = {
+        ...region,
+        id: 77,
+        name: "Stored Site Race",
+        status: "pending",
+        plant: null,
+        reminder: null,
+    };
+    const calls = await setupRegistrationMock(page, {
+        initialSites: [existingSite],
+    });
+    const postGate: { release: (() => void) | null } = { release: null };
+    await page.route("**/api/tenants/1/regions/77/plants/", async (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        const created = buildCreatedSite(
+            {
+                ...body,
+                latitude: existingSite.latitude,
+                longitude: existingSite.longitude,
+            },
+            77,
+            770,
+        );
+        // Server committed; background sites GET will now see the plant before POST responds.
+        calls.storedSites.splice(0, calls.storedSites.length, created);
+        await new Promise<void>((resolve) => {
+            postGate.release = resolve;
+        });
+        return route.fulfill({ status: 201, json: created.plant });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/w/1/plants/77/");
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("8");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await send.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+    await send.click();
+    await expect.poll(() => postGate.release !== null).toBe(true);
+
+    // Trigger background sites refresh while POST is still held.
+    await page.clock.fastForward(3_000);
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await expect(
+        page.getByText("Waiting for approval by Pyracast."),
+    ).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Stored Site Race" }),
+    ).toBeFocused();
+    await expect(page.locator("[data-live-region]")).toContainText(
+        "Sent for approval.",
+    );
+
+    postGate.release?.();
+});
+
+test("new plant arrival survives a full-document navigation after a dismissed leave confirmation", async ({
+    page,
+}) => {
+    // Support visit disables draft storage so useLeaveGuard registers beforeunload.
+    await setupRegistrationMock(page, { supportVisit: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/w/1/");
+
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("39.4");
+    await page.getByLabel("Longitude (°)").fill("33.4");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Full Document Arrival");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Simulate a dismissed beforeunload confirmation so useNavigate takes location.assign.
+    const prevented = await page.evaluate(() => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("8");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await page.evaluate(() => {
+        (window as unknown as Record<string, boolean>).__sameDocument = true;
+    });
+    await Promise.all([page.waitForURL(/\/plants\/\d+\//), send.click()]);
+    await expect(
+        page.getByText("Waiting for approval by Pyracast."),
+    ).toBeVisible();
+    // Full document load cleared the window marker.
+    expect(
+        await page.evaluate(
+            () => (window as unknown as Record<string, boolean>).__sameDocument,
+        ),
+    ).toBeUndefined();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Full Document Arrival" }),
+    ).toBeFocused();
+    await expect(page.locator("[data-live-region]")).toContainText(
+        "Sent for approval.",
+    );
+
+    // A subsequent reload does not replay the one-shot arrival announcement.
+    await page.reload();
+    await expect(
+        page.getByText("Waiting for approval by Pyracast."),
+    ).toBeVisible();
+    await expect(page.locator("[data-live-region]")).not.toContainText(
+        "Sent for approval.",
+    );
+});
+
+test("failed compass direction correction keeps entered direction across row, Set direction and Your answers through retry", async ({
+    page,
+}) => {
+    let failRefresh = false;
+    await setupRegistrationMock(page);
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        if (failRefresh) {
+            failRefresh = false;
+            return route.fulfill({
+                status: 500,
+                json: errorBody("server_error", "Something went wrong."),
+            });
+        }
+        return route.fulfill({ json: buildMockPreview(body) });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.7");
+    await page.getByLabel("Longitude (°)").fill("32.7");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Keep Entered Direction");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^Not sure$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    const mountAnswerRow = page.locator(".review-row").filter({
+        has: page.locator("dt", { hasText: /^How is the plant built\?$/ }),
+    });
+
+    // First failed compass correction: Not sure -> West.
+    failRefresh = true;
+    await page.getByRole("button", { name: "Set direction" }).click();
+    await page
+        .locator('select[name="override_direction"]')
+        .selectOption("west");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    const notKnownList = page.locator(".review-not-known-list");
+    await expect(notKnownList).toContainText("West");
+    await expect(mountAnswerRow).toContainText("West");
+    await expect(notKnownList.getByRole("alert")).toHaveText(
+        "Could not update the summary. Your change is kept.",
+    );
+
+    // Reopening from "Set direction" selects the pending value ("west"), not the old azimuth.
+    await page.getByRole("button", { name: "Set direction" }).click();
+    await expect(page.locator('select[name="override_direction"]')).toHaveValue(
+        "west",
+    );
+    await page.getByRole("button", { name: "Cancel: Direction" }).click();
+
+    // Retry succeeds and moves West into What we assumed.
+    await notKnownList.getByRole("button", { name: "Try again" }).click();
+    await expect(
+        page.getByRole("button", { name: "Set direction" }),
+    ).toHaveCount(0);
+    await expect(mountAnswerRow).toContainText("West");
+
+    // Second failed compass correction: West -> East.
+    failRefresh = true;
+    await page.getByRole("button", { name: "Change: Direction" }).click();
+    await page
+        .locator('select[name="override_direction"]')
+        .selectOption("east");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    const directionRow = page
+        .locator(".review-row")
+        .filter({ has: page.locator("dt", { hasText: /^Direction$/ }) });
+    await expect(directionRow).toContainText("East");
+    await expect(mountAnswerRow).toContainText("East");
+    await directionRow.getByRole("button", { name: "Try again" }).click();
+    await expect(directionRow.getByRole("alert")).toHaveCount(0);
+    await expect(directionRow).toContainText("East");
+    await expect(mountAnswerRow).toContainText("East");
 });

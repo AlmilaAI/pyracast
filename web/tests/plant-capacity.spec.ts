@@ -1710,6 +1710,27 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
 
         await page.goto(settings);
+        // Settings unknown export limit notice: points below for a writer, names workspace admin for read-only.
+        await expect(
+            page.getByText(
+                tr
+                    ? "Şebekeye veriş sınırı aşağıya girilene kadar tahmin yapılmaz."
+                    : "Forecasts wait until the grid export limit is entered below.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        role = "viewer";
+        await page.goto(settings);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girdiğinde tahminler başlar."
+                    : "Forecasts start once the workspace administrator enters the grid export limit.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        role = "admin";
+        await page.goto(settings);
         // (c) Settings tracker labels and mailto link.
         const details = page.locator("main details").first();
         await details.locator("summary").click();

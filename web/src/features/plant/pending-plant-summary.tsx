@@ -10,10 +10,7 @@ import { routes } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import {
-    plantPowerUnit,
-    wasCreatedSeveralDirections,
-} from "@/features/portfolio/power-unit-memory";
+import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
 import { ContactText } from "./contact-text";
 import { formatForecastNotice, resolveForecastNotice } from "./forecast-notice";
 import { pendingRefusalReasons } from "./pending-refusals";
@@ -56,34 +53,33 @@ export function PendingPlantSummary({
         { path: scope },
         { enabled: codeQueryEnabled },
     );
-    const codeStateKnown = !codeQueryEnabled || Boolean(code);
-    const missingMarketCode = Boolean(
+    const codeStateKnown = !codeQueryEnabled || !!code;
+    const missingMarketCode = !!(
         codeQueryEnabled &&
         code?.connection.state === "none" &&
-        code.proposal.state === "none",
+        code.proposal.state === "none"
     );
-    const severalDirections = wasCreatedSeveralDirections(plant.id);
     const fmt = format.recorded;
     const arrays = currentRow?.arrays ?? [];
+    const [a0, a1] = arrays;
     const unit = plantPowerUnit(
         plant.id,
-        arrays[0]?.placement === "roof" ? "kW" : "MW",
+        a0?.placement === "roof" ? "kW" : "MW",
     );
-    const formatPower = (mw: number, suffix: "p" | "" | " AC"): string =>
+    const formatPower = (mw: number, suffix: "p" | "" | " AC" = ""): string =>
         `${fmt(unit === "kW" ? Number((mw * 1000).toPrecision(12)) : mw)}\u00a0${unit}${suffix}`;
-    const withAssumed = (value: ReactNode, source: string | undefined) => (
-        <>
-            {value}
-            {source === "assumed" && (
+    const withAssumed = (value: ReactNode, source?: string) =>
+        source === "assumed" ? (
+            <>
+                {value}
                 <span className="assumed-badge">{onboarding("assumed")}</span>
-            )}
-        </>
-    );
+            </>
+        ) : (
+            value
+        );
 
     const isEastWest =
-        arrays.length === 2 &&
-        arrays[0]?.mount === "fixed" &&
-        arrays[1]?.mount === "fixed";
+        arrays.length === 2 && a0?.mount === "fixed" && a1?.mount === "fixed";
 
     const joinNodes = (items: ReactNode[], sep: string) =>
         items.map((item, idx) => (
@@ -94,35 +90,32 @@ export function PendingPlantSummary({
         ));
 
     const mountDescription = (): ReactNode => {
-        const first = arrays[0];
-        if (!first) return layout("notSetYet");
+        if (!a0) return layout("notSetYet");
         const cardOf = ({ mount, placement }: (typeof arrays)[number]) =>
             mount === "single_axis" || mount === "fixed"
                 ? onboarding(
-                      `mountCard.${mount === "single_axis" ? "tracker" : placement === "roof" ? "roof" : "ground_fixed"}`,
+                      `mountCard.${mount === "fixed" ? (placement === "roof" ? "roof" : "ground_fixed") : "tracker"}`,
                   )
                 : layout(`mount.${mount}`);
-        if (first.mount === "other")
-            return `${onboarding("mountCard.other")}${first.other_description ? `: ${first.other_description}` : ""}`;
-        const tiltOf = (a: (typeof arrays)[number], prefix = "") =>
+        if (a0.mount === "other")
+            return `${onboarding("mountCard.other")}${a0.other_description ? `: ${a0.other_description}` : ""}`;
+        const tiltOf = (a: (typeof arrays)[number], p = "") =>
             withAssumed(
-                `${prefix}${layout("tilt", { deg: fmt(a.tilt!) })}`,
+                `${p}${layout("tilt", { deg: fmt(a.tilt!) })}`,
                 a.field_sources.tilt,
             );
         if (isEastWest)
             return joinNodes(
                 [
-                    cardOf(first),
+                    cardOf(a0),
                     joinNodes(
                         arrays.map((a) => {
-                            const side = onboarding(
+                            const s = onboarding(
                                 a.azimuth === 90 || a.position === 1
                                     ? "eastSide"
                                     : "westSide",
                             );
-                            return a.tilt !== null
-                                ? tiltOf(a, `${side}: `)
-                                : side;
+                            return a.tilt != null ? tiltOf(a, `${s}: `) : s;
                         }),
                         ", ",
                     ),
@@ -131,24 +124,26 @@ export function PendingPlantSummary({
             );
         return joinNodes(
             arrays.map((a) => {
-                const { mount, tilt, azimuth, position, field_sources: fs } = a;
+                const {
+                    mount,
+                    tilt,
+                    azimuth: az,
+                    position,
+                    field_sources: fs,
+                } = a;
                 return joinNodes(
                     [
                         arrays.length > 1 &&
                             layout("arrayNumber", { number: position }),
                         cardOf(a),
-                        tilt !== null && tiltOf(a),
+                        tilt != null && tiltOf(a),
                         mount === "fixed" &&
-                        (azimuth === null || fs.azimuth === "assumed")
-                            ? onboarding(
-                                  severalDirections
-                                      ? "severalDirectionsNotKnown"
-                                      : "directionNotKnown",
-                              )
-                            : azimuth !== null &&
+                        (az === null || fs.azimuth === "assumed")
+                            ? onboarding("directionNotKnown")
+                            : az != null &&
                               withAssumed(
                                   formatLayoutDirection(
-                                      { kind: "facing", azimuth },
+                                      { kind: "facing", azimuth: az },
                                       locale,
                                       layout,
                                   ),
@@ -184,12 +179,12 @@ export function PendingPlantSummary({
     ];
     const addRow = (term: string, value: ReactNode) =>
         recordRows.push([term, value]);
-    if (isEastWest && arrays[0] && arrays[1])
+    if (isEastWest && a0 && a1)
         addRow(
             onboarding("eastWestShareLabel"),
             withAssumed(
-                `${format.percent(Number(arrays[0].dc_share), 2)} / ${format.percent(Number(arrays[1].dc_share), 2)}`,
-                arrays[0].field_sources.dc_share,
+                `${format.percent(Number(a0.dc_share), 2)} / ${format.percent(Number(a1.dc_share), 2)}`,
+                a0.field_sources.dc_share,
             ),
         );
     const lim = currentRow?.export_limit_mw;
@@ -199,18 +194,18 @@ export function PendingPlantSummary({
         const {
             dc_capacity_mw: dc,
             field_sources: s,
-            storage,
-            other_generation: other,
+            storage: { present: st },
+            other_generation: { present: og },
         } = currentRow;
         addRow(onboarding("dcPowerLabel"), formatPower(dc, "p"));
-        if (inv !== null && inv !== undefined) {
+        if (inv != null) {
             const agreementMw =
                 currentRegime?.connection_power_mw ??
                 (isOwnSite && s.inverter_capacity_mw === "assumed"
                     ? inv
                     : null);
-            if (isOwnSite && agreementMw !== null)
-                addRow(powerQuestionSubject, formatPower(agreementMw, ""));
+            if (isOwnSite && agreementMw != null)
+                addRow(powerQuestionSubject, formatPower(agreementMw));
             addRow(
                 invLabel,
                 withAssumed(formatPower(inv, " AC"), s.inverter_capacity_mw),
@@ -221,9 +216,7 @@ export function PendingPlantSummary({
                 ? powerQuestionSubject
                 : exportLimitLabel,
             withAssumed(
-                lim === null || lim === undefined
-                    ? layout("notKnown")
-                    : formatPower(lim, ""),
+                lim == null ? layout("notKnown") : formatPower(lim),
                 s.export_limit_mw,
             ),
         );
@@ -234,16 +227,14 @@ export function PendingPlantSummary({
                     `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,
                 ),
             );
-        const st = storage.present;
-        const og = other.present;
-        if (st !== null && og !== null)
+        if (st != null && og != null)
             addRow(
                 onboarding("equipmentLabel"),
-                !st && !og
-                    ? onboarding("equipmentNoneSummary")
-                    : onboarding(
-                          `equipmentOption.${st && og ? "both" : st ? "storage" : "other_generation"}`,
-                      ),
+                onboarding(
+                    !st && !og
+                        ? "equipmentNoneSummary"
+                        : `equipmentOption.${st && og ? "both" : st ? "storage" : "other_generation"}`,
+                ),
             );
     }
     if (params) {
@@ -267,7 +258,7 @@ export function PendingPlantSummary({
     }
     if (currentRegime) {
         const { seller, seller_other: so, field_sources: rs } = currentRegime;
-        const licenceCard = isLicensed
+        const card = isLicensed
             ? "licensed"
             : isOwnSite
               ? "unlicensed_own_site"
@@ -276,8 +267,8 @@ export function PendingPlantSummary({
                 : null;
         addRow(
             onboarding("stepHeading.licence"),
-            licenceCard
-                ? onboarding(`licenceCard.${licenceCard}`)
+            card
+                ? onboarding(`licenceCard.${card}`)
                 : label("LicenceKind", currentRegime.licence_kind),
         );
         addRow(
@@ -289,17 +280,22 @@ export function PendingPlantSummary({
         );
     }
 
-    const unknownExportLimitRefused =
-        lim === null && reasons.includes("unsupported_export_limit");
     const missingItems: Array<
-        readonly ["inverter_capacity" | "export_limit" | "market_code", string]
-    > = [];
-    if (isOwnSite && inv === null)
-        missingItems.push(["inverter_capacity", invLabel]);
-    if (lim === null && !unknownExportLimitRefused)
-        missingItems.push(["export_limit", exportLimitLabel]);
-    if (missingMarketCode)
-        missingItems.push(["market_code", onboarding("marketCodeLabel")]);
+        readonly ["export_limit" | "market_code", string]
+    > = [
+        ...(lim === null &&
+        !reasons.includes("unsupported_export_limit") &&
+        !(
+            isOwnSite &&
+            inv === null &&
+            reasons.includes("missing_inverter_capacity")
+        )
+            ? ([["export_limit", exportLimitLabel]] as const)
+            : []),
+        ...(missingMarketCode
+            ? ([["market_code", onboarding("marketCodeLabel")]] as const)
+            : []),
+    ];
 
     const openSettings = (view?: "sales") =>
         navigate(
@@ -307,10 +303,10 @@ export function PendingPlantSummary({
                 scope.tenant_id,
                 scope.region_id,
                 "settings",
-                view ? { view } : undefined,
+                view && { view },
             ),
         );
-    const openTechnical = () => openSettings();
+    const openTech = () => openSettings();
     const btn = (
         labelText: string,
         onClick: () => void,
@@ -326,51 +322,45 @@ export function PendingPlantSummary({
             {labelText}
         </button>
     );
-    const settingsButton = (subject: string, add?: boolean) =>
-        btn(
-            onboarding(add ? "add" : "change"),
-            openTechnical,
-            "text-button",
-            onboarding(add ? "addSubject" : "changeSubject", { subject }),
+    const settingsButton = (subject: string, add?: boolean) => {
+        const action = onboarding(add ? "add" : "change");
+        return btn(
+            action,
+            openTech,
+            undefined,
+            onboarding("actionSubject", { action, subject }),
         );
-    const noticeMount = arrays[0]?.mount ?? null;
+    };
 
     return (
         <div className="pending-plant-summary">
-            {reasons.length === 0 && (
-                <p className="fine review-footer">
-                    {onboarding("reviewFooter")}
-                </p>
-            )}
-            {reasons.length > 0 && (
+            {reasons.length ? (
                 <Notice>
                     {reasons.map((item) => {
+                        const resolved = resolveForecastNotice({
+                            reason: item,
+                            exportLimitMw: lim,
+                            mount: a0?.mount ?? null,
+                            canWrite,
+                            context: "registration",
+                            licenceKind: isOwnSite
+                                ? "unlicensed_own_site"
+                                : (lk ?? null),
+                        });
                         const text = formatForecastNotice(
-                            resolveForecastNotice({
-                                reason: item,
-                                exportLimitMw: lim,
-                                mount: noticeMount,
-                                canWrite,
-                                context: "registration",
-                                licenceKind: lk ?? null,
-                            }),
+                            resolved,
                             onboarding,
                             config,
                             locale,
+                            invLabel,
                         );
                         if (!text) return null;
-                        if (
-                            item === "unsupported_export_limit" &&
-                            lim === null &&
-                            canManage
-                        )
-                            return (
-                                <p key={item} className="review-notice-row">
-                                    <span>{text}</span>
-                                    {settingsButton(powerQuestionSubject, true)}
-                                </p>
-                            );
-                        return (
+                        return canManage && resolved && "field" in resolved ? (
+                            <p key={item} className="review-notice-row">
+                                <span>{text}</span>
+                                {settingsButton(powerQuestionSubject, true)}
+                            </p>
+                        ) : (
                             <Fragment key={item}>
                                 <p>{text}</p>
                                 {item === "undeclared_array_direction" && (
@@ -386,6 +376,10 @@ export function PendingPlantSummary({
                         );
                     })}
                 </Notice>
+            ) : (
+                <p className="fine review-footer">
+                    {onboarding("reviewFooter")}
+                </p>
             )}
 
             <section className="panel">
@@ -404,7 +398,7 @@ export function PendingPlantSummary({
                 <section className="panel">
                     <h2>{t("completeRecordTitle")}</h2>
                     <p>{t("completeRecordBody")}</p>
-                    {reasons.length === 0 &&
+                    {!reasons.length &&
                         codeStateKnown &&
                         !missingMarketCode && <p>{t("forecastsDoNotWait")}</p>}
                     {missingItems.length > 0 && (
@@ -430,7 +424,7 @@ export function PendingPlantSummary({
                             () => openSettings("sales"),
                             "button secondary",
                         )}
-                        {btn(t("openTechnicalDetails"), openTechnical)}
+                        {btn(t("openTechnicalDetails"), openTech)}
                     </div>
                 </section>
             )}

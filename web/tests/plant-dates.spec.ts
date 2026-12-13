@@ -20,7 +20,8 @@ const words = {
         enterPowerMw: "Enter power (MW)",
         start: "When did the plant start producing?",
         submit: "Send for approval",
-        warning: "Permitted power exceeds panel power. Check both values.",
+        warning:
+            "The power in the licence is above the panel power. Check both values.",
     },
     tr: {
         add: "Santral ekle",
@@ -40,7 +41,7 @@ const words = {
         start: "Santral ne zaman üretime başladı?",
         submit: "Onaya gönder",
         warning:
-            "Anlaşma veya lisans gücü panel gücünü aşıyor. İki değeri kontrol edin.",
+            "Lisanstaki güç panel gücünden büyük. İki değeri kontrol edin.",
     },
 } as const;
 
@@ -185,7 +186,7 @@ test("mounting starts unselected and fixed panels with unknown direction show a 
     await form.continueStep();
     await expect(
         page.getByText(
-            "Choose the panel direction below to receive forecasts.",
+            "Choose the panel direction below so forecasts do not wait for it.",
         ),
     ).toBeVisible();
     await expect(form.send).toBeEnabled();
@@ -287,8 +288,8 @@ for (const language of ["en", "tr"] as const) {
 
 const codeTexts = {
     en: {
-        label: "EIC code (optional)",
-        hint: "16 characters: letters, digits and hyphens. It is in your plant's market registration.",
+        label: "Market (EIC) code",
+        hint: "Needed for meter readings; if you do not have it, add it later in Settings → Technical details.",
         length: "Enter 16 characters.",
         mistyped:
             "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app",
@@ -296,8 +297,8 @@ const codeTexts = {
             "This code does not start with 40W. Compare it with the code in your plant's market registration.",
     },
     tr: {
-        label: "EIC kodu (isteğe bağlı)",
-        hint: "16 karakter: harf, rakam ve kısa çizgi. Santralinizin piyasa kaydında yazar.",
+        label: "Piyasa (EIC) kodu",
+        hint: "Sayaç verileri için gerekir; elinizde yoksa sonra Ayarlar → Teknik bilgiler bölümünden ekleyebilirsiniz.",
         length: "16 karakter girin.",
         mistyped:
             "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: info@pyracast.app",

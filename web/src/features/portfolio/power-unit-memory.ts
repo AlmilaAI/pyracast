@@ -1,33 +1,33 @@
 import type { PowerUnit } from "./registration-draft";
 
-const sessionPowerUnits = new Map<number, PowerUnit>();
-const pendingArrivals = new Set<number>();
-const severalDirectionPlants = new Set<number>();
+const KEY = "pyracast.arrival";
+const units = new Map<number, PowerUnit>();
+let mem = "";
 
-export function rememberPlantPowerUnit(plantId: number, unit: PowerUnit): void {
-    sessionPowerUnits.set(plantId, unit);
+function arrival(next?: string): string {
+    try {
+        const s = typeof sessionStorage < "u" ? sessionStorage : null;
+        if (next === undefined) return s?.getItem(KEY) ?? mem;
+        if (next) s?.setItem(KEY, next);
+        else s?.removeItem(KEY);
+    } catch {
+        // Storage unavailable; mem keeps the marker in memory.
+    }
+    return (mem = next ?? mem);
 }
 
-export function plantPowerUnit(
-    plantId: number,
-    fallback: PowerUnit,
-): PowerUnit {
-    return sessionPowerUnits.get(plantId) ?? fallback;
-}
+const token = (t: number, r?: number) => `${t}:${r ?? "n"}`;
 
-export function rememberCreatedPlant(
-    plantId: number,
-    severalDirections: boolean,
-): void {
-    pendingArrivals.add(plantId);
-    if (severalDirections) severalDirectionPlants.add(plantId);
-    else severalDirectionPlants.delete(plantId);
-}
+export const rememberPlantPowerUnit = (id: number, unit: PowerUnit): void => {
+    units.set(id, unit);
+};
 
-export function consumeCreatedPlantArrival(plantId: number): boolean {
-    return pendingArrivals.delete(plantId);
-}
+export const plantPowerUnit = (id: number, fallback: PowerUnit): PowerUnit =>
+    units.get(id) ?? fallback;
 
-export function wasCreatedSeveralDirections(plantId: number): boolean {
-    return severalDirectionPlants.has(plantId);
-}
+export const markCreatedPlantArrival = (t: number, r?: number): void => {
+    arrival(token(t, r));
+};
+
+export const consumeCreatedPlantArrival = (t: number, r?: number): boolean =>
+    arrival() === token(t, r) && (arrival(""), true);

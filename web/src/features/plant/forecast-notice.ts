@@ -4,102 +4,118 @@ export type ForecastUnavailableReason = NonNullable<
     components["schemas"]["PlantParametersOutput"]["forecast_unavailable_reason"]
 >;
 
-type UnknownExportLimitVariant = "licensed" | "unlicensed" | "generic";
+type UnknownPowerField =
+    "licensed" | "unlicensed" | "generic" | "agreement" | "inverter" | "both";
+
+type ConfigNoticeSuffix =
+    | ForecastUnavailableReason
+    | "missing_inverter_capacity_readonly"
+    | "unknown_export_limit_settings"
+    | "unknown_export_limit_readonly";
+
+const CFG = "PlantConfiguration" as const;
+const ONB = "PlantOnboarding" as const;
 
 export type ForecastNoticeResolution =
+    | { namespace: typeof CFG; key: `forecastNotice.${ConfigNoticeSuffix}` }
     | {
-          namespace: "PlantConfiguration";
-          key:
-              | `forecastNotice.${ForecastUnavailableReason}`
-              | "forecastNotice.missing_inverter_capacity_readonly";
-      }
-    | {
-          namespace: "PlantOnboarding";
+          namespace: typeof ONB;
           key: "otherMountForecastNotice" | "zeroExportLimitForecastNotice";
       }
     | {
-          namespace: "PlantOnboarding";
-          key: "unknownExportLimitNotice" | "unknownExportLimitPendingNotice";
-          field: UnknownExportLimitVariant;
+          namespace: typeof ONB;
+          key: "unknownPowerNotice";
+          pending: boolean;
+          field: UnknownPowerField;
       };
 
 export function resolveForecastNotice({
     reason,
-    exportLimitMw,
+    exportLimitMw: lim,
     mount,
-    canWrite,
+    canWrite: w,
     context,
-    licenceKind,
+    licenceKind: lk,
 }: {
     reason: ForecastUnavailableReason | null;
     exportLimitMw?: number | null;
     mount?: string | null;
     canWrite: boolean;
     context: "registration" | "settings";
-    licenceKind?: "licensed" | "unlicensed" | null;
+    licenceKind?: "licensed" | "unlicensed" | "unlicensed_own_site" | null;
 }): ForecastNoticeResolution | null {
-    if (reason === null) return null;
-    const onb = (
-        key: "otherMountForecastNotice" | "zeroExportLimitForecastNotice",
-    ): ForecastNoticeResolution => ({ namespace: "PlantOnboarding", key });
-    const cfg = (
-        key:
-            | `forecastNotice.${ForecastUnavailableReason}`
-            | "forecastNotice.missing_inverter_capacity_readonly",
-    ): ForecastNoticeResolution => ({ namespace: "PlantConfiguration", key });
-    if (
-        reason === "unsupported_mounting" &&
-        mount === "other" &&
-        context === "registration"
-    )
-        return onb("otherMountForecastNotice");
+    if (!reason) return null;
+    const reg = context === "registration";
+    const cfg = (s: ConfigNoticeSuffix): ForecastNoticeResolution => ({
+        namespace: CFG,
+        key: `forecastNotice.${s}`,
+    });
+    const unk = (field: UnknownPowerField): ForecastNoticeResolution => ({
+        namespace: ONB,
+        key: "unknownPowerNotice",
+        pending: w,
+        field,
+    });
+    if (reg && reason === "unsupported_mounting" && mount === "other")
+        return { namespace: ONB, key: "otherMountForecastNotice" };
     if (reason === "missing_inverter_capacity")
-        return cfg(
-            canWrite
-                ? "forecastNotice.missing_inverter_capacity"
-                : "forecastNotice.missing_inverter_capacity_readonly",
-        );
+        return reg && lk === "unlicensed_own_site"
+            ? unk(!w ? "agreement" : lim === null ? "both" : "inverter")
+            : cfg(w ? reason : "missing_inverter_capacity_readonly");
     if (reason === "unsupported_export_limit") {
-        if (exportLimitMw === null)
-            return {
-                namespace: "PlantOnboarding",
-                key: canWrite
-                    ? "unknownExportLimitPendingNotice"
-                    : "unknownExportLimitNotice",
-                field: licenceKind ?? "generic",
-            };
-        if (exportLimitMw === 0 && context === "registration")
-            return onb("zeroExportLimitForecastNotice");
+        if (lim === null)
+            return reg
+                ? unk(
+                      lk === "licensed"
+                          ? "licensed"
+                          : lk
+                            ? "unlicensed"
+                            : "generic",
+                  )
+                : cfg(
+                      w
+                          ? "unknown_export_limit_settings"
+                          : "unknown_export_limit_readonly",
+                  );
+        if (reg && lim === 0)
+            return { namespace: ONB, key: "zeroExportLimitForecastNotice" };
     }
-    return cfg(`forecastNotice.${reason}`);
+    return cfg(reason);
 }
 
 export function formatForecastNotice(
     resolved: ForecastNoticeResolution | null,
-    onboarding: (key: string, values?: { field: string }) => string,
+    onboarding: (
+        key: string,
+        values?: { field?: string; pending?: string },
+    ) => string,
     config: (key: string) => string,
     locale: string,
+    inverterLabel?: string,
 ): string | null {
     if (!resolved) return null;
-    if (resolved.namespace === "PlantConfiguration")
-        return config(resolved.key);
+    if (resolved.namespace === CFG) return config(resolved.key);
     if (!("field" in resolved)) return onboarding(resolved.key);
-    const tr = locale === "tr";
+    const low = (s: string) => s.toLocaleLowerCase(locale);
     const limit = onboarding("exportLimitLabel");
-    const low = (text: string) => text.toLocaleLowerCase(locale);
-    const question =
-        resolved.field === "generic"
-            ? null
+    const { field: f, pending } = resolved;
+    const head =
+        f === "generic"
+            ? limit
             : onboarding(
-                  resolved.field === "licensed"
+                  f === "licensed"
                       ? "licensedPowerQuestion"
                       : "unlicensedPowerQuestion",
               );
+    const inv = inverterLabel ? low(inverterLabel) : "";
+    const detail =
+        f === "generic" || f === "agreement"
+            ? ""
+            : f === "inverter"
+              ? inv
+              : `${f === "both" && inv ? `${inv}, ` : ""}${low(limit)}`;
     return onboarding(resolved.key, {
-        field: question
-            ? `${tr ? question : low(question)} (${low(limit)})`
-            : tr
-              ? limit
-              : low(limit),
+        field: `${locale === "tr" ? head : low(head)}${detail ? ` (${detail})` : ""}`,
+        pending: pending ? "yes" : "no",
     });
 }
