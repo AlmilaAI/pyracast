@@ -506,7 +506,9 @@ def test_outage_shadow_selects_only_current_basis_issues_after_basis_switch(
 
     # With only the earlier net_export issue, both fresh evaluation and enrollment skip it.
     old_only = evaluate_outage_shadow(plant, TARGET, TARGET, NOW)
-    assert old_only["days"][0]["status"] == "no_day_ahead_issue"
+    old_days = old_only["days"]
+    assert isinstance(old_days, list)
+    assert old_days[0]["status"] == "no_day_ahead_issue"
     assert outage_shadow_runtime._new_pairs(NOW) == []
 
     # Recorded replay and previously stored sample decisions remain intact.
@@ -577,7 +579,9 @@ def test_outage_shadow_selects_only_current_basis_issues_after_basis_switch(
         )
 
     both = evaluate_outage_shadow(plant, TARGET, TARGET, NOW)
-    [day] = both["days"]
+    both_days = both["days"]
+    assert isinstance(both_days, list)
+    [day] = both_days
     assert day["issue_id"] == ac_issue.pk
     assert day["status"] == "no_paired_hours"
     assert day["excluded_training_hours"] == 2

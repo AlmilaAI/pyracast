@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -503,9 +504,10 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     )
     assert late_c1.pk > obs2_id
 
-    # Independently derive the canonical v2 fingerprint payload without calling selection_fingerprint.
+    # Independently derive the canonical v2 fingerprint payload without selection_fingerprint.
     source = select_archived_actual_source(c2.binding, DAY, NOW)
-    assert source is not None and source.snapshot is not None
+    assert source is not None
+    assert source.snapshot is not None
     composition = source.composition or compose_snapshots([source.snapshot], start, end)
     reference_content = {
         DAY.isoformat(): {
@@ -579,7 +581,9 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
         reference_snapshot_ids={DAY.isoformat(): source.pin},
     )
     v2_dataset = build_calibration_dataset(v2_run, c2)
-    assert [row["observation_id"] for row in v2_dataset.manifest["observations"]] == [obs2_id]
+    observations = v2_dataset.manifest["observations"]
+    assert isinstance(observations, list)
+    assert [row["observation_id"] for row in observations] == [obs2_id]
     assert v2_dataset.selection["recorded_after_cutoff"] == 0
 
     reread_v2_rows, _ = select_measurements(
@@ -852,16 +856,21 @@ def test_fully_covered_daylight_dual_basis_day_total_excludes_other_basis(
     assert incomplete["days"][0]["total_mwh"] is None
     missing_row = _interval_by_start(incomplete, hours[-1])
     assert missing_row["effective"] is None
-    assert [row["energy_mwh"] for row in missing_row["other_basis_observations"]] == [1.1]
+    other_missing = missing_row["other_basis_observations"]
+    assert isinstance(other_missing, list)
+    assert [row["energy_mwh"] for row in other_missing] == [1.1]
 
-    # Completing daylight on ac_generation produces the current-basis-only total (excluding 1.1 MWh).
+    # Completing daylight on ac_generation produces the current-basis-only total (excluding 1.1).
     write(system, plant, [edit(hours[-1], 2.0)])
     complete = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
     assert complete["days"][0]["total_mwh"] == pytest.approx(2.0 * len(hours))
     for hour_start in hours:
         row = _interval_by_start(complete, hour_start)
-        assert row["effective"]["energy_mwh"] == pytest.approx(2.0)
-        assert [
-            (obs["measurement_basis"], obs["energy_mwh"])
-            for obs in row["other_basis_observations"]
-        ] == [(MeasurementBasis.NET_EXPORT, 1.1)]
+        effective = row["effective"]
+        assert isinstance(effective, dict)
+        assert effective["energy_mwh"] == pytest.approx(2.0)
+        other_rows = row["other_basis_observations"]
+        assert isinstance(other_rows, list)
+        assert [(obs["measurement_basis"], obs["energy_mwh"]) for obs in other_rows] == [
+            (MeasurementBasis.NET_EXPORT, 1.1)
+        ]

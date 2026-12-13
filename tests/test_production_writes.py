@@ -956,11 +956,7 @@ def test_import_observations_replays_live_half_hour_over_earlier_reverted_hour_a
         *scope,
         configuration_id=c1.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(
-                hour_start, hour_start + half, None, "set", 1.2, source="csv"
-            )
-        ],
+        changes=[ProductionChange(hour_start, hour_start + half, None, "set", 1.2, source="csv")],
     )
     assert reverted["ids"][0] < live_half["ids"][0]
 
