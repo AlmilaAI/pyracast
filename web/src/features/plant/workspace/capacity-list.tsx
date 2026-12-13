@@ -1,9 +1,15 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { ApiError, UnconfirmedError } from "@/lib/api/errors";
+import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
+import {
+    ambiguousThousandsDot,
+    scaleDecimal,
+    unscaleDecimal,
+    type ThousandsDotIssue,
+} from "@/lib/format/number";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
@@ -29,6 +35,12 @@ import {
 } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import {
+    sameDisplayUnits,
+    usePlantUnits,
+    type DisplayUnits,
+} from "@/ui/plant-units";
+import { thousandsDotText } from "@/ui/thousands-dot-warning";
+import {
     capacityOn,
     capacityEnd,
     canDeleteCapacity,
@@ -50,6 +62,7 @@ type Target = {
     day: string;
     shown: Capacity;
     edits: Edits;
+    inputUnits?: DisplayUnits;
 };
 type Focus = "add" | "heading" | number;
 type SavePlant = (plant: Plant) => void;
@@ -98,13 +111,18 @@ export function CapacityList({
         )?.focus();
     }, [active, focus]);
 
-    function open(row?: CapacityRow, edits: Edits = {}) {
+    function open(
+        row?: CapacityRow,
+        edits: Edits = {},
+        inputUnits?: DisplayUnits,
+    ) {
         setReceipt(undefined);
         setTarget({
             row,
             shown: capacity,
             day: row?.first_day ?? plantDay(timezone),
             edits,
+            inputUnits,
         });
     }
 
@@ -229,13 +247,22 @@ function CapacityLine({
 }) {
     const t = useTranslations("PlantCapacity");
     const format = useFormat();
+    const units = usePlantUnits();
     const date = format.longDay(row.first_day);
     const figures = {
         limit:
             row.export_limit_mw === null
                 ? t("notKnown")
-                : `${format.recorded(row.export_limit_mw)}\u00a0MW`,
-        panels: format.recorded(row.dc_capacity_mw),
+                : format.recordedQuantityScaled(
+                      row.export_limit_mw,
+                      units.power,
+                      units.scale,
+                  ),
+        panels: format.recordedQuantityScaled(
+            row.dc_capacity_mw,
+            units.dc_power,
+            units.scale,
+        ),
     };
     const label =
         row.state === "past"
@@ -290,6 +317,7 @@ type Attempt = {
 type Changed = { previous: CapacityRow; current: CapacityRow };
 type Draft = Target & {
     dayEdited: boolean;
+    inputUnits: DisplayUnits;
     conflict?: Changed | "deleted" | "nearby";
 };
 type Deletion = {
@@ -359,22 +387,38 @@ function CapacityEditor({
     scope: PlantScope;
     productionStart: string;
     cancel: () => void;
-    correct: (row: CapacityRow, edits: Edits) => void;
+    correct: (row: CapacityRow, edits: Edits, inputUnits: DisplayUnits) => void;
     update: SavePlant;
     onChanged: () => Promise<unknown>;
     saved: (plant: Plant, day?: string) => void;
 }) {
     const t = useTranslations("PlantCapacity");
     const labels = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
-    const [draft, setDraft] = useState<Draft>({ ...target, dayEdited: false });
+    const liveUnits = usePlantUnits();
+    const [draft, setDraft] = useState<Draft>({
+        ...target,
+        dayEdited: false,
+        inputUnits: target.inputUnits ?? plant.display_units,
+    });
     const [attempt, setAttempt] = useState<Attempt>();
+    const [confirmedDecimals, setConfirmedDecimals] = useState<
+        Partial<Record<keyof CapacityValues, string>>
+    >({});
+    const [dotIssues, setDotIssues] = useState<
+        Partial<Record<keyof CapacityValues, ThousandsDotIssue>>
+    >({});
     const [deletion, setDeletion] = useState<DeleteState>({ kind: "idle" });
     const deleteRunning = useRef(false);
     const heading = useRef<HTMLHeadingElement>(null);
     const deleteButton = useRef<HTMLButtonElement>(null);
     const restoreDeleteFocus = useRef(false);
-    const { row, shown, day, edits, conflict, dayEdited } = draft;
+    const { row, shown, day, edits, conflict, dayEdited, inputUnits } = draft;
+    const dirty = dayEdited || Object.keys(edits).length > 0;
+    if (!dirty && !attempt && !sameDisplayUnits(inputUnits, liveUnits)) {
+        setDraft({ ...draft, inputUnits: liveUnits });
+    }
     const { revision } = shown;
     const question =
         deletion.kind === "confirm"
@@ -407,15 +451,19 @@ function CapacityEditor({
     const unknownExportLimit =
         exportSource !== undefined && exportSource.export_limit_mw === null;
     const exportLimitReadOnly = lockedZeroExportLimit
-        ? `${format.recorded(0)}\u00a0MW`
+        ? format.recordedQuantityScaled(0, inputUnits.power, inputUnits.scale)
         : undefined;
-    const values = {
-        dc_capacity_mw:
-            edits.dc_capacity_mw ??
-            format.editableDecimal(inForce?.dc_capacity_mw),
-        export_limit_mw:
-            edits.export_limit_mw ??
-            format.editableDecimal(inForce?.export_limit_mw),
+    const scaledEditable = (mw: number | null | undefined) =>
+        format.editableDecimal(
+            mw == null ? mw : scaleDecimal(mw, inputUnits.scale),
+        );
+    const initialValues: CapacityValues = {
+        dc_capacity_mw: scaledEditable(inForce?.dc_capacity_mw),
+        export_limit_mw: scaledEditable(inForce?.export_limit_mw),
+    };
+    const values: CapacityValues = {
+        dc_capacity_mw: edits.dc_capacity_mw ?? initialValues.dc_capacity_mw,
+        export_limit_mw: edits.export_limit_mw ?? initialValues.export_limit_mw,
     };
     const stations =
         edits.inverter_station_count ??
@@ -436,6 +484,7 @@ function CapacityEditor({
         const count = stationCount(formText(data, "inverter_station_count"));
         const rawExportLimit = formText(data, "export_limit_mw");
         const parsedExportLimit = decimalValue(rawExportLimit);
+        const parsedDc = decimalValue(formText(data, "dc_capacity_mw"));
         return {
             operation: row ? "correct" : "add",
             revision,
@@ -445,8 +494,14 @@ function CapacityEditor({
                 ? 0
                 : unknownExportLimit && parsedExportLimit === undefined
                   ? null
-                  : parsedExportLimit,
-            dc_capacity_mw: decimalValue(formText(data, "dc_capacity_mw")),
+                  : parsedExportLimit === undefined ||
+                      Number.isNaN(parsedExportLimit)
+                    ? parsedExportLimit
+                    : unscaleDecimal(parsedExportLimit, inputUnits.scale),
+            dc_capacity_mw:
+                parsedDc === undefined || Number.isNaN(parsedDc)
+                    ? parsedDc
+                    : unscaleDecimal(parsedDc, inputUnits.scale),
             inverter_station_count: count ?? null,
         };
     }
@@ -472,6 +527,7 @@ function CapacityEditor({
                       day: next.first_day,
                       edits: {},
                       dayEdited: false,
+                      inputUnits: current.display_units,
                       conflict: { previous, current: next },
                   }
                 : {
@@ -482,10 +538,43 @@ function CapacityEditor({
                       conflict: next ? "nearby" : "deleted",
                   },
         );
+        setDotIssues({});
+        setConfirmedDecimals({});
         return { next, changed: !!previous };
     }
 
     async function save(data: FormData) {
+        const rawDc = formText(data, "dc_capacity_mw");
+        const rawExport = formText(data, "export_limit_mw");
+        const dcDot = ambiguousThousandsDot(
+            rawDc,
+            inputUnits.scale,
+            initialValues.dc_capacity_mw,
+            confirmedDecimals.dc_capacity_mw,
+            locale,
+        );
+        const exportDot = lockedZeroExportLimit
+            ? null
+            : ambiguousThousandsDot(
+                  rawExport,
+                  inputUnits.scale,
+                  initialValues.export_limit_mw,
+                  confirmedDecimals.export_limit_mw,
+                  locale,
+              );
+        if (dcDot || exportDot) {
+            const nextIssues: Partial<
+                Record<keyof CapacityValues, ThousandsDotIssue>
+            > = {};
+            if (dcDot) nextIssues.dc_capacity_mw = dcDot;
+            if (exportDot) nextIssues.export_limit_mw = exportDot;
+            setDotIssues(nextIssues);
+            const first = exportDot
+                ? thousandsDotText(exportDot, inputUnits.power, format, labels)
+                : thousandsDotText(dcDot!, inputUnits.dc_power, format, labels);
+            throw new DisplayError(first);
+        }
+        setDotIssues({});
         const body = attempt && repeats(data) ? attempt.body : operation(data);
         try {
             const answer = await api.post(capacityPath, { path: scope, body });
@@ -563,8 +652,16 @@ function CapacityEditor({
             ? (
                   [
                       ["first_day", t("day")],
-                      ["export_limit_mw", labels("exportLimitLabel")],
-                      ["dc_capacity_mw", labels("dcCapacityLabel")],
+                      [
+                          "export_limit_mw",
+                          labels("exportLimitLabel", { unit: liveUnits.power }),
+                      ],
+                      [
+                          "dc_capacity_mw",
+                          labels("dcCapacityLabel", {
+                              unit: liveUnits.dc_power,
+                          }),
+                      ],
                       ["inverter_station_count", t("stationCount")],
                   ] as const
               ).flatMap(([field, label]) =>
@@ -582,9 +679,14 @@ function CapacityEditor({
                                         : field === "export_limit_mw" &&
                                             conflict.previous[field] === null
                                           ? t("notKnown")
-                                          : format.recorded(
-                                                conflict.previous[field],
-                                            ),
+                                          : field === "inverter_station_count"
+                                            ? format.recorded(
+                                                  conflict.previous[field],
+                                              )
+                                            : format.recordedScaled(
+                                                  conflict.previous[field],
+                                                  liveUnits.scale,
+                                              ),
                                 after:
                                     field === "first_day"
                                         ? format.longDay(
@@ -593,9 +695,14 @@ function CapacityEditor({
                                         : field === "export_limit_mw" &&
                                             conflict.current[field] === null
                                           ? t("notKnown")
-                                          : format.recorded(
-                                                conflict.current[field],
-                                            ),
+                                          : field === "inverter_station_count"
+                                            ? format.recorded(
+                                                  conflict.current[field],
+                                              )
+                                            : format.recordedScaled(
+                                                  conflict.current[field],
+                                                  liveUnits.scale,
+                                              ),
                             },
                         ],
               )
@@ -677,6 +784,14 @@ function CapacityEditor({
                         </>
                     }
                 >
+                    {liveUnits.scale !== inputUnits.scale && (
+                        <Notice>
+                            {labels("unitChangedDuringEdit", {
+                                current: liveUnits.power,
+                                form: inputUnits.power,
+                            })}
+                        </Notice>
+                    )}
                     {conflict && (
                         <Notice focus>
                             <p>
@@ -707,24 +822,47 @@ function CapacityEditor({
                             }
                             correct={
                                 duplicate
-                                    ? () => correct(duplicate, edits)
+                                    ? () =>
+                                          correct(duplicate, edits, inputUnits)
                                     : undefined
                             }
                         />
                         <CapacityValueFields
                             exportFirst
                             values={values}
+                            units={inputUnits}
+                            initialValues={initialValues}
+                            confirmedDecimals={confirmedDecimals}
+                            dotIssues={dotIssues}
                             exportLimitReadOnly={exportLimitReadOnly}
                             requirePositiveExportLimit={
                                 !lockedZeroExportLimit && !unknownExportLimit
                             }
                             exportLimitUnknown={unknownExportLimit}
-                            onChange={(field, value) =>
+                            onChange={(field, value) => {
+                                setDotIssues((prev) => ({
+                                    ...prev,
+                                    [field]: undefined,
+                                }));
+                                setConfirmedDecimals((prev) => ({
+                                    ...prev,
+                                    [field]: undefined,
+                                }));
                                 setDraft({
                                     ...draft,
                                     edits: { ...edits, [field]: value },
-                                })
-                            }
+                                });
+                            }}
+                            onConfirmDecimal={(field, typed) => {
+                                setConfirmedDecimals((prev) => ({
+                                    ...prev,
+                                    [field]: typed,
+                                }));
+                                setDotIssues((prev) => ({
+                                    ...prev,
+                                    [field]: undefined,
+                                }));
+                            }}
                         />
                         <StationCountField
                             value={stations}
@@ -825,6 +963,7 @@ function StationCountField({
 function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
     const t = useTranslations("PlantCapacity");
     const format = useFormat();
+    const units = usePlantUnits();
     const result = capacityDeleteResult(base.rows, row);
     const start = format.longDay(result.firstDay);
     if (result.kind === "gap")
@@ -838,8 +977,16 @@ function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
         limit:
             result.exportLimit === null
                 ? t("notKnown")
-                : `${format.recorded(result.exportLimit)}\u00a0MW`,
-        panels: format.recorded(result.panelCapacity),
+                : format.recordedQuantityScaled(
+                      result.exportLimit,
+                      units.power,
+                      units.scale,
+                  ),
+        panels: format.recordedQuantityScaled(
+            result.panelCapacity,
+            units.dc_power,
+            units.scale,
+        ),
     };
     return (
         <>

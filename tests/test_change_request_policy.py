@@ -114,7 +114,13 @@ def test_every_change_request_action_answers_with_the_summary_the_client_reads(
     ]
     assert seen.json()["unread"] is False
     assert rejected.json()["decision_reason"] == "Meter photo missing"
-    assert {"conflict", "review_fingerprint", "production_items", "incident"} == DETAIL_ONLY
+    assert {
+        "conflict",
+        "display_units",
+        "review_fingerprint",
+        "production_items",
+        "incident",
+    } == DETAIL_ONLY
 
 
 def test_a_submission_replayed_after_the_location_was_trashed_returns_its_stored_summary(

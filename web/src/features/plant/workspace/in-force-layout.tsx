@@ -3,6 +3,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
+import { usePlantUnits } from "@/ui/plant-units";
 import { ContactText } from "../contact-text";
 import {
     resolveForecastNotice,
@@ -32,6 +33,7 @@ export function InForceLayout({
     const config = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
+    const units = usePlantUnits();
     const resolvedNotice = resolveForecastNotice({
         reason: forecastUnavailableReason,
         exportLimitMw: row ? row.export_limit_mw : undefined,
@@ -96,7 +98,7 @@ export function InForceLayout({
             showShare &&
                 Number.isFinite(dc) &&
                 dc > 0 &&
-                `${format.computed(dc * shareValue)}\u00a0MWp`,
+                `${format.hourly(dc * shareValue, units)}\u00a0${units.dc_power}`,
             showShare && `${format.percent(shareValue, 2)}${badge(s.dc_share)}`,
             tilt !== null && `${t("tilt", { deg: fmt(tilt) })}${badge(s.tilt)}`,
             azimuth !== null &&
@@ -116,7 +118,8 @@ export function InForceLayout({
         [
             t("stationNumber", { number }),
             name,
-            ac !== null && `${fmt(ac)}\u00a0MW AC${badge(s.ac_capacity_mw)}`,
+            ac !== null &&
+                `${format.recordedQuantityScaled(ac, units.ac_power, units.scale)}${badge(s.ac_capacity_mw)}`,
             make,
         ]
             .filter(Boolean)
@@ -160,8 +163,10 @@ export function InForceLayout({
             storage.present,
             t("storageOnSite"),
             equipmentLine(storage, [
-                sp !== null && `${t("power")}: ${fmt(sp)}\u00a0MW`,
-                se !== null && `${t("energy")}: ${fmt(se)}\u00a0MWh`,
+                sp !== null &&
+                    `${t("power")}: ${format.recordedQuantityScaled(sp, units.power, units.scale)}`,
+                se !== null &&
+                    `${t("energy")}: ${format.recordedQuantityScaled(se, units.energy, units.scale)}`,
                 sc !== null && t(`coupling.${sc}`),
                 sg !== null && `${t("chargesFromGrid")}: ${yesNo(sg)}`,
             ]),
@@ -171,7 +176,8 @@ export function InForceLayout({
             t("otherGenerationOnSite"),
             equipmentLine(other, [
                 ok && `${t("type")}: ${ok}`,
-                op !== null && `${t("power")}: ${fmt(op)}\u00a0MW AC`,
+                op !== null &&
+                    `${t("power")}: ${format.recordedQuantityScaled(op, units.ac_power, units.scale)}`,
             ]),
         ],
     ];
@@ -251,7 +257,11 @@ export function InForceLayout({
                     <dd>
                         {inv === null
                             ? t("notKnown")
-                            : `${fmt(inv)}\u00a0MW AC`}
+                            : format.recordedQuantityScaled(
+                                  inv,
+                                  units.ac_power,
+                                  units.scale,
+                              )}
                         {badge(rowSources.inverter_capacity_mw)}
                     </dd>
                 </div>

@@ -1,5 +1,6 @@
 import type { Plant } from "@/lib/api";
 import type { Configuration } from "@/features/portfolio/plant-configuration-fields";
+import type { DisplayUnits } from "@/ui/plant-units";
 
 export type EditableParameters = Omit<
     Configuration,
@@ -32,6 +33,7 @@ export type Draft = {
     server: Values;
     values: Values;
     edited: boolean;
+    inputUnits: DisplayUnits;
     conflict: Conflict | null;
 };
 
@@ -57,6 +59,7 @@ export function loadedDraft(
         server,
         values: server,
         edited: false,
+        inputUnits: plant.display_units,
         conflict: null,
     };
 }
@@ -83,6 +86,7 @@ export function conflictDraft(
         server: now,
         values,
         edited: true,
+        inputUnits: current.display_units,
         conflict: {
             before,
             current: now,

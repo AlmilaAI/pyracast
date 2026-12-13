@@ -31,8 +31,6 @@ _WHITE = "FFFFFF"
 _TINT = "DDEBEA"
 _NOTE = "F1F5F9"
 _CENTRED = Alignment(horizontal="center", vertical="center", wrap_text=True)
-_TOTAL = "#,##0.00"
-_INTERVAL = "#,##0.000"
 _LINE_POINTS = 15
 _TITLE_CHARACTERS = 24
 _TITLE_LINE_POINTS = 19
@@ -177,18 +175,23 @@ def _daily(
     outage: bool,
     day_format: str,
 ) -> int:
+    units = report.display_units
+    total_format = units.excel_summary_format
     _heading(sheet, 8, widths, _("Daily totals"))
-    titles = [(_("Forecast (MWh)"), 1, "")]
+    titles = [(_("Forecast (%(unit)s)") % {"unit": units.energy}, 1, "")]
     if outage:
-        titles.append((_("Without full outage (MWh)"), 1, ""))
+        titles.append((_("Without full outage (%(unit)s)") % {"unit": units.energy}, 1, ""))
     _row(sheet, 9, widths, _INK, [(_("Date"), 2, ""), *titles])
     row = 9
     for position, (day, shown) in enumerate(zip(report.days, figures, strict=True)):
         row += 1
-        cells: list[tuple[Value, int, str]] = [(day.day, 2, day_format), (shown.value, 1, _TOTAL)]
+        cells: list[tuple[Value, int, str]] = [
+            (day.day, 2, day_format),
+            (units.scale_mwh(shown.value), 1, total_format),
+        ]
         if outage:
             without = shown.without_outage if shown.outage == "included" else shown.value
-            cells.append((without, 1, _TOTAL))
+            cells.append((units.scale_mwh(without), 1, total_format))
         _row(sheet, row, widths, _TINT if position % 2 else _WHITE, cells)
     for note in _notes(report, figures, outage):
         row += 1
@@ -213,14 +216,16 @@ def _days(
     day_format: str,
     individual_slots: bool,
 ) -> int:
+    units = report.display_units
+    hourly_format = units.excel_hourly_format
     zone = ZoneInfo(report.timezone)
     titles: list[tuple[Value, int, str]] = [
         (_("From"), 1, ""),
         (_("To"), 1, ""),
-        (_("Forecast (MWh)"), 1, ""),
+        (_("Forecast (%(unit)s)") % {"unit": units.energy}, 1, ""),
     ]
     if outage:
-        titles.append((_("Without full outage (MWh)"), 1, ""))
+        titles.append((_("Without full outage (%(unit)s)") % {"unit": units.energy}, 1, ""))
     row = after + 2
     _heading(sheet, row, widths, _("Hourly values"))
     for position, (day, shown) in enumerate(zip(report.days, figures, strict=True)):
@@ -242,10 +247,12 @@ def _days(
             cells = [
                 _time(item.start, zone, offset=offset),
                 _time(item.end, zone, offset=offset),
-                (interval_value(item, shown), 1, _INTERVAL),
+                (units.scale_mwh(interval_value(item, shown)), 1, hourly_format),
             ]
             if outage:
-                cells.append((item.energy if item.complete else None, 1, _INTERVAL))
+                cells.append(
+                    (units.scale_mwh(item.energy) if item.complete else None, 1, hourly_format)
+                )
             _row(sheet, row, widths, fill, cells)
     return row
 

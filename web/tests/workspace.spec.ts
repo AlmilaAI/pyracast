@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import {
     answer,
+    defaultDisplayUnits,
     region,
     plant,
     user,
@@ -904,7 +905,7 @@ test("CSV rejects ambiguous units, offsets, overlaps, invalid energy and oversiz
         "starts_at,ends_at,energy_kwh,quality,source,plant",
     ])
         expect(() => parseProduction(`${columns}\n`, ...csvTexts())).toThrow(
-            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh), Status and Source.",
+            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
         );
     expect(() =>
         parseProduction(
@@ -1699,6 +1700,7 @@ function decidedRequest(
         can_review: false,
         can_withdraw: false,
         unread: false,
+        display_units: defaultDisplayUnits,
         conflict: null,
         review_fingerprint: null,
         incident: null,

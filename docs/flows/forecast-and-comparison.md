@@ -17,7 +17,10 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
-  away from zero (`src/pyracast/plants/compared_hours.py`), so screen, score and export agree.
+  away from zero at the plant's `summary_quantum_mwh` (`src/pyracast/plants/compared_hours.py`,
+  `src/pyracast/plants/display_units.py`), so screen, score, head-to-head summary and Excel workbook agree in
+  the plant's display unit. `PerformanceOutput` carries `display_units` so the browser suppresses stale rounded
+  figures if a plant's unit policy changes live.
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
   basis and matching plant code, against a forecast issued by the cutoff in

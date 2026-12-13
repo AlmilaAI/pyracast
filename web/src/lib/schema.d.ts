@@ -920,6 +920,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description * `MW AC` - MW AC
+         *     * `kW AC` - kW AC
+         * @enum {string}
+         */
+        AcPowerUnitEnum: "MW AC" | "kW AC";
         AcceptedPlantCodeProposalOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -1240,6 +1246,7 @@ export interface components {
                   )
                 | null;
             incident_title: string | null;
+            display_units: components["schemas"]["DisplayUnitsOutput"];
             conflict: components["schemas"]["ConflictOutput"] | null;
             review_fingerprint: string | null;
             production_items: components["schemas"]["ProductionItemOutput"][];
@@ -1461,6 +1468,12 @@ export interface components {
             ends_at: string;
         };
         /**
+         * @description * `MWp` - MWp
+         *     * `kWp` - kWp
+         * @enum {string}
+         */
+        DcPowerUnitEnum: "MWp" | "kWp";
+        /**
          * @description * `pending` - Pending
          *     * `available` - Evidence available
          *     * `reference_unverified` - Outage reference unverified
@@ -1504,6 +1517,27 @@ export interface components {
             | "calibration"
             | "retention"
             | "metering";
+        /**
+         * @description * `licensed` - licensed
+         *     * `unlicensed` - unlicensed
+         *     * `not_recorded` - not_recorded
+         * @enum {string}
+         */
+        DisplayRegimeEnum: "licensed" | "unlicensed" | "not_recorded";
+        DisplayUnitsOutput: {
+            regime: components["schemas"]["DisplayRegimeEnum"];
+            energy: components["schemas"]["UnitEnum"];
+            power: components["schemas"]["PowerUnitEnum"];
+            dc_power: components["schemas"]["DcPowerUnitEnum"];
+            ac_power: components["schemas"]["AcPowerUnitEnum"];
+            scale: components["schemas"]["ScaleEnum"];
+            /** Format: double */
+            summary_step: number;
+            summary_decimals: number;
+            /** Format: double */
+            hourly_step: number;
+            hourly_decimals: number;
+        };
         EarlierConfigurationObservationOutput: {
             readonly id: number;
             configuration_id: number;
@@ -2674,6 +2708,7 @@ export interface components {
              */
             hourly_mae_mwh: number | null;
             plan_comparison: components["schemas"]["PlanComparisonOutput"];
+            display_units: components["schemas"]["DisplayUnitsOutput"];
             days: components["schemas"]["PerformanceDay"][];
         };
         PlanComparisonDayOutput: {
@@ -2847,6 +2882,7 @@ export interface components {
             /** Format: date */
             today: string;
             timezone: string;
+            display_units: components["schemas"]["DisplayUnitsOutput"];
             forecast: components["schemas"]["ForecastDayOutput"][];
             production: components["schemas"]["SavedProductionDayOutput"][];
         };
@@ -2957,6 +2993,7 @@ export interface components {
             readonly parameters_revision: number;
             readonly capacity: components["schemas"]["CapacityOutput"];
             readonly regime: components["schemas"]["RegimeOutput"] | null;
+            readonly display_units: components["schemas"]["DisplayUnitsOutput"];
             /** Format: date-time */
             readonly created_at: string;
         };
@@ -3066,6 +3103,12 @@ export interface components {
             complete?: boolean;
             quality_flags?: string[];
         };
+        /**
+         * @description * `MW` - MW
+         *     * `kW` - kW
+         * @enum {string}
+         */
+        PowerUnitEnum: "MW" | "kW";
         /**
          * @description * `xlsx` - Workbook
          *     * `plain` - Plain text
@@ -3856,6 +3899,12 @@ export interface components {
             complete: boolean;
             rows: components["schemas"]["ProductionDayRowOutput"][];
         };
+        /**
+         * @description * `1` - 1
+         *     * `1000` - 1000
+         * @enum {integer}
+         */
+        ScaleEnum: 1 | 1000;
         /**
          * @description * `market` - Market
          *     * `yekdem` - YEKDEM

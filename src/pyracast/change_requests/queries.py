@@ -39,6 +39,7 @@ from pyracast.change_requests.preparation import (
 from pyracast.errors import MESSAGES, ErrorCode
 from pyracast.incidents.models import IncidentRevision, OutageEffect
 from pyracast.incidents.operations import lock_incident_plant
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import Plant
 
 # Submission accepts only 30 or 60 minute production intervals.
@@ -190,6 +191,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
         }
     return {
         **_single_summary(request, authority),
+        "display_units": plant_display_units(plant).as_dict(),
         "conflict": conflict,
         "review_fingerprint": fingerprint,
         "production_items": items,

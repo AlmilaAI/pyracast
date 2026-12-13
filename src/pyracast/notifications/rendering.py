@@ -26,6 +26,7 @@ from pyracast.notifications.presentation import (
     present_report,
 )
 from pyracast.notifications.workbook import build_workbook
+from pyracast.plants.display_units import DisplayUnits
 
 NBSP = "\u00a0"
 
@@ -68,15 +69,16 @@ def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
     return with_edition(subject % values, edition)
 
 
-def _amount(value: float, unit: str, space: str) -> str:
-    return f"{energy_number(value)}{space}{unit}"
+def _amount(value: float, units: DisplayUnits, space: str) -> str:
+    formatted = energy_number(value, scale=units.scale, decimals=units.summary_decimals)
+    return f"{formatted}{space}{units.energy}"
 
 
-def _notes(shown: Figure, unit: str, space: str) -> list[str]:
+def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     if shown.outage == "included":
         return [
             _("Includes the recorded full outage. Without it: %(energy)s.")
-            % {"energy": _amount(shown.without_outage or 0, unit, space)}
+            % {"energy": _amount(shown.without_outage or 0, units, space)}
         ]
     if shown.outage in ("excluded", "unknown"):
         return [_("The recorded outage is not included in this figure.")]
@@ -89,15 +91,17 @@ def _gap(shown: Figure) -> str:
     return _("No forecast data for this day.")
 
 
-def _day(day: ReportDay, word: str, unit: str) -> dict[str, object]:
+def _day(day: ReportDay, word: str, units: DisplayUnits) -> dict[str, object]:
     shown = figure(day)
     return {
         "word": word,
         "date": day_text(day.day),
-        "value": "" if shown.value is None else energy_number(shown.value),
+        "value": ""
+        if shown.value is None
+        else energy_number(shown.value, scale=units.scale, decimals=units.summary_decimals),
         "gap": "" if shown.value is not None else _gap(shown),
-        "notes": _notes(shown, unit, NBSP),
-        "text_notes": _notes(shown, unit, " "),
+        "notes": _notes(shown, units, NBSP),
+        "text_notes": _notes(shown, units, " "),
     }
 
 
@@ -146,7 +150,7 @@ def render_forecast(
     shared_slot = report.shared_slot_at
     days = [
         {
-            **_day(day, label, report.unit),
+            **_day(day, label, report.display_units),
             "data_line": _data_line(day.slot_at, report.timezone) if shared_slot is None else "",
         }
         for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))

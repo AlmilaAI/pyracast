@@ -42,6 +42,7 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
   row.
 
 ## CSV download
-- Files are built in the browser from what the screen holds (no request, no audit) as an explicit column list;
+- Files are built in the browser from what the screen holds (no request, no audit) as an explicit column list in
+  the plant's `display_units` (`Actual (kWh)`/`Actual (MWh)` for production so downloaded files re-import cleanly);
   never add provenance, internal ids or Solcast data. A text cell starting with `=`, `+`, `-` or `@` that is
   not a plain signed number gets one apostrophe against formulas; the import removes exactly that one.

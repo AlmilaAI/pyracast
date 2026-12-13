@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
-from typing import cast
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -13,6 +13,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
 from pyracast.notifications.workbook import build_workbook
+from pyracast.plants.display_units import display_units_for
 
 ZONE = ZoneInfo("Europe/Berlin")
 
@@ -65,7 +66,7 @@ def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
         prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),
         days=days
         or (_day(TODAY, intervals=(_interval(10, 0.0), _interval(11, None))), _day(TOMORROW)),
-        unit="MWh",
+        display_units=display_units_for(None, None),
         stale=stale,
     )
 
@@ -437,12 +438,24 @@ def test_spaces_at_the_ends_of_a_line_add_no_line(name: str, lines: int) -> None
 
 
 def test_a_full_body_row_ending_in_a_space_stays_one_line_high() -> None:
-    sheet = _sheet(replace(_report(), unit="k" * 34 + " "))
+    report = _report()
+    sheet = _sheet(
+        replace(
+            report,
+            display_units=replace(report.display_units, energy=cast(Any, "k" * 34 + " ")),
+        )
+    )
     assert sheet.row_dimensions[6].height == 25
 
 
 def test_a_body_row_is_measured_by_the_text_written_to_its_cell() -> None:
-    sheet = _sheet(replace(_report(), unit="k" * 34 + "\x01" * 5))
+    report = _report()
+    sheet = _sheet(
+        replace(
+            report,
+            display_units=replace(report.display_units, energy=cast(Any, "k" * 34 + "\x01" * 5)),
+        )
+    )
     assert sheet["A6"].value == "Unit: " + "k" * 34
     assert sheet.row_dimensions[6].height == 25
 

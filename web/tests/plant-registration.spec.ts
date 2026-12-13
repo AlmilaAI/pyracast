@@ -3,12 +3,16 @@ import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
+    licensed100MwUnits,
+    licensed1MwUnits,
     mockApi,
     paged,
     plant,
     region,
     sessionIdentity,
     tenantRow,
+    unlicensed30KwUnits,
+    unlicensed800KwUnits,
 } from "./support/workspace";
 
 type Language = "en" | "tr";
@@ -283,6 +287,14 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
         rowFieldSources.inverter_capacity_mw = "assumed";
     if (preview.export_limit_source === "assumed")
         rowFieldSources.export_limit_mw = "assumed";
+    const displayUnits =
+        body.licence_choice === "licensed"
+            ? body.dc_capacity_mw < 5
+                ? licensed1MwUnits
+                : licensed100MwUnits
+            : body.dc_capacity_mw < 0.05
+              ? unlicensed30KwUnits
+              : unlicensed800KwUnits;
     return {
         ...region,
         id: siteId,
@@ -299,6 +311,7 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
             id: plantId,
             region_id: siteId,
             name: body.name,
+            display_units: displayUnits,
             current_configuration: null,
             parameters: {
                 inverter_capacity_mw: preview.inverter_capacity_mw,
@@ -3847,3 +3860,91 @@ for (const language of ["en", "tr"] as const) {
         expect(tiltText).not.toContain(tr ? "10°Varsayılan" : "10°Assumed");
     });
 }
+
+test("unlicensed 14 MW land plant typed in MW keeps MWp on Review and switches to kWp on Pending", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page, { language: "en" });
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("33.2");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Konya Unlicensed Land");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel("Total panel power (DC)").fill("14");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("12");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("14 MWp")).toBeVisible();
+    await expect(page.getByText("12 MW")).toBeVisible();
+
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Konya Unlicensed Land" }),
+    ).toBeVisible();
+
+    const summary = page.locator(".pending-plant-summary");
+    await expect(summary).toContainText("14,000\u00a0kWp");
+    await expect(summary).toContainText("12,000\u00a0kW");
+    await expect(summary).not.toContainText("MWp");
+});
+
+test("licensed 1 MW roof plant typed in kW keeps kWp on Review and switches to MWp on Pending", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page, { language: "en" });
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("40.9");
+    await page.getByLabel("Longitude (°)").fill("29.3");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Licensed Roof Plant");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByLabel(/The plant's own company/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await page.getByLabel("Total panel power (DC)").fill("1000");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("800");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("1,000 kWp")).toBeVisible();
+    await expect(page.getByText("800 kW")).toBeVisible();
+
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Licensed Roof Plant" }),
+    ).toBeVisible();
+
+    const summary = page.locator(".pending-plant-summary");
+    await expect(summary).toContainText("1\u00a0MWp");
+    await expect(summary).toContainText("0.8\u00a0MW");
+    await expect(summary).not.toContainText("kWp");
+});

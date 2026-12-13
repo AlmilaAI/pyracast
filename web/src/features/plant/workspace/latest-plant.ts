@@ -14,16 +14,29 @@ export function latestPlant(server: Plant, saved?: Plant): Plant {
               : saved;
     const serverRegimeRev = server.regime?.revision ?? 0;
     const savedRegimeRev = saved.regime?.revision ?? 0;
-    const regime =
+    const regimeSource =
         serverRegimeRev === savedRegimeRev
-            ? details.regime
+            ? details
             : serverRegimeRev > savedRegimeRev
-              ? server.regime
-              : saved.regime;
-    if (details === capacity && details.regime === regime) return details;
+              ? server
+              : saved;
+    const regime = regimeSource.regime;
+    const unitsSource =
+        serverRegimeRev !== savedRegimeRev
+            ? regimeSource
+            : server.capacity.revision !== saved.capacity.revision
+              ? capacity
+              : details;
+    if (
+        details === capacity &&
+        details.regime === regime &&
+        details.display_units === unitsSource.display_units
+    )
+        return details;
     return {
         ...details,
         capacity: capacity.capacity,
         regime,
+        display_units: unitsSource.display_units,
     };
 }

@@ -15,10 +15,87 @@ export type Mock<T> = T extends readonly (infer U)[]
     : T extends object
       ? { [K in keyof T]?: Mock<T[K]> }
       : T;
+export const defaultDisplayUnits: Schemas["DisplayUnitsOutput"] = {
+    regime: "not_recorded",
+    energy: "MWh",
+    power: "MW",
+    dc_power: "MWp",
+    ac_power: "MW AC",
+    scale: 1,
+    summary_step: 0.01,
+    hourly_step: 0.001,
+    summary_decimals: 2,
+    hourly_decimals: 3,
+};
+
+export const licensed100MwUnits: Schemas["DisplayUnitsOutput"] = {
+    ...defaultDisplayUnits,
+    regime: "licensed",
+};
+
+export const licensed1MwUnits: Schemas["DisplayUnitsOutput"] = {
+    regime: "licensed",
+    energy: "MWh",
+    power: "MW",
+    dc_power: "MWp",
+    ac_power: "MW AC",
+    scale: 1,
+    summary_step: 0.001,
+    hourly_step: 0.001,
+    summary_decimals: 3,
+    hourly_decimals: 3,
+};
+
+export const unlicensed800KwUnits: Schemas["DisplayUnitsOutput"] = {
+    regime: "unlicensed",
+    energy: "kWh",
+    power: "kW",
+    dc_power: "kWp",
+    ac_power: "kW AC",
+    scale: 1000,
+    summary_step: 1,
+    hourly_step: 1,
+    summary_decimals: 0,
+    hourly_decimals: 0,
+};
+
+export const unlicensed30KwUnits: Schemas["DisplayUnitsOutput"] = {
+    regime: "unlicensed",
+    energy: "kWh",
+    power: "kW",
+    dc_power: "kWp",
+    ac_power: "kW AC",
+    scale: 1000,
+    summary_step: 0.1,
+    hourly_step: 0.1,
+    summary_decimals: 1,
+    hourly_decimals: 1,
+};
+
+const DISPLAY_UNIT_SCHEMAS = new Set<keyof Schemas>([
+    "PlantOutput",
+    "PerformanceOutput",
+    "ChangeRequestOutput",
+    "PlantDaysOutput",
+]);
+
 export const answer = <K extends keyof Schemas>(
-    _schema: K,
+    schema: K,
     value: Mock<Schemas[K]>,
-) => value;
+): Mock<Schemas[K]> => {
+    if (
+        DISPLAY_UNIT_SCHEMAS.has(schema) &&
+        value &&
+        typeof value === "object" &&
+        !("display_units" in value)
+    ) {
+        return {
+            display_units: defaultDisplayUnits,
+            ...value,
+        };
+    }
+    return value;
+};
 
 export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
     return {
@@ -145,6 +222,7 @@ export const plant = {
         ],
     },
     parameters_revision: 1,
+    display_units: defaultDisplayUnits,
 } satisfies Mock<Schemas["PlantOutput"]>;
 export const user = {
     id: 1,

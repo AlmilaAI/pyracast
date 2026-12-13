@@ -6,6 +6,7 @@ import { DisplayError } from "@/lib/api/errors";
 import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { isPartial } from "@/lib/outages";
@@ -59,6 +60,7 @@ function OutagePeriod({
 function OutageEffect({ outage }: { outage: Outage }) {
     const t = useTranslations("Outages");
     const format = useFormat();
+    const units = usePlantUnits();
     if (outage.effect === "stations_out")
         return (
             <p>
@@ -74,7 +76,11 @@ function OutageEffect({ outage }: { outage: Outage }) {
                     <dt>{t("availablePanels")}</dt>
                     <dd>
                         {t("panelPower", {
-                            value: format.recorded(outage.available_dc_mw),
+                            value: format.recordedScaled(
+                                outage.available_dc_mw,
+                                units.scale,
+                            ),
+                            unit: units.dc_power,
                         })}
                     </dd>
                 </div>

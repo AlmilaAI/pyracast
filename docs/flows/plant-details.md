@@ -58,6 +58,15 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   the Members page, summarized under Settings **Licence and sales** for licensed plants. A workspace spanning
   two companies is a later change.
 
+## Display units
+- `src/pyracast/plants/display_units.py` derives display units from today's in-force licence row
+  (`unlicensed` → `kWh`/`kW`/`kWp`/`kW AC`; `licensed` or `not_recorded` → `MWh`/`MW`/`MWp`/`MW AC`) and
+  steps from today's `dc_capacity_mw` across four power-of-10 tiers (`>= 10`, `>= 0.1`, `>= 0.01`, `< 0.01` MW;
+  MWh hourly steps stay at `<= 0.001`). Statutory fields (`MWe`, `MWm`, `contract_power_kw`, `/MWh` fees) keep
+  their fixed units.
+- API figures stay in MW/MWh; `PlantOutput`, `PerformanceOutput`, `PlantDaysOutput` and `ChangeRequestOutput`
+  carry `display_units`. Open editors bind their input unit and guard ambiguous thousands separators.
+
 ## Location
 - A move needs platform approval and returns the plant to review, so forecasts stop until it is approved
   again. A plant in review, never approved and without a Solcast site, moves at once.

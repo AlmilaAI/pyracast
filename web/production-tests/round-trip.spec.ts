@@ -165,7 +165,7 @@ if (workerState === "figures")
             forecast,
         );
         await expect(
-            offline.getByText("1.5 MWh", { exact: true }),
+            offline.getByText("1.50 MWh", { exact: true }),
         ).toBeVisible();
         const focusedChart = offline.getByRole("img", {
             name: /^Energy per interval of East array/,
@@ -178,7 +178,7 @@ if (workerState === "figures")
         await expectSaved(offline, await offline.reload(), forecast);
         await expect(axis).toContainText("06:00");
         await expect(
-            offline.getByText("1.5 MWh", { exact: true }),
+            offline.getByText("1.50 MWh", { exact: true }),
         ).toBeVisible();
 
         await offline.getByText("Full-day chart", { exact: true }).click();
@@ -239,7 +239,9 @@ if (workerState === "figures")
             await follow(offline, "Next saved day"),
             forecast,
         );
-        await expect(offline.getByText("3 MWh", { exact: true })).toBeVisible();
+        await expect(
+            offline.getByText("3.00 MWh", { exact: true }),
+        ).toBeVisible();
         await offline
             .getByRole("link", {
                 name: "Remove saved figures from this device",

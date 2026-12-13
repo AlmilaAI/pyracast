@@ -104,6 +104,7 @@ type LayoutPlant = {
         rows: LayoutRow[];
     };
     parameters_revision: number;
+    display_units: typeof plant.display_units;
 };
 
 const emptyStorage = {
@@ -269,6 +270,7 @@ function makePlant({
             rows,
         },
         parameters_revision: 1,
+        display_units: plant.display_units,
     };
 }
 
@@ -1004,6 +1006,7 @@ async function mockForecastNoticeSettings(
             rows,
         },
         parameters_revision: 1,
+        display_units: plant.display_units,
     };
     const sitePayload = {
         ...region,

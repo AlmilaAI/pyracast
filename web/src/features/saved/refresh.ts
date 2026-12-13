@@ -31,6 +31,25 @@ function samePlant(one: PlantKey, other: PlantKey | undefined) {
     return other !== undefined && idOf(one) === idOf(other);
 }
 
+function hasValidDisplayUnits(value: unknown): boolean {
+    if (typeof value !== "object" || value === null) return false;
+    const units = value as Record<string, unknown>;
+    const validPair =
+        (units.energy === "MWh" && units.scale === 1) ||
+        (units.energy === "kWh" && units.scale === 1000);
+    return (
+        validPair &&
+        typeof units.summary_decimals === "number" &&
+        Number.isInteger(units.summary_decimals) &&
+        units.summary_decimals >= 0 &&
+        units.summary_decimals <= 5 &&
+        typeof units.hourly_decimals === "number" &&
+        Number.isInteger(units.hourly_decimals) &&
+        units.hourly_decimals >= 0 &&
+        units.hourly_decimals <= 5
+    );
+}
+
 function visible() {
     return document.visibilityState === "visible";
 }
@@ -85,7 +104,11 @@ export function mountRefresh(context: RefreshContext): () => void {
                 now - attemptedAt < attemptGapMs
             )
                 return false;
-            if (refreshedAt === null) return true;
+            if (
+                refreshedAt === null ||
+                !hasValidDisplayUnits(plant.displayUnits)
+            )
+                return true;
             const onScreen = samePlant(plant, screen);
             if (onScreen && changed.has(idOf(plant))) return true;
             const age = now - refreshedAt;

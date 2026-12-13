@@ -40,6 +40,7 @@ from pyracast.plants.capacity import (
     station_count_is_valid,
     sync_stations,
 )
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
@@ -424,7 +425,13 @@ def record_capacity_change(
     origin: CapacityOrigin,
 ) -> None:
     """The caller holds the plant lock that outage writes take too."""
-    check_capacity_change(before, after, live_partial_outages(plant.pk), plant.region.timezone)
+    check_capacity_change(
+        before,
+        after,
+        live_partial_outages(plant.pk),
+        plant.region.timezone,
+        units=plant_display_units(plant),
+    )
     stored = record_capacity(
         plant, after, actor=actor, revision=revision, recorded_at=now, origin=origin
     )

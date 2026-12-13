@@ -1,9 +1,13 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
+import {
+    ambiguousThousandsDot,
+    type ThousandsDotIssue,
+} from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import {
@@ -13,6 +17,8 @@ import {
     TextAreaField,
     type Submitted,
 } from "@/ui/form";
+import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
+import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import type { OutageRow } from "./model";
 import {
@@ -117,7 +123,10 @@ export function CandidateReview({
 }) {
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
+    const configText = useTranslations("PlantConfiguration");
+    const locale = useLocale();
     const format = useFormat();
+    const liveUnits = usePlantUnits();
     const headingId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
     const close = useRef<HTMLButtonElement>(null);
@@ -136,7 +145,12 @@ export function CandidateReview({
     const [entry, setEntry] = useState<{
         decision: Decision;
         candidate: Candidate;
+        inputUnits: DisplayUnits;
     }>();
+    const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
+        null,
+    );
+    const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
     const [revision, setRevision] = useState(candidate.revision);
     const [busy, setBusy] = useState(false);
     const decision = entry?.decision;
@@ -162,12 +176,39 @@ export function CandidateReview({
         if (!decision || !usable || changed) return;
         let change: Change;
         switch (decision) {
-            case "confirm":
+            case "confirm": {
+                if (data.get("effect") === "reduced_capacity") {
+                    const dot = ambiguousThousandsDot(
+                        formText(data, "available_dc_mw"),
+                        entry.inputUnits.scale,
+                        "",
+                        confirmedDecimal,
+                        locale,
+                    );
+                    if (dot) {
+                        setDotIssue(dot);
+                        throw new DisplayError(
+                            thousandsDotText(
+                                dot,
+                                entry.inputUnits.dc_power,
+                                format,
+                                configText,
+                            ),
+                        );
+                    }
+                }
+                setDotIssue(null);
                 change = {
                     decision,
-                    values: outageValues(data, timezone, outagesText),
+                    values: outageValues(
+                        data,
+                        timezone,
+                        outagesText,
+                        entry.inputUnits.scale,
+                    ),
                 };
                 break;
+            }
             case "link": {
                 const outage = options.find(
                     (row) => String(row.id) === data.get("incident_id"),
@@ -235,9 +276,15 @@ export function CandidateReview({
                             disabled={
                                 changed || (action === "confirm" && !ceilings)
                             }
-                            onClick={() =>
-                                setEntry({ decision: action, candidate })
-                            }
+                            onClick={() => {
+                                setConfirmedDecimal(null);
+                                setDotIssue(null);
+                                setEntry({
+                                    decision: action,
+                                    candidate,
+                                    inputUnits: liveUnits,
+                                });
+                            }}
                         >
                             {t(`actions.${action}`)}
                         </button>
@@ -266,6 +313,14 @@ export function CandidateReview({
                     >
                         {entry.decision === "confirm" ? (
                             <>
+                                {liveUnits.scale !== entry.inputUnits.scale && (
+                                    <Notice>
+                                        {configText("unitChangedDuringEdit", {
+                                            current: liveUnits.dc_power,
+                                            form: entry.inputUnits.dc_power,
+                                        })}
+                                    </Notice>
+                                )}
                                 <p className="fine">{t("confirmHelp")}</p>
                                 <OutageFields
                                     candidate={{
@@ -277,6 +332,17 @@ export function CandidateReview({
                                     }}
                                     timezone={timezone}
                                     ceilings={ceilings}
+                                    inputUnits={entry.inputUnits}
+                                    confirmedDecimal={confirmedDecimal}
+                                    dotIssue={dotIssue}
+                                    onPanelsChange={() => {
+                                        setConfirmedDecimal(null);
+                                        setDotIssue(null);
+                                    }}
+                                    onConfirmDecimal={(typed) => {
+                                        setConfirmedDecimal(typed);
+                                        setDotIssue(null);
+                                    }}
                                 />
                             </>
                         ) : entry.decision === "link" ? (

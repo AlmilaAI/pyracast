@@ -1,4 +1,7 @@
+import type { components } from "@/lib/schema";
 import type { Deadline } from "./deadline";
+
+type DisplayUnits = components["schemas"]["DisplayUnitsOutput"];
 
 const databaseName = "pyracast-saved";
 const format = 1;
@@ -37,6 +40,7 @@ export type HeldPlant = PlantKey & {
     openedAt: number | null;
     attemptedAt: number | null;
     refreshedAt: number | null;
+    displayUnits?: DisplayUnits;
 };
 type Held = { retryAt: number | null; plants: HeldPlant[] };
 type Listed = {
@@ -50,6 +54,7 @@ export type DaysAnswer = {
     name: string;
     today: string;
     timezone: string;
+    display_units: DisplayUnits;
     forecast: unknown[];
     production: unknown[];
 };
@@ -728,6 +733,7 @@ export async function writeDays(
                     refreshedAt: Date.now(),
                     readOn: answer.today,
                     timezone: answer.timezone,
+                    displayUnits: answer.display_units,
                 });
                 read.done = true;
             }),

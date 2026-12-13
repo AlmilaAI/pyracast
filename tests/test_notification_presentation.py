@@ -497,6 +497,23 @@ def test_energy_is_rounded_to_two_grouped_decimals(value: float, en: str, tr: st
             assert energy_number(value) == text
 
 
+@pytest.mark.parametrize(
+    ("value", "scale", "decimals", "en", "tr"),
+    [
+        (3.4567, 1000, 0, "3,457", "3.457"),
+        (0.13684, 1000, 1, "136.8", "136,8"),
+        (4.5674, 1, 3, "4.567", "4,567"),
+        (1.001, 1000, 0, "1,001", "1.001"),
+    ],
+)
+def test_energy_number_scales_and_rounds_to_policy_decimals(
+    value: float, scale: int, decimals: int, en: str, tr: str
+) -> None:
+    for language, text in (("en", en), ("tr", tr)):
+        with translation.override(language):
+            assert energy_number(value, scale=scale, decimals=decimals) == text
+
+
 def stored_cells(message: dict[str, str], references: tuple[str, ...]) -> list[str]:
     archive = ZipFile(BytesIO(b64decode(message["attachment_base64"])))
     sheet = archive.read("xl/worksheets/sheet1.xml").decode()
