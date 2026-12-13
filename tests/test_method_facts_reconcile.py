@@ -635,7 +635,13 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert not PlantMethodFacts.objects.filter(plant=bad_plant).exists()
     assert PlantMethodFacts.objects.filter(plant=good_plant).count() == 1
 
-    HostedRun.objects.filter(pk=bad_run.pk).update(elevation_m=750.0)
+    _seed_run(
+        37.5,
+        30.5,
+        elevation_m=750.0,
+        fetched_at=bad_run.fetched_at - timedelta(seconds=1),
+        model="gfs_global",
+    )
     _run_phase("reconcile", now + BACK_OFF - timedelta(seconds=1))
     assert not PlantMethodFacts.objects.filter(plant=bad_plant).exists()
     now = now + BACK_OFF
@@ -710,7 +716,9 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     lease_b = _claim(Scope(job_b.pk, plant.pk, region.pk, tenant.pk))
     assert lease_b is not None
     assert lease_b.facts.pk == rev3.pk
-    MethodSlotJob.objects.filter(pk=job_b.pk).update(status=SlotStatus.SUCCEEDED, lease_token=None)
+    MethodSlotJob.objects.filter(pk=job_b.pk).update(
+        status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now
+    )
 
     # Bob edits rev 3 -> rev 4 (655 / H3).
     _, bob = verified_admin()
@@ -741,7 +749,9 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     assert lease_a is not None
     assert lease_a.facts.pk == rev2.pk
     assert (lease_a.facts.altitude_m, lease_a.facts.history_from) == (830.0, h2)
-    MethodSlotJob.objects.filter(pk=job_a.pk).update(status=SlotStatus.SUCCEEDED, lease_token=None)
+    MethodSlotJob.objects.filter(pk=job_a.pk).update(
+        status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now
+    )
 
     plant.refresh_from_db()
     site = history_site(plant, now)
@@ -753,9 +763,10 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     page = admin_client.get(f"/admin/plants/{region.pk}/")
     assert page.status_code == 200
     fields = form_fields(page.content, "save_forecast_details")
+    facts_form = page.context["facts_form"]
     assert fields["facts-expected_revision"] == "4"
-    assert float(fields["facts-altitude_m"]) == 830.0
-    assert fields["facts-history_from"] == h2.isoformat()
+    assert float(facts_form["altitude_m"].value()) == 830.0
+    assert str(facts_form["history_from"].value()) == h2.isoformat()
 
     # Mid-day person correction (rev 5 at 08:00 UTC) does not block late-recovered 05:40 morning.
     now = datetime(2026, 12, 14, 8, 0, tzinfo=UTC)
@@ -776,6 +787,9 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     late_lease = _claim(Scope(late_job.pk, plant.pk, region.pk, tenant.pk))
     assert late_lease is not None
     assert late_lease.facts.pk == rev2.pk
+    MethodSlotJob.objects.filter(pk=late_job.pk).update(
+        status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now
+    )
 
     # Second move case: production_start moved forward past carried history_from -> clamped on move.
     now = day1
@@ -789,7 +803,15 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     later_start = date(2026, 3, 1)
     record_capacity(
         clamp_plant,
-        (Row(entry=1, first_day=later_start, export_limit_mw=80.0, dc_capacity_mw=100.0),),
+        (
+            Row(
+                entry=1,
+                first_day=later_start,
+                export_limit_mw=80.0,
+                dc_capacity_mw=100.0,
+                arrays=(assumed_array_for_mounting(MountingType.TRACKING),),
+            ),
+        ),
         actor=ca,
         origin=CapacityOrigin.PLATFORM,
         recorded_at=now + timedelta(minutes=1),

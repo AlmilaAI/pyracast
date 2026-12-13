@@ -101,9 +101,12 @@ def _stub_both_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     def forecast(version: str, inputs: MethodInput) -> MethodOutput:
         return versions[version](inputs)
 
+    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
+
     monkeypatch.setattr(method, "VERSIONS", versions)
     monkeypatch.setattr(issue, "VERSIONS", versions)
     monkeypatch.setattr(issue, "forecast", forecast)
+    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
 
 
 def _declared_fixed_arrays() -> tuple[CapacityArray, ...]:
@@ -506,9 +509,12 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     def stub_forecast(version: str, inputs: MethodInput) -> MethodOutput:
         return versions[version](inputs)
 
+    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
+
     morning.monkeypatch.setattr(method, "VERSIONS", versions)
     morning.monkeypatch.setattr(issue, "VERSIONS", versions)
     morning.monkeypatch.setattr(issue, "forecast", stub_forecast)
+    morning.monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
 
     forbidden_v4 = (*FORBIDDEN_METHOD_STRINGS, "open-blend-v4", "Open Blend v4")
     fixed_arrays = _declared_fixed_arrays()

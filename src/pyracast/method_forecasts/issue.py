@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 
 from django.db import OperationalError
@@ -7,7 +7,15 @@ from django.utils import timezone
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method import method
+from pyracast.forecast_method.analog import MIN_HISTORY_HOURS
+from pyracast.forecast_method.blend import MIN_MEMBERS
 from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts
+from pyracast.forecast_method.levels import (
+    METER_LAG_DAYS,
+    MIN_DAY_HOURS,
+    MIN_METER_DAYS,
+    MIN_METER_HOURS,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, covering
 from pyracast.plants.forecast_archive import forecast_cutoff
@@ -15,7 +23,7 @@ from pyracast.plants.layout import plant_version
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.solar import daylight_window
 
-from .assemble import horizons, slot_day
+from .assemble import HistoryThresholds, horizons, slot_day
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 
@@ -24,6 +32,14 @@ logger = logging.getLogger(__name__)
 
 VERSIONS = method.VERSIONS
 choose_version = method.choose_version
+HISTORY_THRESHOLDS = HistoryThresholds(
+    METER_LAG_DAYS,
+    MIN_DAY_HOURS,
+    MIN_METER_DAYS,
+    MIN_METER_HOURS,
+    MIN_HISTORY_HOURS,
+    MIN_MEMBERS,
+)
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
@@ -108,6 +124,33 @@ def failure_rows(
             (plant_version(capacity_rows(site.capacity)),) if versions is None else versions
         )
         for day in days
+    ]
+
+
+def history_refusal_rows(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    refusals: Mapping[date, MethodIssueStatus],
+    errors: dict[str, str],
+    *,
+    label: datetime | None = None,
+) -> list[MethodIssue]:
+    label = site.slot if label is None else label
+    now = max(timezone.now(), label)
+    version = plant_version(capacity_rows(site.capacity))
+    return [
+        _row(
+            site,
+            configuration,
+            version,
+            day,
+            now,
+            status,
+            {"provider_outcomes": errors},
+            {},
+            label,
+        )
+        for day, status in sorted(refusals.items())
     ]
 
 

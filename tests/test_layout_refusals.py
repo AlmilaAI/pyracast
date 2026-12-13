@@ -433,6 +433,7 @@ def test_served_controls_and_actionable_failures_keep_alarming(
         facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
         monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
         if fault == MethodIssueStatus.FACTS_INCOMPLETE:
+            PlantMethodFacts.objects.filter(pk=facts.pk).delete()
             PlantMethodFacts.objects.create(
                 plant=plant,
                 revision=facts.revision + 1,
@@ -461,7 +462,9 @@ def test_served_controls_and_actionable_failures_keep_alarming(
         answering_broker(monkeypatch)
         report = delivery_health(DUE)
         assert report.counts["failed_method_jobs"] == 1
-        assert report.counts["plants_not_forecast_yet"] == 0
+        assert report.counts["plants_not_forecast_yet"] == (
+            1 if fault == MethodIssueStatus.FACTS_INCOMPLETE else 0
+        )
         assert "failed_method_jobs" in report.alarms
         assert report.healthy is False
         # Clean up this plant so the second loop iteration sees only its own fault.

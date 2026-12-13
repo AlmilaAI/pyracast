@@ -1,5 +1,6 @@
 import hashlib
 import math
+import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -8,6 +9,7 @@ import httpx
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.core.management import call_command
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
@@ -377,12 +379,14 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     assert received == []
     assert job.status == SlotStatus.RETRY
 
-    # Simulate interrupted lease reclaim at WINDOW[1]: still 0 requests.
+    # Simulate interrupted lease reclaim at WINDOW[0] + 2m: still 0 requests, advances to WINDOW[1].
     MethodSlotJob.objects.filter(pk=job.pk).update(
         status=SlotStatus.RUNNING,
-        lease_expires_at=WINDOW[1] - timedelta(seconds=1),
+        available_at=WINDOW[0] + timedelta(minutes=1),
+        lease_token=uuid.uuid4(),
+        lease_expires_at=WINDOW[0] + timedelta(minutes=2) - timedelta(seconds=1),
     )
-    now = WINDOW[1] + TICK
+    now = WINDOW[0] + timedelta(minutes=2) + TICK
     deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert received == []
@@ -414,6 +418,7 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     assert report.counts["plants_not_forecast_yet"] == 1
 
     # Separate plant claimed late after 09:25 UTC: writes TOMORROW & AFTER only (no TODAY), 0 calls.
+    now = REFERENCE - HOUR
     late_member, _, _, _, late_plant = _make_tracker_site(
         label=f"late-{meter_days}", latitude=38.0, longitude=34.0
     )
@@ -582,7 +587,7 @@ def test_system_enrolled_plant_matches_person_enrolled_twin_and_shares_cell_runs
     received = _install_transport(monkeypatch, settings)
     monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
 
-    enroll_at = REFERENCE - DAY
+    enroll_at = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
     now = enroll_at
     monkeypatch.setattr(timezone, "now", lambda: now)
 
@@ -754,23 +759,27 @@ def test_live_shaped_tracker_matches_zero_threshold_bypass(
     monkeypatch.setattr(timezone, "now", lambda: now)
 
     guarded = _seed_live_shaped_tracker("live-guarded", latitude=39.0, longitude=35.0)
-    bypassed = _seed_live_shaped_tracker("live-bypassed", latitude=39.0, longitude=35.0)
 
     real_thresholds = issue.HISTORY_THRESHOLDS
     assert real_thresholds.min_history_hours > 0
 
     _run_morning_schedule(guarded, monkeypatch)
     guarded_reqs = [(r.url.params["models"], r.url.params.get("run")) for r in received]
+    guarded_snapshot = _issue_snapshot(guarded)
     assert len(guarded_reqs) == 4
     received.clear()
 
-    HostedRun.objects.filter(run_time__isnull=False).delete()
+    call_command("flush", verbosity=0, interactive=False)
+    now = REFERENCE - HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    bypassed = _seed_live_shaped_tracker("live-bypassed", latitude=39.0, longitude=35.0)
     monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     _run_morning_schedule(bypassed, monkeypatch)
     bypassed_reqs = [(r.url.params["models"], r.url.params.get("run")) for r in received]
+    bypassed_snapshot = _issue_snapshot(bypassed)
 
     assert guarded_reqs == bypassed_reqs
-    assert _issue_snapshot(guarded) == _issue_snapshot(bypassed)
+    assert guarded_snapshot == bypassed_snapshot
 
 
 def test_live_shaped_tracker_refuses_when_threshold_exceeds_history(

@@ -10,6 +10,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
+from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -48,9 +49,9 @@ def plant_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def approved_plant(
-    *, mounting_type: str = "tracking", first_day: date = START
+    *, mounting_type: str = "tracking", first_day: date = START, label: str = ""
 ) -> tuple[System, Plant]:
-    system = make_system(approved=True)
+    system = make_system(approved=True, label=label)
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -499,7 +500,8 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     date_yesterday = "9 December 2026" if language == "en" else "9 Aral\u0131k 2026"
 
     # State 1: brand-new waiting plant (plain waiting text, no warning callout, no edit form).
-    system, _ = approved_plant()
+    system, plant = approved_plant()
+    CollectionJob.objects.update(status=CollectionJobStatus.SUCCEEDED)
     client1, admin1 = verified_admin()
     path = f"/admin/plants/{system.region.pk}/"
     html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
@@ -518,6 +520,7 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     assert "save_forecast_details" in html
 
     # State 3a: admin1 corrects altitude only (812 -> 830); history_from stays automatic.
+    auto_history = PlantMethodFacts.objects.get(plant=plant, revision=1).history_from
     fields = form_fields(html.encode(), ACTION)
     saved = client1.post(
         path,
@@ -525,7 +528,7 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
         | {
             "action": ACTION,
             "facts-altitude_m": "830",
-            "facts-history_from": fields["facts-history_from"],
+            "facts-history_from": auto_history.isoformat(),
             "facts-reason": "Survey altitude",
         },
         HTTP_ACCEPT_LANGUAGE=language,
@@ -540,7 +543,7 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     # State 3b: admin2 edits history_from only; altitude stays attributed to admin1.
     client2, admin2 = verified_admin()
     fields = form_fields(html.encode(), ACTION)
-    new_history = (date.fromisoformat(fields["facts-history_from"]) + timedelta(days=2)).isoformat()
+    new_history = (auto_history + timedelta(days=2)).isoformat()
     saved = client2.post(
         path,
         fields
@@ -586,7 +589,7 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
 
     # State 4: initial person revision (migrated live-plant shape) uses "Set by ...", never
     # "Corrected by ...", and a second admin editing altitude only leaves history_from "Set by ...".
-    live_system, live_plant = approved_plant()
+    live_system, live_plant = approved_plant(label="live")
     facts(live_plant, admin1, revision=1)
     live_path = f"/admin/plants/{live_system.region.pk}/"
     html = client1.get(live_path, HTTP_ACCEPT_LANGUAGE=language).content.decode()

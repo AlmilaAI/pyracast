@@ -872,7 +872,8 @@ def test_the_grid_advisory_uses_its_own_lookback_on_overview(
     page = client.get("/admin/")
 
     assert [item.key for item in page.context["health_summary"].checks] == [
-        "weather_grid_cell_changed"
+        "plants_not_forecast_yet",
+        "weather_grid_cell_changed",
     ]
     overview = page.content.decode()
     assert recent not in overview

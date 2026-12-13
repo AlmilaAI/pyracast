@@ -31,11 +31,15 @@ from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import (
     MethodIssue,
+    MethodIssueStatus,
     PlantCapacity,
     PlantMethodFacts,
+    active_plant,
 )
+from pyracast.regions.models import Region
 
 from .assemble import (
+    HistoryThresholds,
     StoredWeather,
     assemble_with_weather,
     facts_digest,
@@ -44,6 +48,9 @@ from .assemble import (
     layout_digest,
     meter_digest,
     slot_day,
+)
+from .assemble import (
+    history_refusal as assemble_history_refusal,
 )
 from .gate import HOUR, cycle_at, history_candidates
 
@@ -102,6 +109,14 @@ def latest_facts_in_cell(
     if as_of is not None:
         rows = rows.filter(recorded_at__lte=as_of)
     return rows.order_by("-revision").first()
+
+
+def has_facts_in_cell(region: Region) -> bool:
+    return (
+        facts_in_cell_queryset(region.latitude, region.longitude)
+        .filter(active_plant("plant__"), plant__region_id=region.pk)
+        .exists()
+    )
 
 
 class RecordedSite(TypedDict):
@@ -215,6 +230,37 @@ def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) ->
     )
     layouts = dated_layouts(rows)
     return replace(site.plant, facts_by_date=facts, layouts_by_date=layouts)
+
+
+def history_refusal(
+    site: WeatherSite,
+    target_days: tuple[date, ...],
+    thresholds: HistoryThresholds,
+    *,
+    as_of: datetime,
+) -> dict[date, MethodIssueStatus] | None:
+    if not target_days:
+        return None
+    first = history_start(site.facts.history_from, site.capacity)
+    window = meter_window(site, None)
+    outages = _outages_read(site, window, target_days)
+    revision_ids = sorted(row.revision_id for row in outages)
+    rows, _ = select_plant_meter(
+        site.facts.plant,
+        window.start,
+        window.end,
+        window.cutoff,
+        incident_revision_ids=revision_ids,
+        meter_policy=MeterHourPolicy.COMPLETE_PAIRS,
+    )
+    meter_starts = tuple(row.starts_at for row in rows)
+    weather: Iterable[StoredWeather] = _weather(site, as_of, None) if meter_starts else ()
+    refused = assemble_history_refusal(
+        site.plant, site.slot, first, weather, meter_starts, target_days, thresholds, as_of=as_of
+    )
+    if refused is None:
+        return None
+    return {day: MethodIssueStatus(status) for day, status in refused.items()}
 
 
 def prepare(

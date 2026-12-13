@@ -186,9 +186,6 @@ class PlantQuerySet[M: Plant = Plant, Row = M](models.QuerySet[M, Row]):
     def active(self) -> Self:
         return self.filter(active_plant())
 
-    def forecast_enrollment(self, region_id: int) -> bool:
-        return self.active().filter(region_id=region_id, plantmethodfacts__isnull=False).exists()
-
 
 class Plant(models.Model):
     region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)
@@ -901,6 +898,11 @@ class MethodIssueStatus(models.TextChoices):
     ATTEMPTS_EXHAUSTED = "attempts_exhausted", "Attempts exhausted"
 
 
+class MethodFactsOrigin(models.TextChoices):
+    PERSON = "person", "Person"
+    SYSTEM = "system", "System"
+
+
 class PlantMethodFacts(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     revision = models.PositiveIntegerField()
@@ -909,8 +911,15 @@ class PlantMethodFacts(models.Model):
     longitude = models.FloatField()
     history_from = models.DateField()
     recorded_at = models.DateTimeField()
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    reason = models.TextField()
+    origin = models.CharField(
+        max_length=6,
+        choices=MethodFactsOrigin,
+        default=MethodFactsOrigin.PERSON,
+        db_default=MethodFactsOrigin.PERSON,
+    )
+    source_run = models.ForeignKey("hosted_weather.HostedRun", null=True, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    reason = models.TextField(blank=True, default="")
 
     class Meta:
         constraints = (
@@ -918,6 +927,24 @@ class PlantMethodFacts(models.Model):
                 fields=("plant", "revision"), name="plantmethodfacts_revision_uniq"
             ),
             models.UniqueConstraint(fields=("id", "plant"), name="plantmethodfacts_id_plant_uniq"),
+            choices_check("origin", MethodFactsOrigin),
+            models.CheckConstraint(
+                condition=Q(
+                    origin=MethodFactsOrigin.SYSTEM,
+                    source_run__isnull=False,
+                    actor__isnull=True,
+                    reason="",
+                )
+                | (
+                    Q(
+                        origin=MethodFactsOrigin.PERSON,
+                        source_run__isnull=True,
+                        actor__isnull=False,
+                    )
+                    & ~Q(reason__regex=r"^\s*$")
+                ),
+                name="plantmethodfacts_source_chk",
+            ),
         )
 
 
