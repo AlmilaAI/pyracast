@@ -1,6 +1,6 @@
 "use client";
-import { useTranslations } from "next-intl";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { Fragment, useEffect, useRef, useState, type Ref } from "react";
 import { displayMessage } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
@@ -9,6 +9,7 @@ import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { ContactText } from "@/features/plant/contact-text";
 import {
+    formatForecastNotice,
     resolveForecastNotice,
     type ForecastUnavailableReason,
 } from "@/features/plant/forecast-notice";
@@ -74,6 +75,76 @@ function AssumedBadge({ label }: { label: string }) {
     return <span className="assumed-badge">{label}</span>;
 }
 
+function InlineNumberEditor({
+    ref,
+    name,
+    ariaLabel,
+    cancelSubject,
+    unit,
+    value,
+    error,
+    onChange,
+    onSave,
+    onCancel,
+}: {
+    ref: Ref<HTMLInputElement>;
+    name: string;
+    ariaLabel: string;
+    cancelSubject: string;
+    unit: string;
+    value: string;
+    error?: string;
+    onChange: (value: string) => void;
+    onSave: () => void;
+    onCancel: () => void;
+}) {
+    const t = useTranslations("PlantOnboarding");
+    return (
+        <div className="review-inline-edit">
+            <div className="field">
+                <div className="input-with-unit">
+                    <input
+                        ref={ref}
+                        type="text"
+                        inputMode="decimal"
+                        name={name}
+                        aria-label={ariaLabel}
+                        value={value}
+                        onChange={(event) =>
+                            onChange(event.currentTarget.value)
+                        }
+                    />
+                    <span className="input-unit" aria-hidden="true">
+                        {unit}
+                    </span>
+                </div>
+            </div>
+            <div className="button-group">
+                <button
+                    type="button"
+                    className="button secondary"
+                    onClick={onSave}
+                >
+                    {t("save")}
+                </button>
+                <button
+                    type="button"
+                    className="text-button"
+                    aria-label={t("cancelSubject", { subject: cancelSubject })}
+                    onClick={onCancel}
+                >
+                    {t("cancel")}
+                </button>
+            </div>
+            {error && (
+                <span className="field-error" role="alert">
+                    {error}
+                </span>
+            )}
+        </div>
+    );
+}
+
 type InlineEditor =
     | { kind: "none" }
     | { kind: "tilt"; position: number; text: string; error?: string }
@@ -83,6 +154,7 @@ type InlineEditor =
 export function ReviewSummary({
     preview,
     answers,
+    overrides,
     existing,
     locationDisplay,
     powerUnit,
@@ -92,6 +164,7 @@ export function ReviewSummary({
 }: {
     preview: PreviewState;
     answers: DraftAnswers;
+    overrides: readonly DraftOverride[];
     existing: boolean;
     locationDisplay: { latitude: string; longitude: string };
     powerUnit: PowerUnit;
@@ -104,6 +177,7 @@ export function ReviewSummary({
     const t = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
     const layout = useTranslations("PlantLayout");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const [editor, setEditor] = useState<InlineEditor>({ kind: "none" });
@@ -112,7 +186,7 @@ export function ReviewSummary({
         key: string;
         seq: number;
     } | null>(null);
-    const directionRowRef = useRef<HTMLDivElement>(null);
+    const directionRowRef = useRef<HTMLLIElement>(null);
     const tiltInputRef = useRef<HTMLInputElement>(null);
     const directionSelectRef = useRef<HTMLSelectElement>(null);
     const shareInputRef = useRef<HTMLInputElement>(null);
@@ -138,33 +212,18 @@ export function ReviewSummary({
         }
     }, [editor.kind, editorPosition, focusRow]);
 
-    const mountTitle = (card: DraftAnswers["mount_card"]): string => {
-        if (card === "roof") return t("mountCard.roof");
-        if (card === "ground_fixed") return t("mountCard.ground_fixed");
-        if (card === "tracker") return t("mountCard.tracker");
-        if (card === "other") return t("mountCard.other");
-        return "";
-    };
-
-    const directionTitle = (dir: DraftAnswers["direction"]): string => {
-        if (!dir) return "";
-        return t(`directionOption.${dir}`);
-    };
-
-    const licenceTitle = (choice: DraftAnswers["licence_choice"]): string => {
-        if (!choice) return "";
-        return t(`licenceCard.${choice}`);
-    };
-
+    const mountTitle = (card: DraftAnswers["mount_card"]): string =>
+        card ? t(`mountCard.${card}`) : "";
+    const directionTitle = (dir: DraftAnswers["direction"]): string =>
+        dir ? t(`directionOption.${dir}`) : "";
+    const licenceTitle = (choice: DraftAnswers["licence_choice"]): string =>
+        choice ? t(`licenceCard.${choice}`) : "";
     const equipmentSummary = (equip: DraftAnswers["site_equipment"]): string =>
         equip === "none"
             ? t("equipmentNoneSummary")
             : t(`equipmentOption.${equip}`);
-
-    const surplusTitle = (surplus: DraftAnswers["surplus_to_grid"]): string => {
-        if (!surplus) return "";
-        return t(`surplusOption.${surplus}`);
-    };
+    const surplusTitle = (surplus: DraftAnswers["surplus_to_grid"]): string =>
+        surplus ? t(`surplusOption.${surplus}`) : "";
 
     const formatPower = (mw: number, suffix: "" | " AC"): string => {
         if (powerUnit === "kW") {
@@ -302,13 +361,15 @@ export function ReviewSummary({
     const isRefreshing = preview.kind === "loading" && Boolean(shownData);
     const refreshError =
         preview.kind === "error" && Boolean(shownData) ? preview.error : null;
+    const pendingOverrideFor = (position: number): DraftOverride | undefined =>
+        preview.kind !== "ready"
+            ? overrides.find((item) => item.position === position)
+            : undefined;
 
     const renderInlineRefreshError = (rowKey: string) =>
         refreshError && lastEditedRow === rowKey ? (
             <div className="review-error">
-                <Notice error>
-                    {displayMessage(refreshError, t("previewFailed"))}
-                </Notice>
+                <Notice error>{t("refreshFailedKeepChange")}</Notice>
                 <button
                     type="button"
                     className="button secondary"
@@ -318,6 +379,69 @@ export function ReviewSummary({
                 </button>
             </div>
         ) : null;
+
+    const renderChangeButton = (
+        subject: string,
+        onClick: () => void,
+        rowKey?: string,
+    ) => (
+        <button
+            ref={rowKey ? setChangeRef(rowKey) : undefined}
+            type="button"
+            className="text-button"
+            aria-label={t("changeSubject", { subject })}
+            onClick={onClick}
+        >
+            {t("change")}
+        </button>
+    );
+
+    const renderDirectionEditor = (
+        position: number,
+        subject: string,
+        word: CompassWord,
+    ) => (
+        <div className="review-inline-edit">
+            <div className="field">
+                <select
+                    ref={directionSelectRef}
+                    name="override_direction"
+                    aria-label={subject}
+                    value={word}
+                    onChange={(event) =>
+                        setEditor({
+                            kind: "direction",
+                            position,
+                            word: event.currentTarget.value as CompassWord,
+                        })
+                    }
+                >
+                    {COMPASS_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                            {t(`directionOption.${option}`)}
+                        </option>
+                    ))}
+                </select>
+            </div>
+            <div className="button-group">
+                <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => saveDirection(position, word)}
+                >
+                    {t("save")}
+                </button>
+                <button
+                    type="button"
+                    className="text-button"
+                    aria-label={t("cancelSubject", { subject })}
+                    onClick={() => cancelEditor(`direction:${position}`)}
+                >
+                    {t("cancel")}
+                </button>
+            </div>
+        </div>
+    );
 
     const answeredDirection = (): string => {
         if (
@@ -346,13 +470,17 @@ export function ReviewSummary({
         return directionTitle(answers.direction);
     };
 
-    const renderNotices = (data: PreviewOutput) => {
-        const list: readonly ForecastUnavailableReason[] = data
-            .forecast_unavailable_reasons?.length
+    const refusalList = (
+        data: PreviewOutput,
+    ): readonly ForecastUnavailableReason[] =>
+        data.forecast_unavailable_reasons?.length
             ? data.forecast_unavailable_reasons
             : data.forecast_unavailable_reason
               ? [data.forecast_unavailable_reason]
               : [];
+
+    const renderNotices = (data: PreviewOutput) => {
+        const list = refusalList(data);
         if (list.length === 0) return null;
         const undeclaredArray = data.arrays.find(
             (array) =>
@@ -394,35 +522,40 @@ export function ReviewSummary({
                         return (
                             <p key={reason} className="review-notice-row">
                                 <span>
-                                    {t("unknownExportLimitReviewNotice")}
+                                    {formatForecastNotice(
+                                        {
+                                            namespace: "PlantOnboarding",
+                                            key: "unknownExportLimitNotice",
+                                            field:
+                                                answers.licence_choice ===
+                                                "licensed"
+                                                    ? "licensed"
+                                                    : "unlicensed",
+                                        },
+                                        t,
+                                        config,
+                                        locale,
+                                    )}
                                 </span>
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    aria-label={t("changeSubject", {
-                                        subject: powerQuestionLabel,
-                                    })}
-                                    onClick={() =>
-                                        onEditStep("size", "permitted_power_mw")
-                                    }
-                                >
-                                    {t("change")}
-                                </button>
+                                {renderChangeButton(powerQuestionLabel, () =>
+                                    onEditStep("size", "permitted_power_mw"),
+                                )}
                             </p>
                         );
                     }
-                    const resolved = resolveForecastNotice({
-                        reason,
-                        exportLimitMw: data.export_limit_mw,
-                        mount: data.arrays[0]?.mount ?? null,
-                        canWrite: true,
-                        context: "registration",
-                    });
-                    if (!resolved) return null;
-                    const message =
-                        resolved.namespace === "PlantOnboarding"
-                            ? t(resolved.key)
-                            : config(resolved.key);
+                    const message = formatForecastNotice(
+                        resolveForecastNotice({
+                            reason,
+                            exportLimitMw: data.export_limit_mw,
+                            mount: data.arrays[0]?.mount ?? null,
+                            canWrite: true,
+                            context: "registration",
+                        }),
+                        t,
+                        config,
+                        locale,
+                    );
+                    if (!message) return null;
                     return <p key={reason}>{message}</p>;
                 })}
             </Notice>
@@ -520,12 +653,20 @@ export function ReviewSummary({
         return (
             <>
                 {arrays.map((array) => {
-                    const tiltAssumed = array.field_sources.tilt === "assumed";
+                    const pendingOverride = pendingOverrideFor(array.position);
+                    const displayTilt = pendingOverride?.tilt ?? array.tilt;
+                    const displayTiltAssumed =
+                        pendingOverride?.tilt !== undefined
+                            ? false
+                            : array.field_sources.tilt === "assumed";
                     const azimuthAssumed =
                         array.field_sources.azimuth === "assumed";
+                    const displayAzimuth =
+                        pendingOverride?.azimuth ?? array.azimuth;
                     const showDirectionRow =
                         array.azimuth !== null &&
-                        (azimuthAssumed || directionWasAssumed);
+                        !azimuthAssumed &&
+                        directionWasAssumed;
                     const editingTilt =
                         editor.kind === "tilt" &&
                         editor.position === array.position;
@@ -540,91 +681,47 @@ export function ReviewSummary({
                         : t("directionLabel");
                     return (
                         <Fragment key={array.position}>
-                            {array.tilt !== null && (
+                            {displayTilt !== null && (
                                 <div className="review-row">
                                     <dt>{tiltSubject}</dt>
                                     <dd>
                                         {editingTilt ? (
-                                            <div className="review-inline-edit">
-                                                <div className="field">
-                                                    <div className="input-with-unit">
-                                                        <input
-                                                            ref={tiltInputRef}
-                                                            type="text"
-                                                            inputMode="decimal"
-                                                            name="override_tilt"
-                                                            aria-label={
-                                                                tiltSubject
-                                                            }
-                                                            value={editor.text}
-                                                            onChange={(event) =>
-                                                                setEditor({
-                                                                    ...editor,
-                                                                    text: event
-                                                                        .currentTarget
-                                                                        .value,
-                                                                    error: undefined,
-                                                                })
-                                                            }
-                                                        />
-                                                        <span
-                                                            className="input-unit"
-                                                            aria-hidden="true"
-                                                        >
-                                                            °
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <div className="button-group">
-                                                    <button
-                                                        type="button"
-                                                        className="button secondary"
-                                                        onClick={() =>
-                                                            saveTilt(
-                                                                array.position,
-                                                                editor.text,
-                                                            )
-                                                        }
-                                                    >
-                                                        {t("save")}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className="text-button"
-                                                        aria-label={t(
-                                                            "cancelSubject",
-                                                            {
-                                                                subject:
-                                                                    tiltSubject,
-                                                            },
-                                                        )}
-                                                        onClick={() =>
-                                                            cancelEditor(
-                                                                `tilt:${array.position}`,
-                                                            )
-                                                        }
-                                                    >
-                                                        {t("cancel")}
-                                                    </button>
-                                                </div>
-                                                {editor.error && (
-                                                    <span
-                                                        className="field-error"
-                                                        role="alert"
-                                                    >
-                                                        {editor.error}
-                                                    </span>
-                                                )}
-                                            </div>
+                                            <InlineNumberEditor
+                                                ref={tiltInputRef}
+                                                name="override_tilt"
+                                                ariaLabel={tiltSubject}
+                                                cancelSubject={tiltSubject}
+                                                unit="°"
+                                                value={editor.text}
+                                                error={editor.error}
+                                                onChange={(text) =>
+                                                    setEditor({
+                                                        ...editor,
+                                                        text,
+                                                        error: undefined,
+                                                    })
+                                                }
+                                                onSave={() =>
+                                                    saveTilt(
+                                                        array.position,
+                                                        editor.text,
+                                                    )
+                                                }
+                                                onCancel={() =>
+                                                    cancelEditor(
+                                                        `tilt:${array.position}`,
+                                                    )
+                                                }
+                                            />
                                         ) : (
                                             <>
                                                 <span className="review-value-row">
                                                     <span>
                                                         {format.recorded(
-                                                            array.tilt,
+                                                            displayTilt,
                                                         )}
                                                         °{" "}
-                                                        {tiltAssumed && (
+                                                        {displayTiltAssumed && (
                                                             <AssumedBadge
                                                                 label={t(
                                                                     "assumed",
@@ -632,32 +729,19 @@ export function ReviewSummary({
                                                             />
                                                         )}
                                                     </span>
-                                                    <button
-                                                        ref={setChangeRef(
-                                                            `tilt:${array.position}`,
-                                                        )}
-                                                        type="button"
-                                                        className="text-button"
-                                                        aria-label={t(
-                                                            "changeSubject",
-                                                            {
-                                                                subject:
-                                                                    tiltSubject,
-                                                            },
-                                                        )}
-                                                        onClick={() =>
+                                                    {renderChangeButton(
+                                                        tiltSubject,
+                                                        () =>
                                                             setEditor({
                                                                 kind: "tilt",
                                                                 position:
                                                                     array.position,
                                                                 text: String(
-                                                                    array.tilt,
+                                                                    displayTilt,
                                                                 ),
-                                                            })
-                                                        }
-                                                    >
-                                                        {t("change")}
-                                                    </button>
+                                                            }),
+                                                        `tilt:${array.position}`,
+                                                    )}
                                                 </span>
                                                 {renderInlineRefreshError(
                                                     `tilt:${array.position}`,
@@ -668,121 +752,36 @@ export function ReviewSummary({
                                 </div>
                             )}
                             {showDirectionRow && (
-                                <div
-                                    className="review-row"
-                                    ref={
-                                        array.position === 1
-                                            ? directionRowRef
-                                            : undefined
-                                    }
-                                >
+                                <div className="review-row">
                                     <dt>{dirSubject}</dt>
                                     <dd>
                                         {editingDirection ? (
-                                            <div className="review-inline-edit">
-                                                <div className="field">
-                                                    <select
-                                                        ref={directionSelectRef}
-                                                        name="override_direction"
-                                                        aria-label={dirSubject}
-                                                        value={editor.word}
-                                                        onChange={(event) =>
-                                                            setEditor({
-                                                                ...editor,
-                                                                word: event
-                                                                    .currentTarget
-                                                                    .value as CompassWord,
-                                                            })
-                                                        }
-                                                    >
-                                                        {COMPASS_OPTIONS.map(
-                                                            (word) => (
-                                                                <option
-                                                                    key={word}
-                                                                    value={word}
-                                                                >
-                                                                    {t(
-                                                                        `directionOption.${word}`,
-                                                                    )}
-                                                                </option>
-                                                            ),
-                                                        )}
-                                                    </select>
-                                                </div>
-                                                <div className="button-group">
-                                                    <button
-                                                        type="button"
-                                                        className="button secondary"
-                                                        onClick={() =>
-                                                            saveDirection(
-                                                                array.position,
-                                                                editor.word,
-                                                            )
-                                                        }
-                                                    >
-                                                        {t("save")}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className="text-button"
-                                                        aria-label={t(
-                                                            "cancelSubject",
-                                                            {
-                                                                subject:
-                                                                    dirSubject,
-                                                            },
-                                                        )}
-                                                        onClick={() =>
-                                                            cancelEditor(
-                                                                `direction:${array.position}`,
-                                                            )
-                                                        }
-                                                    >
-                                                        {t("cancel")}
-                                                    </button>
-                                                </div>
-                                            </div>
+                                            renderDirectionEditor(
+                                                array.position,
+                                                dirSubject,
+                                                editor.word,
+                                            )
                                         ) : (
                                             <>
                                                 <span className="review-value-row">
                                                     <span>
                                                         {t(
-                                                            `directionOption.${azimuthToCompassWord(array.azimuth)}`,
-                                                        )}{" "}
-                                                        {azimuthAssumed && (
-                                                            <AssumedBadge
-                                                                label={t(
-                                                                    "assumed",
-                                                                )}
-                                                            />
+                                                            `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
                                                         )}
                                                     </span>
-                                                    <button
-                                                        ref={setChangeRef(
-                                                            `direction:${array.position}`,
-                                                        )}
-                                                        type="button"
-                                                        className="text-button"
-                                                        aria-label={t(
-                                                            "changeSubject",
-                                                            {
-                                                                subject:
-                                                                    dirSubject,
-                                                            },
-                                                        )}
-                                                        onClick={() =>
+                                                    {renderChangeButton(
+                                                        dirSubject,
+                                                        () =>
                                                             setEditor({
                                                                 kind: "direction",
                                                                 position:
                                                                     array.position,
                                                                 word: azimuthToCompassWord(
-                                                                    array.azimuth,
+                                                                    displayAzimuth,
                                                                 ),
-                                                            })
-                                                        }
-                                                    >
-                                                        {t("change")}
-                                                    </button>
+                                                            }),
+                                                        `direction:${array.position}`,
+                                                    )}
                                                 </span>
                                                 {renderInlineRefreshError(
                                                     `direction:${array.position}`,
@@ -795,134 +794,192 @@ export function ReviewSummary({
                         </Fragment>
                     );
                 })}
-                {isEastWest && arrays[0] && arrays[1] && (
-                    <div className="review-row">
-                        <dt>{t("eastWestShareLabel")}</dt>
-                        <dd>
-                            {editor.kind === "share" ? (
-                                <div className="review-inline-edit">
-                                    <div className="field">
-                                        <div className="input-with-unit">
-                                            <input
-                                                ref={shareInputRef}
-                                                type="text"
-                                                inputMode="decimal"
-                                                name="override_share"
-                                                aria-label={t(
-                                                    "eastSharePercentLabel",
-                                                )}
-                                                value={editor.firstPercent}
-                                                onChange={(event) =>
-                                                    setEditor({
-                                                        ...editor,
-                                                        firstPercent:
-                                                            event.currentTarget
-                                                                .value,
-                                                        error: undefined,
-                                                    })
-                                                }
-                                            />
-                                            <span
-                                                className="input-unit"
-                                                aria-hidden="true"
-                                            >
-                                                %
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div className="button-group">
-                                        <button
-                                            type="button"
-                                            className="button secondary"
-                                            onClick={() =>
-                                                saveShare(editor.firstPercent)
-                                            }
-                                        >
-                                            {t("save")}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="text-button"
-                                            aria-label={t("cancelSubject", {
-                                                subject:
-                                                    t("eastWestShareLabel"),
-                                            })}
-                                            onClick={() =>
-                                                cancelEditor("share")
-                                            }
-                                        >
-                                            {t("cancel")}
-                                        </button>
-                                    </div>
-                                    {editor.error && (
-                                        <span
-                                            className="field-error"
-                                            role="alert"
-                                        >
-                                            {editor.error}
-                                        </span>
-                                    )}
-                                </div>
-                            ) : (
-                                <>
-                                    <span className="review-value-row">
-                                        <span>
-                                            {format.percent(
-                                                Number(arrays[0].dc_share),
-                                                2,
-                                            )}{" "}
-                                            /{" "}
-                                            {format.percent(
-                                                Number(arrays[1].dc_share),
-                                                2,
-                                            )}{" "}
-                                            {arrays[0].field_sources
-                                                .dc_share === "assumed" && (
-                                                <AssumedBadge
-                                                    label={t("assumed")}
-                                                />
+                {isEastWest &&
+                    arrays[0] &&
+                    arrays[1] &&
+                    (() => {
+                        const ov1 = pendingOverrideFor(1)?.dc_share;
+                        const ov2 = pendingOverrideFor(2)?.dc_share;
+                        const firstShare =
+                            ov1 !== undefined
+                                ? Number(ov1)
+                                : Number(arrays[0].dc_share);
+                        const secondShare =
+                            ov2 !== undefined
+                                ? Number(ov2)
+                                : Number(arrays[1].dc_share);
+                        const shareAssumed =
+                            ov1 !== undefined
+                                ? false
+                                : arrays[0].field_sources.dc_share ===
+                                  "assumed";
+                        return (
+                            <div className="review-row">
+                                <dt>{t("eastWestShareLabel")}</dt>
+                                <dd>
+                                    {editor.kind === "share" ? (
+                                        <InlineNumberEditor
+                                            ref={shareInputRef}
+                                            name="override_share"
+                                            ariaLabel={t(
+                                                "eastSharePercentLabel",
                                             )}
-                                        </span>
-                                        <button
-                                            ref={setChangeRef("share")}
-                                            type="button"
-                                            className="text-button"
-                                            aria-label={t("changeSubject", {
-                                                subject:
-                                                    t("eastWestShareLabel"),
-                                            })}
-                                            onClick={() =>
+                                            cancelSubject={t(
+                                                "eastWestShareLabel",
+                                            )}
+                                            unit="%"
+                                            value={editor.firstPercent}
+                                            error={editor.error}
+                                            onChange={(firstPercent) =>
                                                 setEditor({
-                                                    kind: "share",
-                                                    firstPercent: String(
-                                                        Math.round(
-                                                            Number(
-                                                                arrays[0]!
-                                                                    .dc_share,
-                                                            ) * 100,
-                                                        ),
-                                                    ),
+                                                    ...editor,
+                                                    firstPercent,
+                                                    error: undefined,
                                                 })
                                             }
-                                        >
-                                            {t("change")}
-                                        </button>
-                                    </span>
-                                    {renderInlineRefreshError("share")}
-                                </>
-                            )}
-                        </dd>
-                    </div>
-                )}
+                                            onSave={() =>
+                                                saveShare(editor.firstPercent)
+                                            }
+                                            onCancel={() =>
+                                                cancelEditor("share")
+                                            }
+                                        />
+                                    ) : (
+                                        <>
+                                            <span className="review-value-row">
+                                                <span>
+                                                    {format.percent(
+                                                        firstShare,
+                                                        2,
+                                                    )}{" "}
+                                                    /{" "}
+                                                    {format.percent(
+                                                        secondShare,
+                                                        2,
+                                                    )}{" "}
+                                                    {shareAssumed && (
+                                                        <AssumedBadge
+                                                            label={t("assumed")}
+                                                        />
+                                                    )}
+                                                </span>
+                                                {renderChangeButton(
+                                                    t("eastWestShareLabel"),
+                                                    () =>
+                                                        setEditor({
+                                                            kind: "share",
+                                                            firstPercent:
+                                                                String(
+                                                                    Math.round(
+                                                                        firstShare *
+                                                                            100,
+                                                                    ),
+                                                                ),
+                                                        }),
+                                                    "share",
+                                                )}
+                                            </span>
+                                            {renderInlineRefreshError("share")}
+                                        </>
+                                    )}
+                                </dd>
+                            </div>
+                        );
+                    })()}
             </>
         );
     };
 
-    const notKnownLine = (item: PreviewOutput["not_known"][number]): string => {
-        if (item === "inverter_capacity")
-            return t("notKnown.inverter_capacity");
-        if (item === "export_limit") return t("notKnown.export_limit");
-        return t("notKnown.market_code");
+    const renderNotKnown = (data: PreviewOutput) => {
+        const unknownLimitRefused =
+            data.export_limit_mw === null &&
+            refusalList(data).includes("unsupported_export_limit");
+        const items = data.not_known.filter(
+            (item) => !(item === "export_limit" && unknownLimitRefused),
+        );
+        const undeclared =
+            answers.mount_card === "roof" ||
+            answers.mount_card === "ground_fixed"
+                ? data.arrays.find(
+                      (a) =>
+                          a.mount === "fixed" &&
+                          (a.azimuth === null ||
+                              a.field_sources.azimuth === "assumed"),
+                  )
+                : undefined;
+        if (items.length === 0 && !undeclared) return null;
+        const dirSubject = t("directionLabel");
+        const pendingAz = undeclared
+            ? pendingOverrideFor(undeclared.position)?.azimuth
+            : undefined;
+        return (
+            <section className="review-block">
+                <h3>{t("notKnownYet")}</h3>
+                <ul className="review-not-known-list">
+                    {undeclared && (
+                        <li key="direction" ref={directionRowRef}>
+                            {editor.kind === "direction" &&
+                            editor.position === undeclared.position ? (
+                                renderDirectionEditor(
+                                    undeclared.position,
+                                    dirSubject,
+                                    editor.word,
+                                )
+                            ) : (
+                                <>
+                                    <span className="review-value-row">
+                                        <span>
+                                            {pendingAz !== undefined
+                                                ? t(
+                                                      `directionOption.${azimuthToCompassWord(pendingAz)}`,
+                                                  )
+                                                : t(
+                                                      answers.direction ===
+                                                          "several_directions"
+                                                          ? "severalDirectionsNotKnown"
+                                                          : "directionNotKnown",
+                                                  )}
+                                        </span>
+                                        {renderChangeButton(
+                                            dirSubject,
+                                            () =>
+                                                setEditor({
+                                                    kind: "direction",
+                                                    position:
+                                                        undeclared.position,
+                                                    word: azimuthToCompassWord(
+                                                        pendingAz ??
+                                                            undeclared.azimuth,
+                                                    ),
+                                                }),
+                                            `direction:${undeclared.position}`,
+                                        )}
+                                    </span>
+                                    {renderInlineRefreshError(
+                                        `direction:${undeclared.position}`,
+                                    )}
+                                </>
+                            )}
+                        </li>
+                    )}
+                    {items.map((item) => (
+                        <li key={item}>
+                            {item === "market_code" ? (
+                                <span className="review-value-row">
+                                    <span>{t(`notKnown.${item}`)}</span>
+                                    {renderChangeButton(
+                                        t("marketCodeLabel"),
+                                        () => onEditStep("licence", "eic"),
+                                    )}
+                                </span>
+                            ) : (
+                                t(`notKnown.${item}`)
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            </section>
+        );
     };
 
     const warningLine = (warning: PreviewOutput["warnings"][number]): string =>
@@ -1087,18 +1144,10 @@ export function ReviewSummary({
                             <dd>
                                 <span className="review-value-row">
                                     <span>{value}</span>
-                                    {step && (
-                                        <button
-                                            type="button"
-                                            className="text-button"
-                                            aria-label={t("changeSubject", {
-                                                subject: term,
-                                            })}
-                                            onClick={() => onEditStep(step)}
-                                        >
-                                            {t("change")}
-                                        </button>
-                                    )}
+                                    {step &&
+                                        renderChangeButton(term, () =>
+                                            onEditStep(step),
+                                        )}
                                 </span>
                             </dd>
                         </div>
@@ -1140,47 +1189,7 @@ export function ReviewSummary({
                             renderTechnicalAssumptions(shownData.arrays[0])}
                     </section>
 
-                    {shownData.not_known.length > 0 && (
-                        <section className="review-block">
-                            <h3>{t("notKnownYet")}</h3>
-                            <ul className="review-not-known-list">
-                                {shownData.not_known.map((item) => (
-                                    <li key={item}>
-                                        {item === "market_code" ? (
-                                            <span className="review-value-row">
-                                                <span>
-                                                    {notKnownLine(item)}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    className="text-button"
-                                                    aria-label={t(
-                                                        "changeSubject",
-                                                        {
-                                                            subject:
-                                                                t(
-                                                                    "marketCodeLabel",
-                                                                ),
-                                                        },
-                                                    )}
-                                                    onClick={() =>
-                                                        onEditStep(
-                                                            "licence",
-                                                            "eic",
-                                                        )
-                                                    }
-                                                >
-                                                    {t("change")}
-                                                </button>
-                                            </span>
-                                        ) : (
-                                            notKnownLine(item)
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
-                        </section>
-                    )}
+                    {renderNotKnown(shownData)}
 
                     {shownData.forecast_unavailable_reason === null && (
                         <p className="fine review-footer">

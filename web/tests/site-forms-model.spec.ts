@@ -17,7 +17,13 @@ import {
     unplacedFields,
 } from "../src/features/portfolio/onboarding-steps";
 import { decimalValue } from "../src/features/portfolio/decimal";
-import { pendingRefusalReasons } from "../src/features/plant/forecast-notice";
+import {
+    consumeCreatedPlantArrival,
+    rememberCreatedPlant,
+    wasCreatedSeveralDirections,
+} from "../src/features/portfolio/power-unit-memory";
+import { resolveForecastNotice } from "../src/features/plant/forecast-notice";
+import { pendingRefusalReasons } from "../src/features/plant/pending-refusals";
 import { matchesSearch } from "../src/features/portfolio/portfolio-search";
 import { coordinatePastes } from "./support/coordinate-pastes";
 import coordinateRows from "./support/coordinate-values.json";
@@ -347,4 +353,71 @@ test("pendingRefusalReasons collects simultaneous refusals only when the server 
             "ac_generation",
         ),
     ).toEqual(["unsupported_export_limit"]);
+});
+
+test("resolveForecastNotice selects the licence-specific and write-aware unknown export limit key", () => {
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "licensed",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownExportLimitPendingNotice",
+        field: "licensed",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "unlicensed",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownExportLimitPendingNotice",
+        field: "unlicensed",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: false,
+            context: "registration",
+            licenceKind: "unlicensed",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownExportLimitNotice",
+        field: "unlicensed",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "settings",
+            licenceKind: null,
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownExportLimitPendingNotice",
+        field: "generic",
+    });
+});
+
+test("created-plant arrival is consumed once and tracks several-directions display", () => {
+    expect(consumeCreatedPlantArrival(901)).toBe(false);
+    expect(wasCreatedSeveralDirections(901)).toBe(false);
+    rememberCreatedPlant(901, true);
+    expect(consumeCreatedPlantArrival(901)).toBe(true);
+    expect(consumeCreatedPlantArrival(901)).toBe(false);
+    expect(wasCreatedSeveralDirections(901)).toBe(true);
+    rememberCreatedPlant(901, false);
+    expect(wasCreatedSeveralDirections(901)).toBe(false);
+    expect(consumeCreatedPlantArrival(901)).toBe(true);
 });

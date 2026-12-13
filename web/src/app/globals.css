@@ -1982,10 +1982,12 @@ details details {
     line-height: 1.3;
     overflow-wrap: break-word;
 }
-.onboarding-step-heading:focus:not(:focus-visible) {
+.onboarding-step-heading:focus:not(:focus-visible),
+.plant-identity h1:focus:not(:focus-visible) {
     outline: none;
 }
-.onboarding-step-heading:focus-visible {
+.onboarding-step-heading:focus-visible,
+.plant-identity h1:focus-visible {
     outline: 3px solid var(--amber-684);
     outline-offset: 3px;
 }

@@ -48,7 +48,10 @@ import {
 } from "./onboarding-steps";
 import { EicField } from "./plant-configuration-fields";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
-import { rememberPlantPowerUnit } from "./power-unit-memory";
+import {
+    rememberCreatedPlant,
+    rememberPlantPowerUnit,
+} from "./power-unit-memory";
 import {
     canKeepDraft,
     clearDraft,
@@ -1005,6 +1008,22 @@ function Wizard({
             own.confirm();
             if (created.plant) {
                 rememberPlantPowerUnit(created.plant.id, powerUnit);
+                const row =
+                    created.plant.capacity.rows.find(
+                        (r) => r.state === "current",
+                    ) ?? created.plant.capacity.rows[0];
+                rememberCreatedPlant(
+                    created.plant.id,
+                    answers.direction === "several_directions" &&
+                        Boolean(
+                            row?.arrays.some(
+                                (a) =>
+                                    a.mount === "fixed" &&
+                                    (a.azimuth === null ||
+                                        a.field_sources.azimuth === "assumed"),
+                            ),
+                        ),
+                );
             }
             if (draftScope) clearDraft(draftScope);
             setStatus({ kind: "saved" });
@@ -1557,6 +1576,7 @@ function Wizard({
                             <ReviewSummary
                                 preview={preview}
                                 answers={answers}
+                                overrides={overrides}
                                 existing={!!existing}
                                 locationDisplay={locationDisplay}
                                 powerUnit={powerUnit}

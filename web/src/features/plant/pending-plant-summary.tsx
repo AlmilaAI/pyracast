@@ -10,12 +10,13 @@ import { routes } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
-import { ContactText } from "./contact-text";
 import {
-    pendingRefusalReasons,
-    resolveForecastNotice,
-} from "./forecast-notice";
+    plantPowerUnit,
+    wasCreatedSeveralDirections,
+} from "@/features/portfolio/power-unit-memory";
+import { ContactText } from "./contact-text";
+import { formatForecastNotice, resolveForecastNotice } from "./forecast-notice";
+import { pendingRefusalReasons } from "./pending-refusals";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
 export function PendingPlantSummary({
@@ -37,40 +38,39 @@ export function PendingPlantSummary({
     const navigate = useNavigate();
     const { manage: canManage, write: canWrite } = useWorkspaceCapabilities();
 
-    const currentRow =
-        plant.capacity.rows.find((row) => row.state === "current") ??
-        plant.capacity.rows[0];
-    const currentRegime =
-        plant.regime?.rows.find((row) => row.state === "current") ??
-        plant.regime?.rows[0];
-    const reason = plant.parameters?.forecast_unavailable_reason ?? null;
+    const currentOf = <T extends { state: string }>(rows?: T[]) =>
+        rows?.find((r) => r.state === "current") ?? rows?.[0];
+    const currentRow = currentOf(plant.capacity.rows);
+    const currentRegime = currentOf(plant.regime?.rows);
+    const params = plant.parameters;
     const reasons = pendingRefusalReasons(
-        reason,
+        params?.forecast_unavailable_reason ?? null,
         currentRow,
-        plant.parameters?.measurement_basis,
+        params?.measurement_basis,
     );
-    const isLicensed = currentRegime?.licence_kind === "licensed";
-    const plantCode = useApiQuery(
+    const lk = currentRegime?.licence_kind;
+    const isLicensed = lk === "licensed";
+    const codeQueryEnabled = canManage && isLicensed && !plant.market_code;
+    const { data: code } = useApiQuery(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/",
         { path: scope },
-        { enabled: canManage && isLicensed && !plant.market_code },
+        { enabled: codeQueryEnabled },
     );
+    const codeStateKnown = !codeQueryEnabled || Boolean(code);
     const missingMarketCode = Boolean(
-        isLicensed &&
-        !plant.market_code &&
-        (!plantCode.data ||
-            (plantCode.data.connection.state === "none" &&
-                plantCode.data.proposal.state === "none")),
+        codeQueryEnabled &&
+        code?.connection.state === "none" &&
+        code.proposal.state === "none",
     );
-
+    const severalDirections = wasCreatedSeveralDirections(plant.id);
+    const fmt = format.recorded;
+    const arrays = currentRow?.arrays ?? [];
     const unit = plantPowerUnit(
         plant.id,
-        currentRow?.arrays[0]?.placement === "roof" ? "kW" : "MW",
+        arrays[0]?.placement === "roof" ? "kW" : "MW",
     );
-    const formatPower = (mw: number, suffix: "p" | "" | " AC"): string => {
-        const value = unit === "kW" ? Number((mw * 1000).toPrecision(12)) : mw;
-        return `${format.recorded(value)}\u00a0${unit}${suffix}`;
-    };
+    const formatPower = (mw: number, suffix: "p" | "" | " AC"): string =>
+        `${fmt(unit === "kW" ? Number((mw * 1000).toPrecision(12)) : mw)}\u00a0${unit}${suffix}`;
     const withAssumed = (value: ReactNode, source: string | undefined) => (
         <>
             {value}
@@ -80,7 +80,6 @@ export function PendingPlantSummary({
         </>
     );
 
-    const arrays = currentRow?.arrays ?? [];
     const isEastWest =
         arrays.length === 2 &&
         arrays[0]?.mount === "fixed" &&
@@ -97,24 +96,20 @@ export function PendingPlantSummary({
     const mountDescription = (): ReactNode => {
         const first = arrays[0];
         if (!first) return layout("notSetYet");
-        const cardOf = (a: (typeof arrays)[number]) =>
-            a.mount === "single_axis"
-                ? onboarding("mountCard.tracker")
-                : a.mount === "fixed"
-                  ? onboarding(
-                        a.placement === "roof"
-                            ? "mountCard.roof"
-                            : "mountCard.ground_fixed",
-                    )
-                  : layout(`mount.${a.mount}`);
+        const cardOf = ({ mount, placement }: (typeof arrays)[number]) =>
+            mount === "single_axis" || mount === "fixed"
+                ? onboarding(
+                      `mountCard.${mount === "single_axis" ? "tracker" : placement === "roof" ? "roof" : "ground_fixed"}`,
+                  )
+                : layout(`mount.${mount}`);
         if (first.mount === "other")
             return `${onboarding("mountCard.other")}${first.other_description ? `: ${first.other_description}` : ""}`;
         const tiltOf = (a: (typeof arrays)[number], prefix = "") =>
             withAssumed(
-                `${prefix}${layout("tilt", { deg: format.recorded(a.tilt!) })}`,
+                `${prefix}${layout("tilt", { deg: fmt(a.tilt!) })}`,
                 a.field_sources.tilt,
             );
-        if (isEastWest) {
+        if (isEastWest)
             return joinNodes(
                 [
                     cardOf(first),
@@ -134,172 +129,175 @@ export function PendingPlantSummary({
                 ],
                 " · ",
             );
-        }
         return joinNodes(
-            arrays.map((a) =>
-                joinNodes(
+            arrays.map((a) => {
+                const { mount, tilt, azimuth, position, field_sources: fs } = a;
+                return joinNodes(
                     [
                         arrays.length > 1 &&
-                            layout("arrayNumber", { number: a.position }),
+                            layout("arrayNumber", { number: position }),
                         cardOf(a),
-                        a.tilt !== null && tiltOf(a),
-                        a.azimuth !== null &&
-                            withAssumed(
-                                formatLayoutDirection(
-                                    { kind: "facing", azimuth: a.azimuth },
-                                    locale,
-                                    layout,
-                                ),
-                                a.field_sources.azimuth,
-                            ),
+                        tilt !== null && tiltOf(a),
+                        mount === "fixed" &&
+                        (azimuth === null || fs.azimuth === "assumed")
+                            ? onboarding(
+                                  severalDirections
+                                      ? "severalDirectionsNotKnown"
+                                      : "directionNotKnown",
+                              )
+                            : azimuth !== null &&
+                              withAssumed(
+                                  formatLayoutDirection(
+                                      { kind: "facing", azimuth },
+                                      locale,
+                                      layout,
+                                  ),
+                                  fs.azimuth,
+                              ),
                     ].filter(Boolean),
                     " · ",
-                ),
-            ),
+                );
+            }),
             "; ",
         );
     };
 
-    const isOwnSite =
-        currentRegime?.licence_kind === "unlicensed" &&
-        currentRegime.feeds_consumer_at_connection_point === true;
-    const isAllGrid =
-        currentRegime?.licence_kind === "unlicensed" &&
-        currentRegime.feeds_consumer_at_connection_point === false;
+    const consumer = currentRegime?.feeds_consumer_at_connection_point;
+    const isOwnSite = lk === "unlicensed" && consumer === true;
+    const isAllGrid = lk === "unlicensed" && consumer === false;
+    const exportLimitLabel = onboarding("exportLimitLabel");
+    const powerQuestionSubject = isLicensed
+        ? onboarding("licensedPowerQuestion")
+        : isAllGrid || isOwnSite
+          ? onboarding("unlicensedPowerQuestion")
+          : exportLimitLabel;
 
     const recordRows: Array<[string, ReactNode]> = [
         [
             onboarding("location"),
             onboarding("coordinatePair", {
-                latitude: format.recorded(region.latitude),
-                longitude: format.recorded(region.longitude),
+                latitude: fmt(region.latitude),
+                longitude: fmt(region.longitude),
             }),
         ],
         [onboarding("stepHeading.mount"), mountDescription()],
     ];
-    if (isEastWest && arrays[0] && arrays[1]) {
-        recordRows.push([
+    const addRow = (term: string, value: ReactNode) =>
+        recordRows.push([term, value]);
+    if (isEastWest && arrays[0] && arrays[1])
+        addRow(
             onboarding("eastWestShareLabel"),
             withAssumed(
                 `${format.percent(Number(arrays[0].dc_share), 2)} / ${format.percent(Number(arrays[1].dc_share), 2)}`,
                 arrays[0].field_sources.dc_share,
             ),
-        ]);
-    }
-    const rowSources = currentRow?.field_sources;
-    if (currentRow && rowSources) {
-        recordRows.push([
-            onboarding("dcPowerLabel"),
-            formatPower(currentRow.dc_capacity_mw, "p"),
-        ]);
-        if (currentRow.inverter_capacity_mw !== null) {
+        );
+    const lim = currentRow?.export_limit_mw;
+    const inv = currentRow?.inverter_capacity_mw;
+    const invLabel = layout("inverterCapacity");
+    if (currentRow) {
+        const {
+            dc_capacity_mw: dc,
+            field_sources: s,
+            storage,
+            other_generation: other,
+        } = currentRow;
+        addRow(onboarding("dcPowerLabel"), formatPower(dc, "p"));
+        if (inv !== null && inv !== undefined) {
             const agreementMw =
                 currentRegime?.connection_power_mw ??
-                (isOwnSite && rowSources.inverter_capacity_mw === "assumed"
-                    ? currentRow.inverter_capacity_mw
+                (isOwnSite && s.inverter_capacity_mw === "assumed"
+                    ? inv
                     : null);
             if (isOwnSite && agreementMw !== null)
-                recordRows.push([
-                    onboarding("unlicensedPowerQuestion"),
-                    formatPower(agreementMw, ""),
-                ]);
-            recordRows.push([
-                layout("inverterCapacity"),
-                withAssumed(
-                    formatPower(currentRow.inverter_capacity_mw, " AC"),
-                    rowSources.inverter_capacity_mw,
-                ),
-            ]);
+                addRow(powerQuestionSubject, formatPower(agreementMw, ""));
+            addRow(
+                invLabel,
+                withAssumed(formatPower(inv, " AC"), s.inverter_capacity_mw),
+            );
         }
-        const limitDeclared = rowSources.export_limit_mw !== "assumed";
-        const limitLabel =
-            limitDeclared && isLicensed
-                ? onboarding("licensedPowerQuestion")
-                : limitDeclared && isAllGrid
-                  ? onboarding("unlicensedPowerQuestion")
-                  : onboarding("exportLimitLabel");
-        recordRows.push([
-            limitLabel,
+        addRow(
+            s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid)
+                ? powerQuestionSubject
+                : exportLimitLabel,
             withAssumed(
-                currentRow.export_limit_mw === null
+                lim === null || lim === undefined
                     ? layout("notKnown")
-                    : formatPower(currentRow.export_limit_mw, ""),
-                rowSources.export_limit_mw,
+                    : formatPower(lim, ""),
+                s.export_limit_mw,
             ),
-        ]);
+        );
         if (isOwnSite)
-            recordRows.push([
+            addRow(
                 onboarding("surplusQuestion"),
                 onboarding(
-                    `surplusOption.${currentRow.export_limit_mw === 0 ? "no" : currentRow.export_limit_mw === null ? "not_sure" : "yes"}`,
+                    `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,
                 ),
-            ]);
-        const storage = currentRow.storage.present;
-        const other = currentRow.other_generation.present;
-        if (storage !== null && other !== null)
-            recordRows.push([
+            );
+        const st = storage.present;
+        const og = other.present;
+        if (st !== null && og !== null)
+            addRow(
                 onboarding("equipmentLabel"),
-                !storage && !other
+                !st && !og
                     ? onboarding("equipmentNoneSummary")
                     : onboarding(
-                          `equipmentOption.${storage && other ? "both" : storage ? "storage" : "other_generation"}`,
+                          `equipmentOption.${st && og ? "both" : st ? "storage" : "other_generation"}`,
                       ),
-            ]);
+            );
     }
-    if (plant.parameters) {
-        recordRows.push(
-            [
-                config("measurementPoint"),
-                withAssumed(
-                    config(
-                        plant.parameters.measurement_basis === "ac_generation"
-                            ? "acGeneration"
-                            : "netExport",
-                    ),
-                    plant.parameters_revision === 1 && currentRegime
-                        ? "assumed"
-                        : undefined,
+    if (params) {
+        addRow(
+            config("measurementPoint"),
+            withAssumed(
+                config(
+                    params.measurement_basis === "ac_generation"
+                        ? "acGeneration"
+                        : "netExport",
                 ),
-            ],
-            [
-                config("productionStart"),
-                format.longDay(plant.parameters.production_start),
-            ],
+                plant.parameters_revision === 1 && currentRegime
+                    ? "assumed"
+                    : undefined,
+            ),
+        );
+        addRow(
+            config("productionStart"),
+            format.longDay(params.production_start),
         );
     }
     if (currentRegime) {
-        const licenceText =
-            currentRegime.licence_kind === "licensed"
-                ? onboarding("licenceCard.licensed")
-                : isOwnSite
-                  ? onboarding("licenceCard.unlicensed_own_site")
-                  : isAllGrid
-                    ? onboarding("licenceCard.unlicensed_all_grid")
-                    : label("LicenceKind", currentRegime.licence_kind);
-        recordRows.push(
-            [onboarding("stepHeading.licence"), licenceText],
-            [
-                onboarding("assumedSellerLabel"),
-                withAssumed(
-                    `${label("SellerKind", currentRegime.seller)}${
-                        currentRegime.seller === "other" &&
-                        currentRegime.seller_other
-                            ? ` (${currentRegime.seller_other})`
-                            : ""
-                    }`,
-                    currentRegime.field_sources.seller,
-                ),
-            ],
+        const { seller, seller_other: so, field_sources: rs } = currentRegime;
+        const licenceCard = isLicensed
+            ? "licensed"
+            : isOwnSite
+              ? "unlicensed_own_site"
+              : isAllGrid
+                ? "unlicensed_all_grid"
+                : null;
+        addRow(
+            onboarding("stepHeading.licence"),
+            licenceCard
+                ? onboarding(`licenceCard.${licenceCard}`)
+                : label("LicenceKind", currentRegime.licence_kind),
+        );
+        addRow(
+            onboarding("assumedSellerLabel"),
+            withAssumed(
+                `${label("SellerKind", seller)}${seller === "other" && so ? ` (${so})` : ""}`,
+                rs.seller,
+            ),
         );
     }
 
+    const unknownExportLimitRefused =
+        lim === null && reasons.includes("unsupported_export_limit");
     const missingItems: Array<
         readonly ["inverter_capacity" | "export_limit" | "market_code", string]
     > = [];
-    if (isOwnSite && currentRow?.inverter_capacity_mw === null)
-        missingItems.push(["inverter_capacity", layout("inverterCapacity")]);
-    if (currentRow && currentRow.export_limit_mw === null)
-        missingItems.push(["export_limit", onboarding("exportLimitLabel")]);
+    if (isOwnSite && inv === null)
+        missingItems.push(["inverter_capacity", invLabel]);
+    if (lim === null && !unknownExportLimitRefused)
+        missingItems.push(["export_limit", exportLimitLabel]);
     if (missingMarketCode)
         missingItems.push(["market_code", onboarding("marketCodeLabel")]);
 
@@ -312,31 +310,69 @@ export function PendingPlantSummary({
                 view ? { view } : undefined,
             ),
         );
-    const noticeExportLimit = currentRow
-        ? currentRow.export_limit_mw
-        : undefined;
+    const openTechnical = () => openSettings();
+    const btn = (
+        labelText: string,
+        onClick: () => void,
+        cls = "text-button",
+        aria?: string,
+    ) => (
+        <button
+            type="button"
+            className={cls}
+            aria-label={aria}
+            onClick={onClick}
+        >
+            {labelText}
+        </button>
+    );
+    const settingsButton = (subject: string, add?: boolean) =>
+        btn(
+            onboarding(add ? "add" : "change"),
+            openTechnical,
+            "text-button",
+            onboarding(add ? "addSubject" : "changeSubject", { subject }),
+        );
     const noticeMount = arrays[0]?.mount ?? null;
 
     return (
         <div className="pending-plant-summary">
+            {reasons.length === 0 && (
+                <p className="fine review-footer">
+                    {onboarding("reviewFooter")}
+                </p>
+            )}
             {reasons.length > 0 && (
                 <Notice>
                     {reasons.map((item) => {
-                        const r = resolveForecastNotice({
-                            reason: item,
-                            exportLimitMw: noticeExportLimit,
-                            mount: noticeMount,
-                            canWrite,
-                            context: "registration",
-                        });
-                        if (!r) return null;
+                        const text = formatForecastNotice(
+                            resolveForecastNotice({
+                                reason: item,
+                                exportLimitMw: lim,
+                                mount: noticeMount,
+                                canWrite,
+                                context: "registration",
+                                licenceKind: lk ?? null,
+                            }),
+                            onboarding,
+                            config,
+                            locale,
+                        );
+                        if (!text) return null;
+                        if (
+                            item === "unsupported_export_limit" &&
+                            lim === null &&
+                            canManage
+                        )
+                            return (
+                                <p key={item} className="review-notice-row">
+                                    <span>{text}</span>
+                                    {settingsButton(powerQuestionSubject, true)}
+                                </p>
+                            );
                         return (
                             <Fragment key={item}>
-                                <p>
-                                    {r.namespace === "PlantOnboarding"
-                                        ? onboarding(r.key)
-                                        : config(r.key)}
-                                </p>
+                                <p>{text}</p>
                                 {item === "undeclared_array_direction" && (
                                     <p>
                                         <ContactText
@@ -368,9 +404,9 @@ export function PendingPlantSummary({
                 <section className="panel">
                     <h2>{t("completeRecordTitle")}</h2>
                     <p>{t("completeRecordBody")}</p>
-                    {reasons.length === 0 && !missingMarketCode && (
-                        <p>{t("forecastsDoNotWait")}</p>
-                    )}
+                    {reasons.length === 0 &&
+                        codeStateKnown &&
+                        !missingMarketCode && <p>{t("forecastsDoNotWait")}</p>}
                     {missingItems.length > 0 && (
                         <ul className="review-not-known-list">
                             {missingItems.map(([key, subject]) => (
@@ -379,37 +415,22 @@ export function PendingPlantSummary({
                                         <span>
                                             {onboarding(`notKnown.${key}`)}
                                         </span>
-                                        <button
-                                            type="button"
-                                            className="text-button"
-                                            aria-label={onboarding(
-                                                "changeSubject",
-                                                { subject },
-                                            )}
-                                            onClick={() => openSettings()}
-                                        >
-                                            {onboarding("change")}
-                                        </button>
+                                        {settingsButton(
+                                            subject,
+                                            key === "market_code",
+                                        )}
                                     </span>
                                 </li>
                             ))}
                         </ul>
                     )}
                     <div className="button-group">
-                        <button
-                            type="button"
-                            className="button secondary"
-                            onClick={() => openSettings("sales")}
-                        >
-                            {t("openSales")}
-                        </button>
-                        <button
-                            type="button"
-                            className="text-button"
-                            onClick={() => openSettings()}
-                        >
-                            {t("openTechnicalDetails")}
-                        </button>
+                        {btn(
+                            t("openSales"),
+                            () => openSettings("sales"),
+                            "button secondary",
+                        )}
+                        {btn(t("openTechnicalDetails"), openTechnical)}
                     </div>
                 </section>
             )}

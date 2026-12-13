@@ -78,6 +78,7 @@ export function SettingsSection({
         location: t("location"),
         reminders: t("emailReminders"),
     };
+    const commonProps = { plant, scope, onSaved, onChanged };
     return (
         <>
             <ViewNav
@@ -94,20 +95,17 @@ export function SettingsSection({
                 {view === "configuration" ? (
                     <>
                         <PlantConfiguration
-                            plant={plant}
-                            scope={scope}
+                            {...commonProps}
                             blocked={
                                 canManage ? region.edit_blocked_reason : null
                             }
                             editable={editable}
                             timezone={timezone}
-                            onSaved={onSaved}
-                            onChanged={onChanged}
                         />
                         {editable && <PlantCode scope={scope} />}
                         {plant.parameters && (
                             <CapacityList
-                                plant={plant}
+                                {...commonProps}
                                 productionStart={
                                     plant.parameters.production_start
                                 }
@@ -116,9 +114,6 @@ export function SettingsSection({
                                 canEnterInverterCapacity={
                                     canEnterInverterCapacity
                                 }
-                                scope={scope}
-                                onSaved={onSaved}
-                                onChanged={onChanged}
                             />
                         )}
                         <CsvDownload
@@ -136,13 +131,10 @@ export function SettingsSection({
                     </>
                 ) : view === "sales" ? (
                     <RegimeSection
-                        plant={plant}
-                        scope={scope}
+                        {...commonProps}
                         region={region}
                         timezone={timezone}
                         editable={editable}
-                        onSaved={onSaved}
-                        onChanged={onChanged}
                     />
                 ) : view === "location" ? (
                     <RegionSettings

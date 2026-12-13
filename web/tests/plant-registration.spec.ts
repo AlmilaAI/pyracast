@@ -943,8 +943,8 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(page.locator("main")).not.toContainText(
             tr
-                ? "Şebekeye veriş sınırı: bilinmiyor"
-                : "Grid export limit: not known",
+                ? "Şebekeye veriş sınırı — Ayarlar → Teknik bilgiler"
+                : "Grid export limit — Settings → Technical details",
         );
 
         // (c) Surplus = Not sure is served (no refusal notice) and lists export_limit neutrally without "needed for forecasts".
@@ -960,8 +960,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Şebekeye veriş sınırı: bilinmiyor; Ayarlar → Teknik bilgiler"
-                    : "Grid export limit: not known; Settings → Technical details",
+                    ? "Şebekeye veriş sınırı — Ayarlar → Teknik bilgiler"
+                    : "Grid export limit — Settings → Technical details",
             ),
         ).toBeVisible();
         await expect(page.locator("main")).not.toContainText(
@@ -1133,13 +1133,15 @@ test("Review preview gating, compass-word direction correction, tilt override an
             "Write to Pyracast (info@pyracast.app) with the direction your panels face.",
         ),
     ).toBeVisible();
-    await expect(
-        page.locator(".pending-plant-summary .review-row").filter({
+    const pendingMountRow = page
+        .locator(".pending-plant-summary .review-row")
+        .filter({
             has: page.locator("dt", {
                 hasText: /^How is the plant built\?$/,
             }),
-        }),
-    ).toContainText(/facing southAssumed|facing south\s+Assumed/i);
+        });
+    await expect(pendingMountRow).toContainText("Direction not known yet");
+    await expect(pendingMountRow).not.toContainText(/south/i);
 });
 
 test("draft survives reload, clears on Start over and sign-out, and never writes during a support visit", async ({
@@ -1434,13 +1436,13 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     ).toBeVisible();
 
     // V7: unknown export limit on Review links straight to Step 4 field without sending user to Settings.
-    await expect(
-        page.getByText("No forecasts until we know the grid export limit."),
-    ).toBeVisible();
+    const agreementNotice =
+        "No forecasts until we know the power in the connection agreement (grid export limit).";
+    await expect(page.getByText(agreementNotice)).toBeVisible();
     await page
         .locator(".review-notice-row")
         .filter({
-            hasText: "No forecasts until we know the grid export limit.",
+            hasText: agreementNotice,
         })
         .getByRole("button", { name: /Change/ })
         .click();
@@ -1452,12 +1454,15 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page.getByRole("button", { name: "Continue" }).click();
 
-    // V8: Direction value is capitalised ("South"), not lowercase "facing south".
-    const directionRow = page
-        .locator(".review-row")
-        .filter({ has: page.locator("dt", { hasText: /^Direction$/ }) });
-    await expect(directionRow).toContainText("South");
-    await expect(directionRow).not.toContainText("facing south");
+    // Undeclared direction appears under "Not known yet" instead of assumed "South" under "What we assumed".
+    await expect(
+        page.getByText("Several directions, main direction not known yet"),
+    ).toBeVisible();
+    await expect(
+        page.locator(".review-block").filter({
+            has: page.getByRole("heading", { name: "What we assumed" }),
+        }),
+    ).not.toContainText(/south/i);
 
     // V11: inline editor Cancel button has a distinct accessible name including the field.
     const tiltChange = page.getByRole("button", { name: "Change: Tilt" });
@@ -1498,8 +1503,9 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     const tiltRow = page
         .locator(".review-row")
         .filter({ has: page.locator("dt", { hasText: /^Tilt$/ }) });
+    await expect(tiltRow).toContainText("20°");
     await expect(tiltRow.getByRole("alert")).toContainText(
-        "Temporary preview error.",
+        "Could not update the summary. Your change is kept.",
     );
     await tiltRow.getByRole("button", { name: "Try again" }).click();
     await expect(tiltRow.getByRole("alert")).toHaveCount(0);
@@ -1629,7 +1635,7 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
     ).toBeVisible();
     await expect(
         page.getByText(
-            "Forecasts are not yet available until the grid export limit is entered in Settings → Technical details.",
+            "No forecasts until you enter the power in the connection agreement (grid export limit) in Settings → Technical details.",
         ),
     ).toBeVisible();
 });
@@ -1869,4 +1875,370 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await page.getByRole("button", { name: "Open Technical details" }).click();
     await expect(page).toHaveURL(/\/settings\/$/);
+});
+
+for (const lang of ["en", "tr"] as const) {
+    const tr = lang === "tr";
+    const width = tr ? 1280 : 390;
+
+    test(`creating a plant scrolls to top, focuses heading, announces submission and shows forecast start (${lang}, ${width}px)`, async ({
+        page,
+    }) => {
+        await setupRegistrationMock(page, { language: lang });
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("/app/");
+
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("39.5");
+        await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("33.5");
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Top Landing Plant");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
+        await page.getByLabel(tr ? /^Güney$/ : /^South$/).check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        await page
+            .getByLabel(
+                tr
+                    ? /Lisanssız, enerjiyi önce kendi tesisi kullanıyor/
+                    : /Unlicensed, its own site uses the energy first/,
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        await page
+            .getByLabel(
+                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
+            )
+            .fill("500");
+        await page
+            .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
+            .check();
+        await page.locator('input[name="permitted_power_text"]').fill("400");
+        await page.getByLabel(tr ? /^Evet$/ : /^Yes$/).check();
+        await page
+            .getByLabel(
+                tr
+                    ? "Santral ne zaman üretime başladı?"
+                    : "When did the plant start producing?",
+            )
+            .fill("2025-10-01");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+
+        const send = page.getByRole("button", {
+            name: tr ? "Onaya gönder" : "Send for approval",
+        });
+        await expect(send).toBeEnabled();
+        await send.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+        await send.click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Pyracast onayı bekleniyor."
+                    : "Waiting for approval by Pyracast.",
+            ),
+        ).toBeVisible();
+
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        await expect(
+            page.getByRole("heading", { level: 1, name: "Top Landing Plant" }),
+        ).toBeFocused();
+        await expect(page.locator("[data-live-region]")).toContainText(
+            tr ? "Onaya gönderildi." : "Sent for approval.",
+        );
+        await expect(
+            page.getByText(
+                tr
+                    ? "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
+                    : "Forecasts start once Pyracast approves the plant and has its production data.",
+            ),
+        ).toBeVisible();
+    });
+}
+
+test("undeclared direction shows not known yet instead of assumed South on review and pending pages", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Multi Face");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^Several directions$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    const assumedSection = page.locator(".review-block").filter({
+        has: page.getByRole("heading", { name: "What we assumed" }),
+    });
+    await expect(assumedSection).not.toContainText("South");
+    await expect(
+        assumedSection.locator("dt", { hasText: /^Direction$/ }),
+    ).toHaveCount(0);
+
+    const notKnownSection = page.locator(".review-block").filter({
+        has: page.getByRole("heading", { name: "Not known yet" }),
+    });
+    await expect(notKnownSection).toContainText(
+        "Several directions, main direction not known yet",
+    );
+    await page.getByRole("button", { name: "Set direction" }).click();
+    await expect(
+        page.locator('select[name="override_direction"]'),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "Cancel: Direction" }).click();
+    await expect(
+        page.getByRole("button", { name: "Change: Direction" }),
+    ).toBeFocused();
+
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    const mountRow = page.locator(".pending-plant-summary .review-row").filter({
+        has: page.locator("dt", {
+            hasText: /^How is the plant built\?$/,
+        }),
+    });
+    await expect(mountRow).toContainText(
+        "Several directions, main direction not known yet",
+    );
+    await expect(mountRow).not.toContainText(/south/i);
+    await expect(
+        page.getByText(
+            "Forecasts start once Pyracast approves the plant and has its production data.",
+        ),
+    ).toHaveCount(0);
+});
+
+test("unknown agreement or licence power names the administrator's question once on review and pending pages", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.6");
+    await page.getByLabel("Longitude (°)").fill("32.6");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Unknown Agreement");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Not sure").check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(
+        page.getByText(
+            "No forecasts until we know the power in the connection agreement (grid export limit).",
+        ),
+    ).toBeVisible();
+    await expect(page.locator(".review-not-known-list")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(
+        page.getByText(
+            "No forecasts until you enter the power in the connection agreement (grid export limit) in Settings → Technical details.",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.locator(".pending-plant-summary .review-not-known-list"),
+    ).toHaveCount(0);
+});
+
+test("failed inline override refresh keeps the entered value on the row and explains it is kept", async ({
+    page,
+}) => {
+    let failRefresh = false;
+    await setupRegistrationMock(page);
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        const body = route.request().postDataJSON() as PreviewPayload;
+        if (failRefresh) {
+            failRefresh = false;
+            return route.fulfill({
+                status: 500,
+                json: errorBody("server_error", "Something went wrong."),
+            });
+        }
+        return route.fulfill({ json: buildMockPreview(body) });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.7");
+    await page.getByLabel("Longitude (°)").fill("32.7");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Keep Entered Tilt");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    failRefresh = true;
+    await page.getByRole("button", { name: "Change: Tilt" }).click();
+    await page.locator('input[name="override_tilt"]').fill("20");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    const tiltRow = page
+        .locator(".review-row")
+        .filter({ has: page.locator("dt", { hasText: /^Tilt$/ }) });
+    await expect(tiltRow).toContainText("20°");
+    await expect(tiltRow).not.toContainText("10°");
+    await expect(tiltRow.locator(".assumed-badge")).toHaveCount(0);
+    await expect(tiltRow.getByRole("alert")).toHaveText(
+        "Could not update the summary. Your change is kept.",
+    );
+
+    await tiltRow.getByRole("button", { name: "Try again" }).click();
+    await expect(tiltRow.getByRole("alert")).toHaveCount(0);
+    await expect(tiltRow).toContainText("20°");
+});
+
+test("missing market code waits for the code query and uses Add on the pending page", async ({
+    page,
+}) => {
+    let releaseCode: (() => void) | null = null;
+    let codeStatus = 200;
+    let codeResponse = {
+        connection: { state: "none" },
+        proposal: { state: "none" },
+        version: "v1",
+    };
+
+    await setupRegistrationMock(page);
+    await page.route("**/plants/*/code/", async (route) => {
+        if (releaseCode !== null) {
+            await new Promise<void>((resolve) => {
+                releaseCode = resolve;
+            });
+        }
+        return route.fulfill({ status: codeStatus, json: codeResponse });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("39.2");
+    await page.getByLabel("Longitude (°)").fill("33.2");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Code Query Wait");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByLabel(/The plant's own company/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("8");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Hold the /code/ query open while landing on the pending page.
+    releaseCode = () => {};
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(
+        page.getByText("Waiting for approval by Pyracast."),
+    ).toBeVisible();
+
+    const neededText =
+        "Market (EIC) code: needed for meter readings; Settings → Technical details";
+    await expect(page.getByText(neededText)).toHaveCount(0);
+    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
+        0,
+    );
+
+    // Answer with no connection and no proposal: now the missing-code line appears with "Add".
+    const finishPending = releaseCode;
+    releaseCode = null;
+    finishPending?.();
+    await expect(page.getByText(neededText)).toBeVisible();
+    const addButton = page.getByRole("button", {
+        name: "Add: Market (EIC) code",
+    });
+    await expect(addButton).toHaveText("Add");
+    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
+        0,
+    );
+
+    // Reload with /code/ failing: neither line is shown as fact.
+    codeStatus = 500;
+    await page.reload();
+    await expect(
+        page.getByText("Waiting for approval by Pyracast."),
+    ).toBeVisible();
+    await expect(page.getByText(neededText)).toHaveCount(0);
+    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
+        0,
+    );
+
+    // Reload with an active proposal: missing-code line stays hidden and Forecasts do not wait appears.
+    codeStatus = 200;
+    codeResponse = {
+        connection: { state: "none" },
+        proposal: {
+            state: "checking",
+            id: 7,
+            code: "40W0000000000014",
+        } as unknown as { state: "none" },
+        version: "v2",
+    };
+    await page.reload();
+    await expect(
+        page.getByText("Forecasts do not wait for them."),
+    ).toBeVisible();
+    await expect(page.getByText(neededText)).toHaveCount(0);
 });

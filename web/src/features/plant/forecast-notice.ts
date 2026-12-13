@@ -4,6 +4,8 @@ export type ForecastUnavailableReason = NonNullable<
     components["schemas"]["PlantParametersOutput"]["forecast_unavailable_reason"]
 >;
 
+type UnknownExportLimitVariant = "licensed" | "unlicensed" | "generic";
+
 export type ForecastNoticeResolution =
     | {
           namespace: "PlantConfiguration";
@@ -13,10 +15,12 @@ export type ForecastNoticeResolution =
       }
     | {
           namespace: "PlantOnboarding";
-          key:
-              | "otherMountForecastNotice"
-              | "unknownExportLimitForecastNotice"
-              | "zeroExportLimitForecastNotice";
+          key: "otherMountForecastNotice" | "zeroExportLimitForecastNotice";
+      }
+    | {
+          namespace: "PlantOnboarding";
+          key: "unknownExportLimitNotice" | "unknownExportLimitPendingNotice";
+          field: UnknownExportLimitVariant;
       };
 
 export function resolveForecastNotice({
@@ -25,19 +29,18 @@ export function resolveForecastNotice({
     mount,
     canWrite,
     context,
+    licenceKind,
 }: {
     reason: ForecastUnavailableReason | null;
     exportLimitMw?: number | null;
     mount?: string | null;
     canWrite: boolean;
     context: "registration" | "settings";
+    licenceKind?: "licensed" | "unlicensed" | null;
 }): ForecastNoticeResolution | null {
     if (reason === null) return null;
     const onb = (
-        key:
-            | "otherMountForecastNotice"
-            | "unknownExportLimitForecastNotice"
-            | "zeroExportLimitForecastNotice",
+        key: "otherMountForecastNotice" | "zeroExportLimitForecastNotice",
     ): ForecastNoticeResolution => ({ namespace: "PlantOnboarding", key });
     const cfg = (
         key:
@@ -58,53 +61,45 @@ export function resolveForecastNotice({
         );
     if (reason === "unsupported_export_limit") {
         if (exportLimitMw === null)
-            return onb("unknownExportLimitForecastNotice");
+            return {
+                namespace: "PlantOnboarding",
+                key: canWrite
+                    ? "unknownExportLimitPendingNotice"
+                    : "unknownExportLimitNotice",
+                field: licenceKind ?? "generic",
+            };
         if (exportLimitMw === 0 && context === "registration")
             return onb("zeroExportLimitForecastNotice");
     }
     return cfg(`forecastNotice.${reason}`);
 }
 
-type RefusalRow = components["schemas"]["CapacityRowOutput"];
-type MeasurementBasis =
-    components["schemas"]["PlantParametersOutput"]["measurement_basis"];
-
-export function pendingRefusalReasons(
-    primary: ForecastUnavailableReason | null,
-    row: RefusalRow | undefined,
-    basis: MeasurementBasis | undefined,
-): ForecastUnavailableReason[] {
-    if (primary === null) return [];
-    const list: ForecastUnavailableReason[] = [primary];
-    const add = (item: ForecastUnavailableReason) => {
-        if (!list.includes(item)) list.push(item);
-    };
-    if (!row || !basis) return list;
-    if (
-        row.arrays.some(
-            (a) =>
-                a.mount === "fixed" &&
-                (a.azimuth === null || a.field_sources.azimuth === "assumed"),
-        )
-    )
-        add("undeclared_array_direction");
-    if (basis === "net_export") {
-        if (row.export_limit_mw === null || row.export_limit_mw <= 0)
-            add("unsupported_export_limit");
-        if (row.storage.present || row.other_generation.present)
-            add("unsupported_site_equipment");
-    } else {
-        if (row.inverter_capacity_mw === null || row.inverter_capacity_mw <= 0)
-            add("missing_inverter_capacity");
-        if (
-            row.export_limit_mw !== null &&
-            ((row.inverter_capacity_mw !== null &&
-                row.export_limit_mw < row.inverter_capacity_mw) ||
-                (row.inverter_capacity_mw === null && row.export_limit_mw <= 0))
-        )
-            add("unsupported_export_limit");
-        if (row.storage.present && row.storage.coupling !== "ac")
-            add("unsupported_site_equipment");
-    }
-    return list;
+export function formatForecastNotice(
+    resolved: ForecastNoticeResolution | null,
+    onboarding: (key: string, values?: { field: string }) => string,
+    config: (key: string) => string,
+    locale: string,
+): string | null {
+    if (!resolved) return null;
+    if (resolved.namespace === "PlantConfiguration")
+        return config(resolved.key);
+    if (!("field" in resolved)) return onboarding(resolved.key);
+    const tr = locale === "tr";
+    const limit = onboarding("exportLimitLabel");
+    const low = (text: string) => text.toLocaleLowerCase(locale);
+    const question =
+        resolved.field === "generic"
+            ? null
+            : onboarding(
+                  resolved.field === "licensed"
+                      ? "licensedPowerQuestion"
+                      : "unlicensedPowerQuestion",
+              );
+    return onboarding(resolved.key, {
+        field: question
+            ? `${tr ? question : low(question)} (${low(limit)})`
+            : tr
+              ? limit
+              : low(limit),
+    });
 }

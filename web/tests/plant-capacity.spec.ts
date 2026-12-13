@@ -1704,8 +1704,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Şebekeye veriş sınırı Ayarlar → Teknik bilgiler bölümünden girilene kadar henüz tahmin yapılmıyor."
-                    : "Forecasts are not yet available until the grid export limit is entered in Settings → Technical details.",
+                    ? "Şebekeye veriş sınırı Ayarlar → Teknik bilgiler bölümünden girilene kadar tahmin yapılamaz."
+                    : "No forecasts until you enter the grid export limit in Settings → Technical details.",
             ),
         ).toBeVisible();
 

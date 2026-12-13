@@ -1,7 +1,13 @@
 "use client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { Suspense, useState, useSyncExternalStore } from "react";
+import {
+    Suspense,
+    useEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { useRefresh } from "@/lib/api/query";
 import { plantDay, type PlantDays } from "@/lib/format/time";
@@ -20,9 +26,11 @@ import { useShownPlant } from "@/features/saved/saved-figures";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
 import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
+import { useAnnounce } from "@/ui/live-region";
 import { usePageTitle } from "@/ui/page-title";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
 import { PendingPlantSummary } from "./pending-plant-summary";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
@@ -84,25 +92,44 @@ export function PlantWorkspace({
     address: PlantAddress;
 }) {
     const t = useTranslations("PlantWorkspace");
+    const common = useTranslations("Common");
     const format = useFormat();
+    const announce = useAnnounce();
+    const headingRef = useRef<HTMLHeadingElement>(null);
     const { propose } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
-    const navigation = usePlantNavigation(scope, tab, address);
+    const {
+        show,
+        replaceCurrent,
+        navigationPending,
+        leaving,
+        navigating,
+        selectTab,
+        base,
+        keep,
+    } = usePlantNavigation(scope, tab, address);
     const [savedPlant, setSavedPlant] = useState<Plant>();
     const currentPlant = latestPlant(plant, savedPlant);
     if (savedPlant && currentPlant === plant) setSavedPlant(undefined);
-    const portfolio = routes.portfolio(scope.tenant_id);
-    const changed = () => refresh.workspace(scope.tenant_id);
-    const configuration = currentPlant.current_configuration;
-    const awaitsFirstApproval = region.status === "pending" && !configuration;
+    const {
+        id: currentId,
+        name: currentName,
+        current_configuration: configuration,
+    } = currentPlant;
+    const { tenant_id: tenantId, region_id: regionId } = scope;
+    const { status } = region;
+    const { date } = address;
+    const portfolio = routes.portfolio(tenantId);
+    const changed = () => refresh.workspace(tenantId);
+    const isPending = status === "pending";
+    const awaitsFirstApproval = isPending && !configuration;
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
-    const forecastDate = address.date ?? plantDay(timezone, 1);
+    const forecastDate = date ?? plantDay(timezone, 1);
     const productionView = plantView("production", address);
     const yesterday = plantDay(timezone, -1);
-    const productionDay =
-        address.date && address.date <= yesterday ? address.date : yesterday;
+    const productionDay = date && date <= yesterday ? date : yesterday;
     const shownDays: PlantDays | undefined =
         tab === "forecast"
             ? [forecastDate, forecastDate]
@@ -111,34 +138,38 @@ export function PlantWorkspace({
               : productionView === "comparison"
                 ? comparisonDays
                 : [productionDay, productionDay];
-    usePageTitle(`${t(tab)} · ${currentPlant.name}`);
+    usePageTitle(`${t(tab)} · ${currentName}`);
+    const arrivalAnnouncement = isPending ? t("resubmitted") : common("saved");
+    useEffect(() => {
+        if (!consumeCreatedPlantArrival(currentId)) return;
+        window.scrollTo(0, 0);
+        headingRef.current?.focus({ preventScroll: true });
+        announce(arrivalAnnouncement);
+    }, [currentId, announce, arrivalAnnouncement]);
     useShownPlant({
-        tenant: scope.tenant_id,
-        site: scope.region_id,
-        plant: plant.id,
-        name: currentPlant.name,
+        tenant: tenantId,
+        site: regionId,
+        plant: currentId,
+        name: currentName,
         workspace: tenant.name,
     });
     return (
-        <ExportPlant
-            value={{ id: currentPlant.id, name: currentPlant.name, timezone }}
-        >
+        <ExportPlant value={{ id: currentId, name: currentName, timezone }}>
             <button className="back-button" onClick={() => navigate(portfolio)}>
                 {t("allPlants")}
             </button>
             {propose && (tab === "production" || tab === "outages") && (
-                <OwnPendingRequests
-                    tenantId={scope.tenant_id}
-                    plantId={plant.id}
-                />
+                <OwnPendingRequests tenantId={tenantId} plantId={currentId} />
             )}
             <div className="page-heading plant-identity">
                 <div>
                     <p className="eyebrow">{t("solarPlant")}</p>
-                    <h1>{currentPlant.name}</h1>
+                    <h1 ref={headingRef} tabIndex={-1}>
+                        {currentName}
+                    </h1>
                 </div>
                 <div className="button-group">
-                    <StatusTag group="RegionStatus" value={region.status} />
+                    <StatusTag group="RegionStatus" value={status} />
                 </div>
             </div>
             <p className="fine plant-time">
@@ -149,10 +180,10 @@ export function PlantWorkspace({
             <ViewNav
                 tabs
                 label={t("plantSections")}
-                busy={navigation.navigating}
+                busy={navigating}
                 views={plantSections.map((section) => [section, t(section)])}
                 current={tab}
-                onSelect={navigation.selectTab}
+                onSelect={selectTab}
             />
             <ShownDays value={setComparisonDays}>
                 <Suspense fallback={<p role="status">{t("loadingSection")}</p>}>
@@ -170,9 +201,9 @@ export function PlantWorkspace({
                                 configurationId={configuration?.id}
                                 date={forecastDate}
                                 forecast={address.forecast}
-                                show={navigation.show}
-                                replaceCurrent={navigation.replaceCurrent}
-                                navigationPending={navigation.navigationPending}
+                                show={show}
+                                replaceCurrent={replaceCurrent}
+                                navigationPending={navigationPending}
                             />
                         )
                     ) : tab === "outages" ? (
@@ -190,8 +221,8 @@ export function PlantWorkspace({
                             region={region}
                             timezone={timezone}
                             view={plantView("settings", address)}
-                            leaving={navigation.leaving("settings")}
-                            show={navigation.show}
+                            leaving={leaving("settings")}
+                            show={show}
                             onSaved={(saved) =>
                                 setSavedPlant((previous) =>
                                     latestPlant(saved, previous),
@@ -210,12 +241,12 @@ export function PlantWorkspace({
                             configurationId={configuration?.id}
                             view={productionView}
                             address={address}
-                            baseDay={navigation.base.date}
-                            leaving={navigation.leaving("production")}
-                            show={navigation.show}
-                            keep={navigation.keep}
-                            replaceCurrent={navigation.replaceCurrent}
-                            navigationPending={navigation.navigationPending}
+                            baseDay={base.date}
+                            leaving={leaving("production")}
+                            show={show}
+                            keep={keep}
+                            replaceCurrent={replaceCurrent}
+                            navigationPending={navigationPending}
                             onSaved={changed}
                         />
                     )}
