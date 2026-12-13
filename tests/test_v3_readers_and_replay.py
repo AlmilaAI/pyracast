@@ -92,9 +92,9 @@ FORBIDDEN_METHOD_STRINGS = (
 def _stub_both_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     versions = MappingProxyType(
         {
-            "open-blend-v2": hourly_method("open-blend-v2", None),
-            "open-blend-v3": hourly_method("open-blend-v3", None),
-            "open-blend-v4": hourly_method("open-blend-v4", None),
+            "open-blend-v2": hourly_method("open-blend-v2", None, share=0.5),
+            "open-blend-v3": hourly_method("open-blend-v3", None, share=0.75),
+            "open-blend-v4": hourly_method("open-blend-v4", None, share=1.0),
         }
     )
 
@@ -497,9 +497,9 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
 
     versions = MappingProxyType(
         {
-            "open-blend-v2": hourly_method("open-blend-v2", None),
-            "open-blend-v3": hourly_method("open-blend-v3", None),
-            "open-blend-v4": hourly_method("open-blend-v4", None),
+            "open-blend-v2": hourly_method("open-blend-v2", None, share=0.5),
+            "open-blend-v3": hourly_method("open-blend-v3", None, share=0.75),
+            "open-blend-v4": hourly_method("open-blend-v4", None, share=1.0),
         }
     )
 
@@ -692,11 +692,11 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=TRACKING_ARRAYS),),
         )
     CollectionJob.objects.filter(binding=mixed_system.binding).update(status="succeeded")
-    day_v2, day_v3, day_v4 = TODAY - 2 * DAY, TODAY - DAY, TODAY
+    day_v2, day_v3, day_v4 = TODAY - 3 * DAY, TODAY - DAY, TOMORROW
     for slot_offset, version_name in (
-        (3, "open-blend-v2"),
+        (4, "open-blend-v2"),
         (2, "open-blend-v3"),
-        (1, "open-blend-v4"),
+        (0, "open-blend-v4"),
     ):
         slot = REFERENCE - slot_offset * DAY
         morning.now = slot + TICK
@@ -708,24 +708,44 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             pin_version.setattr(issue, "choose_version", _pick)
             deliver_method_issue(pending_slot(mixed_plant, slot).pk)
 
+    v2_row = MethodIssue.objects.get(
+        plant=mixed_plant, slot_at=REFERENCE - 4 * DAY, target_date=day_v2
+    )
+    v3_row = MethodIssue.objects.get(
+        plant=mixed_plant, slot_at=REFERENCE - 2 * DAY, target_date=day_v3
+    )
+    v4_row = MethodIssue.objects.get(plant=mixed_plant, slot_at=REFERENCE, target_date=day_v4)
+    expected_rows = ((day_v2, v2_row), (day_v3, v3_row), (day_v4, v4_row))
+    assert (v2_row.version, v3_row.version, v4_row.version) == (
+        "open-blend-v2",
+        "open-blend-v3",
+        "open-blend-v4",
+    )
+
+    mixed_issued = issued_days(mixed_plant.pk, day_v2, day_v4, known_by=REFERENCE + HOUR)
+    mixed_options = issue_options(
+        mixed_plant.pk, (day_v2, day_v3, day_v4), known_by=REFERENCE + HOUR, today=TODAY
+    )
     da = day_ahead_issues(
         mixed_plant.pk,
-        {
-            day_v2: MethodIssue.objects.get(
-                plant=mixed_plant, slot_at=REFERENCE - 3 * DAY, target_date=day_v2
-            ).cutoff_at,
-            day_v3: MethodIssue.objects.get(
-                plant=mixed_plant, slot_at=REFERENCE - 2 * DAY, target_date=day_v3
-            ).cutoff_at,
-            day_v4: MethodIssue.objects.get(
-                plant=mixed_plant, slot_at=REFERENCE - DAY, target_date=day_v4
-            ).cutoff_at,
-        },
+        {day: expected.cutoff_at for day, expected in expected_rows},
     )
-    assert da[day_v2].version == "open-blend-v2"
-    assert da[day_v3].version == "open-blend-v3"
-    assert da[day_v4].version == "open-blend-v4"
+    mixed_keys = set(issue_keys(mixed_plant).values_list("pk", "target_date", "version"))
+    for day, expected in expected_rows:
+        assert mixed_issued[day].issue.pk == expected.pk
+        assert mixed_issued[day].issue.version == expected.version
+        assert [option.forecast_id for option in mixed_options[day]] == [expected.pk]
+        assert da[day].pk == expected.pk
+        assert da[day].version == expected.version
+        assert (expected.pk, day, expected.version) in mixed_keys
 
+    expected_mwh = {
+        day_v2.isoformat(): 210.0,
+        (TODAY - 2 * DAY).isoformat(): 210.0,
+        day_v3.isoformat(): 315.0,
+        TODAY.isoformat(): 315.0,
+        day_v4.isoformat(): 420.0,
+    }
     morning.now = replay_at
     records_replay = _run_replay_json(
         mixed_system.admin.username,
@@ -735,9 +755,20 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         "--records-known-at",
         (REFERENCE + HOUR).isoformat(),
     )
-    assert records_replay["replay_check"] == {"recorded": 3, "equal": 3, "mismatches": []}
+    assert records_replay["replay_check"] == {"recorded": 5, "equal": 5, "mismatches": []}
     assert records_replay["arms"]["a"]["version"] == "open-blend-v2/open-blend-v3/open-blend-v4"
     assert records_replay["arms"]["b"]["version"] == "open-blend-v2/open-blend-v3/open-blend-v4"
+    assert {entry["day"] for entry in records_replay["days"]} == set(expected_mwh)
+    for entry in records_replay["days"]:
+        expected_day_mwh = expected_mwh[entry["day"]]
+        assert (
+            entry["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+            == expected_day_mwh
+        )
+        assert (
+            entry["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+            == expected_day_mwh
+        )
 
     candidate_replay = _run_replay_json(
         mixed_system.admin.username,
@@ -747,6 +778,14 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         "--candidate",
         "open-blend-v4",
     )
-    assert candidate_replay["replay_check"] == {"recorded": 3, "equal": 3, "mismatches": []}
+    assert candidate_replay["replay_check"] == {"recorded": 5, "equal": 5, "mismatches": []}
     assert candidate_replay["arms"]["a"]["version"] == "open-blend-v2/open-blend-v3/open-blend-v4"
     assert candidate_replay["arms"]["b"]["version"] == "open-blend-v4"
+    assert {entry["day"] for entry in candidate_replay["days"]} == set(expected_mwh)
+    for entry in candidate_replay["days"]:
+        expected_day_mwh = expected_mwh[entry["day"]]
+        assert (
+            entry["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+            == expected_day_mwh
+        )
+        assert entry["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"] == 420.0
