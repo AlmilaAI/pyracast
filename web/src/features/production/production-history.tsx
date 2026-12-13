@@ -153,7 +153,7 @@ export function ProductionHistory({
     const [resync, setResync] = useState("");
     const [attempt, setAttempt] = useState(0);
     const token = mismatched
-        ? `${expected}/${reading.data?.configuration_id}/${attempt}`
+        ? `${date}/${expected}/${reading.data?.configuration_id}/${attempt}`
         : "";
     const resyncing = !!token && resync !== token;
     const triggerResync = useEffectEvent(() => onSaved());

@@ -2989,6 +2989,116 @@ test("workspace basis switch hides cached old-basis rows on failed refresh and r
     await expect(row(page, "09:00–10:00")).not.toContainText("UEVM");
 });
 
+test("switching to another cached old-basis day after a failed resync shows loading instead of a stale error", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failHistory = false;
+    const heldReleases: Array<() => void> = [];
+    let holdDate: string | null = null;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: paged([
+                      {
+                          ...region,
+                          plant: {
+                              ...plant,
+                              current_configuration: siteConfig,
+                          },
+                          reminder: null,
+                      },
+                  ]),
+              })
+            : route.fallback(),
+    );
+    await page.route("**/api/**/production/?*", async (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        if (date === holdDate) {
+            await new Promise<void>((resolve) => {
+                heldReleases.push(resolve);
+            });
+        }
+        if (failHistory)
+            return route.fulfill({
+                status: 503,
+                json: errorBody(
+                    "busy",
+                    "Production is temporarily unavailable.",
+                ),
+            });
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    // Warm the cache for 2026-11-08 under configuration 31, then return to 2026-11-09.
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-08",
+    );
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    await page.getByRole("button", { name: "Next day" }).click();
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-09",
+    );
+
+    // Switch to configuration 32 while 2026-11-09 refresh fails.
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    failHistory = true;
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Production is temporarily unavailable." }),
+    ).toBeVisible();
+
+    // Navigating to another cached old-basis day while its refresh is in flight must show loading, not an error.
+    failHistory = false;
+    historyConfig = 32;
+    holdDate = "2026-11-08";
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.getByText("Loading production…")).toBeVisible();
+    await expect(
+        page.locator(".production-workspace").getByRole("alert"),
+    ).toHaveCount(0);
+    await expect(table(page)).toHaveCount(0);
+
+    holdDate = null;
+    while (heldReleases.length) heldReleases.pop()?.();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+});
+
 test("history basis switch arriving before workspace hides mismatched rows, preserves unsent input and recovers", async ({
     page,
 }) => {
