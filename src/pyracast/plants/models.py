@@ -857,9 +857,14 @@ class ForecastSeries(models.TextChoices):
     SOLCAST = "solcast", "Solcast"
     OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
     OPEN_BLEND_V3 = "open-blend-v3", "Open Blend v3"
+    OPEN_BLEND_V4 = "open-blend-v4", "Open Blend v4"
 
 
-METHOD_SERIES = (ForecastSeries.OPEN_BLEND_V2, ForecastSeries.OPEN_BLEND_V3)
+METHOD_SERIES = (
+    ForecastSeries.OPEN_BLEND_V2,
+    ForecastSeries.OPEN_BLEND_V3,
+    ForecastSeries.OPEN_BLEND_V4,
+)
 
 
 class PublishedSeries(models.Model):

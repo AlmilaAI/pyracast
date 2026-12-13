@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 SLOT = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
 LIVE_SLOT = SLOT.replace(hour=5, minute=40)
 HISTORY_FROM = date(2025, 11, 1)
-VERSION = "open-blend-v2"
+VERSION = "open-blend-v4"
 TRACKING_ARRAYS = (assumed_array_for_mounting(MountingType.TRACKING),)
 FACTS = (
     Row(1, HISTORY_FROM, 70, 92, arrays=TRACKING_ARRAYS),

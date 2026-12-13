@@ -196,9 +196,9 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     issued_rows = list(morning.rows())
     assert len(issued_rows) == 3
     assert [(row.target_date, row.version, row.status) for row in issued_rows] == [
-        (TODAY, "open-blend-v2", "issued"),
-        (TOMORROW, "open-blend-v2", "issued"),
-        (AFTER, "open-blend-v2", "issued"),
+        (TODAY, "open-blend-v4", "issued"),
+        (TOMORROW, "open-blend-v4", "issued"),
+        (AFTER, "open-blend-v4", "issued"),
     ]
     tomorrow_row = issued_rows[1]
     prepared = prepare_recorded_issue(tomorrow_row)

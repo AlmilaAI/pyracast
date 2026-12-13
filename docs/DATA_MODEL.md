@@ -1003,7 +1003,7 @@ erDiagram
 - `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "slot_at", "target_date")`
 - `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
-- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3'))`
+- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4'))`
 
 #### `plants_plant`
 
@@ -1195,7 +1195,7 @@ erDiagram
 #### `plants_publishedseries`
 
 - `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
-- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2', 'open-blend-v3'))`
+- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2', 'open-blend-v3', 'open-blend-v4'))`
 
 ## incidents (`pyracast.incidents`)
 

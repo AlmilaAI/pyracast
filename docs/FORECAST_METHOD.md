@@ -11,13 +11,16 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
   under evaluation goes in `pyracast.forecast_method.candidates.CANDIDATES`: the replay can run it and the
   morning never imports it.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
-  horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`). Both
-  `open-blend-v2` and `open-blend-v3` are registered in `pyracast.forecast_method.method.VERSIONS`;
-  `pyracast.forecast_method.method.choose_version` selects `open-blend-v2` when every dated layout is the
-  single default tracker (`pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and `open-blend-v3` for
-  every other computable layout. `pyracast.forecast_method.candidates.CANDIDATES` holds only versions under
-  evaluation and is empty when none is running. Declarations the method cannot model are refused before
-  compute by one named status ([forecast-issuance.md](flows/forecast-issuance.md)).
+  horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
+  `open-blend-v2`, `open-blend-v3` and `open-blend-v4` are registered in
+  `pyracast.forecast_method.method.VERSIONS`; `pyracast.forecast_method.method.choose_version` selects
+  `open-blend-v4` for every computable layout, while `open-blend-v2` (single default tracker
+  `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and `open-blend-v3` remain registered for
+  replaying recorded issues under the legacy 2.0 MW boundary
+  (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`).
+  `pyracast.forecast_method.candidates.CANDIDATES` holds only versions under evaluation and is empty when
+  none is running. Declarations the method cannot model are refused before compute by one named status
+  ([forecast-issuance.md](flows/forecast-issuance.md)).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
@@ -37,8 +40,11 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
   (`src/pyracast/forecast_method/open_blend.py`). No first forecast is issued from the physical chain alone
   before meter history reaches both the level (`pyracast.forecast_method.levels.MIN_METER_DAYS`,
   `MIN_METER_HOURS`, with the `METER_LAG_DAYS` lag) and analog
-  (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) thresholds, and a plant whose reference power stays
-  below `pyracast.forecast_method.analog.MIN_REFERENCE_MW` (2.0 MW, roughly 2.5 MW DC) never issues.
+  (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) thresholds. Under `open-blend-v4`, the analog and
+  low-sun boundary for each target local day is `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE`
+  (2 / 99.85, about 2 % of that target day's effective cap from `pyracast.plants.layout.method_cap_mw`),
+  applied across that day and its history while each historical day retains its own cap for fitting,
+  clipping, censoring and inversion.
 
 ## Levels and blend
 - Each weather model gets its own level fitted against meter energy, and the levelled models are averaged with

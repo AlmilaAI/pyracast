@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
 _COMPARISON_FIGURE_FIELDS = (
     "plant_id",
+    "version",
     "target_date",
     "origin",
     "slot_at",

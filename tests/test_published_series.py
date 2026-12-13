@@ -15,7 +15,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 TODAY = date(2026, 12, 12)
 RECORDED = datetime(2026, 12, 11, 20, tzinfo=UTC)
 SOLCAST = ForecastSeries.SOLCAST
-METHOD = ForecastSeries.OPEN_BLEND_V2
+METHOD = ForecastSeries.OPEN_BLEND_V4
 
 
 def test_method_series_names_match_the_registered_versions() -> None:
