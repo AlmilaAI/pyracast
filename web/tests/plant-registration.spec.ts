@@ -2887,7 +2887,6 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
     ).toBeVisible();
     await expect(page.getByText("Sites unavailable.")).toBeVisible();
 
-    // Navigate away to Portfolio, allow sites to recover, then open the plant later.
     failSitesGet = false;
     await page.getByRole("button", { name: "All plants" }).click();
     await expect(page).toHaveURL(/\/app\/w\/1\/$/);
@@ -3061,7 +3060,6 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        // Review keeps neutral line under "Not known yet" (no duplicate "not known").
         await expect(
             page.getByText(
                 tr
@@ -3223,7 +3221,6 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        // Tracker defaults to MW.
         const dcInput = page.locator('input[name="dc_capacity_mw"]');
         await dcInput.fill("900");
         await page
@@ -3245,7 +3242,6 @@ for (const language of ["en", "tr"] as const) {
             }),
         ).toBeVisible();
 
-        // Switching to kW preserves both physical quantities and shows MW equivalents.
         await page.getByLabel("kW / kWp").check();
         await expect(dcInput).toHaveValue("900000");
         await expect(permittedInput).toHaveValue("800000");
@@ -3256,7 +3252,6 @@ for (const language of ["en", "tr"] as const) {
             page.getByText("= 800\u00a0MW", { exact: true }),
         ).toBeVisible();
 
-        // Replacing kW inputs with 900 and 800 shows 0.9 MWp / 0,9 MWp and 0.8 MW / 0,8 MW.
         await dcInput.fill("900");
         await permittedInput.fill("800");
         await expect(
@@ -3270,7 +3265,6 @@ for (const language of ["en", "tr"] as const) {
             }),
         ).toBeVisible();
 
-        // Entering 1.200 in kW (refused thousands-dot form) suppresses the equivalent line.
         await dcInput.fill("1.200");
         await expect(page.getByText(/^= .*MWp$/)).toHaveCount(0);
     });
@@ -3293,7 +3287,9 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
-        await page.getByLabel(tr ? /^Güney$/ : /^South$/).check();
+        await page
+            .locator('input[name="direction"][value="east_west"]')
+            .check();
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
@@ -3330,7 +3326,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        const expectedShared = tr
+        const expectedLabels = tr
             ? [
                   "Konum",
                   "Santral nasıl kurulu?",
@@ -3342,8 +3338,12 @@ for (const language of ["en", "tr"] as const) {
                   "Depolama veya başka üretim",
                   "Ölçüm noktası",
                   "Satıcı",
+                  "Şebeke seviyesi",
                   "İnverter gücü",
                   "Şebekeye veriş sınırı",
+                  "Doğu tarafı · Eğim",
+                  "Batı tarafı · Eğim",
+                  "Doğu / batı payı",
               ]
             : [
                   "Location",
@@ -3356,20 +3356,20 @@ for (const language of ["en", "tr"] as const) {
                   "Storage or other generation",
                   "Meter point",
                   "Seller",
+                  "Grid level",
                   "Inverter capacity",
                   "Grid export limit",
+                  "East side · Tilt",
+                  "West side · Tilt",
+                  "East / west share",
               ];
 
         await expect(
             page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
         ).toBeVisible();
-        const reviewLabels = await page
-            .locator(".review-summary .review-row > dt")
-            .allTextContents();
-        const reviewShared = reviewLabels.filter((labelText) =>
-            expectedShared.includes(labelText),
-        );
-        expect(reviewShared).toEqual(expectedShared);
+        await expect(
+            page.locator(".review-summary .review-row > dt"),
+        ).toHaveText(expectedLabels);
 
         await page
             .getByRole("button", {
@@ -3381,10 +3381,9 @@ for (const language of ["en", "tr"] as const) {
             page.getByRole("heading", { level: 1, name: "Shared Order Roof" }),
         ).toBeVisible();
 
-        const pendingLabels = await page
-            .locator(".pending-plant-summary .review-row > dt")
-            .allTextContents();
-        expect(pendingLabels).toEqual(expectedShared);
+        await expect(
+            page.locator(".pending-plant-summary .review-row > dt"),
+        ).toHaveText(expectedLabels);
     });
 
     test(`inline review update shows Updating next to edited row outside aria-busy (${language})`, async ({
@@ -3468,6 +3467,13 @@ for (const language of ["en", "tr"] as const) {
         });
         await shareRow.scrollIntoViewIfNeeded();
 
+        const shareStatus = shareRow.getByRole("status");
+        await expect(shareStatus).toBeAttached();
+        await expect(shareStatus).toHaveText("");
+        await shareStatus.evaluate((el) =>
+            el.setAttribute("data-status-identity", "share"),
+        );
+
         const heldShare = new Promise<void>((resolve) => {
             previewHeld = resolve;
         });
@@ -3479,30 +3485,41 @@ for (const language of ["en", "tr"] as const) {
                     : "Change: East / west share",
             })
             .click();
+        await expect(
+            shareRow.locator('[role="status"][data-status-identity="share"]'),
+        ).toHaveCount(1);
         await page.locator('input[name="override_share"]').fill("60");
         await page
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
         await heldShare;
 
-        await expect(shareRow.getByText(updating)).toBeVisible();
+        const sameShareStatus = shareRow.locator(
+            '[role="status"][data-status-identity="share"]',
+        );
+        await expect(sameShareStatus).toBeVisible();
+        await expect(sameShareStatus).toBeInViewport();
+        await expect(sameShareStatus).toHaveText(updating);
         await expect(page.getByText(updating)).toHaveCount(1);
-        const statusEl = shareRow.getByRole("status");
-        await expect(statusEl).toHaveText(updating);
         expect(
-            await statusEl.evaluate(
+            await sameShareStatus.evaluate(
                 (el) => el.closest('[aria-busy="true"]') === null,
             ),
         ).toBe(true);
         releasePreview();
         await expect(page.getByText(updating)).toHaveCount(0);
 
-        // Also check West side tilt row.
         const westTiltLabel = tr ? "Batı tarafı · Eğim" : "West side · Tilt";
         const westTiltRow = page.locator(".review-row").filter({
             has: page.locator("dt", { hasText: westTiltLabel }),
         });
         await westTiltRow.scrollIntoViewIfNeeded();
+        const westTiltStatus = westTiltRow.getByRole("status");
+        await expect(westTiltStatus).toBeAttached();
+        await expect(westTiltStatus).toHaveText("");
+        await westTiltStatus.evaluate((el) =>
+            el.setAttribute("data-status-identity", "west-tilt"),
+        );
         const heldTilt = new Promise<void>((resolve) => {
             previewHeld = resolve;
         });
@@ -3514,18 +3531,28 @@ for (const language of ["en", "tr"] as const) {
                     : `Change: ${westTiltLabel}`,
             })
             .click();
+        await expect(
+            westTiltRow.locator(
+                '[role="status"][data-status-identity="west-tilt"]',
+            ),
+        ).toHaveCount(1);
         await page.locator('input[name="override_tilt"]').fill("15");
         await page
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
         await heldTilt;
 
-        await expect(westTiltRow.getByText(updating)).toBeVisible();
+        const sameWestTiltStatus = westTiltRow.locator(
+            '[role="status"][data-status-identity="west-tilt"]',
+        );
+        await expect(sameWestTiltStatus).toBeVisible();
+        await expect(sameWestTiltStatus).toBeInViewport();
+        await expect(sameWestTiltStatus).toHaveText(updating);
         await expect(page.getByText(updating)).toHaveCount(1);
         expect(
-            await westTiltRow
-                .getByRole("status")
-                .evaluate((el) => el.closest('[aria-busy="true"]') === null),
+            await sameWestTiltStatus.evaluate(
+                (el) => el.closest('[aria-busy="true"]') === null,
+            ),
         ).toBe(true);
         releasePreview();
         await expect(page.getByText(updating)).toHaveCount(0);
@@ -3586,6 +3613,16 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
+        const inverterRow = page.locator(".review-row").filter({
+            has: page.locator("dt", {
+                hasText: tr ? /^İnverter gücü$/ : /^Inverter capacity$/,
+            }),
+        });
+        await expect(inverterRow).toContainText(
+            tr
+                ? "Bağlantı anlaşmasından alındı; farklıysa sonra Ayarlar'da düzeltin."
+                : "Taken from the connection agreement; edit separately in Settings later.",
+        );
         const changeInverter = page.getByRole("button", {
             name: tr ? "Değiştir: İnverter gücü" : "Change: Inverter capacity",
         });
@@ -3601,6 +3638,16 @@ for (const language of ["en", "tr"] as const) {
             page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
         ).toBeVisible();
 
+        const exportLimitRow = page.locator(".review-row").filter({
+            has: page.locator("dt", {
+                hasText: tr ? /^Şebekeye veriş sınırı$/ : /^Grid export limit$/,
+            }),
+        });
+        await expect(exportLimitRow).toContainText(
+            tr
+                ? "Anlaşma ve fazla enerjiden alındı; farklıysa sonra Ayarlar'da düzeltin."
+                : "Taken from the agreement and surplus; edit separately in Settings later.",
+        );
         const changeExportLimit = page.getByRole("button", {
             name: tr
                 ? "Değiştir: Şebekeye veriş sınırı"
@@ -3692,7 +3739,6 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toBeVisible();
 
-        // Change mount to fixed south roof and send to inspect Pending capitalised values and spaced AssumedBadge.
         await page
             .getByRole("button", {
                 name: tr
@@ -3725,11 +3771,19 @@ for (const language of ["en", "tr"] as const) {
                         : /^How is the plant built\?$/,
                 }),
             });
-        const mountText = await mountRow.locator("dd").textContent();
-        expect(mountText).toContain(
-            tr ? "Eğim 10° Varsayılan" : "Tilt 10° Assumed",
+        await expect(mountRow.locator("dd")).toContainText(
+            tr ? "Güneye dönük" : "Facing south",
         );
-        expect(mountText).toContain(tr ? "Güneye dönük" : "Facing south");
-        expect(mountText).not.toContain(tr ? "10°Varsayılan" : "10°Assumed");
+
+        const tiltRow = page
+            .locator(".pending-plant-summary .review-row")
+            .filter({
+                has: page.locator("dt", {
+                    hasText: tr ? /^Eğim$/ : /^Tilt$/,
+                }),
+            });
+        const tiltText = await tiltRow.locator("dd").textContent();
+        expect(tiltText).toContain(tr ? "10° Varsayılan" : "10° Assumed");
+        expect(tiltText).not.toContain(tr ? "10°Varsayılan" : "10°Assumed");
     });
 }

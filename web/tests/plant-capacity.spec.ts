@@ -1905,7 +1905,6 @@ for (const language of ["en", "tr"] as const) {
             { nextRole: "admin" as const, visitEdit: true },
         ];
 
-        // On ac_generation, a null in-force limit must show the generic refusal across all roles.
         currentBasis = "ac_generation";
         for (const scenario of scenarios) {
             role = scenario.nextRole;
@@ -1918,7 +1917,6 @@ for (const language of ["en", "tr"] as const) {
             await expect(page.getByText(readonlyUnknown)).toHaveCount(0);
         }
 
-        // On net_export, a null in-force limit shows actionable or read-only entry guidance by write capability.
         currentBasis = "net_export";
         for (const scenario of scenarios) {
             role = scenario.nextRole;

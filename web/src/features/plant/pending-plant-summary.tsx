@@ -87,6 +87,7 @@ export function PendingPlantSummary({
 
     const isEastWest =
         arrays.length === 2 && a0?.mount === "fixed" && a1?.mount === "fixed";
+    const isSingleFixed = arrays.length === 1 && a0?.mount === "fixed";
 
     const joinNodes = (items: ReactNode[], sep: string) =>
         items.map((item, idx) => (
@@ -106,28 +107,12 @@ export function PendingPlantSummary({
                 : layout(`mount.${mount}`);
         if (a0.mount === "other")
             return `${onboarding("mountCard.other")}${a0.other_description ? `: ${a0.other_description}` : ""}`;
-        const tiltOf = (a: (typeof arrays)[number], p = "") =>
-            withAssumed(
-                `${p}${capitalizeValue(layout("tilt", { deg: fmt(a.tilt!) }), locale)}`,
-                a.field_sources.tilt,
-            );
         if (isEastWest)
-            return joinNodes(
-                [
-                    cardOf(a0),
-                    joinNodes(
-                        arrays.map((a) => {
-                            const s = onboarding(
-                                a.azimuth === 90 || a.position === 1
-                                    ? "eastSide"
-                                    : "westSide",
-                            );
-                            return a.tilt != null ? tiltOf(a, `${s}: `) : s;
-                        }),
-                        ", ",
-                    ),
-                ],
-                " · ",
+            return `${cardOf(a0)} · ${onboarding("directionOption.east_west")}`;
+        const tiltOf = (a: (typeof arrays)[number]) =>
+            withAssumed(
+                capitalizeValue(layout("tilt", { deg: fmt(a.tilt!) }), locale),
+                a.field_sources.tilt,
             );
         return joinNodes(
             arrays.map((a) => {
@@ -143,7 +128,7 @@ export function PendingPlantSummary({
                         arrays.length > 1 &&
                             layout("arrayNumber", { number: position }),
                         cardOf(a),
-                        tilt != null && tiltOf(a),
+                        !isSingleFixed && tilt != null && tiltOf(a),
                         mount === "fixed" &&
                         (az === null || fs.azimuth === "assumed")
                             ? onboarding("directionNotKnown")
@@ -270,14 +255,54 @@ export function PendingPlantSummary({
             `${label("SellerKind", seller)}${seller === "other" && so ? ` (${so})` : ""}`,
             rs.seller,
         );
+        if (currentRegime.grid_level)
+            rowValues.grid_level = withAssumed(
+                label("GridLevel", currentRegime.grid_level),
+                rs.grid_level,
+            );
     }
+    const tiltRows: Array<[string, ReactNode]> = isEastWest
+        ? arrays.flatMap((a) => {
+              if (a.tilt == null) return [];
+              const side = onboarding(
+                  a.azimuth === 90 || a.position === 1
+                      ? "eastSide"
+                      : "westSide",
+              );
+              return [
+                  [
+                      `${side} · ${onboarding("tiltLabel")}`,
+                      withAssumed(`${fmt(a.tilt)}°`, a.field_sources.tilt),
+                  ] as [string, ReactNode],
+              ];
+          })
+        : isSingleFixed && a0?.tilt != null
+          ? [
+                [
+                    onboarding("tiltLabel"),
+                    withAssumed(`${fmt(a0.tilt)}°`, a0.field_sources.tilt),
+                ],
+            ]
+          : [];
     const recordRows: Array<[string, ReactNode]> = [
-        ...REGISTRATION_ANSWER_ROW_ORDER,
-        ...REGISTRATION_ASSUMED_ROW_ORDER,
-    ].flatMap((key) => {
-        const value = rowValues[key];
-        return value === undefined ? [] : [[rowLabels[key], value]];
-    });
+        ...[
+            ...REGISTRATION_ANSWER_ROW_ORDER,
+            ...REGISTRATION_ASSUMED_ROW_ORDER.filter(
+                (key) => key !== "east_west_share",
+            ),
+        ].flatMap((key) => {
+            const value = rowValues[key];
+            return value === undefined
+                ? []
+                : ([[rowLabels[key], value]] as Array<[string, ReactNode]>);
+        }),
+        ...tiltRows,
+        ...(rowValues.east_west_share !== undefined
+            ? ([
+                  [rowLabels.east_west_share, rowValues.east_west_share],
+              ] as Array<[string, ReactNode]>)
+            : []),
+    ];
 
     const missingItems: Array<
         readonly ["export_limit" | "market_code", string]

@@ -127,6 +127,8 @@
         "assumed": "Varsayılan",
         "assumedSellerLabel": "Satıcı",
         "gridLevelLabel": "Şebeke seviyesi",
+        "assumedInverterNote": "Bağlantı anlaşmasından alındı; farklıysa sonra Ayarlar'da düzeltin.",
+        "assumedExportLimitNote": "Anlaşma ve fazla enerjiden alındı; farklıysa sonra Ayarlar'da düzeltin.",
         "notKnownYet": "Henüz bilinmeyenler",
         "add": "Ekle",
         "change": "Değiştir",

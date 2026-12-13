@@ -510,14 +510,12 @@ test("created-plant arrival is consumed once on forecast, discarded on non-landi
     expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(true);
     expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(false);
 
-    // Non-landing sections discard a matching marker without returning true.
     for (const section of ["settings", "production", "outages"] as const) {
         markCreatedPlantArrival(1, 903);
         expect(consumeCreatedPlantArrival(1, 903, section)).toBe(false);
         expect(consumeCreatedPlantArrival(1, 903, "forecast")).toBe(false);
     }
 
-    // Matching refusal clears its own marker without erasing a newer arrival for another site.
     markCreatedPlantArrival(1, 901);
     clearCreatedPlantArrivalFor(1, 901);
     expect(consumeCreatedPlantArrival(1, 901, "forecast")).toBe(false);
@@ -526,7 +524,6 @@ test("created-plant arrival is consumed once on forecast, discarded on non-landi
     clearCreatedPlantArrivalFor(1, 901);
     expect(consumeCreatedPlantArrival(1, 905, "forecast")).toBe(true);
 
-    // Pathname cleanup preserves matching landing routes and clears every non-landing route.
     for (const kept of [
         "/app/w/1/plants/904/",
         "/app/w/1/plants/904",

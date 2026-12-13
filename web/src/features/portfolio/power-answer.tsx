@@ -97,7 +97,10 @@ export function NumberWithUnit({
                 </span>
             </div>
             {equivalent && (
-                <span className="field-hint" id={`${id}-equivalent`}>
+                <span
+                    className="field-hint field-equivalent"
+                    id={`${id}-equivalent`}
+                >
                     {equivalent}
                 </span>
             )}
@@ -204,7 +207,7 @@ export function PowerAnswer({
                         </div>
                         {equivalent && (
                             <span
-                                className="field-hint"
+                                className="field-hint field-equivalent"
                                 id={`${id}-equivalent`}
                             >
                                 {equivalent}

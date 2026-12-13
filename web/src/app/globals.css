@@ -824,6 +824,10 @@ details + .toolbar {
 .field-hint {
     color: var(--muted);
 }
+.field-equivalent {
+    color: var(--ink);
+    font-weight: 500;
+}
 .field-warning {
     color: var(--amber-755);
 }
@@ -2159,6 +2163,12 @@ details details {
     justify-content: space-between;
     min-width: 0;
 }
+.review-value-row > span {
+    min-width: 0;
+}
+.review-value-row > button {
+    flex-shrink: 0;
+}
 .review-inline-edit input,
 .review-inline-edit select {
     max-width: 100%;
@@ -2213,6 +2223,11 @@ details details {
     margin: var(--space-1-25) 0 0;
     font-weight: 550;
     overflow-wrap: anywhere;
+}
+.review-grid dd > .field-hint {
+    display: block;
+    margin-top: var(--space-1);
+    font-weight: 400;
 }
 .portfolio-toolbar {
     display: flex;
@@ -2779,14 +2794,6 @@ details details {
     }
     .review-grid {
         grid-template-columns: minmax(0, 1fr);
-    }
-    .review-value-row {
-        flex-direction: column;
-        align-items: stretch;
-        gap: var(--space-1);
-    }
-    .review-value-row > button {
-        align-self: flex-end;
     }
     .subnav button {
         flex: 1 1 calc(50% - 8px);

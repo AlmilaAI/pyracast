@@ -766,52 +766,47 @@ export function ReviewSummary({
                                                 }
                                             />
                                         ) : (
-                                            <>
-                                                <span
-                                                    className={
-                                                        isRefreshing
-                                                            ? "review-value-row review-updating"
-                                                            : "review-value-row"
-                                                    }
-                                                    aria-busy={
-                                                        isRefreshing ||
-                                                        undefined
-                                                    }
-                                                >
-                                                    <span>
-                                                        {format.recorded(
-                                                            displayTilt,
-                                                        )}
-                                                        °{" "}
-                                                        {displayTiltAssumed && (
-                                                            <AssumedBadge
-                                                                label={t(
-                                                                    "assumed",
-                                                                )}
-                                                            />
-                                                        )}
-                                                    </span>
-                                                    {renderChangeButton(
-                                                        tiltSubject,
-                                                        () =>
-                                                            setEditor({
-                                                                kind: "tilt",
-                                                                position:
-                                                                    array.position,
-                                                                text: String(
-                                                                    displayTilt,
-                                                                ),
-                                                            }),
-                                                        `tilt:${array.position}`,
+                                            <span
+                                                className={
+                                                    isRefreshing
+                                                        ? "review-value-row review-updating"
+                                                        : "review-value-row"
+                                                }
+                                                aria-busy={
+                                                    isRefreshing || undefined
+                                                }
+                                            >
+                                                <span>
+                                                    {format.recorded(
+                                                        displayTilt,
+                                                    )}
+                                                    °{" "}
+                                                    {displayTiltAssumed && (
+                                                        <AssumedBadge
+                                                            label={t("assumed")}
+                                                        />
                                                     )}
                                                 </span>
-                                                {renderInlineUpdating(
+                                                {renderChangeButton(
+                                                    tiltSubject,
+                                                    () =>
+                                                        setEditor({
+                                                            kind: "tilt",
+                                                            position:
+                                                                array.position,
+                                                            text: String(
+                                                                displayTilt,
+                                                            ),
+                                                        }),
                                                     `tilt:${array.position}`,
                                                 )}
-                                                {renderInlineRefreshError(
-                                                    `tilt:${array.position}`,
-                                                )}
-                                            </>
+                                            </span>
+                                        )}
+                                        {renderInlineUpdating(
+                                            `tilt:${array.position}`,
+                                        )}
+                                        {renderInlineRefreshError(
+                                            `tilt:${array.position}`,
                                         )}
                                     </dd>
                                 </div>
@@ -827,44 +822,41 @@ export function ReviewSummary({
                                                 editor.word,
                                             )
                                         ) : (
-                                            <>
-                                                <span
-                                                    className={
-                                                        isRefreshing
-                                                            ? "review-value-row review-updating"
-                                                            : "review-value-row"
-                                                    }
-                                                    aria-busy={
-                                                        isRefreshing ||
-                                                        undefined
-                                                    }
-                                                >
-                                                    <span>
-                                                        {t(
-                                                            `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
-                                                        )}
-                                                    </span>
-                                                    {renderChangeButton(
-                                                        dirSubject,
-                                                        () =>
-                                                            setEditor({
-                                                                kind: "direction",
-                                                                position:
-                                                                    array.position,
-                                                                word: azimuthToCompassWord(
-                                                                    displayAzimuth,
-                                                                ),
-                                                            }),
-                                                        `direction:${array.position}`,
+                                            <span
+                                                className={
+                                                    isRefreshing
+                                                        ? "review-value-row review-updating"
+                                                        : "review-value-row"
+                                                }
+                                                aria-busy={
+                                                    isRefreshing || undefined
+                                                }
+                                            >
+                                                <span>
+                                                    {t(
+                                                        `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
                                                     )}
                                                 </span>
-                                                {renderInlineUpdating(
+                                                {renderChangeButton(
+                                                    dirSubject,
+                                                    () =>
+                                                        setEditor({
+                                                            kind: "direction",
+                                                            position:
+                                                                array.position,
+                                                            word: azimuthToCompassWord(
+                                                                displayAzimuth,
+                                                            ),
+                                                        }),
                                                     `direction:${array.position}`,
                                                 )}
-                                                {renderInlineRefreshError(
-                                                    `direction:${array.position}`,
-                                                )}
-                                            </>
+                                            </span>
+                                        )}
+                                        {renderInlineUpdating(
+                                            `direction:${array.position}`,
+                                        )}
+                                        {renderInlineRefreshError(
+                                            `direction:${array.position}`,
                                         )}
                                     </dd>
                                 </div>
@@ -923,53 +915,44 @@ export function ReviewSummary({
                                             }
                                         />
                                     ) : (
-                                        <>
-                                            <span
-                                                className={
-                                                    isRefreshing
-                                                        ? "review-value-row review-updating"
-                                                        : "review-value-row"
-                                                }
-                                                aria-busy={
-                                                    isRefreshing || undefined
-                                                }
-                                            >
-                                                <span>
-                                                    {format.percent(
-                                                        firstShare,
-                                                        2,
-                                                    )}{" "}
-                                                    /{" "}
-                                                    {format.percent(
-                                                        secondShare,
-                                                        2,
-                                                    )}{" "}
-                                                    {shareAssumed && (
-                                                        <AssumedBadge
-                                                            label={t("assumed")}
-                                                        />
-                                                    )}
-                                                </span>
-                                                {renderChangeButton(
-                                                    rowLabels.east_west_share,
-                                                    () =>
-                                                        setEditor({
-                                                            kind: "share",
-                                                            firstPercent:
-                                                                String(
-                                                                    Math.round(
-                                                                        firstShare *
-                                                                            100,
-                                                                    ),
-                                                                ),
-                                                        }),
-                                                    "share",
+                                        <span
+                                            className={
+                                                isRefreshing
+                                                    ? "review-value-row review-updating"
+                                                    : "review-value-row"
+                                            }
+                                            aria-busy={
+                                                isRefreshing || undefined
+                                            }
+                                        >
+                                            <span>
+                                                {format.percent(firstShare, 2)}{" "}
+                                                /{" "}
+                                                {format.percent(secondShare, 2)}{" "}
+                                                {shareAssumed && (
+                                                    <AssumedBadge
+                                                        label={t("assumed")}
+                                                    />
                                                 )}
                                             </span>
-                                            {renderInlineUpdating("share")}
-                                            {renderInlineRefreshError("share")}
-                                        </>
+                                            {renderChangeButton(
+                                                rowLabels.east_west_share,
+                                                () =>
+                                                    setEditor({
+                                                        kind: "share",
+                                                        firstPercent: String(
+                                                            Math.round(
+                                                                firstShare *
+                                                                    100,
+                                                            ),
+                                                        ),
+                                                    }),
+                                                "share",
+                                            )}
+                                        </span>
                                     )}
+                                    {renderInlineUpdating("share")}
+                                    {renderInlineRefreshError("share")}
                                 </dd>
                             </div>
                         );
@@ -1023,49 +1006,46 @@ export function ReviewSummary({
                                     editor.word,
                                 )
                             ) : (
-                                <>
-                                    <span
-                                        className={
-                                            isRefreshing
-                                                ? "review-value-row review-updating"
-                                                : "review-value-row"
-                                        }
-                                        aria-busy={isRefreshing || undefined}
-                                    >
-                                        <span>
-                                            {pendingAz !== undefined
-                                                ? t(
-                                                      `directionOption.${azimuthToCompassWord(pendingAz)}`,
-                                                  )
-                                                : t(
-                                                      answers.direction ===
-                                                          "several_directions"
-                                                          ? "severalDirectionsNotKnown"
-                                                          : "directionNotKnown",
-                                                  )}
-                                        </span>
-                                        {renderChangeButton(
-                                            dirSubject,
-                                            () =>
-                                                setEditor({
-                                                    kind: "direction",
-                                                    position:
-                                                        undeclared.position,
-                                                    word: azimuthToCompassWord(
-                                                        pendingAz ??
-                                                            undeclared.azimuth,
-                                                    ),
-                                                }),
-                                            `direction:${undeclared.position}`,
-                                        )}
+                                <span
+                                    className={
+                                        isRefreshing
+                                            ? "review-value-row review-updating"
+                                            : "review-value-row"
+                                    }
+                                    aria-busy={isRefreshing || undefined}
+                                >
+                                    <span>
+                                        {pendingAz !== undefined
+                                            ? t(
+                                                  `directionOption.${azimuthToCompassWord(pendingAz)}`,
+                                              )
+                                            : t(
+                                                  answers.direction ===
+                                                      "several_directions"
+                                                      ? "severalDirectionsNotKnown"
+                                                      : "directionNotKnown",
+                                              )}
                                     </span>
-                                    {renderInlineUpdating(
+                                    {renderChangeButton(
+                                        dirSubject,
+                                        () =>
+                                            setEditor({
+                                                kind: "direction",
+                                                position: undeclared.position,
+                                                word: azimuthToCompassWord(
+                                                    pendingAz ??
+                                                        undeclared.azimuth,
+                                                ),
+                                            }),
                                         `direction:${undeclared.position}`,
                                     )}
-                                    {renderInlineRefreshError(
-                                        `direction:${undeclared.position}`,
-                                    )}
-                                </>
+                                </span>
+                            )}
+                            {renderInlineUpdating(
+                                `direction:${undeclared.position}`,
+                            )}
+                            {renderInlineRefreshError(
+                                `direction:${undeclared.position}`,
                             )}
                         </li>
                     )}
@@ -1177,11 +1157,16 @@ export function ReviewSummary({
 
     const assumedRows = (
         data: PreviewOutput,
-    ): Array<{ term: string; value: string; onChange?: () => void }> => {
+    ): Array<{
+        term: string;
+        value: string;
+        onChange?: () => void;
+        note?: string;
+    }> => {
         const entries: Partial<
             Record<
                 RegistrationSummaryRowKey,
-                { value: string; onChange?: () => void }
+                { value: string; onChange?: () => void; note?: string }
             >
         > = {
             measurement_point: {
@@ -1205,6 +1190,7 @@ export function ReviewSummary({
             entries.inverter_capacity = {
                 value: formatPower(data.inverter_capacity_mw, " AC"),
                 onChange: () => onEditStep("size", "permitted_power_mw"),
+                note: t("assumedInverterNote"),
             };
         if (
             data.export_limit_source === "assumed" &&
@@ -1213,6 +1199,7 @@ export function ReviewSummary({
             entries.export_limit = {
                 value: formatPower(data.export_limit_mw, ""),
                 onChange: () => onEditStep("size", "surplus_to_grid"),
+                note: t("assumedExportLimitNote"),
             };
         return REGISTRATION_ASSUMED_ROW_ORDER.flatMap((key) => {
             const entry = entries[key];
@@ -1284,7 +1271,7 @@ export function ReviewSummary({
                         </p>
                         <dl className="review-grid">
                             {assumedRows(shownData).map(
-                                ({ term, value, onChange }) => (
+                                ({ term, value, onChange, note }) => (
                                     <div key={term} className="review-row">
                                         <dt>{term}</dt>
                                         <dd
@@ -1317,6 +1304,11 @@ export function ReviewSummary({
                                                         label={t("assumed")}
                                                     />
                                                 </>
+                                            )}
+                                            {note && (
+                                                <span className="field-hint">
+                                                    {note}
+                                                </span>
                                             )}
                                         </dd>
                                     </div>

@@ -127,6 +127,8 @@
         "assumed": "Assumed",
         "assumedSellerLabel": "Seller",
         "gridLevelLabel": "Grid level",
+        "assumedInverterNote": "Taken from the connection agreement; edit separately in Settings later.",
+        "assumedExportLimitNote": "Taken from the agreement and surplus; edit separately in Settings later.",
         "notKnownYet": "Not known yet",
         "add": "Add",
         "change": "Change",
