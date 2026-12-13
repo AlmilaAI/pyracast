@@ -1710,12 +1710,12 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
 
         await page.goto(settings);
-        // Settings unknown export limit notice: points below for a writer, names workspace admin for read-only.
+        // Settings unknown export limit notice: asks writer to enter the limit, names workspace admin for read-only.
         await expect(
             page.getByText(
                 tr
-                    ? "Şebekeye veriş sınırı aşağıya girilene kadar tahmin yapılmaz."
-                    : "Forecasts wait until the grid export limit is entered below.",
+                    ? "Tahmin almak için şebekeye veriş sınırını girin."
+                    : "Enter the grid export limit to receive forecasts.",
                 { exact: true },
             ),
         ).toBeVisible();

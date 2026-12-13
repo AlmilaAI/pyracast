@@ -184,7 +184,7 @@
             "unsupported_mounting": "Forecasts are not yet available for this panel mounting.",
             "undeclared_array_direction": "Forecasts start once Pyracast records the direction your fixed panels face.",
             "unsupported_export_limit": "Forecasts are not yet available for this export limit.",
-            "unknown_export_limit_settings": "Forecasts wait until the grid export limit is entered below.",
+            "unknown_export_limit_settings": "Enter the grid export limit to receive forecasts.",
             "unknown_export_limit_readonly": "Forecasts start once the workspace administrator enters the grid export limit.",
             "missing_inverter_capacity": "Enter the inverter capacity to receive forecasts for this meter point.",
             "missing_inverter_capacity_readonly": "Forecasts start once the workspace administrator enters the inverter capacity.",

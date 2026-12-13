@@ -184,7 +184,7 @@
             "unsupported_mounting": "Bu panel montajı için henüz tahmin yapılmıyor.",
             "undeclared_array_direction": "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar.",
             "unsupported_export_limit": "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor.",
-            "unknown_export_limit_settings": "Şebekeye veriş sınırı aşağıya girilene kadar tahmin yapılmaz.",
+            "unknown_export_limit_settings": "Tahmin almak için şebekeye veriş sınırını girin.",
             "unknown_export_limit_readonly": "Çalışma alanı yöneticisi şebekeye veriş sınırını girdiğinde tahminler başlar.",
             "missing_inverter_capacity": "Bu ölçüm noktasında tahmin almak için inverter gücünü girin.",
             "missing_inverter_capacity_readonly": "Çalışma alanı yöneticisi inverter gücünü girdiğinde tahminler başlar.",

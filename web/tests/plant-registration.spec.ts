@@ -1547,23 +1547,31 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
         .fill("2025-10-01");
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Own Site Badge" }),
+    ).toBeVisible();
 
-    const agreementRow = page.locator(".review-row").filter({
-        has: page.locator("dt", {
-            hasText: /^Power in the connection agreement$/,
-        }),
-    });
+    const agreementRow = page
+        .locator(".pending-plant-summary .review-row")
+        .filter({
+            has: page.locator("dt", {
+                hasText: /^Power in the connection agreement$/,
+            }),
+        });
     await expect(agreementRow).toContainText("1,000\u00a0kW");
     await expect(agreementRow).not.toContainText("AC");
     await expect(agreementRow.locator(".assumed-badge")).toHaveCount(0);
 
-    const inverterRow = page.locator(".review-row").filter({
-        has: page.locator("dt", { hasText: /^Inverter capacity$/ }),
-    });
+    const inverterRow = page
+        .locator(".pending-plant-summary .review-row")
+        .filter({
+            has: page.locator("dt", { hasText: /^Inverter capacity$/ }),
+        });
     await expect(inverterRow).toContainText("1,000\u00a0kW AC");
     await expect(inverterRow.locator(".assumed-badge")).toHaveText("Assumed");
 
-    const meterRow = page.locator(".review-row").filter({
+    const meterRow = page.locator(".pending-plant-summary .review-row").filter({
         has: page.locator("dt", { hasText: /^Meter point$/ }),
     });
     await expect(meterRow).toContainText("Inverter output");
@@ -1594,11 +1602,17 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
         .fill("2025-10-01");
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Licensed NoEIC" }),
+    ).toBeVisible();
 
     await expect(
-        page.getByText(
-            "Market (EIC) code: needed for meter readings; Settings → Technical details",
-        ),
+        page
+            .locator(".pending-plant-summary")
+            .getByText(
+                "Market (EIC) code: needed for meter readings; Settings → Technical details",
+            ),
     ).toBeVisible();
     await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
         0,
@@ -1629,6 +1643,13 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
         .fill("2025-10-01");
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", {
+            level: 1,
+            name: "Other And Unknown Limit",
+        }),
+    ).toBeVisible();
 
     await expect(
         page.getByText(
@@ -2026,6 +2047,10 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     ).toBeFocused();
 
     await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Multi Face" }),
+    ).toBeVisible();
     const mountRow = page.locator(".pending-plant-summary .review-row").filter({
         has: page.locator("dt", {
             hasText: /^How is the plant built\?$/,
@@ -2152,7 +2177,8 @@ test("failed inline override refresh keeps the entered value on the row and expl
 test("missing market code waits for the code query and uses Add on the pending page", async ({
     page,
 }) => {
-    let releaseCode: (() => void) | null = null;
+    let holdCode = false;
+    const codeGate: { release: (() => void) | null } = { release: null };
     let codeStatus = 200;
     let codeResponse = {
         connection: { state: "none" },
@@ -2162,9 +2188,10 @@ test("missing market code waits for the code query and uses Add on the pending p
 
     await setupRegistrationMock(page);
     await page.route("**/plants/*/code/", async (route) => {
-        if (releaseCode !== null) {
+        if (holdCode) {
+            holdCode = false;
             await new Promise<void>((resolve) => {
-                releaseCode = resolve;
+                codeGate.release = resolve;
             });
         }
         return route.fulfill({ status: codeStatus, json: codeResponse });
@@ -2193,11 +2220,13 @@ test("missing market code waits for the code query and uses Add on the pending p
     await page.getByRole("button", { name: "Continue" }).click();
 
     // Hold the /code/ query open while landing on the pending page.
-    releaseCode = () => {};
+    holdCode = true;
     await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
     await expect(
         page.getByText("Waiting for approval by Pyracast."),
     ).toBeVisible();
+    await expect.poll(() => codeGate.release !== null).toBe(true);
 
     const neededText =
         "Market (EIC) code: needed for meter readings; Settings → Technical details";
@@ -2207,8 +2236,8 @@ test("missing market code waits for the code query and uses Add on the pending p
     );
 
     // Answer with no connection and no proposal: now the missing-code line appears with "Add".
-    const finishPending = releaseCode;
-    releaseCode = null;
+    const finishPending = codeGate.release;
+    codeGate.release = null;
     finishPending?.();
     await expect(page.getByText(neededText)).toBeVisible();
     const addButton = page.getByRole("button", {
@@ -2219,9 +2248,14 @@ test("missing market code waits for the code query and uses Add on the pending p
         0,
     );
 
-    // Reload with /code/ failing: neither line is shown as fact.
+    // Reload with /code/ failing: wait for the failed response before checking and reloading again.
     codeStatus = 500;
+    const failedCode = page.waitForResponse(
+        (response) =>
+            response.url().includes("/code/") && response.status() === 500,
+    );
     await page.reload();
+    await failedCode;
     await expect(
         page.getByText("Waiting for approval by Pyracast."),
     ).toBeVisible();
@@ -2248,14 +2282,13 @@ test("missing market code waits for the code query and uses Add on the pending p
     await expect(page.getByText(neededText)).toHaveCount(0);
 });
 
-test("changing mount card from Review never alters the power unit under typed figures", async ({
+test("changing mount card from land to roof from Review keeps MW and sends megawatts", async ({
     page,
 }) => {
     const calls = await setupRegistrationMock(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
 
-    // Direction 1: Land (MW) -> type 14 MWp & 12 MW -> Review -> Change Mount to Roof -> back to Land -> Send.
     await page.getByRole("button", { name: "Add plant" }).click();
     await page.getByLabel("Latitude (°)").fill("38.8");
     await page.getByLabel("Longitude (°)").fill("32.8");
@@ -2281,7 +2314,7 @@ test("changing mount card from Review never alters the power unit under typed fi
     await expect(page.getByText("14\u00a0MWp")).toBeVisible();
     await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
 
-    // Change Mount to Roof: unit must stay MW.
+    // Change Mount to Roof and send while still on the roof: unit stays MW and request holds 14 and 12 MW.
     await page
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
@@ -2290,24 +2323,26 @@ test("changing mount card from Review never alters the power unit under typed fi
     await expect(page.getByText("14\u00a0MWp")).toBeVisible();
     await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
 
-    // Reload restored draft and switch back to Land: unit must still stay MW.
-    await page.reload();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page
-        .getByRole("button", { name: "Change: How is the plant built?" })
-        .click();
-    await page.getByLabel(/On land, fixed/).check();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
-    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
-
-    await page.getByRole("button", { name: "Send for approval" }).click();
-    await expect.poll(() => calls.createdPayloads.length).toBe(1);
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Unit Lock Land First" }),
+    ).toBeVisible();
+    expect(calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]?.mount_card).toBe("roof");
     expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(14);
     expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(12);
+});
 
-    // Direction 2: Roof (kW) -> type 800 kWp & 600 kW -> Review -> Change Mount to Land -> Send.
+test("changing mount card from roof to tracker from Review keeps kW and sends megawatts", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
+
     await page.getByRole("button", { name: "Add plant" }).click();
     await page.getByLabel("Latitude (°)").fill("38.9");
     await page.getByLabel("Longitude (°)").fill("32.9");
@@ -2333,7 +2368,7 @@ test("changing mount card from Review never alters the power unit under typed fi
     await expect(page.getByText("800\u00a0kWp")).toBeVisible();
     await expect(page.getByText("600\u00a0kW", { exact: true })).toBeVisible();
 
-    // Change Mount to Land (tracker): unit must stay kW.
+    // Change Mount to Land (tracker): unit must stay kW and request holds 0.8 and 0.6 MW.
     await page
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
@@ -2342,13 +2377,84 @@ test("changing mount card from Review never alters the power unit under typed fi
     await expect(page.getByText("800\u00a0kWp")).toBeVisible();
     await expect(page.getByText("600\u00a0kW", { exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Send for approval" }).click();
-    await expect.poll(() => calls.createdPayloads.length).toBe(2);
-    expect(calls.createdPayloads[1]?.dc_capacity_mw).toBe(0.8);
-    expect(calls.createdPayloads[1]?.permitted_power_mw).toBe(0.6);
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Unit Lock Roof First" }),
+    ).toBeVisible();
+    expect(calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]?.mount_card).toBe("tracker");
+    expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(0.8);
+    expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(0.6);
+});
 
-    // Start over resets both power texts so choosing Roof preselects kW again.
+test("reloading a draft after changing mount card from Review keeps the power unit and figures", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
+
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.8");
+    await page.getByLabel("Longitude (°)").fill("32.8");
+    await page
+        .getByLabel("Plant name", { exact: true })
+        .fill("Unit Lock Restored Draft");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, fixed/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("14");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("12");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+
+    // Reload restored draft: Review keeps MW and figures, and switching back to Land changes neither.
+    await page.reload();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    await page.getByLabel(/On land, fixed/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("14\u00a0MWp")).toBeVisible();
+    await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
+});
+
+test("starting over resets power fields so choosing roof preselects kW again", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/");
+
     await page.getByRole("button", { name: "Add plant" }).click();
     await page.getByLabel("Latitude (°)").fill("39.0");
     await page.getByLabel("Longitude (°)").fill("33.0");
