@@ -1,24 +1,29 @@
 import type { components } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
+import type { ThousandsDotIssue } from "@/lib/format/number";
 import type { Quality } from "@/lib/production";
 
 export type History = components["schemas"]["ProductionHistoryOutput"];
 export type Interval = components["schemas"]["ProductionIntervalOutput"];
+export type EnergyUnit = components["schemas"]["UnitEnum"];
 
 // `payload` names the write apart from the revision it is sent against; `change` is the row it sends.
 export type Write = {
     payload: string;
     action: "set" | "revert";
+    unit: EnergyUnit;
     change: components["schemas"]["ProductionChangeRow"];
     confirmImplausible: boolean;
 };
 
 export type Draft = {
     key: string;
+    unit: EnergyUnit;
     energy: string;
     quality: Quality;
     // The values the editor opened with, never a refreshed row.
     opened: { energy: string; quality: Quality };
+    confirmedDecimal?: string;
     expectedRevision: number | null;
     revertEffective: Interval["revert_effective"];
     attempt?: Write;
@@ -26,7 +31,20 @@ export type Draft = {
 
 // A failed read of the editor's current values is told until a later read answers.
 type WriteIssue = { error: unknown; implausible: boolean; read?: true };
-type EditorIssue = "invalid_energy" | WriteIssue;
+export type EditorIssue = "invalid_energy" | ThousandsDotIssue | WriteIssue;
+
+export function isThousandsDotIssue(
+    issue: EditorIssue,
+): issue is ThousandsDotIssue {
+    return (
+        typeof issue === "object" &&
+        "kind" in issue &&
+        (issue.kind === "single_dot" ||
+            issue.kind === "multi_dot" ||
+            issue.kind === "single_comma" ||
+            issue.kind === "multi_comma")
+    );
+}
 
 // Why an editor can no longer act: its interval went away, holds the member's own request, or its day is not shown.
 type OrphanCause = "unavailable" | "held" | "day_left";
@@ -72,10 +90,12 @@ export function intervalKey(row: Pick<Interval, "starts_at" | "ends_at">) {
     return `${row.starts_at}/${row.ends_at}`;
 }
 
-// Energy as typed in MWh, with a comma or a point as the decimal separator; null unless finite and non-negative.
+// Energy as typed in the editor's bound unit, with a comma or a point as the decimal separator; null unless finite and non-negative.
 export function energyValue(text: string) {
-    const value = Number(text.trim().replace(",", "."));
-    return text.trim() && Number.isFinite(value) && value >= 0 ? value : null;
+    const trimmed = text.trim();
+    if (!trimmed || !/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(trimmed)) return null;
+    const value = Number(trimmed.replace(",", "."));
+    return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 export function shiftDay(day: string, offset: number) {

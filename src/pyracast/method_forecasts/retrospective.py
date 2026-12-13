@@ -31,7 +31,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY
-from .inputs import recorded_in_cell
+from .inputs import latest_facts_in_cell
 from .models import (
     MethodSlotJob,
     RequestStatus,
@@ -72,10 +72,8 @@ class Slot:
 
 
 def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
-    return (
-        PlantMethodFacts.objects.filter(plant=plant, recorded_at__lte=as_of)
-        .order_by("-revision")
-        .first()
+    return latest_facts_in_cell(
+        plant.pk, plant.region.latitude, plant.region.longitude, as_of=as_of
     )
 
 
@@ -141,8 +139,15 @@ def computable_period(plant: Plant, now: datetime) -> Period | None:
 
 def stored_period(plant: Plant, now: datetime) -> Period | None:
     # Saved days stay readable after a move; only a new calculation needs facts of the cell.
-    inputs = _latest_inputs(plant, now)
-    return _period(plant, now, *inputs) if inputs is not None else None
+    capacity = latest_capacity(plant.pk, as_of=now)
+    facts = latest_facts(plant, now) or (
+        PlantMethodFacts.objects.filter(plant=plant, recorded_at__lte=now)
+        .order_by("-revision")
+        .first()
+    )
+    if capacity is None or facts is None:
+        return None
+    return _period(plant, now, facts, capacity)
 
 
 def requested_slots(
@@ -373,11 +378,7 @@ def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
     if plant is None or (inputs := _latest_inputs(plant, now)) is None:
         return None
     facts, capacity = inputs
-    region = plant.region
-    in_cell = recorded_in_cell(facts, region.latitude, region.longitude)
-    return Selection(
-        plant, facts, capacity, _period(plant, now, facts, capacity) if in_cell else None
-    )
+    return Selection(plant, facts, capacity, _period(plant, now, facts, capacity))
 
 
 @dataclass(frozen=True)

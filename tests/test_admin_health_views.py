@@ -93,7 +93,11 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     overview = client.get("/admin/")
     summary = overview.context["health_summary"]
     assert summary.tone == "review"
-    assert {check.key for check in summary.checks} == {"failed_metering", "partial_forecasts"}
+    assert {check.key for check in summary.checks} == {
+        "failed_metering",
+        "partial_forecasts",
+        "plants_not_forecast_yet",
+    }
     assert overview.context["health"].healthy is False
     text = overview.content.decode()
     assert "Recent outcomes need review" in text

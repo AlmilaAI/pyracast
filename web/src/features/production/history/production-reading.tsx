@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import { productionSource, qualityOf } from "@/lib/production";
 import type { Vocabulary } from "@/lib/vocabulary";
+import { usePlantUnits } from "@/ui/plant-units";
 import { useLabel } from "@/ui/vocabulary";
 import { sameInterval, type Interval } from "./model";
 
@@ -17,6 +18,7 @@ export function ProductionReading({
 }) {
     const t = useTranslations("ProductionHistory");
     const format = useFormat();
+    const units = usePlantUnits();
     const label = useLabel();
     const effective = row.effective;
     const entered = row.observation != null || effective?.aggregated === true;
@@ -32,7 +34,10 @@ export function ProductionReading({
             <div className="production-value">
                 {effective == null
                     ? t("missing")
-                    : format.recorded(effective.energy_mwh)}{" "}
+                    : format.recordedScaled(
+                          effective.energy_mwh,
+                          units.scale,
+                      )}{" "}
                 {effective && (
                     <span className="fine">
                         {source === "settlement" ? (
@@ -73,9 +78,10 @@ export function ProductionReading({
                                 : "provider_original",
                             {
                                 interval: `${time(original.starts_at)}–${time(original.ends_at)}`,
-                                value: format.recordedQuantity(
+                                value: format.recordedQuantityScaled(
                                     original.energy_mwh,
-                                    "MWh",
+                                    units.energy,
+                                    units.scale,
                                 ),
                             },
                         )}
@@ -90,9 +96,10 @@ export function ProductionReading({
                         {
                             basis: basisName(observation.measurement_basis),
                             interval: `${time(observation.starts_at)}–${time(observation.ends_at)}`,
-                            value: format.recordedQuantity(
+                            value: format.recordedQuantityScaled(
                                 observation.energy_mwh,
-                                "MWh",
+                                units.energy,
+                                units.scale,
                             ),
                         },
                     )}

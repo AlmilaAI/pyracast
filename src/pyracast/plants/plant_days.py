@@ -10,6 +10,8 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule
+from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.display_units import DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecasting import stored_figure
 from pyracast.plants.history import day_outlook
 from pyracast.plants.issue_choice import Chosen, chosen_days
@@ -21,6 +23,7 @@ from pyracast.plants.production import (
     native_production_days,
     production_timezone,
 )
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 
 FORECAST_DAYS_BEFORE = 7
@@ -92,6 +95,7 @@ class PlantDays:
     name: str
     today: date
     timezone: str
+    display_units: DisplayUnitsPayload
     forecast: tuple[ForecastDay, ...]
     production: tuple[ProductionDay, ...]
 
@@ -100,7 +104,9 @@ def plant_days(access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id
     with read_snapshot():
         authorize(access, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
-        plant = Plant.objects.get(pk=plant_id, region=region)
+        plant = with_latest_regime(with_latest_capacity(Plant.objects.all())).get(
+            pk=plant_id, region=region
+        )
         plant.region = region
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
@@ -114,6 +120,7 @@ def plant_days(access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id
             name=plant.name,
             today=today,
             timezone=region.timezone,
+            display_units=plant_display_units(plant, today=today).as_dict(),
             forecast=tuple(
                 _forecast_day(plant, day, now, chosen) for day, chosen in selections.items()
             ),

@@ -191,3 +191,28 @@ def test_hourly_average_stays_finite_when_the_total_error_is_out_of_range() -> N
     intervals = [_interval(_at(7), 0), _interval(_at(8), 1e308), _interval(_at(9), 0)]
     hours = compared_hours(intervals, production)
     assert hourly_accuracy(hours) == {"matched_hours": 3, "hourly_mae_mwh": 1e308 * (2 / 3)}
+
+
+def test_rounding_helpers_respect_custom_display_quantum() -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.compared_hours import (
+        ComparedHour,
+        hourly_accuracy,
+        rounded_mean,
+        rounded_mwh,
+        rounded_sum,
+    )
+
+    kwh_quantum = Decimal("0.001")
+    tenth_kwh_quantum = Decimal("0.0001")
+    assert rounded_mwh(0.4564, quantum=kwh_quantum) == 0.456
+    assert rounded_mwh(0.4565, quantum=kwh_quantum) == 0.457
+    assert rounded_mwh(0.02435, quantum=tenth_kwh_quantum) == 0.0244
+    assert rounded_mean([0.001, 0.002], quantum=kwh_quantum) == 0.002
+    assert rounded_sum([0.001, 0.002, 0.003], quantum=kwh_quantum) == 0.006
+    hour = ComparedHour(_at(9), _at(10), 0.456, 0.452, False)
+    assert hourly_accuracy([hour], quantum=kwh_quantum) == {
+        "matched_hours": 1,
+        "hourly_mae_mwh": 0.004,
+    }

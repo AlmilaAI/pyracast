@@ -53,7 +53,19 @@ pytestmark = pytest.mark.django_db(transaction=True)
 TODAY = date(2026, 11, 9)
 FAULTS = "pyracast.forecasts.faults"
 MISSING = object()
-ANSWER = {"plant_id", "name", "today", "timezone", "forecast", "production"}
+ANSWER = {"plant_id", "name", "today", "timezone", "display_units", "forecast", "production"}
+DISPLAY_UNITS = {
+    "regime",
+    "energy",
+    "power",
+    "dc_power",
+    "ac_power",
+    "scale",
+    "summary_step",
+    "summary_decimals",
+    "hourly_step",
+    "hourly_decimals",
+}
 FORECAST_DAY = {
     "date",
     "timezone",
@@ -896,7 +908,9 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
     assert admin.status_code == viewer.status_code == 200
     assert admin.json() == viewer.json()
     body = admin.json()
-    assert keys(body) == ANSWER | FORECAST_DAY | FORECAST_ROW | PRODUCTION_DAY | PRODUCTION_ROW | {
+    assert keys(
+        body
+    ) == ANSWER | DISPLAY_UNITS | FORECAST_DAY | FORECAST_ROW | PRODUCTION_DAY | PRODUCTION_ROW | {
         "slot_at",
         "issued_at",
         "status",

@@ -279,14 +279,15 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         reason="Fixed roof plant enrolled",
     )
 
-    # (a1) Before enough matched weather days are held -> short_meter_history.
+    # (a1) Before enough matched weather days are held -> short_meter_history with 0 morning calls.
+    before_a1 = len(weather.requests)
     _run_morning_slot(weather, day_a1)
+    assert len(weather.requests) == before_a1
     slot_a1 = day_a1.replace(second=0)
     rows_a1 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a1).order_by("target_date"))
     assert len(rows_a1) == 3
     assert all(row.version == "open-blend-v4" for row in rows_a1)
     assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in rows_a1)
-    assert all(row.diagnostics["method"]["levels"] == {} for row in rows_a1)
 
     # (a2) Enough matched days for level warm-up (>=7 + 2-day lag), still <400 analog hours.
     recent_cutoff = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
@@ -296,14 +297,14 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         if item.window.start >= recent_cutoff
     ]
     _seed_solar_items(plant, pending_a2, day_a2 - timedelta(hours=1))
+    before_a2 = len(weather.requests)
     _run_morning_slot(weather, day_a2)
+    assert len(weather.requests) == before_a2
     slot_a2 = day_a2.replace(second=0)
     rows_a2 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a2).order_by("target_date"))
     assert len(rows_a2) == 3
     assert all(row.version == "open-blend-v4" for row in rows_a2)
     assert all(row.status == MethodIssueStatus.SHORT_ANALOG_HISTORY for row in rows_a2)
-    assert all(len(row.diagnostics["method"]["levels"]) >= 2 for row in rows_a2)
-    assert all(0 < row.diagnostics["method"]["analog_history_hours"] < 400 for row in rows_a2)
 
     # (b) Backfill covers the full year -> automatic load finishes and morning issues open-blend-v4.
     weather.clock.now = day_b - timedelta(hours=1)

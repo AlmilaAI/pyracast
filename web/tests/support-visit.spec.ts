@@ -2074,7 +2074,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.goto(`${site}settings/`);
         const capacity = page.getByLabel(
-            PlantConfiguration.inverterCapacityLabel,
+            PlantConfiguration.inverterCapacityLabel.replace("{unit}", "MW AC"),
         );
         await capacity.fill("12");
         const save = page.getByRole("button", {
@@ -2142,7 +2142,10 @@ async function unsavedSettings(page: Page) {
     await serveWorkspaceScreens(page);
     await page.goto(`${site}settings/`);
     const capacity = page.getByLabel(
-        enWorkspace.PlantConfiguration.inverterCapacityLabel,
+        enWorkspace.PlantConfiguration.inverterCapacityLabel.replace(
+            "{unit}",
+            "MW AC",
+        ),
     );
     await capacity.fill("12");
     const strip = page.getByRole("region", { name: "Support visit" });

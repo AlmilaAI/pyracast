@@ -16,8 +16,8 @@ from tests.support.migrations import (
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
-PLANTS_BEFORE = ("plants", "0031_open_blend_v4")
-PLANTS_TARGET = ("plants", "0032_production_observation_basis_and_import")
+PLANTS_BEFORE = ("plants", "0032_method_facts_origin")
+PLANTS_TARGET = ("plants", "0033_production_observation_basis_and_import")
 BASE_TIME = datetime(2026, 11, 5, 8, 0, tzinfo=UTC)
 
 
@@ -75,7 +75,7 @@ def _seed_base(hist_apps: Any) -> tuple[Any, Any, Any, Any]:
     return member, plant, c_net, c_ac
 
 
-def test_0032_backfills_measurement_basis_and_installs_constraints_and_guards() -> None:
+def test_0033_backfills_measurement_basis_and_installs_constraints_and_guards() -> None:
     clear_migration_rows()
     hist_apps = migrate_schema(PLANTS_BEFORE)
     member, plant, c_net, c_ac = _seed_base(hist_apps)
@@ -131,12 +131,12 @@ def test_0032_backfills_measurement_basis_and_installs_constraints_and_guards() 
     assert "productionimport_id_plant_basis_uniq" in import_constraints
     assert "productionimport_plant_key_uniq" in import_constraints
 
-    # Clean data rolls back cleanly from 0032 to 0031.
+    # Clean data rolls back cleanly from 0033 to 0032.
     migrate(PLANTS_BEFORE)
     forward()
 
 
-def test_0032_refuses_corrupted_cross_basis_supersedes_chain() -> None:
+def test_0033_refuses_corrupted_cross_basis_supersedes_chain() -> None:
     clear_migration_rows()
     hist_apps = migrate_schema(PLANTS_BEFORE)
     member, plant, c_net, c_ac = _seed_base(hist_apps)
@@ -169,7 +169,7 @@ def test_0032_refuses_corrupted_cross_basis_supersedes_chain() -> None:
         migrate(PLANTS_TARGET)
 
 
-def test_0032_reverse_refuses_fifteen_minute_row_or_dual_basis_collision() -> None:
+def test_0033_reverse_refuses_fifteen_minute_row_or_dual_basis_collision() -> None:
     clear_migration_rows()
     target_apps = migrate_schema(PLANTS_TARGET)
     member, plant, c_net, c_ac = _seed_base(target_apps)
@@ -218,7 +218,7 @@ def test_0032_reverse_refuses_fifteen_minute_row_or_dual_basis_collision() -> No
         migrate(PLANTS_BEFORE)
 
 
-def test_0032_forward_rehearsal_handles_multi_thousand_observations() -> None:
+def test_0033_forward_rehearsal_handles_multi_thousand_observations() -> None:
     clear_migration_rows()
     hist_apps = migrate_schema(PLANTS_BEFORE)
     member, plant, c_net, c_ac = _seed_base(hist_apps)

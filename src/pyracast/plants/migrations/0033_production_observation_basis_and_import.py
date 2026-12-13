@@ -77,7 +77,7 @@ def guard_reverse_fifteen_minute_observations(
         quarters = int(cursor.fetchone()[0])
         if quarters > 0:
             raise ValueError(
-                f"Cannot reverse plants 0032: 15-minute observations exist ({quarters})"
+                f"Cannot reverse plants 0033: 15-minute observations exist ({quarters})"
             )
 
 
@@ -109,13 +109,13 @@ def guard_reverse_dual_basis_observations(
         conflicts = int(cursor.fetchone()[0])
         if conflicts > 0:
             raise ValueError(
-                f"Cannot reverse plants 0032: overlapping_current_observations={conflicts}"
+                f"Cannot reverse plants 0033: overlapping_current_observations={conflicts}"
             )
 
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("plants", "0031_open_blend_v4"),
+        ("plants", "0032_method_facts_origin"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -277,5 +277,5 @@ class Migration(migrations.Migration):
                 name="productionobservation_plant_interval_excl",
             ),
         ),
-        *schema_objects.operations("plants", "0032_production_observation_basis_and_import"),
+        *schema_objects.operations("plants", "0033_production_observation_basis_and_import"),
     ]

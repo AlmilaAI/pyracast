@@ -1,6 +1,9 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal, cast
+from typing import Any, Literal, cast
+
+from pyracast.plants.display_units import DisplayUnits
 
 
 @dataclass(frozen=True)
@@ -34,8 +37,12 @@ class ForecastReport:
     timezone: str
     prepared_at: datetime
     days: tuple[ReportDay, ...]
-    unit: str
+    display_units: DisplayUnits
     stale: bool
+
+    @property
+    def unit(self) -> str:
+        return self.display_units.energy
 
     @property
     def shared_slot_at(self) -> datetime | None:
@@ -172,6 +179,8 @@ def present_report(
         timezone=cast(str, context["timezone"]),
         prepared_at=prepared_at,
         days=tuple(days),
-        unit="MWh",
+        display_units=DisplayUnits.from_payload(
+            cast(Mapping[str, Any] | None, context.get("display_units"))
+        ),
         stale=stale,
     )

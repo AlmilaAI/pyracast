@@ -5,6 +5,7 @@ import type { PlantScope } from "@/lib/api";
 import { cadence, useApiList } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
+import { usePlantUnits } from "@/ui/plant-units";
 import { Notice, Tag } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import { CandidateReview } from "./candidate-review";
@@ -33,6 +34,7 @@ function CandidateCard({
 }) {
     const t = useTranslations("OutageCandidates");
     const format = useFormat();
+    const units = usePlantUnits();
     const title = useId();
     const meters = METERS.filter((source) =>
         candidate.meter_sources.includes(source),
@@ -94,13 +96,15 @@ function CandidateCard({
                 <div>
                     <dt>{t("actual")}</dt>
                     <dd>
-                        {format.rounded(candidate.actual_mwh, "MWh")}&nbsp;MWh
+                        {format.summary(candidate.actual_mwh, units)}&nbsp;
+                        {units.energy}
                     </dd>
                 </div>
                 <div>
                     <dt>{t("expected")}</dt>
                     <dd>
-                        {format.rounded(candidate.expected_mwh, "MWh")}&nbsp;MWh
+                        {format.summary(candidate.expected_mwh, units)}&nbsp;
+                        {units.energy}
                     </dd>
                 </div>
             </dl>
@@ -116,11 +120,11 @@ function CandidateCard({
                         <div>
                             <dt>{t("expectedLow")}</dt>
                             <dd>
-                                {format.rounded(
+                                {format.summary(
                                     candidate.expected_lower_mwh,
-                                    "MWh",
+                                    units,
                                 )}
-                                &nbsp;MWh
+                                &nbsp;{units.energy}
                             </dd>
                         </div>
                     )}

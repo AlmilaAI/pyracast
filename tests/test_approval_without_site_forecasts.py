@@ -160,7 +160,18 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
     assert configuration.created_at == activation_time
     assert site_free.plant.configurations.get(created_at__lte=MORNING).region_revision == 1
 
-    _schedule(facts, MORNING_TICK)
+    relocated_facts = PlantMethodFacts.objects.create(
+        latitude=site_free.region.latitude,
+        longitude=site_free.region.longitude,
+        plant=site_free.plant,
+        revision=facts.revision + 1,
+        altitude_m=1000,
+        history_from=HISTORY_FROM,
+        recorded_at=approval_time,
+        actor=site_free.operator,
+        reason="Method facts at the corrected location",
+    )
+    _schedule(relocated_facts, MORNING_TICK)
     job = MethodSlotJob.objects.get(plant=site_free.plant, slot_at=MORNING)
     scope = method_runtime.Scope(
         job.pk, site_free.plant.pk, site_free.region.pk, site_free.tenant.pk
@@ -344,6 +355,18 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
     validate_binding(system.admin, binding.pk, FakeAdapter(), MORNING)
     approve_region(system.admin, system.region.pk, binding.pk, MORNING, verified_market_code=False)
     plant.refresh_from_db()
+    system.region.refresh_from_db()
+    facts = PlantMethodFacts.objects.create(
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        plant=plant,
+        revision=facts.revision + 1,
+        altitude_m=1000,
+        history_from=HISTORY_FROM,
+        recorded_at=MORNING,
+        actor=system.admin,
+        reason="Method facts at the relocated site",
+    )
     facts.plant = plant
     _enable_forecast_reminder(system.member, plant, MORNING)
     (delivery_id,) = enqueue_due(REMINDER_TICK)

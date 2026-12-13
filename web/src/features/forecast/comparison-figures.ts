@@ -1,3 +1,4 @@
+import type { SummaryPolicy } from "@/lib/format/number";
 import type { components } from "@/lib/schema";
 
 export type Performance = components["schemas"]["PerformanceOutput"];
@@ -6,19 +7,43 @@ export type ComparisonDayData = Performance["days"][number];
 export type Closer =
     { kind: "equal" } | { kind: "forecast" | "plan"; margin: number };
 
-const exactHundredthsLimit = 1e13;
+function mwhDecimalsOf(units: SummaryPolicy): number {
+    return units.summary_decimals + (units.scale === 1000 ? 3 : 0);
+}
 
-export function closer(forecast: number, plan: number): Closer;
+function exactTickLimit(mwhDecimals: number): number {
+    return 1e15 / 10 ** mwhDecimals;
+}
+
+function decimalTicks(value: number, mwhDecimals: number): number {
+    if (value === 0) return 0;
+    const [mantissa = "0", exponent = "0"] = value.toExponential().split("e");
+    return Math.round(Number(`${mantissa}e${Number(exponent) + mwhDecimals}`));
+}
+
+function fromTicks(ticks: number, mwhDecimals: number): number {
+    if (ticks === 0) return 0;
+    const [mantissa = "0", exponent = "0"] = ticks.toExponential().split("e");
+    return Number(`${mantissa}e${Number(exponent) - mwhDecimals}`);
+}
+
+export function closer(
+    forecast: number,
+    plan: number,
+    units: SummaryPolicy,
+): Closer;
 export function closer(
     forecast: number | null,
     plan: number | null,
+    units: SummaryPolicy,
 ): Closer | null;
 export function closer(
     forecast: number | null,
     plan: number | null,
+    units: SummaryPolicy,
 ): Closer | null {
     if (forecast == null || plan == null) return null;
-    const gap = difference(Math.abs(forecast), Math.abs(plan));
+    const gap = difference(Math.abs(forecast), Math.abs(plan), units);
     if (gap === 0) return { kind: "equal" };
     return {
         kind: gap < 0 ? "forecast" : "plan",
@@ -26,21 +51,21 @@ export function closer(
     };
 }
 
-function hundredths(value: number) {
-    return Math.round(value * 100);
-}
-
 export function hourlyErrorShare(
     margin: number,
     forecast: number,
     plan: number,
+    units: SummaryPolicy,
 ) {
+    const mwhDecimals = mwhDecimalsOf(units);
     const larger = Math.max(forecast, plan);
-    if (larger >= exactHundredthsLimit)
+    if (larger >= exactTickLimit(mwhDecimals))
         return Math.round((margin / larger) * 100);
-    const denominator = BigInt(hundredths(larger));
+    const denominator = BigInt(decimalTicks(larger, mwhDecimals));
+    if (denominator === 0n) return 0;
     return Number(
-        (BigInt(hundredths(margin)) * 100n + denominator / 2n) / denominator,
+        (BigInt(decimalTicks(margin, mwhDecimals)) * 100n + denominator / 2n) /
+            denominator,
     );
 }
 
@@ -87,14 +112,27 @@ export function planDayCoverage(data: Performance) {
     return count > 0 && count < total ? { count, total } : null;
 }
 
-function difference(value: number, actual: number) {
-    if (Math.max(Math.abs(value), Math.abs(actual)) >= exactHundredthsLimit)
+function difference(value: number, actual: number, units: SummaryPolicy) {
+    const mwhDecimals = mwhDecimalsOf(units);
+    if (
+        Math.max(Math.abs(value), Math.abs(actual)) >=
+        exactTickLimit(mwhDecimals)
+    )
         return value - actual;
-    return (hundredths(value) - hundredths(actual)) / 100;
+    return fromTicks(
+        decimalTicks(value, mwhDecimals) - decimalTicks(actual, mwhDecimals),
+        mwhDecimals,
+    );
 }
 
-export function fromActual(value: number | null, actual: number | null) {
-    return value == null || actual == null ? null : difference(value, actual);
+export function fromActual(
+    value: number | null,
+    actual: number | null,
+    units: SummaryPolicy,
+) {
+    return value == null || actual == null
+        ? null
+        : difference(value, actual, units);
 }
 
 export function headToHead(day: ComparisonDayData) {

@@ -130,12 +130,22 @@ export function importWords(
     return { columns, statuses };
 }
 
-const EXAMPLE = ["start", "end", "actual_mwh", "status", "source"] as const;
-
-export function importExample(file: (key: string) => string, normal: string) {
+export function importExample(
+    file: (key: string) => string,
+    normal: string,
+    unit: Unit = "MWh",
+) {
+    const columns = [
+        "start",
+        "end",
+        unit === "kWh" ? "actual_kwh" : "actual_mwh",
+        "status",
+        "source",
+    ] as const;
+    const sample = unit === "kWh" ? "250" : "0.25";
     return [
-        EXAMPLE.map((column) => file(`columns.${column}`)).join(","),
-        `2026-01-01T09:00:00+03:00,2026-01-01T10:00:00+03:00,0.25,${normal},${file("words.manual")}`,
+        columns.map((column) => file(`columns.${column}`)).join(","),
+        `2026-01-01T09:00:00+03:00,2026-01-01T10:00:00+03:00,${sample},${normal},${file("words.manual")}`,
     ];
 }
 

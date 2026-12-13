@@ -5,10 +5,17 @@ from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.display_units import (
+    DisplayUnitsPayload,
+    display_units_for,
+    plant_display_units,
+)
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.issued_forecasts import Issued
 from pyracast.plants.models import Plant
 from pyracast.plants.numerics import PowerInterval
+from pyracast.plants.regime import with_latest_regime
 from pyracast.solar import Daylight
 
 
@@ -26,14 +33,19 @@ class ReportContext(TypedDict):
     plant_id: int | None
     plant_name: str
     timezone: str
+    display_units: DisplayUnitsPayload
     days: list[ReportDay]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
-    return Plant.objects.filter(
-        region_id=delivery.schedule.region_id,
-        region__tenant_id=delivery.schedule.region.tenant_id,
-    ).first()
+    return (
+        with_latest_regime(with_latest_capacity(Plant.objects.select_related("region")))
+        .filter(
+            region_id=delivery.schedule.region_id,
+            region__tenant_id=delivery.schedule.region.tenant_id,
+        )
+        .first()
+    )
 
 
 def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportDay:
@@ -105,10 +117,16 @@ def report_context(
     timezone = delivery.schedule.region.timezone
     today = delivery.scheduled_for.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)
+    units = (
+        plant_display_units(plant, today=today)
+        if plant is not None
+        else display_units_for(None, None)
+    )
     context = ReportContext(
         plant_id=plant.pk if plant is not None else None,
         plant_name=plant.name if plant is not None else delivery.schedule.region.name,
         timezone=timezone,
+        display_units=units.as_dict(),
         days=[_issued_day(day, days.get(day), known_at) for day in (today, tomorrow)],
     )
     return cast(dict[str, object], context)

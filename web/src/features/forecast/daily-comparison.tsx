@@ -2,6 +2,7 @@ import { useTranslations } from "next-intl";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
@@ -44,6 +45,7 @@ export function DailyComparison({
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
+    const units = usePlantUnits();
     const reason = useComparisonReason();
     const tableId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
@@ -85,14 +87,14 @@ export function DailyComparison({
         ({ date }) => date.slice(0, 4) !== selected.date.slice(0, 4),
     );
     const label = t("daily_values");
-    const result = (outcome: Closer | null, unit: "MW" | "MWh") =>
+    const result = (outcome: Closer | null) =>
         outcome
             ? t("closer_value", {
                   closer: outcome.kind,
                   margin:
                       outcome.kind === "equal"
                           ? ""
-                          : format.rounded(outcome.margin, unit),
+                          : format.summary(outcome.margin, units),
               })
             : MISSING;
     function choose(day: string, focusHeading = true) {
@@ -126,19 +128,19 @@ export function DailyComparison({
     function values(day: ComparisonDayData) {
         const score = hourlyScores(day);
         const hourly = hasPlan
-            ? result(closer(score.forecast, score.plan), "MW")
-            : format.rounded(score.forecast, "MW");
+            ? result(closer(score.forecast, score.plan, units))
+            : format.summary(score.forecast, units);
         const daily = hasPlan
             ? result(
                   headToHead(day)
                       ? closer(
                             day.error_mwh,
                             day.plan_comparison?.plan_error_mwh ?? null,
+                            units,
                         )
                       : null,
-                  "MWh",
               )
-            : format.signed(day.error_mwh, 2);
+            : format.signedSummary(day.error_mwh, units);
         const waiting =
             day.reason === "production_not_in_yet" ? reason(day.reason) : null;
         if (day.reason && hourly === MISSING && daily === MISSING)
@@ -203,6 +205,7 @@ export function DailyComparison({
                                         hasPlan
                                             ? "closer_hour_column"
                                             : "hourly_error_mw",
+                                        { unit: units.power },
                                     )}
                                 </th>
                                 <th scope="col">
@@ -210,6 +213,7 @@ export function DailyComparison({
                                         hasPlan
                                             ? "closer_day_column"
                                             : "forecast_difference_mwh",
+                                        { unit: units.energy },
                                     )}
                                 </th>
                             </tr>

@@ -16,7 +16,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 
-from .inputs import prepare_recorded_issue, recorded_inputs_match
+from .inputs import latest_facts_in_cell, prepare_recorded_issue, recorded_inputs_match
 from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
@@ -79,7 +79,7 @@ def _issue(row: MethodIssue) -> dict[str, object]:
 
 def status(plant: Plant, limit: int) -> dict[str, object]:
     capacity = latest_capacity(plant.pk)
-    latest = PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
+    latest = latest_facts_in_cell(plant.pk, plant.region.latitude, plant.region.longitude)
     jobs = list(
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("-slot_at")[:limit]

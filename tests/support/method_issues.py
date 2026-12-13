@@ -241,6 +241,7 @@ def fake_version(
         MethodOutput,
     )
     from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 
     used = (Member.ICON_GLOBAL, Member.GFS)
     recorded: list[MethodInput] = []
@@ -279,4 +280,5 @@ def fake_version(
 
     monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
     monkeypatch.setattr(issue, "forecast", forecast)
+    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     return recorded

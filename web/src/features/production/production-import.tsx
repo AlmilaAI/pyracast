@@ -20,6 +20,7 @@ import {
     UnconfirmedNotice,
     useErrorMessage,
 } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { useLabel } from "@/ui/vocabulary";
@@ -83,9 +84,11 @@ export function ProductionImport({
     const csvFile = useTranslations("CsvFile");
     const locale = useLocale();
     const label = useLabel();
+    const units = usePlantUnits();
     const [header, example] = importExample(
         csvFile,
         label("ObservationQuality", "valid"),
+        units.energy,
     );
     const format = useFormat();
     const errorMessage = useErrorMessage();
@@ -173,7 +176,16 @@ export function ProductionImport({
                 <summary>{t("csv_format_and_import_rules")}</summary>
                 <p>
                     {t("use_a_csv_with_the_exact_header", {
-                        kwh: csvFile("columns.actual_kwh"),
+                        primary: csvFile(
+                            units.energy === "kWh"
+                                ? "columns.actual_kwh"
+                                : "columns.actual_mwh",
+                        ),
+                        other: csvFile(
+                            units.energy === "kWh"
+                                ? "columns.actual_mwh"
+                                : "columns.actual_kwh",
+                        ),
                     })}
                 </p>
                 <div className="csv-example">
@@ -313,8 +325,14 @@ export function ProductionImport({
                             <thead>
                                 <tr>
                                     <th>{t("interval")}</th>
-                                    <th>{t("current_mwh")}</th>
-                                    <th>{t("new_mwh")}</th>
+                                    <th>
+                                        {t("current_mwh", {
+                                            unit: units.energy,
+                                        })}
+                                    </th>
+                                    <th>
+                                        {t("new_mwh", { unit: units.energy })}
+                                    </th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -344,13 +362,15 @@ export function ProductionImport({
                                         <td>
                                             {row.current_energy_mwh === null
                                                 ? t("missing")
-                                                : format.recorded(
+                                                : format.recordedScaled(
                                                       row.current_energy_mwh,
+                                                      units.scale,
                                                   )}
                                         </td>
                                         <td>
-                                            {format.recorded(
+                                            {format.recordedScaled(
                                                 row.new_energy_mwh,
+                                                units.scale,
                                             )}
                                         </td>
                                     </tr>

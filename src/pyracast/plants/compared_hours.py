@@ -28,22 +28,22 @@ _HUNDREDTH = Decimal("0.01")
 
 
 @overload
-def rounded_mwh(value: float | Decimal) -> float: ...
+def rounded_mwh(value: float | Decimal, *, quantum: Decimal = _HUNDREDTH) -> float: ...
 
 
 @overload
-def rounded_mwh(value: None) -> None: ...
+def rounded_mwh(value: None, *, quantum: Decimal = _HUNDREDTH) -> None: ...
 
 
-def rounded_mwh(value: float | Decimal | None) -> float | None:
-    # Comparison shows, scores and exports energy rounded to the same hundredth.
+def rounded_mwh(value: float | Decimal | None, *, quantum: Decimal = _HUNDREDTH) -> float | None:
+    # Comparison shows, scores and exports energy rounded to the same display quantum.
     if value is None:
         return None
     if not isinstance(value, Decimal):
         if abs(value) >= 1e15:
             return value
         value = Decimal(repr(value))
-    rounded = value.quantize(_HUNDREDTH, rounding=ROUND_HALF_UP)
+    rounded = value.quantize(quantum, rounding=ROUND_HALF_UP)
     return float(rounded) if rounded else 0.0
 
 
@@ -57,22 +57,22 @@ def known_energy_difference(value: float, actual: float) -> float:
     return float(Decimal(repr(value)) - Decimal(repr(actual)))
 
 
-def rounded_mean(values: Sequence[float]) -> float | None:
+def rounded_mean(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> float | None:
     if not values or any(abs(value) >= 1e15 for value in values):
-        return rounded_mwh(finite_mean(values))
+        return rounded_mwh(finite_mean(values), quantum=quantum)
     with localcontext() as context:
         context.rounding = ROUND_HALF_UP
         mean = sum(Decimal(repr(value)) for value in values) / Decimal(len(values))
-        rounded = mean.quantize(_HUNDREDTH)
+        rounded = mean.quantize(quantum)
         return float(rounded) if rounded else 0.0
 
 
-def rounded_sum(values: Sequence[float]) -> float | None:
+def rounded_sum(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> float | None:
     if not values or any(abs(value) >= 1e15 for value in values):
         return None
     total = sum((Decimal(repr(value)) for value in values), Decimal(0))
-    # Comparison subtracts displayed totals in exact hundredths below 1e13.
-    return rounded_mwh(total) if abs(total) < Decimal("1e13") else None
+    # Comparison subtracts displayed totals in exact display quanta below 1e13.
+    return rounded_mwh(total, quantum=quantum) if abs(total) < Decimal("1e13") else None
 
 
 def _actual(
@@ -156,6 +156,8 @@ def finite_mean(values: Sequence[float]) -> float | None:
         return largest * (fsum(value / largest for value in values) / len(values))
 
 
-def hourly_accuracy(hours: Iterable[ComparedHour]) -> dict[str, int | float | None]:
+def hourly_accuracy(
+    hours: Iterable[ComparedHour], *, quantum: Decimal = _HUNDREDTH
+) -> dict[str, int | float | None]:
     errors = [abs(error) for hour in hours if (error := hour.error_mwh) is not None]
-    return {"matched_hours": len(errors), "hourly_mae_mwh": rounded_mean(errors)}
+    return {"matched_hours": len(errors), "hourly_mae_mwh": rounded_mean(errors, quantum=quantum)}

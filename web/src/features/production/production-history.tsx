@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
@@ -21,6 +21,7 @@ import {
     UnconfirmedNotice,
     WriteFailure,
 } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import { Notice, ReadFailed } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -89,7 +90,9 @@ export function ProductionHistory({
     onSaved: () => Promise<unknown>;
 }) {
     const t = useTranslations("ProductionHistory");
+    const locale = useLocale();
     const format = useFormat();
+    const units = usePlantUnits();
     const receipt = useReceipt();
     const reason = useCodeLabel("ProductionHistory.reasons");
     const label = useLabel();
@@ -100,6 +103,7 @@ export function ProductionHistory({
         history: History;
         at: number;
     }>();
+    const [lastUnit, setLastUnit] = useState(units.energy);
     // The server builds days in the zone it answers with; the last answer bounds the day picker.
     const yesterday = plantDay(reconciled?.history.timezone ?? timezone, -1);
     const shown = (day?: string) => (day && day <= yesterday ? day : yesterday);
@@ -177,6 +181,16 @@ export function ProductionHistory({
         setReconciled({ history, at: reading.updatedAt });
         apply({ type: "rowsLoaded", day: date, history });
     }
+    if (lastUnit !== units.energy) {
+        setLastUnit(units.energy);
+        setScreen((current) =>
+            reduceScreen(current, {
+                type: "unitChanged",
+                unit: units.energy,
+                locale,
+            }),
+        );
+    }
     const derived = controls(screen, history?.intervals);
     useLeaveGuard(draft !== null || editorUnsaved(editor));
     const unsent = unsentInput(screen);
@@ -238,6 +252,7 @@ export function ProductionHistory({
                               item,
                               draft.items,
                               draft.batchPreview,
+                              draft.unit,
                           )?.intervals ?? []),
                       ]
                     : [item],
@@ -256,6 +271,7 @@ export function ProductionHistory({
             ? t("remove_correction")
             : t("save_value", {
                   energy: format.recorded(write.change.energy ?? 0),
+                  unit: write.unit,
                   quality: label(
                       "ObservationQuality",
                       qualityOf(write.change.quality),
@@ -292,7 +308,7 @@ export function ProductionHistory({
     }
     function stage(row: Interval, action: "set" | "revert") {
         const key = intervalKey(row);
-        const next = request({ type: "stage", row, action });
+        const next = request({ type: "stage", row, action, locale });
         if (next?.editor.status !== "closed") return;
         pendingFocus.current = key;
         setMessage(
@@ -318,7 +334,13 @@ export function ProductionHistory({
         const row = rows.find((row) => intervalKey(row) === key);
         // The editor opens in its row, so a row outside daylight brings the full day into view.
         if (row)
-            request({ type: "open", row, reveal: !visibleRows.includes(row) });
+            request({
+                type: "open",
+                row,
+                reveal: !visibleRows.includes(row),
+                unit: units.energy,
+                locale,
+            });
     }
     async function reloadEditor() {
         const next = request({ type: "reload" });
@@ -344,6 +366,7 @@ export function ProductionHistory({
             row,
             action,
             confirmImplausible,
+            locale,
         })?.editor;
         if (sending?.status === "saving")
             void deliver(sending.write, sending.key);
@@ -363,7 +386,7 @@ export function ProductionHistory({
                     path: scope,
                     body: {
                         configuration_id: configuration,
-                        unit: "MWh",
+                        unit: write.unit,
                         changes: [write.change],
                         confirm_implausible: write.confirmImplausible,
                     },
@@ -479,6 +502,7 @@ export function ProductionHistory({
                     <ControlField
                         label={t("attempted_energy", {
                             interval: datedInterval(editor.key),
+                            unit: editor.unit,
                         })}
                     >
                         <input value={editor.energy} readOnly />
@@ -543,10 +567,11 @@ export function ProductionHistory({
                                 : day?.total_mwh == null
                                   ? t("total_unavailable")
                                   : t("total", {
-                                        total: format.rounded(
+                                        total: format.summary(
                                             day.total_mwh,
-                                            "MWh",
+                                            units,
                                         ),
+                                        unit: units.energy,
                                     })}
                         </strong>
                         {refreshButton}
@@ -584,7 +609,14 @@ export function ProductionHistory({
                             editingKey={editing}
                             editButtons={editButtons}
                             unavailable={unavailable}
-                            onOpen={(row) => request({ type: "open", row })}
+                            onOpen={(row) =>
+                                request({
+                                    type: "open",
+                                    row,
+                                    unit: units.energy,
+                                    locale,
+                                })
+                            }
                             renderEditor={(row) =>
                                 editor.status !== "closed" && (
                                     <IntervalEditor
@@ -596,6 +628,12 @@ export function ProductionHistory({
                                         saving={saving}
                                         onChange={(change) =>
                                             apply({ type: "change", ...change })
+                                        }
+                                        onConfirmDecimal={(value) =>
+                                            apply({
+                                                type: "confirmDecimal",
+                                                value,
+                                            })
                                         }
                                         onSave={(
                                             action,

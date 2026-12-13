@@ -8,6 +8,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import {
     accountWith,
     answer,
+    defaultDisplayUnits,
     mockApi,
     paged,
     plant,
@@ -54,6 +55,7 @@ function proposal(id = 1) {
         can_review: true,
         can_withdraw: false,
         unread: false,
+        display_units: defaultDisplayUnits,
         conflict: null,
         review_fingerprint: "context-1",
         incident: null,

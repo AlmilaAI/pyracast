@@ -45,6 +45,15 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
+from pyracast.plants.display_units import (
+    AC_POWER_UNITS,
+    DC_POWER_UNITS,
+    DISPLAY_REGIMES,
+    ENERGY_UNITS,
+    POWER_UNITS,
+    UNIT_SCALES,
+    plant_display_units,
+)
 from pyracast.plants.layout import LAYOUT_REFUSALS, layout_refusal, simple_assumed_mounting
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
@@ -601,9 +610,23 @@ def _customer_capacity_row(row: Row, current: Row | None, today: Any) -> dict[st
     }
 
 
+class DisplayUnitsOutput(serializers.Serializer[dict[str, Any]]):
+    regime = serializers.ChoiceField(choices=DISPLAY_REGIMES)
+    energy = serializers.ChoiceField(choices=ENERGY_UNITS)
+    power = serializers.ChoiceField(choices=POWER_UNITS)
+    dc_power = serializers.ChoiceField(choices=DC_POWER_UNITS)
+    ac_power = serializers.ChoiceField(choices=AC_POWER_UNITS)
+    scale = serializers.ChoiceField(choices=UNIT_SCALES)
+    summary_step = serializers.FloatField()
+    summary_decimals = serializers.IntegerField()
+    hourly_step = serializers.FloatField()
+    hourly_decimals = serializers.IntegerField()
+
+
 class PlantOutput(serializers.ModelSerializer[Plant]):
     capacity = serializers.SerializerMethodField()
     regime = serializers.SerializerMethodField()
+    display_units = serializers.SerializerMethodField()
 
     @extend_schema_field(CapacityOutput)
     def get_capacity(self, plant: Plant) -> dict[str, Any]:
@@ -620,6 +643,10 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
         return serialize_plant_regime(
             plant, include_commercial_terms=bool(self.context.get("include_commercial_terms", True))
         )
+
+    @extend_schema_field(DisplayUnitsOutput)
+    def get_display_units(self, plant: Plant) -> dict[str, Any]:
+        return dict(plant_display_units(plant).as_dict())
 
     region_id = serializers.IntegerField()
     current_configuration = ConfigurationOutput(allow_null=True)
@@ -670,6 +697,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "parameters_revision",
             "capacity",
             "regime",
+            "display_units",
             "created_at",
         )
         read_only_fields = fields
@@ -1040,6 +1068,7 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
         allow_null=True, help_text="Mean absolute error over compared daylight hours."
     )
     plan_comparison = PlanComparisonOutput()
+    display_units = DisplayUnitsOutput()
     days = PerformanceDay(many=True)
 
 
@@ -1412,5 +1441,6 @@ class PlantDaysOutput(serializers.Serializer[Any]):
     name = serializers.CharField()
     today = serializers.DateField()
     timezone = serializers.CharField()
+    display_units = DisplayUnitsOutput()
     forecast = ForecastDayOutput(many=True)
     production = SavedProductionDayOutput(many=True)

@@ -19,7 +19,11 @@ import { parseProduction } from "../src/lib/production";
 import type { Language } from "../src/i18n/language";
 import { csvTexts, fileTexts } from "./support/production-csv";
 import { test as browserTest } from "./support/test";
-import { defaultRowLayout } from "./support/workspace";
+import {
+    defaultDisplayUnits,
+    defaultRowLayout,
+    unlicensed800KwUnits,
+} from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import {
     methodDate,
@@ -31,7 +35,12 @@ import {
 
 type Schemas = components["schemas"];
 
-const plant = { id: 21, name: "Doğu: array", timezone: "Europe/Istanbul" };
+const plant = {
+    id: 21,
+    name: "Doğu: array",
+    timezone: "Europe/Istanbul",
+    displayUnits: defaultDisplayUnits,
+};
 
 for (const language of ["en", "tr"] as const) {
     browserTest(
@@ -577,7 +586,7 @@ test("the production import refuses a file with another column and names its col
             ...csvTexts(),
         ),
     ).toThrow(
-        "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh), Status and Source.",
+        "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
     );
     const turkish = "Başlangıç,Bitiş,Gerçekleşen (MWh),Durum,Kaynak\n";
     expect(() =>
@@ -916,4 +925,56 @@ test("a plant whose technical details are not saved yet leaves them empty", () =
     expect(lines(file)[1]).toBe(
         '"Doğu: array",36.9,30.7,"Europe/Istanbul",,,,,,,',
     );
+});
+
+test("an unlicensed plant exports scaled kWh, kW, kWp and kW AC headers and values", () => {
+    const roof = {
+        ...plant,
+        displayUnits: unlicensed800KwUnits,
+    };
+    const prod = productionExport(
+        roof,
+        "2026-11-10",
+        [interval("2026-11-10T05:00:00Z", "2026-11-10T06:00:00Z", 0.456)],
+        "actual-production",
+    );
+    expect(lines(prod).slice(0, 2)).toEqual([
+        '"Start","End","Actual (kWh)","Status","Source"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",456,"Normal","meter"',
+    ]);
+    expect(lines(prod, "tr")[0]).toBe(
+        '"Başlangıç","Bitiş","Gerçekleşen (kWh)","Durum","Kaynak"',
+    );
+
+    const details = plantExport(
+        roof,
+        { latitude: 36.9, longitude: 30.7 },
+        {
+            inverter_capacity_mw: 0.7,
+            measurement_basis: "ac_generation",
+            mounting_type: "fixed",
+            forecast_unavailable_reason: null,
+            production_start: "2025-10-01",
+        },
+        {
+            revision: 1,
+            rows: [
+                {
+                    ...defaultRowLayout,
+                    entry: 1,
+                    first_day: "2025-10-01",
+                    state: "current",
+                    dc_capacity_mw: 0.8,
+                    export_limit_mw: 0.6,
+                    inverter_capacity_mw: 0.7,
+                    inverter_station_count: null,
+                },
+            ],
+        },
+        "technical-details",
+    );
+    expect(lines(details).slice(0, 2)).toEqual([
+        '"Plant","Latitude (°)","Longitude (°)","Time zone","Panel capacity (kWp)","Inverter capacity (kW AC)","Grid export limit (kW)","Meter point","Mounting","Production start date","EIC code"',
+        '"Doğu: array",36.9,30.7,"Europe/Istanbul",800,700,600,"Inverter output","Fixed","2025-10-01",',
+    ]);
 });

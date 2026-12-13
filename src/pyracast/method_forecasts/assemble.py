@@ -1,9 +1,11 @@
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache, partial
+from math import isfinite
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -186,6 +188,95 @@ def _history(
             run = named[0] if named is not None else index.fixed_run(member, day, starts)
             if run is not None:
                 yield run
+
+
+@dataclass(frozen=True)
+class HistoryThresholds:
+    meter_lag_days: int
+    min_day_hours: int
+    min_meter_days: int
+    min_meter_hours: int
+    min_history_hours: int
+    min_members: int
+
+
+ZERO_HISTORY_THRESHOLDS = HistoryThresholds(0, 0, 0, 0, 0, 0)
+
+
+def _weather_complete(hour: WeatherHour) -> bool:
+    return all(
+        value is not None and isfinite(value)
+        for value in (hour.ghi_wm2, hour.dni_wm2, hour.dhi_wm2, hour.temperature_c)
+    )
+
+
+def _member_level_ready(
+    day_counts: Mapping[date, int], cutoff: date, thresholds: HistoryThresholds
+) -> bool:
+    counted_days = 0
+    counted_hours = 0
+    for day, count in day_counts.items():
+        if day <= cutoff and count >= thresholds.min_day_hours:
+            counted_days += 1
+            counted_hours += count
+    return counted_days >= thresholds.min_meter_days and counted_hours >= thresholds.min_meter_hours
+
+
+def history_refusal(
+    plant: PlantFacts,
+    slot: datetime,
+    first: date,
+    rows: Iterable[StoredWeather],
+    meter_starts: Sequence[datetime],
+    target_days: tuple[date, ...],
+    thresholds: HistoryThresholds,
+    *,
+    as_of: datetime,
+) -> dict[date, Literal["short_meter_history", "short_analog_history"]] | None:
+    if not target_days:
+        return None
+    unique_starts = tuple(sorted({start.astimezone(UTC) for start in meter_starts}))
+    daylight_meter = daylight_starts(plant.site, unique_starts) if unique_starts else frozenset()
+    live_days = horizons(slot, plant.timezone)
+    max_cutoff = max(target_days) - timedelta(days=thresholds.meter_lag_days)
+    history_end = min(max_cutoff + DAY, live_days[0])
+    covered_by_member: dict[Member, dict[date, int]] = {member: {} for member in Member}
+    covered_hours_by_day: dict[date, dict[datetime, set[Member]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    if daylight_meter and first < history_end:
+        index = WeatherIndex(row for row in rows if row.fetched_at <= as_of)
+        for run in _history(plant, slot, first, history_end, live_days[0], index):
+            count = 0
+            for hour in run.hours:
+                if hour.start in daylight_meter and _weather_complete(hour):
+                    count += 1
+                    covered_hours_by_day[run.day][hour.start].add(run.member)
+            if count:
+                covered_by_member[run.member][run.day] = count
+    refusals: dict[date, Literal["short_meter_history", "short_analog_history"]] = {}
+    for day in target_days:
+        cutoff = day - timedelta(days=thresholds.meter_lag_days)
+        ready_members = frozenset(
+            member
+            for member in Member
+            if _member_level_ready(covered_by_member[member], cutoff, thresholds)
+        )
+        if len(ready_members) < thresholds.min_members:
+            refusals[day] = "short_meter_history"
+            continue
+        analog_hours = sum(
+            1
+            for hist_day, hours in covered_hours_by_day.items()
+            if hist_day <= cutoff
+            for members in hours.values()
+            if len(members & ready_members) >= thresholds.min_members
+        )
+        if analog_hours < thresholds.min_history_hours:
+            refusals[day] = "short_analog_history"
+            continue
+        return None
+    return refusals
 
 
 def assemble(

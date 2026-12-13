@@ -11,7 +11,6 @@ import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { AssumedBadge } from "@/features/portfolio/assumed-badge";
-import { plantPowerUnit } from "@/features/portfolio/power-unit-memory";
 import {
     REGISTRATION_ANSWER_ROW_ORDER,
     REGISTRATION_ASSUMED_ROW_ORDER,
@@ -70,12 +69,17 @@ export function PendingPlantSummary({
     const fmt = format.recorded;
     const arrays = currentRow?.arrays ?? [];
     const [a0, a1] = arrays;
-    const unit = plantPowerUnit(
-        plant.id,
-        a0?.placement === "roof" ? "kW" : "MW",
-    );
+    const units = plant.display_units;
     const formatPower = (mw: number, suffix: "p" | "" | " AC" = ""): string =>
-        `${fmt(unit === "kW" ? Number((mw * 1000).toPrecision(12)) : mw)}\u00a0${unit}${suffix}`;
+        format.recordedQuantityScaled(
+            mw,
+            suffix === "p"
+                ? units.dc_power
+                : suffix === " AC"
+                  ? units.ac_power
+                  : units.power,
+            units.scale,
+        );
     const withAssumed = (value: ReactNode, source?: string) =>
         source === "assumed" ? (
             <>

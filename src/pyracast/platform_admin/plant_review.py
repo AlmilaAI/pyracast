@@ -46,6 +46,8 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
+    ValueOrigin,
+    facts_provenance,
     method_served_at_approved_location,
     proposed_facts,
     store_facts,
@@ -123,6 +125,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import approve_location_change, reject_location_change
 from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
+from pyracast.update_clock import qualified_zone
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -214,6 +217,33 @@ def _action_initial(region: Region, binding: SiteBinding | None) -> dict[str, An
         "expected_validated_at": validated_at.isoformat() if validated_at else "",
         "expected_status": region.status,
     }
+
+
+def _origin_label(origin: ValueOrigin, region: Region, system_label: str) -> str:
+    if origin == "system":
+        return system_label
+    recorded = date_format(local_day(origin.recorded_at, region.timezone), "j F Y")
+    template = (
+        _("Set by %(actor)s on %(date)s")
+        if origin.initial
+        else _("Corrected by %(actor)s on %(date)s")
+    )
+    return template % {"actor": origin.actor, "date": recorded}
+
+
+def _forecast_provenance(
+    plant: Plant | None, region: Region, details: ProposedFacts | None
+) -> tuple[str, str]:
+    if plant is None or details is None:
+        return "", ""
+    provenance = facts_provenance(plant, region, details)
+    altitude_source = (
+        ""
+        if provenance.altitude is None
+        else _origin_label(provenance.altitude, region, _("From weather data"))
+    )
+    history_source = _origin_label(provenance.history_from, region, _("Set automatically"))
+    return altitude_source, history_source
 
 
 def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage:
@@ -893,6 +923,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         else {}
     )
     production = production_review(primary_plant, now)
+    forecast_altitude_source, forecast_history_source = _forecast_provenance(
+        primary_plant, page.region, page.forecast_details
+    )
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -925,13 +958,21 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "layout_forecasts_unavailable": (
                 approved and configuration is not None and bool(layout_refusal_reason)
             ),
-            "forecast_details_missing": approved
-            and served
-            and not Plant.objects.forecast_enrollment(page.region.pk),
+            "forecast_waiting_for_weather": (
+                approved
+                and served
+                and qualified_zone(page.region.timezone)
+                and (
+                    page.forecast_details is None
+                    or not page.forecast_details.altitude_recorded_here
+                )
+            ),
             "forecast_details": page.forecast_details,
             "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
             if page.forecast_details is not None and page.forecast_details.altitude_recorded_here
             else "",
+            "forecast_altitude_source": forecast_altitude_source,
+            "forecast_history_source": forecast_history_source,
             "facts_form": page.facts_form,
             "show_stale_facts_values": stale_facts and served,
             "retrospective_available": primary_plant is not None

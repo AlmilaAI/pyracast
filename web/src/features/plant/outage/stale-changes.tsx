@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import { MISSING } from "@/lib/format/number";
 import { ChangedFields } from "@/ui/changed-fields";
+import { usePlantUnits } from "@/ui/plant-units";
 import { useLabel } from "@/ui/vocabulary";
 import {
     changedFields,
@@ -39,6 +40,7 @@ export function StaleChanges({
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
     const format = useFormat();
+    const units = usePlantUnits();
     const label = useLabel();
     const { before, current } = stale;
     const show = (outage: Outage, field: OutageField) => {
@@ -58,7 +60,10 @@ export function StaleChanges({
         const value = outage.available_dc_mw;
         return value === null
             ? MISSING
-            : t("panelPower", { value: format.recorded(value) });
+            : t("panelPower", {
+                  value: format.recordedScaled(value, units.scale),
+                  unit: units.dc_power,
+              });
     };
     return (
         <div className="notice" role="status">
@@ -66,7 +71,12 @@ export function StaleChanges({
             <ChangedFields
                 changes={changedFields(before, current).map((field) => ({
                     field,
-                    label: t(FIELD_LABELS[field]),
+                    label:
+                        field === "available_dc_mw"
+                            ? t("availablePanelDCCapacityMW", {
+                                  unit: units.dc_power,
+                              })
+                            : t(FIELD_LABELS[field]),
                     before: show(before, field),
                     after: show(current, field),
                 }))}

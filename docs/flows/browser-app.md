@@ -19,9 +19,12 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
 - Every release serves `/app/sw.js` uncached, since an installed worker stays until an update finds another
   script. Releases keep no compatibility with open windows: a window keeps its build until it navigates.
 - Customer accounts keep the figures of a bounded number of plants on the device; the server keeps nothing,
-  nor do platform accounts or support visits. A person's "off" mark or a session's "ended" mark refuses the
-  copy, and a copy no signed-in start confirmed within its lifetime is emptied. The worker repeats both
-  rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js` together.
+  nor do platform accounts or support visits. Each plant's `display_units` is persisted atomically alongside its
+  saved days; the worker formats offline Forecast and Production pages in that policy and falls back to the
+  offline reconnect notice rather than guessing a unit for any record missing a valid policy. A person's "off"
+  mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
+  is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
+  together.
 - In-progress plant registration drafts (`web/src/features/portfolio/registration-draft.ts`) follow the same
   device-storage boundary: scoped by `(user_id, tenant_id, target)` and `session_tag` in `localStorage`,
   never written for platform accounts, during support visits or when device storage is turned off, and cleared

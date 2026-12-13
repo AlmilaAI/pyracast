@@ -3,11 +3,15 @@ import {
     MISSING,
     fileNumber,
     formatComputed,
+    formatHourly,
     formatPercent,
     formatRecorded,
     formatRecordedQuantity,
-    formatRounded,
+    formatRecordedQuantityScaled,
+    formatRecordedScaled,
     formatSigned,
+    formatSignedSummary,
+    formatSummary,
 } from "../src/lib/format/number";
 import {
     daysZoneLabel,
@@ -65,9 +69,10 @@ test("numbers format where the browser refuses the negative sign display", () =>
         }
     }
     Object.defineProperty(Intl, "NumberFormat", { value: OlderNumberFormat });
+    const mwh = { scale: 1 as const, summary_decimals: 2, hourly_decimals: 3 };
     try {
-        expect(formatRounded("en", 12.5, "MWh")).toBe("12.50");
-        expect(formatRounded("tr", -0.001, "MWh")).toBe("0,00");
+        expect(formatSummary("en", 12.5, mwh)).toBe("12.50");
+        expect(formatSummary("tr", -0.001, mwh)).toBe("0,00");
         expect(formatRecorded("tr", -1.5)).toBe("-1,5");
         expect(formatComputed("en", -0.0001)).toBe("0");
         expect(formatPercent("tr", -0.004)).toBe("%0");
@@ -77,14 +82,35 @@ test("numbers format where the browser refuses the negative sign display", () =>
     }
 });
 
-test("a summary is rounded by its unit and keeps zero apart from a missing value", () => {
-    expect(formatRounded("en", 12.5, "MWh")).toBe("12.50");
-    expect(formatRounded("tr", 12.5, "MWh")).toBe("12,50");
-    expect(formatRounded("en", 1284.256, "MW")).toBe("1,284.26");
-    expect(formatRounded("en", -3.456, "MWh")).toBe("-3.46");
-    expect(formatRounded("en", -0.001, "MWh")).toBe("0.00");
-    expect(formatRounded("tr", 0, "MWh")).toBe("0,00");
-    expect(formatRounded("en", null, "MWh")).toBe(MISSING);
+test("a summary is rounded by its display units and keeps zero apart from a missing value", () => {
+    const mwh = { scale: 1 as const, summary_decimals: 2, hourly_decimals: 3 };
+    const kwh = {
+        scale: 1000 as const,
+        summary_decimals: 0,
+        hourly_decimals: 0,
+    };
+    const kwhSmall = {
+        scale: 1000 as const,
+        summary_decimals: 1,
+        hourly_decimals: 1,
+    };
+    expect(formatSummary("en", 12.5, mwh)).toBe("12.50");
+    expect(formatSummary("tr", 12.5, mwh)).toBe("12,50");
+    expect(formatSummary("en", 1284.256, mwh)).toBe("1,284.26");
+    expect(formatSummary("en", -3.456, mwh)).toBe("-3.46");
+    expect(formatSummary("en", -0.001, mwh)).toBe("0.00");
+    expect(formatSummary("tr", 0, mwh)).toBe("0,00");
+    expect(formatSummary("en", null, mwh)).toBe(MISSING);
+    expect(formatSummary("en", 3.4567, kwh)).toBe("3,457");
+    expect(formatSummary("tr", 3.4567, kwh)).toBe("3.457");
+    expect(formatSummary("en", 0.13684, kwhSmall)).toBe("136.8");
+    expect(formatHourly("en", 0.6424, kwh)).toBe("642");
+    expect(formatHourly("tr", 0.02436, kwhSmall)).toBe("24,4");
+    expect(formatSignedSummary("en", -0.004, kwh)).toBe("−4");
+    expect(formatRecordedScaled("en", 0.8, 1000)).toBe("800");
+    expect(formatRecordedQuantityScaled("en", 0.8, "kWp", 1000)).toBe(
+        `800${UNIT_SPACE}kWp`,
+    );
 });
 
 test("a percent is whole and stands where the language puts it", () => {

@@ -1744,7 +1744,7 @@ test("a file in the screen's language or with earlier column names is read while
     await choose("empty.csv", "");
     await expect(
         page.getByText(
-            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh), Status and Source.",
+            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
         ),
     ).toBeVisible();
     for (const [name, text] of [

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { expect, instant, type Page } from "./test";
+import { defaultDisplayUnits } from "./workspace";
 
 export const dayMs = 86_400_000;
 const blank = "/saved-copy-blank/";
@@ -38,6 +39,7 @@ const heldPlant = {
     openedAt: instant.getTime() - dayMs,
     attemptedAt: instant.getTime() - dayMs,
     refreshedAt: instant.getTime() - dayMs,
+    displayUnits: defaultDisplayUnits,
 };
 
 export const heldDays = [
@@ -624,6 +626,7 @@ export function daysAnswer(total = 1.5, date = "2026-11-11") {
         name: "East array",
         today: "2026-11-10",
         timezone: "Europe/Istanbul",
+        display_units: defaultDisplayUnits,
         forecast: [
             {
                 date,

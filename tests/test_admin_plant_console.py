@@ -611,11 +611,11 @@ def test_a_database_failure_while_building_the_approval_page_returns_an_error(
         (
             "fixed",
             b"Fixed array direction is assumed. Declare the direction the panels face.",
-            b"Forecast details missing.",
+            b"Waiting for weather data.",
         ),
         (
             "tracking",
-            b"Forecast details missing.",
+            b"Waiting for weather data.",
             b"Fixed array direction is assumed. Declare the direction the panels face.",
         ),
     ],
@@ -1722,7 +1722,8 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
         revision=2,
     )
     en_approved = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
-    assert "Forecast details missing." in en_approved
+    assert "Waiting for weather data." in en_approved
+    assert "Forecast details missing." not in en_approved
     assert "Forecasts are not yet available for fixed panels." not in en_approved
     assert "Fixed array direction is assumed." not in en_approved
     assert "Not known (assumed absent)" in en_approved

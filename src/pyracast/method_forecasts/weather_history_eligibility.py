@@ -37,8 +37,8 @@ from pyracast.plants.models import (
 from pyracast.plants.observations import manual_observation_scope, observation_heads
 from pyracast.update_clock import qualified_zone
 
-from .inputs import recorded_in_cell
-from .operator import latest_recorded_facts, method_served_at_approved_location
+from .inputs import latest_facts_in_cell
+from .operator import method_served_at_approved_location
 
 DAY = timedelta(days=1)
 ANNUAL_WINDOW = 365 * DAY
@@ -102,8 +102,8 @@ def history_site(
         return None
     horizon_day = through.astimezone(zone).date() if through is not None else today
     first = max(horizon_day - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
-    facts = latest_recorded_facts(plant)
-    if facts is not None and recorded_in_cell(facts, region.latitude, region.longitude):
+    facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
+    if facts is not None:
         first = max(first, facts.history_from)
     code_run = (
         record.code_run

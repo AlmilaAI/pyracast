@@ -13,7 +13,7 @@
       <dd>
         {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
         {% if layout_forecasts_unavailable %}<p class="callout callout--warn">{{ layout_refusal_reason }}</p>
-        {% elif forecast_details_missing %}<p class="callout callout--warn">{% translate "Forecast details missing." %}</p>{% endif %}
+        {% elif forecast_waiting_for_weather %}<p class="row-meta">{% translate "Waiting for weather data." %}</p>{% endif %}
       </dd>
     </div>
   </dl>
@@ -244,7 +244,16 @@
   {% if forecast_details %}
   <section class="panel" aria-labelledby="forecast-details-title">
     <div class="panel-head"><h2 id="forecast-details-title">{% translate "Forecast details" %}</h2></div>
-    <p class="row-meta">{% if forecast_altitude %}{% translate "Altitude (m)" %}: {{ forecast_altitude }} · {% endif %}{% translate "Use data from" %}: {{ forecast_details.history_from|date:"j F Y" }}</p>
+    <dl class="facts">
+      <div>
+        <dt>{% translate "Altitude (m)" %}</dt>
+        <dd>{% if forecast_altitude %}{{ forecast_altitude }}{% if forecast_altitude_source %} <span class="muted">· {{ forecast_altitude_source }}</span>{% endif %}{% else %}<span class="muted">{% translate "Waiting for weather data." %}</span>{% endif %}</dd>
+      </div>
+      <div>
+        <dt>{% translate "Use data from" %}</dt>
+        <dd>{{ forecast_details.history_from|date:"j F Y" }}{% if forecast_history_source %} <span class="muted">· {{ forecast_history_source }}</span>{% endif %}</dd>
+      </div>
+    </dl>
     <details class="disclosure"{% if facts_form.errors %} open{% endif %}>
       <summary>{% translate "Edit forecast details" %}</summary>
       <form method="post" class="form">

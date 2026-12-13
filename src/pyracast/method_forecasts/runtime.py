@@ -56,6 +56,8 @@ from .checking import (
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
 from .inputs import (
     WeatherSite,
+    history_refusal,
+    latest_facts_in_cell,
     prepare,
     recorded_in_cell,
     undated_plant_facts,
@@ -327,7 +329,9 @@ def _claim(scope: Scope) -> Lease | None:
         if configuration is not None and configuration.region_revision != region.revision:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        facts = (
+        facts = latest_facts_in_cell(
+            job.plant_id, region.latitude, region.longitude, as_of=job.slot_at
+        ) or (
             PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
             .order_by("-revision")
             .first()
@@ -659,6 +663,41 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     try:
         catch_up = job.phase == SlotPhase.CATCH_UP
         needed = progress.needed(site, label, catch_up, days)
+        if replay is None and needed:
+            as_of = max(timezone.now(), lease.started_at)
+            if (
+                refusals := history_refusal(
+                    site, tuple(needed), issue.HISTORY_THRESHOLDS, as_of=as_of
+                )
+            ) is not None:
+                attempt = CheckAttempt(lease.check_at, lease.started_at, as_of, (), (), errors)
+                check = MorningCheck(
+                    site,
+                    lease.check_at,
+                    as_of,
+                    progress,
+                    (),
+                    errors,
+                    catch_up=catch_up,
+                    refused=job.key_refused,
+                    days=days,
+                )
+                commit_label = attempt.label(job.slot_at)
+                unwritten = {
+                    day: status
+                    for day, status in refusals.items()
+                    if not progress.committed(day, commit_label)
+                }
+                rows = (
+                    issue.history_refusal_rows(
+                        site, lease.configuration, unwritten, errors, label=commit_label
+                    )
+                    if check.ends_window and unwritten
+                    else []
+                )
+                check.progress.add(rows)
+                _finish(lease, check, rows, meter_day_complete(site), attempt)
+                return
         attempt = attempt or _observe(lease, fetches, needed)
         check = MorningCheck(
             site,

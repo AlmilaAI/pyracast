@@ -1,5 +1,11 @@
 import { fileNumber } from "./format/number";
+import type { components } from "./schema";
 import type { Vocabulary } from "./vocabulary";
+
+export type CsvUnits = Pick<
+    components["schemas"]["DisplayUnitsOutput"],
+    "energy" | "power" | "dc_power" | "ac_power"
+>;
 
 export type CsvValue = string | number | null;
 
@@ -19,6 +25,7 @@ export type CsvColumn =
     | "power_without_full_outage_mw"
     | "power_with_full_outage_mw"
     | "actual_mwh"
+    | "actual_kwh"
     | "status"
     | "source"
     | "type"
@@ -63,10 +70,11 @@ export type CsvExport = {
     filename: string;
     header: readonly CsvColumn[];
     rows: readonly (readonly CsvCell[])[];
+    units?: CsvUnits;
 };
 
 export type CsvTexts = {
-    column: (column: CsvColumn) => string;
+    column: (column: CsvColumn, units?: CsvUnits) => string;
     text: (text: CsvText) => string;
 };
 
@@ -74,7 +82,7 @@ export function readable(file: CsvExport, texts: CsvTexts) {
     const value = (cell: CsvCell): CsvValue =>
         cell !== null && typeof cell === "object" ? texts.text(cell) : cell;
     return {
-        header: file.header.map(texts.column),
+        header: file.header.map((column) => texts.column(column, file.units)),
         rows: file.rows.map((row) => row.map(value)),
     };
 }

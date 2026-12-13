@@ -1281,14 +1281,14 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0029_plant_code_run")),
             BodyRevision(
                 _OBSERVATION_GUARD_BEFORE_BASIS,
-                ("plants", "0032_production_observation_basis_and_import"),
+                ("plants", "0033_production_observation_basis_and_import"),
             ),
         ),
     ),
     _immutable(
         "plants_productionimport",
         "Production imports",
-        ("plants", "0032_production_observation_basis_and_import"),
+        ("plants", "0033_production_observation_basis_and_import"),
     ),
     CompositeForeignKey(
         "productionobservation_import_plant_basis_fk",
@@ -1296,7 +1296,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("production_import_id", "plant_id", "measurement_basis"),
         "plants_productionimport",
         ("id", "plant_id", "measurement_basis"),
-        ("plants", "0032_production_observation_basis_and_import"),
+        ("plants", "0033_production_observation_basis_and_import"),
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",

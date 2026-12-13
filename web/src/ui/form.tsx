@@ -143,6 +143,7 @@ function useControl(
     name: string | undefined,
     hint?: string,
     feedback?: FieldFeedback,
+    secondaryHint?: string,
 ) {
     const id = useId();
     const error = useContext(FormErrors)[name ?? ""];
@@ -160,6 +161,7 @@ function useControl(
                     feedback.status !== "dismissed" &&
                     `${id}-feedback`,
                 !!hint && `${id}-hint`,
+                !!secondaryHint && `${id}-secondary-hint`,
             ),
         },
     };
@@ -172,12 +174,14 @@ export function useFieldError(name: string) {
 function Messages({
     id,
     hint,
+    secondaryHint,
     warningHint,
     error,
     feedback,
 }: {
     id: string;
     hint?: string;
+    secondaryHint?: string;
     warningHint?: boolean;
     error?: string;
     feedback?: FieldFeedback;
@@ -208,6 +212,11 @@ function Messages({
                     {hint}
                 </span>
             )}
+            {secondaryHint && (
+                <span className="field-hint" id={`${id}-secondary-hint`}>
+                    {secondaryHint}
+                </span>
+            )}
         </>
     );
 }
@@ -218,6 +227,7 @@ export function Field({
     type = "text",
     required = false,
     hint,
+    secondaryHint,
     warningHint,
     feedback,
     onChange,
@@ -241,6 +251,7 @@ export function Field({
     spellCheck?: boolean;
     inputMode?: "decimal" | "numeric";
     hint?: string;
+    secondaryHint?: string;
     warningHint?: boolean;
     feedback?: FieldFeedback;
     maxLength?: number;
@@ -252,7 +263,7 @@ export function Field({
     onPaste?: ClipboardEventHandler<HTMLInputElement>;
     ref?: Ref<HTMLInputElement>;
 }) {
-    const control = useControl(name, hint, feedback);
+    const control = useControl(name, hint, feedback, secondaryHint);
     return (
         <div className="field">
             <label htmlFor={control.id}>{label}</label>
@@ -266,6 +277,7 @@ export function Field({
             <Messages
                 id={control.id}
                 hint={hint}
+                secondaryHint={secondaryHint}
                 warningHint={warningHint}
                 error={control.error}
                 feedback={feedback}

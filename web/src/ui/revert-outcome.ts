@@ -2,10 +2,13 @@
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { RevertOutcome } from "@/lib/production";
+import type { DisplayUnits } from "./plant-units";
 
 type Bounds = { starts_at: string; ends_at: string };
 
-export function useRevertOutcomeText() {
+export function useRevertOutcomeText(
+    units: Pick<DisplayUnits, "energy" | "scale">,
+) {
     const t = useTranslations("ProductionHistory");
     const format = useFormat();
     return (
@@ -15,18 +18,27 @@ export function useRevertOutcomeText() {
         switch (outcome.kind) {
             case "earlier_entered":
                 return t("revert_earlier_entered", {
-                    value: format.recordedQuantity(outcome.energy, "MWh"),
+                    value: format.recordedQuantityScaled(
+                        outcome.energy,
+                        units.energy,
+                        units.scale,
+                    ),
                 });
             case "meter":
                 return t("revert_meter", {
-                    value: format.recordedQuantity(outcome.energy, "MWh"),
+                    value: format.recordedQuantityScaled(
+                        outcome.energy,
+                        units.energy,
+                        units.scale,
+                    ),
                 });
             case "bounded": {
                 const values = {
                     interval: intervalLabel(outcome.entry),
-                    value: format.recordedQuantity(
+                    value: format.recordedQuantityScaled(
                         outcome.entry.energy_mwh,
-                        "MWh",
+                        units.energy,
+                        units.scale,
                     ),
                 };
                 return outcome.entry.source_kind === "earlier_entered"
@@ -39,9 +51,10 @@ export function useRevertOutcomeText() {
                         .map((entry) => {
                             const values = {
                                 interval: intervalLabel(entry),
-                                value: format.recordedQuantity(
+                                value: format.recordedQuantityScaled(
                                     entry.energy_mwh,
-                                    "MWh",
+                                    units.energy,
+                                    units.scale,
                                 ),
                             };
                             return entry.source_kind === "earlier_entered"

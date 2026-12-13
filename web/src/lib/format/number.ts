@@ -3,11 +3,14 @@ export const MISSING = "—";
 const UNIT_SPACE = " ";
 const MAX_FRACTION_DIGITS = 20;
 
-export type SummaryUnit = "MWh" | "MW";
+export type SummaryPolicy = {
+    scale: UnitScale;
+    summary_decimals: number;
+};
 
-const SUMMARY_DIGITS: Record<SummaryUnit, number> = {
-    MWh: 2,
-    MW: 2,
+export type HourlyPolicy = {
+    scale: UnitScale;
+    hourly_decimals: number;
 };
 
 const showsZero = ({ type, value }: Intl.NumberFormatPart) =>
@@ -92,15 +95,26 @@ export function formatComputed(locale: string, value: unknown): string {
     return numberText(locale, value, { maximumFractionDigits: 3 });
 }
 
-export function formatRounded(
+export function formatSummary(
     locale: string,
     value: unknown,
-    unit: SummaryUnit,
+    units: SummaryPolicy,
 ): string {
-    const digits = SUMMARY_DIGITS[unit];
-    return numberText(locale, value, {
-        minimumFractionDigits: digits,
-        maximumFractionDigits: digits,
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return numberText(locale, scaleDecimal(value, units.scale), {
+        minimumFractionDigits: units.summary_decimals,
+        maximumFractionDigits: units.summary_decimals,
+    });
+}
+
+export function formatHourly(
+    locale: string,
+    value: unknown,
+    units: HourlyPolicy,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return numberText(locale, scaleDecimal(value, units.scale), {
+        maximumFractionDigits: units.hourly_decimals,
     });
 }
 
@@ -114,6 +128,38 @@ export function formatSigned(
         maximumFractionDigits: fractionDigits,
         signDisplay: "exceptZero",
     }).replace("-", "−");
+}
+
+export function formatSignedSummary(
+    locale: string,
+    value: unknown,
+    units: SummaryPolicy,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return formatSigned(
+        locale,
+        scaleDecimal(value, units.scale),
+        units.summary_decimals,
+    );
+}
+
+export function formatRecordedScaled(
+    locale: string,
+    value: unknown,
+    scale: UnitScale,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return formatRecorded(locale, scaleDecimal(value, scale));
+}
+
+export function formatRecordedQuantityScaled(
+    locale: string,
+    value: unknown,
+    unit: string,
+    scale: UnitScale,
+): string {
+    const number = formatRecordedScaled(locale, value, scale);
+    return number === MISSING ? MISSING : `${number}${UNIT_SPACE}${unit}`;
 }
 
 export function formatPercent(
@@ -130,4 +176,112 @@ export function formatPercent(
 // Files keep the full stored precision in the plain form the production import reads.
 export function fileNumber(value: number): string {
     return Number.isFinite(value) ? String(value) : "";
+}
+
+export type UnitScale = 1 | 1000;
+
+export type ExistingPlantUnit =
+    "MWh" | "kWh" | "MW" | "kW" | "MWp" | "kWp" | "MW AC" | "kW AC";
+
+const OTHER_UNIT: Record<
+    ExistingPlantUnit,
+    { unit: ExistingPlantUnit; direction: "up" | "down" }
+> = {
+    MWh: { unit: "kWh", direction: "up" },
+    kWh: { unit: "MWh", direction: "down" },
+    MW: { unit: "kW", direction: "up" },
+    kW: { unit: "MW", direction: "down" },
+    MWp: { unit: "kWp", direction: "up" },
+    kWp: { unit: "MWp", direction: "down" },
+    "MW AC": { unit: "kW AC", direction: "up" },
+    "kW AC": { unit: "MW AC", direction: "down" },
+};
+
+function shiftDecimal(value: number, places: number): number {
+    if (!Number.isFinite(value) || value === 0 || places === 0) return value;
+    const [mantissa = "0", exponent = "0"] = value.toExponential().split("e");
+    return Number(`${mantissa}e${Number(exponent) + places}`);
+}
+
+export function scaleDecimal(value: number, scale: UnitScale): number {
+    return shiftDecimal(value, scale === 1000 ? 3 : 0);
+}
+
+export function unscaleDecimal(value: number, scale: UnitScale): number {
+    return shiftDecimal(value, scale === 1000 ? -3 : 0);
+}
+
+export function otherUnitEquivalent(
+    value: number | null | undefined,
+    unit: ExistingPlantUnit,
+): { value: number; unit: ExistingPlantUnit } | null {
+    if (value == null || !Number.isFinite(value) || value <= 0) return null;
+    const other = OTHER_UNIT[unit];
+    return {
+        value:
+            other.direction === "up"
+                ? scaleDecimal(value, 1000)
+                : unscaleDecimal(value, 1000),
+        unit: other.unit,
+    };
+}
+
+const MULTI_DOT_THOUSANDS = /^[1-9]\d*(?:\.\d{3}){2,}$/;
+const SINGLE_DOT_THOUSANDS = /^[1-9]\d*\.\d{3}$/;
+const MULTI_COMMA_THOUSANDS = /^[1-9]\d*(?:,\d{3}){2,}$/;
+const SINGLE_COMMA_THOUSANDS = /^[1-9]\d*,\d{3}$/;
+
+export type ThousandsDotIssue =
+    | { kind: "multi_dot"; typed: string; whole: string }
+    | { kind: "single_dot"; typed: string; whole: string; decimal: number }
+    | { kind: "multi_comma"; typed: string; whole: string }
+    | { kind: "single_comma"; typed: string; whole: string; decimal: number };
+
+export function ambiguousThousandsDot(
+    text: string,
+    scale: UnitScale,
+    initialText?: string,
+    confirmedDecimal?: string | null,
+    locale?: string,
+): ThousandsDotIssue | null {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+    const isEnglish = locale?.toLowerCase().startsWith("en") ?? false;
+    if (isEnglish && MULTI_COMMA_THOUSANDS.test(trimmed)) {
+        return {
+            kind: "multi_comma",
+            typed: trimmed,
+            whole: trimmed.replaceAll(",", ""),
+        };
+    }
+    if (scale === 1000 && MULTI_DOT_THOUSANDS.test(trimmed)) {
+        return {
+            kind: "multi_dot",
+            typed: trimmed,
+            whole: trimmed.replaceAll(".", ""),
+        };
+    }
+    if (initialText !== undefined && trimmed === initialText.trim()) {
+        return null;
+    }
+    if (confirmedDecimal != null && trimmed === confirmedDecimal.trim()) {
+        return null;
+    }
+    if (isEnglish && SINGLE_COMMA_THOUSANDS.test(trimmed)) {
+        return {
+            kind: "single_comma",
+            typed: trimmed,
+            whole: trimmed.replaceAll(",", ""),
+            decimal: Number(trimmed.replace(",", ".")),
+        };
+    }
+    if (scale === 1000 && SINGLE_DOT_THOUSANDS.test(trimmed)) {
+        return {
+            kind: "single_dot",
+            typed: trimmed,
+            whole: trimmed.replaceAll(".", ""),
+            decimal: Number(trimmed),
+        };
+    }
+    return null;
 }

@@ -56,6 +56,18 @@
           "status": "missing"
         }
       ],
+      "display_units": {
+        "ac_power": "MW AC",
+        "dc_power": "MWp",
+        "energy": "MWh",
+        "hourly_decimals": 3,
+        "hourly_step": 0.001,
+        "power": "MW",
+        "regime": "not_recorded",
+        "scale": 1,
+        "summary_decimals": 2,
+        "summary_step": 0.01
+      },
       "end_date": "2026-11-08",
       "evaluated_at": "2026-11-09T13:00:00Z",
       "forecast_time": null,
@@ -109,6 +121,18 @@
       "conflict": null,
       "created_at": "2026-11-09T13:00:00Z",
       "decision_reason": "Scheduled work",
+      "display_units": {
+        "ac_power": "MW AC",
+        "dc_power": "MWp",
+        "energy": "MWh",
+        "hourly_decimals": 3,
+        "hourly_step": 0.001,
+        "power": "MW",
+        "regime": "not_recorded",
+        "scale": 1,
+        "summary_decimals": 2,
+        "summary_step": 0.01
+      },
       "former_member": false,
       "id": 2,
       "incident": {
@@ -913,6 +937,18 @@
       "conflict": null,
       "created_at": "2026-11-09T13:00:00Z",
       "decision_reason": "",
+      "display_units": {
+        "ac_power": "MW AC",
+        "dc_power": "MWp",
+        "energy": "MWh",
+        "hourly_decimals": 3,
+        "hourly_step": 0.001,
+        "power": "MW",
+        "regime": "not_recorded",
+        "scale": 1,
+        "summary_decimals": 2,
+        "summary_step": 0.01
+      },
       "former_member": false,
       "id": 1,
       "incident": null,
@@ -1042,6 +1078,18 @@
               "production_start": "2025-10-23",
               "revision": 1
             },
+            "display_units": {
+              "ac_power": "MW AC",
+              "dc_power": "MWp",
+              "energy": "MWh",
+              "hourly_decimals": 3,
+              "hourly_step": 0.001,
+              "power": "MW",
+              "regime": "not_recorded",
+              "scale": 1,
+              "summary_decimals": 2,
+              "summary_step": 0.01
+            },
             "id": 1,
             "market_code": {
               "code": "40W000000000001A",
@@ -1141,6 +1189,18 @@
             },
             "created_at": "2026-11-09T13:00:00Z",
             "current_configuration": null,
+            "display_units": {
+              "ac_power": "MW AC",
+              "dc_power": "MWp",
+              "energy": "MWh",
+              "hourly_decimals": 3,
+              "hourly_step": 0.001,
+              "power": "MW",
+              "regime": "not_recorded",
+              "scale": 1,
+              "summary_decimals": 2,
+              "summary_step": 0.01
+            },
             "id": 2,
             "market_code": null,
             "name": "Second plant",
@@ -1246,6 +1306,18 @@
           "status": "missing"
         }
       ],
+      "display_units": {
+        "ac_power": "MW AC",
+        "dc_power": "MWp",
+        "energy": "MWh",
+        "hourly_decimals": 3,
+        "hourly_step": 0.001,
+        "power": "MW",
+        "regime": "not_recorded",
+        "scale": 1,
+        "summary_decimals": 2,
+        "summary_step": 0.01
+      },
       "end_date": "2026-11-08",
       "evaluated_at": "2026-11-09T13:00:00Z",
       "forecast_time": null,
@@ -1290,6 +1362,18 @@
       "conflict": null,
       "created_at": "2026-11-09T13:00:00Z",
       "decision_reason": "Scheduled work",
+      "display_units": {
+        "ac_power": "MW AC",
+        "dc_power": "MWp",
+        "energy": "MWh",
+        "hourly_decimals": 3,
+        "hourly_step": 0.001,
+        "power": "MW",
+        "regime": "not_recorded",
+        "scale": 1,
+        "summary_decimals": 2,
+        "summary_step": 0.01
+      },
       "former_member": false,
       "id": 2,
       "incident": {
@@ -2070,6 +2154,18 @@
       "conflict": null,
       "created_at": "2026-11-09T13:00:00Z",
       "decision_reason": "",
+      "display_units": {
+        "ac_power": "MW AC",
+        "dc_power": "MWp",
+        "energy": "MWh",
+        "hourly_decimals": 3,
+        "hourly_step": 0.001,
+        "power": "MW",
+        "regime": "not_recorded",
+        "scale": 1,
+        "summary_decimals": 2,
+        "summary_step": 0.01
+      },
       "former_member": false,
       "id": 1,
       "incident": null,
@@ -2199,6 +2295,18 @@
               "production_start": "2025-10-23",
               "revision": 1
             },
+            "display_units": {
+              "ac_power": "MW AC",
+              "dc_power": "MWp",
+              "energy": "MWh",
+              "hourly_decimals": 3,
+              "hourly_step": 0.001,
+              "power": "MW",
+              "regime": "not_recorded",
+              "scale": 1,
+              "summary_decimals": 2,
+              "summary_step": 0.01
+            },
             "id": 1,
             "market_code": {
               "code": "40W000000000001A",
@@ -2298,6 +2406,18 @@
             },
             "created_at": "2026-11-09T13:00:00Z",
             "current_configuration": null,
+            "display_units": {
+              "ac_power": "MW AC",
+              "dc_power": "MWp",
+              "energy": "MWh",
+              "hourly_decimals": 3,
+              "hourly_step": 0.001,
+              "power": "MW",
+              "regime": "not_recorded",
+              "scale": 1,
+              "summary_decimals": 2,
+              "summary_step": 0.01
+            },
             "id": 2,
             "market_code": null,
             "name": "Second plant",

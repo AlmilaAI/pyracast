@@ -341,11 +341,14 @@ export function Portfolio() {
                                             />
                                         </div>
                                         <h2>{siteName(site)}</h2>
-                                        {current && (
+                                        {current && site.plant && (
                                             <p>
-                                                {format.recordedQuantity(
+                                                {format.recordedQuantityScaled(
                                                     current.dc_capacity_mw,
-                                                    "MWp",
+                                                    site.plant.display_units
+                                                        .dc_power,
+                                                    site.plant.display_units
+                                                        .scale,
                                                 )}
                                             </p>
                                         )}

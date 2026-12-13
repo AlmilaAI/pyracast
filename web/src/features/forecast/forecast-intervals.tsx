@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import type { ScenarioNames } from "./panel/model";
 
@@ -25,11 +26,12 @@ function IntervalValue({
 }) {
     const t = useTranslations("ForecastIntervals");
     const format = useFormat();
+    const units = usePlantUnits();
 
     return (
         <>
             <span className="interval-value">
-                {value == null ? MISSING : format.computed(value)}
+                {value == null ? MISSING : format.hourly(value, units)}
             </span>
             {value == null && (
                 <span className="sr-only">{t("data_unavailable")}</span>
@@ -38,7 +40,8 @@ function IntervalValue({
                 {power == null
                     ? t("_average_power_unavailable")
                     : t("average_power", {
-                          power: format.rounded(power, "MW"),
+                          power: format.summary(power, units),
+                          unit: units.power,
                       })}
             </span>
         </>
@@ -59,6 +62,7 @@ export function ForecastIntervals({
     formatTime: (value: string) => string;
 }) {
     const t = useTranslations("ForecastIntervals");
+    const units = usePlantUnits();
 
     const missing = rows.some(
         (row) =>
@@ -76,12 +80,16 @@ export function ForecastIntervals({
                             <th scope="col">{t("time_interval")}</th>
                             <th scope="col">
                                 {names?.without ?? valueLabel ?? t("forecast")}{" "}
-                                <span className="interval-unit">(MWh)</span>
+                                <span className="interval-unit">
+                                    ({units.energy})
+                                </span>
                             </th>
                             {names && (
                                 <th scope="col">
                                     {names.with}{" "}
-                                    <span className="interval-unit">(MWh)</span>
+                                    <span className="interval-unit">
+                                        ({units.energy})
+                                    </span>
                                 </th>
                             )}
                         </tr>

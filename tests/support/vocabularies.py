@@ -86,6 +86,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantConsumptionSite,
     PlantEvent,
+    PlantMethodFacts,
     PlantProductionPlan,
     PlantRegime,
     PlantRegimeEvidence,
@@ -571,6 +572,11 @@ def _plant_regime_evidence(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeEviden
     )
 
 
+def _plant_method_facts(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    return enroll(system, plant, monkeypatch)
+
+
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
@@ -794,6 +800,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantConsumptionSite, "voltage_level", _plant_consumption_site),
     StoredVocabulary(PlantConsumptionSite, "tariff_time_structure", _plant_consumption_site),
     StoredVocabulary(PlantRegimeEvidence, "kind", _plant_regime_evidence, published=False),
+    StoredVocabulary(PlantMethodFacts, "origin", _plant_method_facts, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),

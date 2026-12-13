@@ -1,6 +1,7 @@
 import { useTranslations } from "next-intl";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import {
     closer,
@@ -66,6 +67,7 @@ export function HourlyComparison({
     const t = useTranslations("ForecastPerformance");
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
+    const units = usePlantUnits();
     const hasPlan = day.plan_comparison != null;
     const hours = comparisonHours(day);
     const clock = format.intervals(
@@ -78,7 +80,7 @@ export function HourlyComparison({
             hour.forecast == null ||
             (hasPlan && hour.plan == null),
     );
-    const label = t("hourly_comparison");
+    const label = t("hourly_comparison", { unit: units.energy });
 
     function energy(value: number | null) {
         return value == null ? (
@@ -87,7 +89,7 @@ export function HourlyComparison({
                 <span className="sr-only">{interval("data_unavailable")}</span>
             </>
         ) : (
-            format.rounded(value, "MWh")
+            format.summary(value, units)
         );
     }
     function valueCell(
@@ -101,7 +103,7 @@ export function HourlyComparison({
                 {difference != null && (
                     <span className="comparison-hour-difference">
                         <span className="sr-only">{t("from_actual")} </span>
-                        {format.signed(difference, 2)}
+                        {format.signedSummary(difference, units)}
                     </span>
                 )}
             </td>
@@ -130,14 +132,15 @@ export function HourlyComparison({
                             const forecast = fromActual(
                                 hour.forecast,
                                 hour.actual,
+                                units,
                             );
                             const plan = day.plan_comparison
                                 ?.measurement_basis_matches
-                                ? fromActual(hour.plan, hour.actual)
+                                ? fromActual(hour.plan, hour.actual, units)
                                 : null;
                             const outcome =
                                 headToHead(day) && hour.paired
-                                    ? closer(forecast, plan)
+                                    ? closer(forecast, plan, units)
                                     : null;
                             return (
                                 <tr key={intervalKey(hour)}>
