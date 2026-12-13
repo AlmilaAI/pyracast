@@ -6,11 +6,15 @@ from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import Client
 from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import (
     DeclareLayout,
@@ -430,3 +434,178 @@ def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> Non
         operator.proposed_facts(plant, NOW.date())
 
     assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+
+
+def _seed_cell_run(latitude: float, longitude: float, elevation: float) -> HostedRun:
+    lat, lon = coordinate_decimal(latitude), coordinate_decimal(longitude)
+    return HostedRun.objects.create(
+        model="icon_global",
+        kind="fixed_24h",
+        first_hour=NOW.replace(hour=0, minute=0),
+        hour_count=24,
+        latitude=lat,
+        longitude=lon,
+        mode="paid",
+        cell_latitude=float(lat),
+        cell_longitude=float(lon),
+        elevation_m=elevation,
+        ghi=[100] * 24,
+        dni=[100] * 24,
+        dhi=[100] * 24,
+        temperature_2m=[20] * 24,
+        wind_speed_10m=[3] * 24,
+        request={},
+        fetched_at=NOW - timedelta(hours=1),
+        sha256="c" * 64,
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "waiting", "old_missing", "from_weather", "set_auto", "set_by", "corrected_by"),
+    [
+        (
+            "en",
+            "Waiting for weather data.",
+            "Forecast details missing.",
+            "From weather data",
+            "Set automatically",
+            "Set by {actor} on {date}",
+            "Corrected by {actor} on {date}",
+        ),
+        (
+            "tr",
+            "Hava verileri bekleniyor.",
+            "Tahmin bilgileri eksik.",
+            "Hava verilerinden",
+            "Otomatik belirlendi",
+            "{date} tarihinde {actor} taraf\u0131ndan girildi",
+            "{date} tarihinde {actor} taraf\u0131ndan d\u00fczeltildi",
+        ),
+    ],
+)
+def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    waiting: str,
+    old_missing: str,
+    from_weather: str,
+    set_auto: str,
+    set_by: str,
+    corrected_by: str,
+) -> None:
+    quiet_now = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: quiet_now)
+    date_today = "10 December 2026" if language == "en" else "10 Aral\u0131k 2026"
+    date_yesterday = "9 December 2026" if language == "en" else "9 Aral\u0131k 2026"
+
+    # State 1: brand-new waiting plant (plain waiting text, no warning callout, no edit form).
+    system, _ = approved_plant()
+    client1, admin1 = verified_admin()
+    path = f"/admin/plants/{system.region.pk}/"
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert old_missing not in html
+    assert f'<p class="callout callout--warn">{waiting}</p>' not in html
+    assert "save_forecast_details" not in html
+
+    # State 2: system rev 1 written via reconcile -> weather/automatic provenance and edit form.
+    _seed_cell_run(system.region.latitude, system.region.longitude, 812.0)
+    dict(phases(register_actors(StubBroker()), quiet_now))["reconcile"]()
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert waiting not in html
+    assert from_weather in html
+    assert set_auto in html
+    assert "save_forecast_details" in html
+
+    # State 3a: admin1 corrects altitude only (812 -> 830); history_from stays automatic.
+    fields = form_fields(html.encode(), ACTION)
+    saved = client1.post(
+        path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "830",
+            "facts-history_from": fields["facts-history_from"],
+            "facts-reason": "Survey altitude",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert "830" in html
+    assert corrected_by.format(actor=admin1.username, date=date_today) in html
+    assert set_auto in html
+    assert from_weather not in html
+
+    # State 3b: admin2 edits history_from only; altitude stays attributed to admin1.
+    client2, admin2 = verified_admin()
+    fields = form_fields(html.encode(), ACTION)
+    new_history = (date.fromisoformat(fields["facts-history_from"]) + timedelta(days=2)).isoformat()
+    saved = client2.post(
+        path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "830",
+            "facts-history_from": new_history,
+            "facts-reason": "Adjust history start",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client2.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert corrected_by.format(actor=admin1.username, date=date_today) in html
+    assert corrected_by.format(actor=admin2.username, date=date_today) in html
+    assert set_auto not in html
+
+    # State 3c: admin2 reverts altitude back to 812; stays attributed to admin2, not weather data.
+    fields = form_fields(html.encode(), ACTION)
+    saved = client2.post(
+        path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "812",
+            "facts-history_from": new_history,
+            "facts-reason": "Revert to weather altitude",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client2.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert from_weather not in html
+    assert html.count(corrected_by.format(actor=admin2.username, date=date_today)) == 2
+
+    # State 1b: moved plant without cell-B facts shows plain waiting text and keeps edit form.
+    move(system)
+    html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert f'<span class="muted">{waiting}</span>' in html
+    assert old_missing not in html
+    assert "save_forecast_details" in html
+
+    # State 4: initial person revision (migrated live-plant shape) uses "Set by ...", never
+    # "Corrected by ...", and a second admin editing altitude only leaves history_from "Set by ...".
+    live_system, live_plant = approved_plant()
+    facts(live_plant, admin1, revision=1)
+    live_path = f"/admin/plants/{live_system.region.pk}/"
+    html = client1.get(live_path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert html.count(set_by.format(actor=admin1.username, date=date_yesterday)) == 2
+    assert corrected_by.format(actor=admin1.username, date=date_yesterday) not in html
+
+    fields = form_fields(html.encode(), ACTION)
+    saved = client2.post(
+        live_path,
+        fields
+        | {
+            "action": ACTION,
+            "facts-altitude_m": "845",
+            "facts-history_from": HISTORY.isoformat(),
+            "facts-reason": "Second survey",
+        },
+        HTTP_ACCEPT_LANGUAGE=language,
+    )
+    assert saved.status_code == 302, saved.content
+    html = client2.get(live_path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert corrected_by.format(actor=admin2.username, date=date_today) in html
+    assert set_by.format(actor=admin1.username, date=date_yesterday) in html
