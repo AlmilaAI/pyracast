@@ -4265,14 +4265,13 @@
      "code": "invalid_request",
      "fields": {
       "dc_capacity_mw": "Enter a value above 0.",
-      "export_limit_mw": "Enter a value above 0.",
       "latitude": "Enter a value.",
-      "licence_kind": "Choose whether the plant is licensed or unlicensed.",
+      "licence_choice": "Choose one.",
       "longitude": "Enter a value.",
-      "mounting_type": "Choose the panel mounting.",
+      "mount_card": "Choose one.",
       "name": "This field is required.",
       "production_start": "Choose the production start date.",
-      "seller": "Choose who sells the electricity."
+      "site_equipment": "Choose one."
      },
      "message": "Check the highlighted values and try again."
     }
@@ -4284,6 +4283,23 @@
      "fields": {
       "latitude": "Enter a value.",
       "longitude": "Enter a value."
+     },
+     "message": "Check the highlighted values and try again."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/sites/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "dc_capacity_mw": "Enter a value above 0.",
+      "latitude": "Enter a value.",
+      "licence_choice": "Choose one.",
+      "longitude": "Enter a value.",
+      "mount_card": "Choose one.",
+      "name": "This field is required.",
+      "production_start": "Choose the production start date.",
+      "site_equipment": "Choose one."
      },
      "message": "Check the highlighted values and try again."
     }
@@ -4638,6 +4654,23 @@
     {
      "code": "workspace_admin_required",
      "message": "Only the workspace administrator can do this."
+    }
+   ],
+   "POST api/tenants/<int:tenant_id>/sites/preview/": [
+    400,
+    {
+     "code": "invalid_request",
+     "fields": {
+      "dc_capacity_mw": "Enter a value above 0.",
+      "latitude": "Enter a value.",
+      "licence_choice": "Choose one.",
+      "longitude": "Enter a value.",
+      "mount_card": "Choose one.",
+      "name": "This field is required.",
+      "production_start": "Choose the production start date.",
+      "site_equipment": "Choose one."
+     },
+     "message": "Check the highlighted values and try again."
     }
    ],
    "PUT api/tenants/<int:tenant_id>/market-participant/": [

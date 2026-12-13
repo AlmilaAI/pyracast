@@ -189,13 +189,15 @@ def test_code_api_rejects_unexpected_field_and_plant_creation_and_release_market
         plants_url,
         data={
             "name": "Created With Code",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "dc_capacity_mw": 5.0,
-            "export_limit_mw": 4.0,
-            "mounting_type": "fixed",
+            "permitted_power_mw": 4.0,
             "production_start": "2024-01-01",
             "eic": CODE_A,
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )

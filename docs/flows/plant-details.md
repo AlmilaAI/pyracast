@@ -27,10 +27,12 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   thermal fields), stations, inline storage, other generation and per-field provenance (`assumed`/`derived`)
   form one dated list saved whole as an immutable revision. Forecast issues, past-day requests and calibrations
   pin their revision.
-- Workspace administrators manage dated rows via `POST /plants/{id}/capacity/`, keeping console-declared `0` or
-  unknown export limits read-only and preserving declared arrays, storage, other generation and stations (if a
+- Workspace administrators manage dated rows via `POST /plants/{id}/capacity/`, keeping a `0` export limit
+  read-only while allowing an unknown (`null`) export limit to be replaced with a positive number (leaving it
+  blank preserves `null`), and preserving declared arrays, storage, other generation and stations (if a
   station-count or AC edit breaks a full station-AC sum, per-station AC clears while names, makes and total
-  stand). All roles read the in-force layout under Capacity.
+  stand). Whenever a workspace edit changes `export_limit_mw` or `inverter_capacity_mw`, that key is dropped
+  from the row's `assumed` provenance. All roles read the in-force layout under Capacity.
 - Platform administrators declare any row's layout on `/admin/plants/<region_id>/capacity/<entry>/layout/`
   (`DeclareLayout`), converting per-array DC powers via Hamilton largest-remainder (`dc_share` `derived`).
   `first_day` and `dc_capacity_mw` stay read-only there (before first approval, edit row 1 on Edit plant).

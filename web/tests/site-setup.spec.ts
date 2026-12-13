@@ -398,7 +398,10 @@ test("finishing a plant Pyracast did not approve saves its technical details and
         "The declared capacity does not match the licence.",
     );
     await expect(page.locator("section.onboarding")).toHaveCount(0);
-    expect(writes).toEqual(["POST /api/tenants/1/regions/13/plants/"]);
+    expect(writes).toEqual([
+        "POST /api/tenants/1/sites/preview/",
+        "POST /api/tenants/1/regions/13/plants/",
+    ]);
     await notice
         .getByRole("button", { name: "Send for approval again" })
         .click();
@@ -410,6 +413,7 @@ test("finishing a plant Pyracast did not approve saves its technical details and
         page.getByText("Pyracast did not approve this plant."),
     ).toHaveCount(0);
     expect(writes).toEqual([
+        "POST /api/tenants/1/sites/preview/",
         "POST /api/tenants/1/regions/13/plants/",
         "POST /api/tenants/1/regions/13/resubmit/",
     ]);
@@ -425,9 +429,7 @@ test("complete setup asks only for the technical details and shows the location 
     await expect(
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("list", { name: "Steps of adding a plant" }),
-    ).toHaveCount(0);
+    await expect(page.getByText("Step 1 of 4")).toBeVisible();
     await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
     await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
 });
@@ -480,26 +482,18 @@ test("a location check outside the supported area focuses latitude", async ({
     await expect(latitude).toBeFocused();
     await expect(latitude).toHaveAttribute("aria-invalid", "true");
     await expect(page.getByText(message)).toBeVisible();
-    await expect(
-        page
-            .getByRole("list", { name: "Steps of adding a plant" })
-            .getByRole("listitem")
-            .first(),
-    ).toHaveAttribute("aria-current", "step");
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
     await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
         "West plant",
     );
 });
 
-test("new plants show only the location and plant steps", async ({ page }) => {
+test("new plants start on the location step with 5 steps", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await mockApi(page, { empty: true });
     await openWizard(page);
     const wizard = page.locator(".onboarding");
-    await expect(wizard.getByRole("listitem")).toHaveText([
-        "Location",
-        "Plant",
-    ]);
+    await expect(wizard.getByText("Step 1 of 5")).toBeVisible();
     await expect(wizard.getByRole("textbox")).toHaveCount(3);
     await expect(
         wizard.getByLabel("Plant name", { exact: true }),
@@ -532,12 +526,12 @@ test("new plants show only the location and plant steps", async ({ page }) => {
         fieldY("Latitude (°)"),
         fieldY("Longitude (°)"),
     ]);
-    expect(name).toBeLessThan(latitude);
     expect(latitude).toBe(longitude);
+    expect(latitude).toBeLessThan(name);
 });
 
 for (const status of ["pending", "rejected", "approved"] as const) {
-    test(`a stored ${status} location asks for the plant details in one step`, async ({
+    test(`a stored ${status} location starts on the mount step with name first`, async ({
         page,
     }) => {
         await mockApi(page);
@@ -551,15 +545,14 @@ for (const status of ["pending", "rejected", "approved"] as const) {
                 level: 1,
             }),
         ).toBeVisible();
-        await expect(
-            wizard.getByRole("list", { name: "Steps of adding a plant" }),
-        ).toHaveCount(0);
+        await expect(wizard.getByText("Step 1 of 4")).toBeVisible();
         await expect(
             wizard.getByLabel("Plant name", { exact: true }),
         ).toHaveValue("North location");
         await expect(
             wizard.getByRole("button", { name: "Back", exact: true }),
         ).toHaveCount(0);
+        await fillDeclaration(wizard);
         await expect(
             wizard.getByRole("button", {
                 name:
@@ -572,7 +565,7 @@ for (const status of ["pending", "rejected", "approved"] as const) {
     });
 }
 
-test("the plant step with its mounting choice fits a phone width under the fallback font", async ({
+test("the mount step with its cards fits a phone width under the fallback font", async ({
     page,
 }) => {
     await mockApi(page, { empty: true });
@@ -581,9 +574,7 @@ test("the plant step with its mounting choice fits a phone width under the fallb
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(
-        page.getByRole("radio", { name: "Single-axis tracking" }),
-    ).toBeVisible();
+    await expect(page.getByLabel(/On land, sun-tracking/)).toBeVisible();
     for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         for (const font of [null, fallbackFont])
@@ -608,7 +599,7 @@ test("Continue checks an available point once before any save", async ({
     });
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    await expect(page.getByText("Step 2 of 5")).toBeVisible();
     expect(checked).toEqual([{ latitude: 37, longitude: 31 }]);
 });
 
@@ -659,7 +650,7 @@ test("network and throttle refusals during the location check can be tried again
     await next.click();
     await expect(failure).toBeVisible();
     await next.click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    await expect(page.getByText("Step 2 of 5")).toBeVisible();
     expect(checks).toBe(3);
 });
 
@@ -694,7 +685,7 @@ test("Continue waits for the recycle bin and checks only after declining restore
     await expect(offer).toBeVisible();
     expect(checks).toBe(0);
     await offer.click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    await expect(page.getByText("Step 2 of 5")).toBeVisible();
     expect(checks).toBe(1);
 });
 
@@ -773,7 +764,7 @@ test("an answer for coordinates that changed cannot advance the wizard", async (
         page.getByRole("button", { name: "Continue", exact: true }),
     ).toBeEnabled();
     await expect(latitude).toHaveValue("38");
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
 });
 
 test("an open wizard keeps its input while a site refresh fails", async ({
@@ -830,7 +821,7 @@ test("pasting a coordinate pair into latitude fills both fields", async ({
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
     await expect(
         page.getByText(
-            "Paste a pair such as 41.0082, 28.9784 into either field.",
+            "The middle of the panels; paste a pair such as 41.0082, 28.9784 into either field.",
         ),
     ).toBeVisible();
     const latitude = page.getByLabel("Latitude (°)");
@@ -879,7 +870,7 @@ test("a plant in the recycle bin at the entered location is offered for restore 
         offer.getByRole("button", { name: "Restore Old plant" }),
     ).toBeFocused();
     await offer.getByRole("button", { name: "Add a new plant here" }).click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    await expect(page.getByText("Step 2 of 5")).toBeVisible();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page
@@ -916,17 +907,7 @@ test("a refused duplicate location offers to open the plant that holds it", asyn
             : route.fallback(),
     );
     await openWizard(page);
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
-    await page
-        .getByRole("radio", { name: "The plant's own company", exact: true })
-        .check();
-    const mounting = page.getByRole("radio", { name: "Single-axis tracking" });
-    await expect(mounting).toBeVisible();
-    await mounting.check();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
-    await page.getByLabel("Production start date").fill("2025-10-01");
+    await fillNewDeclaration(page);
     await page.getByRole("button", { name: "Send for approval" }).click();
     const existing = page.getByRole("button", { name: "Open existing plant" });
     await expect(existing).toBeFocused();
@@ -1056,14 +1037,21 @@ for (const role of ["admin", "viewer"] as const)
     });
 
 async function fillDeclaration(root: Page | Locator) {
-    await root.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await root.getByLabel(/On land, sun-tracking/).check();
+    await root.getByRole("button", { name: "Continue", exact: true }).click();
+    await root.getByLabel(/^Licensed/).check();
+    await root.getByLabel(/The plant's own company/).check();
+    await root.getByRole("button", { name: "Continue", exact: true }).click();
+    await root.getByLabel("Total panel power (DC)").fill("5");
+    await root.getByLabel("Enter power (MW)").check();
+    await root.locator('input[name="permitted_power_text"]').fill("4");
     await root
-        .getByRole("radio", { name: "The plant's own company", exact: true })
-        .check();
-    await root.getByRole("radio", { name: "Single-axis tracking" }).check();
-    await root.getByLabel("Panel capacity (MWp)").fill("5");
-    await root.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
-    await root.getByLabel("Production start date").fill("2025-10-01");
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await root.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+        root.getByRole("heading", { name: "Check and send" }),
+    ).toBeVisible();
 }
 
 async function fillNewDeclaration(page: Page) {
@@ -1137,12 +1125,7 @@ test("a refused field no step holds stays on the plant step with its message", a
             .getByRole("alert")
             .filter({ hasText: "The serial number is unknown." }),
     ).toBeVisible();
-    await expect(
-        page
-            .getByRole("list", { name: "Steps of adding a plant" })
-            .getByRole("listitem")
-            .last(),
-    ).toHaveAttribute("aria-current", "step");
+    await expect(page.getByText("Step 5 of 5")).toBeVisible();
 });
 
 test("a second submit before the first answer sends one request", async ({
@@ -1160,9 +1143,7 @@ test("a second submit before the first answer sends one request", async ({
     });
     await openWizard(page);
     await fillNewDeclaration(page);
-    const form = page
-        .locator("form")
-        .filter({ has: page.getByLabel("Panel capacity (MWp)") });
+    const form = page.locator("section.onboarding form");
     await form.evaluate((form: HTMLFormElement) => {
         form.requestSubmit();
         form.requestSubmit();
@@ -1362,13 +1343,13 @@ const labels = {
         latitude: "Latitude (°)",
         longitude: "Longitude (°)",
         continue: "Continue",
-        licensed: "Licensed",
+        licensed: /^Licensed/,
         selfSeller: "The plant's own company",
-        capacity: "Panel capacity (MWp)",
+        capacity: "Total panel power (DC)",
+        enterPower: "Enter power (MW)",
         submit: "Send for approval",
-        mounting: "Single-axis tracking",
-        limit: "Grid export limit (MW)",
-        start: "Production start date",
+        mounting: /On land, sun-tracking/,
+        start: "When did the plant start producing?",
         requestChange: "Change location",
         submitRequest: "Send location change to Pyracast",
     },
@@ -1378,13 +1359,13 @@ const labels = {
         latitude: "Enlem (°)",
         longitude: "Boylam (°)",
         continue: "Devam et",
-        licensed: "Lisanslı",
+        licensed: /^Lisanslı/,
         selfSeller: "Santralin kendi şirketi",
-        capacity: "Panel kurulu gücü (MWp)",
+        capacity: "Panellerin toplam gücü (DC)",
+        enterPower: "Güç girin (MW)",
         submit: "Onaya gönder",
-        mounting: "Tek eksenli takip",
-        limit: "Şebekeye veriş sınırı (MW)",
-        start: "Üretime başlama tarihi",
+        mounting: /Arazide, güneşi izleyen/,
+        start: "Santral ne zaman üretime başladı?",
         requestChange: "Konumu değiştir",
         submitRequest: "Konum değişikliğini Pyracast'e gönder",
     },
@@ -1447,12 +1428,14 @@ for (const language of ["en", "tr"] as const)
                             exact: true,
                         })
                         .click();
+                    await page.getByLabel(text.mounting).check();
                     await page
-                        .getByRole("radio", {
-                            name: text.licensed,
+                        .getByRole("button", {
+                            name: text.continue,
                             exact: true,
                         })
-                        .check();
+                        .click();
+                    await page.getByLabel(text.licensed).check();
                     await page
                         .getByRole("radio", {
                             name: text.selfSeller,
@@ -1460,13 +1443,23 @@ for (const language of ["en", "tr"] as const)
                         })
                         .check();
                     await page
-                        .getByRole("radio", { name: text.mounting })
-                        .check();
+                        .getByRole("button", {
+                            name: text.continue,
+                            exact: true,
+                        })
+                        .click();
                     await page.getByLabel(text.capacity).fill("5");
+                    await page.getByLabel(text.enterPower).check();
                     await page
-                        .getByLabel(text.limit, { exact: true })
+                        .locator('input[name="permitted_power_text"]')
                         .fill("4");
                     await page.getByLabel(text.start).fill("2025-10-01");
+                    await page
+                        .getByRole("button", {
+                            name: text.continue,
+                            exact: true,
+                        })
+                        .click();
                     await page
                         .getByRole("button", { name: text.submit })
                         .click();
@@ -1758,7 +1751,7 @@ test("a thousands-formatted paste leaves an empty latitude and cannot advance th
     await expect(page.getByLabel("Longitude (°)")).toHaveValue("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(latitude).toBeFocused();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
 });
 
 test("a submit refused without a field to go to moves focus to its message", async ({
@@ -1896,7 +1889,7 @@ test("an out-of-range coordinate stays on the location step and says which numbe
         ),
     ).toBe(true);
     await expect(latitude).toHaveAttribute("title", coordinateErrors.en[0]);
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
 });
 
 test("a viewer sees the current location without coordinate editors", async ({

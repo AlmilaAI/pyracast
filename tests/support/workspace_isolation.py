@@ -936,12 +936,13 @@ def _plant_parameters(objects: WorkspaceObjects, name: str) -> dict[str, Any]:
 
 NEW_PLANT = {
     "name": "New plant",
-    "dc_capacity_mw": 10,
-    "export_limit_mw": 10,
-    "production_start": "2026-10-01",
-    "mounting_type": "fixed",
-    "licence_kind": "licensed",
+    "mount_card": "tracker",
+    "licence_choice": "licensed",
     "seller": "self",
+    "dc_capacity_mw": 10,
+    "permitted_power_mw": 10,
+    "production_start": "2026-10-01",
+    "site_equipment": "none",
 }
 CHANGE_REQUESTS = TENANT + "change-requests/"
 INVITATIONS = TENANT + "invitations/"
@@ -1189,6 +1190,30 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                     }
                 ),
                 NO_CONTENT,
+                name="point of another workspace",
+            ),
+        )
+    ),
+    (TENANT + "sites/preview/", "POST"): IsolationCase(
+        (
+            form(
+                TENANT_SLOTS,
+                body(lambda _pair, _values: NEW_PLANT | {"latitude": 38.7, "longitude": 31.2}),
+                OK,
+                name="unused point",
+            ),
+            form(
+                TENANT_SLOTS,
+                body(
+                    lambda _pair, _values: (
+                        NEW_PLANT
+                        | {
+                            "latitude": A_ONLY_POINT[0],
+                            "longitude": A_ONLY_POINT[1],
+                        }
+                    )
+                ),
+                OK,
                 name="point of another workspace",
             ),
         )
@@ -1607,7 +1632,15 @@ STATION = "A station number within the path's plant's own station count."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
 INCIDENT_VALUES = ("/title", "/notes", "/starts_at", "/ends_at", "/stations_out/*")
-PLANT_VALUES = ("/name", "/production_start", "/eic", "/capacities_from")
+PLANT_VALUES = (
+    "/name",
+    "/mount_other",
+    "/seller_other",
+    "/production_start",
+    "/eic",
+    "/array_overrides/*/position",
+    "/array_overrides/*/dc_share",
+)
 REMINDER_INPUTS = {
     "/recipients/*": ADDRESS,
     "/times/*": TIME,
@@ -1620,7 +1653,14 @@ REMINDER_INPUTS = {
 
 
 def _plant_value(pointer: str) -> str:
-    return {"/name": TEXT, "/eic": MARKET_CODE}.get(pointer, TIME)
+    return {
+        "/name": TEXT,
+        "/mount_other": TEXT,
+        "/seller_other": TEXT,
+        "/eic": MARKET_CODE,
+        "/array_overrides/*/position": AMOUNT,
+        "/array_overrides/*/dc_share": AMOUNT,
+    }.get(pointer, TIME)
 
 
 def _incident_value(pointer: str) -> str:
@@ -1661,6 +1701,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
     (INVITATIONS, "POST", "body:/email"): INVITEE,
     **_noted(TENANT + "sites/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
+    **_noted(TENANT + "sites/preview/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(REGION + "plants/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(
         REGION + "location-change-requests/",

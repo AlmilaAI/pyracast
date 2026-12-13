@@ -324,8 +324,18 @@ export async function mockApi(
             if (method === "POST") {
                 const body = route
                     .request()
-                    .postDataJSON() as Schemas["NewSiteInput"];
+                    .postDataJSON() as Schemas["SiteRegistrationInput"];
                 const { name, latitude, longitude } = body;
+                const isOwnSite = body.licence_choice === "unlicensed_own_site";
+                const permitted = body.permitted_power_mw ?? null;
+                const exportLimit = isOwnSite
+                    ? body.surplus_to_grid === "no"
+                        ? 0
+                        : body.surplus_to_grid === "yes"
+                          ? permitted
+                          : null
+                    : permitted;
+                const inverterCapacity = isOwnSite ? permitted : null;
                 const created = {
                     ...region,
                     name,
@@ -338,15 +348,18 @@ export async function mockApi(
                         name,
                         current_configuration: null,
                         parameters: {
-                            inverter_capacity_mw:
-                                body.inverter_capacity_mw ?? null,
-                            measurement_basis:
-                                body.measurement_basis ?? "net_export",
-                            mounting_type: body.mounting_type,
+                            inverter_capacity_mw: inverterCapacity,
+                            measurement_basis: isOwnSite
+                                ? "ac_generation"
+                                : "net_export",
+                            mounting_type:
+                                body.mount_card === "tracker"
+                                    ? "tracking"
+                                    : null,
                             forecast_unavailable_reason:
-                                body.mounting_type === "tracking"
-                                    ? null
-                                    : "undeclared_array_direction",
+                                body.mount_card === "other"
+                                    ? "unsupported_mounting"
+                                    : null,
                             production_start: body.production_start,
                         },
                         capacity: {
@@ -355,15 +368,12 @@ export async function mockApi(
                                 {
                                     entry: 1,
                                     state: "current",
-                                    first_day:
-                                        body.capacities_from ??
-                                        body.production_start,
+                                    first_day: body.production_start,
                                     dc_capacity_mw: body.dc_capacity_mw,
-                                    export_limit_mw: body.export_limit_mw,
+                                    export_limit_mw: exportLimit,
                                     inverter_station_count: null,
                                     ...defaultRowLayout,
-                                    inverter_capacity_mw:
-                                        body.inverter_capacity_mw ?? null,
+                                    inverter_capacity_mw: inverterCapacity,
                                 },
                             ],
                         },
@@ -383,6 +393,50 @@ export async function mockApi(
                               : [{ ...region, plant, reminder: null }],
                     ),
                 );
+        } else if (path.endsWith("/sites/preview/")) {
+            const body = route
+                .request()
+                .postDataJSON() as Schemas["SitePreviewInput"];
+            const isOwnSite = body.licence_choice === "unlicensed_own_site";
+            const isLicensed = body.licence_choice === "licensed";
+            const permitted = body.permitted_power_mw ?? null;
+            data = answer("RegistrationPreviewOutput", {
+                timezone: "Europe/Istanbul",
+                measurement_basis: isOwnSite ? "ac_generation" : "net_export",
+                measurement_basis_source: "assumed",
+                arrays: defaultRowLayout.arrays,
+                inverter_capacity_mw: isOwnSite ? permitted : null,
+                inverter_capacity_source:
+                    isOwnSite && permitted !== null ? "assumed" : null,
+                export_limit_mw: isOwnSite
+                    ? body.surplus_to_grid === "no"
+                        ? 0
+                        : body.surplus_to_grid === "yes"
+                          ? permitted
+                          : null
+                    : permitted,
+                export_limit_source: isOwnSite
+                    ? body.surplus_to_grid === "no"
+                        ? "declared"
+                        : body.surplus_to_grid === "yes" && permitted !== null
+                          ? "assumed"
+                          : null
+                    : permitted !== null
+                      ? "declared"
+                      : null,
+                seller: isLicensed
+                    ? (body.seller ?? "self")
+                    : isOwnSite && body.surplus_to_grid === "no"
+                      ? "none"
+                      : "incumbent_supplier",
+                seller_source: isLicensed ? "declared" : "assumed",
+                grid_level: isLicensed ? null : "distribution",
+                grid_level_source: isLicensed ? null : "assumed",
+                forecast_unavailable_reason: null,
+                forecast_unavailable_reasons: [],
+                not_known: [],
+                warnings: [],
+            });
         } else if (path.endsWith("/plants/"))
             data =
                 method === "POST"

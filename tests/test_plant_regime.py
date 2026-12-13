@@ -36,19 +36,28 @@ def _site_payload(
     production_start: str | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
-    return {
+    consumer = extra.pop("feeds_consumer_at_connection_point", None)
+    payload: dict[str, Any] = {
         "name": name,
         "latitude": latitude,
         "longitude": longitude,
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 12.0,
-        "export_limit_mw": 10.0,
-        "measurement_basis": "net_export",
-        "mounting_type": "fixed",
+        "permitted_power_mw": 10.0,
         "production_start": production_start or plant_today().isoformat(),
-        "licence_kind": licence_kind,
-        "seller": seller,
-        **extra,
+        "site_equipment": "none",
     }
+    if licence_kind == "licensed":
+        payload["licence_choice"] = "licensed"
+        payload["seller"] = seller
+    elif consumer:
+        payload["licence_choice"] = "unlicensed_own_site"
+        payload["surplus_to_grid"] = "no" if seller == "none" else "yes"
+    else:
+        payload["licence_choice"] = "unlicensed_all_grid"
+    payload.update(extra)
+    return payload
 
 
 def _client_for(user: User) -> Client:
@@ -1144,7 +1153,7 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         unlic_url,
         {
             "operation": "correct",
-            "revision": 1,
+            "revision": no_purchase.json()["regime"]["revision"],
             "entry": 1,
             "first_day": day.isoformat(),
             "licence_kind": "unlicensed",
@@ -1160,7 +1169,7 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         unlic_url,
         {
             "operation": "correct",
-            "revision": 2,
+            "revision": within_ten.json()["regime"]["revision"],
             "entry": 1,
             "first_day": day.isoformat(),
             "licence_kind": "unlicensed",
@@ -1210,12 +1219,14 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         f"/api/tenants/{system.tenant.pk}/regions/{extra_region.pk}/plants/",
         {
             "name": "Direct Plant",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "dc_capacity_mw": 10.0,
-            "export_limit_mw": 8.0,
-            "mounting_type": "fixed",
+            "permitted_power_mw": 8.0,
             "production_start": day.isoformat(),
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "aggregator",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -1259,7 +1270,6 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         plant_detail,
         {
             "name": "Big Licensed Agg Renamed",
-            "mounting_type": "fixed",
             "production_start": day.isoformat(),
             "expected_revision": 1,
         },
@@ -1878,24 +1888,20 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     assert mar_row["field_sources"]["grid_level"] == "declared"
 
     # 2. Same level (distribution) but provenance changed (assumed -> declared) must also 409.
-    site2 = admin_client.post(
-        f"/api/tenants/{system.tenant.pk}/sites/",
-        {
-            "name": "Provenance Conflict Plant",
-            "latitude": 38.7,
-            "longitude": 30.7,
-            "dc_capacity_mw": 2.0,
-            "export_limit_mw": 1.5,
-            "mounting_type": "fixed",
-            "production_start": jan,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-        },
-        content_type="application/json",
+    site2 = _create_site(
+        admin_client,
+        system.tenant.pk,
+        name="Provenance Conflict Plant",
+        latitude=38.7,
+        longitude=30.7,
+        dc_capacity_mw=2.0,
+        permitted_power_mw=1.5,
+        production_start=jan,
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
     )
-    assert site2.status_code == 201, site2.content
-    r2_id = site2.json()["id"]
-    p2_id = site2.json()["plant"]["id"]
+    r2_id = site2["id"]
+    p2_id = site2["plant"]["id"]
     url2 = _regime_url(system.tenant.pk, r2_id, p2_id)
     confirm_dist = console_client.post(
         f"/admin/plants/{r2_id}/",
@@ -1912,24 +1918,20 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     assert stale_prov.json()["code"] == "regime_entry_changed"
 
     # 3. Unrelated edit on Jan (leaving inherited grid level and provenance unchanged) still passes.
-    site3 = admin_client.post(
-        f"/api/tenants/{system.tenant.pk}/sites/",
-        {
-            "name": "Unrelated Edit Plant",
-            "latitude": 38.6,
-            "longitude": 30.6,
-            "dc_capacity_mw": 2.0,
-            "export_limit_mw": 1.5,
-            "mounting_type": "fixed",
-            "production_start": jan,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-        },
-        content_type="application/json",
+    site3 = _create_site(
+        admin_client,
+        system.tenant.pk,
+        name="Unrelated Edit Plant",
+        latitude=38.6,
+        longitude=30.6,
+        dc_capacity_mw=2.0,
+        permitted_power_mw=1.5,
+        production_start=jan,
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
     )
-    assert site3.status_code == 201, site3.content
-    r3_id = site3.json()["id"]
-    p3_id = site3.json()["plant"]["id"]
+    r3_id = site3["id"]
+    p3_id = site3["plant"]["id"]
     url3 = _regime_url(system.tenant.pk, r3_id, p3_id)
     unrelated = admin_client.post(
         url3,

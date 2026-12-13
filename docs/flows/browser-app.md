@@ -22,6 +22,10 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   nor do platform accounts or support visits. A person's "off" mark or a session's "ended" mark refuses the
   copy, and a copy no signed-in start confirmed within its lifetime is emptied. The worker repeats both
   rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js` together.
+- In-progress plant registration drafts (`web/src/features/portfolio/registration-draft.ts`) follow the same
+  device-storage boundary: scoped by `(user_id, tenant_id, target)` and `session_tag` in `localStorage`,
+  never written for platform accounts, during support visits or when device storage is turned off, and cleared
+  on sign-out, session/owner change, support-visit end, device-storage off, Start over and successful submission.
 
 ## Operator steps
 

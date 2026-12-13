@@ -1,7 +1,6 @@
 from threading import Lock
 from typing import Any, cast
 
-from django.db import transaction
 from django.db.models import Model, QuerySet
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -26,7 +25,6 @@ from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
-from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
@@ -57,9 +55,9 @@ from pyracast.plants.production_changes import (
 )
 from pyracast.plants.regime import RegimeConflictError, save_regime, with_latest_regime
 from pyracast.plants.regime_api import RegimeOperationInput
+from pyracast.plants.registration import register_plant
 from pyracast.plants.serializers import (
     CapacityOperationInput,
-    NewPlantInput,
     ObservationImport,
     ObservationImportOutput,
     PerformanceOutput,
@@ -69,6 +67,7 @@ from pyracast.plants.serializers import (
     PlantForecastOutput,
     PlantForecastQuery,
     PlantOutput,
+    PlantRegistrationInput,
     PlantRevisionInput,
     ProductionChangesPreviewInput,
     ProductionChangesPreviewOutput,
@@ -77,6 +76,7 @@ from pyracast.plants.serializers import (
     ProductionPreviewOutput,
     ProductionQuery,
 )
+from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
 
 OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
@@ -125,33 +125,19 @@ class PlantsView(ScopedView[Plant]):
             ).data
         )
 
-    @extend_schema(request=NewPlantInput, responses={201: PlantOutput})
+    @extend_schema(request=PlantRegistrationInput, responses={201: PlantOutput})
     def post(self, request: Request, **kwargs: Any) -> Response:
         self.get_queryset()
-        data = NewPlantInput(data=request.data)
+        data = PlantRegistrationInput(data=request.data)
         data.is_valid(raise_exception=True)
-        eic = data.validated_data.get("eic", "")
         access = access_of(request._request)
-        with transaction.atomic():
-            plant = operations.create_plant(
-                access,
-                kwargs["tenant_id"],
-                kwargs["region_id"],
-                data.parameters(),
-                data.capacity_values(),
-                regime=data.initial_regime(),
-            )
-            if eic:
-                propose_code(
-                    access,
-                    kwargs["tenant_id"],
-                    kwargs["region_id"],
-                    plant.pk,
-                    eic,
-                    workspace_code_state(plant).version,
-                    from_creation=True,
-                    field="eic",
-                )
+        plant = register_plant(
+            access,
+            kwargs["tenant_id"],
+            data.registration_answers(),
+            region_id=kwargs["region_id"],
+            on_plant_created=propose_registration_eic(access, kwargs["tenant_id"]),
+        )
         return Response(PlantOutput(plant).data, status=201)
 
 

@@ -24,12 +24,14 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
         "name": "PV",
         "latitude": 41,
         "longitude": 30,
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 1,
-        "export_limit_mw": 1,
-        "mounting_type": "fixed",
+        "permitted_power_mw": 1,
         "production_start": plant_today(),
-        "licence_kind": "licensed",
+        "licence_choice": "licensed",
         "seller": "self",
+        "site_equipment": "none",
     }
     response = client.post(
         path,

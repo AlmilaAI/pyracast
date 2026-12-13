@@ -10,13 +10,7 @@ import {
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Field, useFieldError } from "@/ui/form";
-import {
-    checkEic,
-    normalizeEic,
-    outsideMarket,
-    upperCaseAscii,
-    type EicRefusal,
-} from "./eic";
+import { checkEic, normalizeEic, outsideMarket, upperCaseAscii } from "./eic";
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
 type Mounting = NonNullable<Configuration["mounting_type"]>;
@@ -88,35 +82,44 @@ export function MountingField({
     );
 }
 
-const refusalTexts = {
-    characters: "eicCharacters",
-    length: "eicLength",
-    shape: "eicMistyped",
-    mistyped: "eicMistyped",
-} as const satisfies Record<EicRefusal, string>;
-
 export function EicField({
     initial = "",
     name = "eic",
+    label,
+    hint,
     required = false,
+    validateInitial = false,
     inputRef,
+    onValueChange,
 }: {
     initial?: string;
     name?: string;
+    label?: string;
+    hint?: string;
     required?: boolean;
+    validateInitial?: boolean;
     inputRef?: RefObject<HTMLInputElement | null>;
+    onValueChange?: (value: string) => void;
 }) {
     const t = useTranslations("PlantConfiguration");
     const [field, setField] = useState({ value: initial, checked: false });
     const ref = useRef<HTMLInputElement>(null);
     const entered = normalizeEic(field.value);
     const result =
-        entered === "" || entered === normalizeEic(initial)
+        entered === "" ||
+        (!validateInitial && entered === normalizeEic(initial))
             ? null
             : checkEic(field.value);
     const refusal =
         result?.kind === "refused"
-            ? t(refusalTexts[result.reason], { contact: contactEmail })
+            ? t(
+                  result.reason === "characters"
+                      ? "eicCharacters"
+                      : result.reason === "length"
+                        ? "eicLength"
+                        : "eicMistyped",
+                  { contact: contactEmail },
+              )
             : "";
     const outside = result?.kind === "accepted" && outsideMarket(result.code);
     // Kept in a layout effect: ActionForm reads checkValidity() in its own, which runs after this one.
@@ -129,7 +132,7 @@ export function EicField({
                 ref.current = node;
                 if (inputRef) inputRef.current = node;
             }}
-            label={required ? t("eicCode") : t("eic")}
+            label={label ?? t("eicCode")}
             name={name}
             required={required}
             value={field.value}
@@ -137,19 +140,21 @@ export function EicField({
             autoCorrect="off"
             spellCheck={false}
             autoComplete="off"
-            hint={outside ? t("eicOutsideMarket") : t("eicHint")}
+            hint={outside ? t("eicOutsideMarket") : (hint ?? t("eicHint"))}
             warningHint={outside}
             feedback={
                 field.checked && refusal
                     ? { message: refusal, status: "invalid" }
                     : undefined
             }
-            onChange={(event) =>
+            onChange={(event) => {
+                const next = upperCaseAscii(event.currentTarget.value);
                 setField({
                     ...field,
-                    value: upperCaseAscii(event.currentTarget.value),
-                })
-            }
+                    value: next,
+                });
+                onValueChange?.(next);
+            }}
             onBlur={(event) => {
                 const next = event.relatedTarget;
                 // A send reports the code itself (onInvalid); showing it here first would move the button from under the pointer.
@@ -161,6 +166,7 @@ export function EicField({
                     value: entered,
                     checked: field.checked || (entered !== "" && !sending),
                 });
+                onValueChange?.(entered);
             }}
             onInvalid={() =>
                 setField((current) =>

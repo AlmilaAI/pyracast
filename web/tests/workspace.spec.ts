@@ -90,12 +90,14 @@ test("one plant request saves location and technical details before approval", a
             name: "New solar park",
             latitude: 36.5,
             longitude: 30.2,
+            mount_card: "ground_fixed",
+            direction: "not_sure",
             dc_capacity_mw: 130,
-            export_limit_mw: 100,
+            permitted_power_mw: 100,
             production_start: "2025-10-01",
-            mounting_type: "fixed",
-            licence_kind: "licensed",
+            licence_choice: "licensed",
             seller: "self",
+            site_equipment: "none",
         });
         return route.fallback();
     });
@@ -106,29 +108,32 @@ test("one plant request saves location and technical details before approval", a
     await page.getByLabel("Latitude").fill("36.5");
     await page.getByLabel("Longitude").fill("30.2");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Panel capacity (MWp)").fill("130");
-    await page.getByRole("radio", { name: "Fixed" }).check();
-    await page
-        .getByLabel("Grid export limit (MW)", { exact: true })
-        .fill("100");
-    await page.getByLabel("Production start date").fill("2025-10-01");
-    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page.getByLabel(/On land, fixed/).check();
+    await page.getByLabel(/^Not sure$/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: /^Licensed/ }).check();
     await page
         .getByRole("radio", { name: "The plant's own company", exact: true })
         .check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Total panel power (DC)").fill("130");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("100");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
     expect(writes).toBe(0);
-    await expect(
-        page.getByText(
-            "Forecasts start once Pyracast records the direction your fixed panels face.",
-        ),
-    ).toBeVisible();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
         "New solar park",
     );
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("130");
-    await expect(page.getByRole("radio", { name: "Fixed" })).toBeChecked();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByLabel("Total panel power (DC)")).toHaveValue("130");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByRole("heading", { name: "New solar park" }),

@@ -8,8 +8,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "A battery"
+msgstr "Batarya"
+
 msgid "A different plan or cost is already saved for this decision time."
 msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
+
+msgid "A mounting description applies only when mounting is Something else."
+msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir."
 
 msgid "AC-coupled"
 msgstr "AC bağlı"
@@ -79,6 +85,9 @@ msgstr "Dengeden sorumlu grup güncellendi"
 msgid "Before 10-year purchase period (starts %(date)s)"
 msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 
+msgid "Both"
+msgstr "İkisi de"
+
 msgid "Calibration activated"
 msgstr "Kalibrasyon etkinleştirildi"
 
@@ -109,6 +118,9 @@ msgstr "Çağrı mektubu referansı"
 msgid "Capacity changed"
 msgstr "Kurulu güç değişti"
 
+msgid "Choose"
+msgstr "Seçin"
+
 msgid "Choose Market, YEKDEM, YEKA or Other for a licensed plant."
 msgstr ""
 "Lisanslı bir santral için Piyasa, YEKDEM, YEKA veya Diğer seçeneğini seçin."
@@ -137,8 +149,8 @@ msgstr ""
 "Lisanssız bir santral için Görevli tedarik şirketi, Toplayıcı, Kimse veya "
 "Diğer seçeneğini seçin."
 
-msgid "Choose licensed or unlicensed."
-msgstr "Lisanslı veya lisanssız seçin."
+msgid "Choose one."
+msgstr "Birini seçin."
 
 msgid ""
 "Choose the plant's own company, an aggregator or other for a licensed plant."
@@ -204,6 +216,12 @@ msgstr "Beyan edilen"
 msgid "Derived"
 msgstr "Türetilen"
 
+msgid "Describe in one sentence how the panels are mounted."
+msgstr "Panellerin nasıl kurulduğunu bir cümleyle açıklayın."
+
+msgid "Describe in one sentence who sells the energy."
+msgstr "Enerjiyi kimin sattığını bir cümleyle açıklayın."
+
 msgid "Describe who sells the electricity."
 msgstr "Elektriği kimin sattığını açıklayın."
 
@@ -225,6 +243,12 @@ msgstr "Dağıtım"
 
 msgid "Document or registry reference"
 msgstr "Belge veya kayıt referansı"
+
+msgid "Does the plant hold a generation licence?"
+msgstr "Santralin üretim lisansı var mı?"
+
+msgid "Does the surplus go to the grid? (own site first)"
+msgstr "Fazla enerji şebekeye veriliyor mu? (önce kendi tesisi)"
 
 msgid "Domestic parts or other addition"
 msgstr "Yerli katkı veya ek destek"
@@ -259,6 +283,12 @@ msgstr "EPİAŞ bağlantısı kesildi"
 msgid "EPİAŞ registration record"
 msgstr "EPİAŞ kaydı"
 
+msgid "East"
+msgstr "Doğu"
+
+msgid "East and west (both)"
+msgstr "Doğu ve batı (ikisi de)"
+
 msgid "End"
 msgstr "Bitiş"
 
@@ -282,6 +312,9 @@ msgstr "0 ile 100 arasında bir yüzde girin."
 
 msgid "Enter a positive market organization ID."
 msgstr "Pozitif bir piyasa organizasyon numarası girin."
+
+msgid "Enter a valid array override."
+msgstr "Geçerli bir dizi düzeltmesi girin."
 
 msgid "Enter a value above 0."
 msgstr "0'dan büyük bir değer girin."
@@ -378,6 +411,12 @@ msgstr "Saatlik karşılaştırma"
 msgid "Hours compared"
 msgstr "Karşılaştırılan saat"
 
+msgid "How is the plant built?"
+msgstr "Santral nasıl kurulu?"
+
+msgid "How it is built"
+msgstr "Nasıl kurulu"
+
 msgid ""
 "If more than 100 MW of electrical installed power is in operation, a "
 "licensed plant cannot join an aggregator's portfolio."
@@ -410,6 +449,16 @@ msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
 msgid "Inverter capacity not known"
 msgstr "İnverter gücü bilinmiyor"
 
+msgid "Inverter power (AC)"
+msgstr "İnverter gücü (AC)"
+
+msgid ""
+"Is there energy storage (a battery) or other generation (wind, cogeneration)"
+" on site?"
+msgstr ""
+"Sahada enerji depolama (batarya) ya da başka üretim (rüzgâr, kojenerasyon) "
+"var mı?"
+
 msgid "Licence and connection evidence"
 msgstr "Lisans ve bağlantı belgeleri"
 
@@ -438,9 +487,6 @@ msgstr "Lisans mekanik gücü (MWm)"
 msgid "Licence or connection evidence recorded"
 msgstr "Lisans veya bağlantı belgesi kaydedildi"
 
-msgid "Licence status"
-msgstr "Lisans durumu"
-
 msgid "Licensed"
 msgstr "Lisanslı"
 
@@ -455,6 +501,9 @@ msgstr "Ek destek açıklamadan önce ek desteğin bulunduğunu işaretleyin."
 
 msgid "Market"
 msgstr "Piyasa"
+
+msgid "Market (EIC) code"
+msgstr "Piyasa (EIC) kodu"
 
 msgid "Medium voltage"
 msgstr "Orta gerilim"
@@ -471,14 +520,38 @@ msgstr "Henüz belge kaydı yapılmadı."
 msgid "Nobody — all used on site"
 msgstr "Kimse — tamamı tesiste tüketiliyor"
 
+msgid "North"
+msgstr "Kuzey"
+
+msgid "North-east"
+msgstr "Kuzeydoğu"
+
+msgid "North-west"
+msgstr "Kuzeybatı"
+
+msgid "Not applicable"
+msgstr "Geçerli değil"
+
 msgid "Not declared yet."
 msgstr "Henüz girilmedi."
+
+msgid "Not sure"
+msgstr "Bilmiyorum"
 
 msgid "Note (optional)"
 msgstr "Not (isteğe bağlı)"
 
 msgid "Observations imported"
 msgstr "Gözlemler içe aktarıldı"
+
+msgid "On a roof"
+msgstr "Çatıda"
+
+msgid "On land, fixed"
+msgstr "Arazide, sabit"
+
+msgid "On land, sun-tracking"
+msgstr "Arazide, güneşi izleyen"
 
 msgid "Only an unlicensed regime row can have its grid level corrected."
 msgstr ""
@@ -492,6 +565,12 @@ msgstr "Şebekeye veriş sayacını paylaşan başka üretim bulunuyor."
 
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
+
+msgid "Panel direction applies only to roof or fixed ground arrays."
+msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
+
+msgid "Panel power is over 1,000 MWp."
+msgstr "Panel gücü 1.000 MWp'nin üzerinde."
 
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
@@ -534,6 +613,9 @@ msgstr "Santral planı ortalama saatlik hata (MW)"
 
 msgid "Platform"
 msgstr "Platform"
+
+msgid "Power in licence or connection agreement (MW, optional)"
+msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
 msgid "Production changed"
 msgstr "Üretim değişti"
@@ -599,11 +681,17 @@ msgstr "Destek dönemi"
 msgid "Seller details"
 msgstr "Satıcı açıklaması"
 
+msgid "Seller is derived automatically for an unlicensed plant."
+msgstr "Lisanssız bir santral için satıcı otomatik olarak belirlenir."
+
 msgid "Semi-integrated"
 msgstr "Yarı bütünleşik"
 
 msgid "Separate metering point"
 msgstr "Ayrı ölçüm noktası"
+
+msgid "Several directions"
+msgstr "Birkaç yöne"
 
 msgid "Simulated forecast (MWh)"
 msgstr "Simülasyon tahmini (MWh)"
@@ -616,6 +704,21 @@ msgstr "Tek eksenli takip"
 
 msgid "Single-rate"
 msgstr "Tek zamanlı"
+
+msgid "Size"
+msgstr "Büyüklük"
+
+msgid "Something else"
+msgstr "Başka"
+
+msgid "South"
+msgstr "Güney"
+
+msgid "South-east"
+msgstr "Güneydoğu"
+
+msgid "South-west"
+msgstr "Güneybatı"
 
 msgid "Start"
 msgstr "Başlangıç"
@@ -644,6 +747,9 @@ msgstr "Destek mekanizması"
 msgid "System usage agreement"
 msgstr "Sistem kullanım anlaşması"
 
+msgid "Technical assumptions for this mounting are maintained by Pyracast."
+msgstr "Bu kurulum için teknik varsayımlar Pyracast tarafından yönetilir."
+
 msgid ""
 "The company market registration changed while you were editing. Check it and"
 " save again."
@@ -655,6 +761,10 @@ msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
 
 msgid "The plant's own company"
 msgstr "Santralin kendi şirketi"
+
+msgid ""
+"The power in the licence or connection agreement is above the panel power."
+msgstr "Lisans veya bağlantı anlaşmasındaki güç panel gücünden büyük."
 
 msgid "The values are the same as the period after. Change a value."
 msgstr "Değerler sonraki dönemle aynı. Bir değeri değiştirin."
@@ -709,8 +819,17 @@ msgstr ""
 "Bu santralin düzeni platform kaydından yönetilir ve bu formdan "
 "değiştirilemez."
 
+msgid ""
+"This question applies only when the plant's own site uses the energy first."
+msgstr ""
+"Bu soru yalnızca enerjiyi önce kendi tesisi kullanan santraller için "
+"geçerlidir."
+
 msgid "Three-time"
 msgstr "Üç zamanlı"
+
+msgid "Total panel power (DC, MWp)"
+msgstr "Panellerin toplam gücü (DC, MWp)"
 
 msgid "Transmission"
 msgstr "İletim"
@@ -721,17 +840,35 @@ msgstr "Lisanssız"
 msgid "Unlicensed surplus purchase"
 msgstr "Lisanssız ihtiyaç fazlası alımı"
 
+msgid "Unlicensed, all its energy goes to the grid"
+msgstr "Lisanssız, enerjinin tamamı şebekeye veriliyor"
+
+msgid "Unlicensed, its own site uses the energy first"
+msgstr "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
+
 msgid "Uses plant settings approved after the forecast time."
 msgstr "Tahmin saatinden sonra onaylanan santral ayarları kullanıldı."
+
+msgid "West"
+msgstr "Batı"
 
 msgid "What the plan measures was confirmed"
 msgstr "Planın neyi ölçtüğü onaylandı"
 
-msgid "Who sells the electricity?"
-msgstr "Elektriği kim satıyor?"
+msgid "When did the plant start producing?"
+msgstr "Santral ne zaman üretime başladı?"
+
+msgid "Which way do the panels face?"
+msgstr "Paneller hangi yöne bakıyor?"
+
+msgid "Who sells the energy it gives to the grid?"
+msgstr "Şebekeye verdiği enerjiyi kim satıyor?"
 
 msgid "Within 10-year purchase period (until %(date)s)"
 msgstr "10 yıllık alım dönemi içinde (%(date)s tarihine kadar)"
+
+msgid "Write one sentence."
+msgstr "Bir cümle yazın."
 
 msgid "YEKA"
 msgstr "YEKA"

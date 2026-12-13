@@ -7,7 +7,7 @@ from rest_framework import serializers
 
 from pyracast.api.serializers import FiniteFloat, InputSerializer
 from pyracast.epias import MAX_MARKET_ID
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, DomainError, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
 from pyracast.plants.capacity import in_force, local_day, row_state
 from pyracast.plants.models import (
     GridLevel,
@@ -27,11 +27,9 @@ from pyracast.plants.regime import (
     ConsumptionSiteSpec,
     CorrectRegime,
     DeleteRegime,
-    InitialRegime,
     RegimeOperation,
     RegimeRow,
     RegimeWarning,
-    check_initial_regime,
     plant_balance_groups,
     plant_regime,
     regime_details,
@@ -459,17 +457,3 @@ class BalanceGroupOperationInput(InputSerializer):
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
-
-
-def validate_initial_regime_attrs(attrs: dict[str, Any]) -> InitialRegime:
-    initial = InitialRegime(
-        licence_kind=attrs["licence_kind"],
-        seller=attrs["seller"],
-        feeds_consumer_at_connection_point=attrs.get("feeds_consumer_at_connection_point"),
-    )
-    try:
-        check_initial_regime(initial)
-    except DomainError as error:
-        field_name = error.field or "non_field_errors"
-        raise serializers.ValidationError({field_name: error.messages}) from error
-    return initial

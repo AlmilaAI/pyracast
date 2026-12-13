@@ -1095,19 +1095,21 @@ def test_seller_other_required_in_settings_without_blocking_initial_registration
     day1 = (today - timedelta(days=20)).isoformat()
     day2 = (today - timedelta(days=5)).isoformat()
 
-    # Registration allows seller="other" with no seller_other sentence.
     created = client.post(
         f"/api/tenants/{system.tenant.pk}/sites/",
         {
             "name": "Other seller plant",
             "latitude": 39.2,
             "longitude": 32.8,
-            "mounting_type": "fixed",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "production_start": day1,
             "dc_capacity_mw": 10.0,
-            "export_limit_mw": 8.0,
-            "licence_kind": "licensed",
+            "permitted_power_mw": 8.0,
+            "licence_choice": "licensed",
             "seller": "other",
+            "seller_other": "Bilateral buyer.",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )

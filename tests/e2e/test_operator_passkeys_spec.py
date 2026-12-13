@@ -26,7 +26,6 @@ from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.notifications.models import NotificationSettings, ReminderSchedule
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.platform_admin import plant_review
 from pyracast.regions.models import Region
 from tests.support.account_sessions import account, with_totp
@@ -38,6 +37,7 @@ from tests.support.historical_reference_import import allow_import
 from tests.support.notifications import store
 from tests.support.passkeys import PasskeyDevice
 from tests.support.retrospective import DAY, retrospective_plant
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 

@@ -24,7 +24,6 @@ from pyracast.notifications.models import (
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import MeasurementBasis, PlantEventAction
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.platform_admin.site import site
 from pyracast.regions.models import AuditAction, LocationChangeStatus, Region, RegionStatus
 from pyracast.regions.operations import request_location_change
@@ -32,6 +31,7 @@ from tests.support.admin_setup import admin_system, setup_url, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import make_plant
+from tests.support.sites import submit_site
 from tests.support.workspaces import verified_account
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

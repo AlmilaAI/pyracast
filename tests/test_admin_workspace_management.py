@@ -26,13 +26,13 @@ from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.mail.errors import PermanentlyNotSentError
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import LONGEST_ADDRESS, OVERLONG_ACCOUNT_ADDRESS
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import plant_today
 from tests.support.outbox import deliver_mail
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

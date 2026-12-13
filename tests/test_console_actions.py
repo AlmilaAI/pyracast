@@ -379,12 +379,14 @@ def site_fields(**changes: object) -> dict[str, object]:
         "name": "Console plant",
         "latitude": "41.0082",
         "longitude": "28.9784",
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": "1.5",
-        "export_limit_mw": "1.5",
-        "mounting_type": "fixed",
+        "permitted_power_mw": "1.5",
         "production_start": "2025-10-23",
-        "licence_kind": "licensed",
+        "licence_choice": "licensed",
         "seller": "self",
+        "site_equipment": "none",
         **changes,
     }
 

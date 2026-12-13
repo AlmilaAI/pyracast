@@ -506,12 +506,14 @@ def test_layout_change_after_review_opens_refuses_approval() -> None:
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/",
         {
             "name": "Pending roof plant",
-            "mounting_type": "fixed",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "production_start": plant_today().isoformat(),
             "dc_capacity_mw": 10.0,
-            "export_limit_mw": 8.0,
-            "licence_kind": "licensed",
+            "permitted_power_mw": 8.0,
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )

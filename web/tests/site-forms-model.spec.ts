@@ -10,10 +10,19 @@ import {
     sameLocation,
 } from "../src/features/portfolio/site-location";
 import {
+    convertPowerText,
     onboardingSteps,
+    powerToMw,
     refusalTarget,
     unplacedFields,
 } from "../src/features/portfolio/onboarding-steps";
+import { decimalValue } from "../src/features/portfolio/decimal";
+import {
+    consumeCreatedPlantArrival,
+    markCreatedPlantArrival,
+} from "../src/features/portfolio/power-unit-memory";
+import { resolveForecastNotice } from "../src/features/plant/forecast-notice";
+import { pendingRefusalReasons } from "../src/features/plant/pending-refusals";
 import { matchesSearch } from "../src/features/portfolio/portfolio-search";
 import { coordinatePastes } from "./support/coordinate-pastes";
 import coordinateRows from "./support/coordinate-values.json";
@@ -135,40 +144,6 @@ test("the bin offers the most recently deleted restorable plant at the place and
     expect(binnedAt([expired, elsewhere], place)).toBeNull();
 });
 
-test("a refused field opens the earliest step that holds one and focuses its first refused field", () => {
-    expect(onboardingSteps(false)).toEqual(["location", "plant"]);
-    expect(onboardingSteps(true)).toEqual(["plant"]);
-    expect(refusalTarget(["latitude"], false)).toEqual({
-        step: 0,
-        field: "latitude",
-    });
-    expect(refusalTarget(["dc_capacity_mw", "latitude"], false)).toEqual({
-        step: 0,
-        field: "latitude",
-    });
-    expect(refusalTarget(["longitude", "latitude"], false)).toEqual({
-        step: 0,
-        field: "latitude",
-    });
-    expect(refusalTarget(["name"], false)).toEqual({ step: 0, field: "name" });
-    expect(refusalTarget(["name"], true)).toEqual({ step: 0, field: "name" });
-    expect(refusalTarget(["export_limit_mw"], false)).toEqual({
-        step: 1,
-        field: "export_limit_mw",
-    });
-    expect(refusalTarget(["export_limit_mw"], true)).toEqual({
-        step: 0,
-        field: "export_limit_mw",
-    });
-    expect(refusalTarget(["plant.serial", "export_limit_mw"], false)).toEqual({
-        step: 1,
-        field: "export_limit_mw",
-    });
-    expect(refusalTarget(["plant.serial"], false)).toBeNull();
-    expect(refusalTarget(["latitude"], true)).toBeNull();
-    expect(refusalTarget([], false)).toBeNull();
-});
-
 test("a refused field no step holds is left for the general message", () => {
     expect(
         unplacedFields(
@@ -225,4 +200,280 @@ test("the portfolio search reads only what a card shows", () => {
         true,
     );
     expect(matchesSearch(site, "İSTANBUL", "tr")).toBe(true);
+});
+
+test("five-screen registration steps follow where, mount, licence, size, review and target refused fields", () => {
+    expect(onboardingSteps(false)).toEqual([
+        "where",
+        "mount",
+        "licence",
+        "size",
+        "review",
+    ]);
+    expect(onboardingSteps(true)).toEqual([
+        "mount",
+        "licence",
+        "size",
+        "review",
+    ]);
+    expect(refusalTarget(["latitude"], false)).toEqual({
+        step: 0,
+        field: "latitude",
+    });
+    expect(refusalTarget(["mount_card"], false)).toEqual({
+        step: 1,
+        field: "mount_card",
+    });
+    expect(refusalTarget(["seller_other"], false)).toEqual({
+        step: 2,
+        field: "seller_other",
+    });
+    expect(refusalTarget(["dc_capacity_mw"], false)).toEqual({
+        step: 3,
+        field: "dc_capacity_mw",
+    });
+    expect(refusalTarget(["array_overrides"], false)).toEqual({
+        step: 4,
+        field: "array_overrides",
+    });
+    expect(refusalTarget(["name"], true)).toEqual({
+        step: 0,
+        field: "name",
+    });
+    expect(refusalTarget(["permitted_power_mw"], true)).toEqual({
+        step: 2,
+        field: "permitted_power_mw",
+    });
+    expect(refusalTarget(["unknown_field"], false)).toBeNull();
+});
+
+test("power parsing, unit conversion, and decimalValue reject thousands dots and invalid numbers", () => {
+    expect(decimalValue("  ")).toBeUndefined();
+    expect(decimalValue("12,5")).toBe(12.5);
+    expect(decimalValue("1e999")).toBeNaN();
+    expect(decimalValue("abc")).toBeNaN();
+
+    expect(powerToMw("", "kW")).toBeUndefined();
+    expect(powerToMw("1.200", "kW")).toBeNaN();
+    expect(powerToMw("0", "MW")).toBeNaN();
+    expect(powerToMw("1200", "kW")).toBe(1.2);
+    expect(powerToMw("1.2", "MW")).toBe(1.2);
+
+    expect(convertPowerText("1200", "kW", "kW", ".")).toBe("1200");
+    expect(convertPowerText("", "kW", "MW", ".")).toBe("");
+    expect(convertPowerText("1.200", "kW", "MW", ".")).toBe("1.200");
+    expect(convertPowerText("1200", "kW", "MW", ",")).toBe("1,2");
+    expect(convertPowerText("1,2", "MW", "kW", ",")).toBe("1200");
+});
+
+test("pendingRefusalReasons collects simultaneous refusals only when the server returned a primary reason", () => {
+    const baseRow = {
+        entry: 1,
+        first_day: "2025-10-01",
+        export_limit_mw: null,
+        dc_capacity_mw: 1.2,
+        inverter_capacity_mw: null,
+        inverter_station_count: null,
+        state: "current" as const,
+        arrays: [
+            {
+                position: 1,
+                dc_share: "1.000000",
+                placement: "roof" as const,
+                mount: "fixed" as const,
+                tilt: 10,
+                azimuth: 180,
+                axis_azimuth: null,
+                gcr: null,
+                max_angle: null,
+                backtrack: null,
+                other_description: "",
+                bifacial: null,
+                bifaciality: null,
+                gamma_pdc: -0.0035,
+                thermal_class: "semi_integrated" as const,
+                field_sources: { azimuth: "assumed" as const },
+            },
+        ],
+        stations: [],
+        storage: {
+            present: true,
+            power_mw: null,
+            energy_mwh: null,
+            coupling: null,
+            charges_from_grid: null,
+            in_licence: null,
+            in_market_unit: null,
+        },
+        other_generation: {
+            present: true,
+            kind: "",
+            power_mw: null,
+            in_licence: null,
+            in_market_unit: null,
+        },
+        field_sources: {},
+    };
+    expect(pendingRefusalReasons(null, baseRow, "net_export")).toEqual([]);
+    expect(
+        pendingRefusalReasons("unsupported_mounting", undefined, undefined),
+    ).toEqual(["unsupported_mounting"]);
+    expect(
+        pendingRefusalReasons("unsupported_mounting", baseRow, "net_export"),
+    ).toEqual([
+        "unsupported_mounting",
+        "undeclared_array_direction",
+        "unsupported_export_limit",
+        "unsupported_site_equipment",
+    ]);
+    expect(
+        pendingRefusalReasons(
+            "unsupported_mounting",
+            { ...baseRow, export_limit_mw: 0 },
+            "ac_generation",
+        ),
+    ).toEqual([
+        "unsupported_mounting",
+        "undeclared_array_direction",
+        "missing_inverter_capacity",
+        "unsupported_export_limit",
+        "unsupported_site_equipment",
+    ]);
+    expect(
+        pendingRefusalReasons(
+            "unsupported_export_limit",
+            {
+                ...baseRow,
+                inverter_capacity_mw: 2,
+                export_limit_mw: 1,
+                storage: { ...baseRow.storage, coupling: "ac" as const },
+                arrays: [{ ...baseRow.arrays[0]!, field_sources: {} }],
+            },
+            "ac_generation",
+        ),
+    ).toEqual(["unsupported_export_limit"]);
+});
+
+test("resolveForecastNotice selects the licence-specific and write-aware unknown export limit key", () => {
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "licensed",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: true,
+        field: "licensed",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "unlicensed",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: true,
+        field: "unlicensed",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: false,
+            context: "registration",
+            licenceKind: "unlicensed",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: false,
+        field: "unlicensed",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "settings",
+            licenceKind: null,
+        }),
+    ).toEqual({
+        namespace: "PlantConfiguration",
+        key: "forecastNotice.unknown_export_limit_settings",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "unsupported_export_limit",
+            exportLimitMw: null,
+            canWrite: false,
+            context: "settings",
+            licenceKind: null,
+        }),
+    ).toEqual({
+        namespace: "PlantConfiguration",
+        key: "forecastNotice.unknown_export_limit_readonly",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "missing_inverter_capacity",
+            exportLimitMw: null,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "unlicensed_own_site",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: true,
+        field: "both",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "missing_inverter_capacity",
+            exportLimitMw: 0,
+            canWrite: true,
+            context: "registration",
+            licenceKind: "unlicensed_own_site",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: true,
+        field: "inverter",
+    });
+    expect(
+        resolveForecastNotice({
+            reason: "missing_inverter_capacity",
+            exportLimitMw: null,
+            canWrite: false,
+            context: "registration",
+            licenceKind: "unlicensed_own_site",
+        }),
+    ).toEqual({
+        namespace: "PlantOnboarding",
+        key: "unknownPowerNotice",
+        pending: false,
+        field: "agreement",
+    });
+});
+
+test("created-plant arrival is consumed once per tenant and region and cleared on refusal", () => {
+    expect(consumeCreatedPlantArrival(1, 901)).toBe(false);
+    markCreatedPlantArrival(1, 901);
+    expect(consumeCreatedPlantArrival(1, 902)).toBe(false);
+    expect(consumeCreatedPlantArrival(2, 901)).toBe(false);
+    expect(consumeCreatedPlantArrival(1, 901)).toBe(true);
+    expect(consumeCreatedPlantArrival(1, 901)).toBe(false);
+
+    markCreatedPlantArrival(1, 903);
+    expect(consumeCreatedPlantArrival(1, 903)).toBe(true);
+    expect(consumeCreatedPlantArrival(1, 903)).toBe(false);
 });

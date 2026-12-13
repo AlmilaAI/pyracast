@@ -55,30 +55,28 @@ def declaration(**changes: object) -> dict[str, object]:
         "name": "Istanbul plant",
         "latitude": 41.0082,
         "longitude": 28.9784,
-        "mounting_type": "fixed",
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "production_start": "2026-06-01",
         "dc_capacity_mw": 100,
-        "export_limit_mw": 80,
-        "licence_kind": "licensed",
+        "permitted_power_mw": 80,
+        "licence_choice": "licensed",
         "seller": "self",
+        "site_equipment": "none",
         **changes,
     }
 
 
-@pytest.mark.parametrize("first_day", [None, "2026-09-01"])
 def test_site_capacity_defaults_to_production_start(
-    workspace: tuple[System, Client, str], first_day: str | None
+    workspace: tuple[System, Client, str],
 ) -> None:
     _, client, path = workspace
-    payload = declaration()
-    if first_day is not None:
-        payload["capacities_from"] = first_day
-    response = client.post(path, payload, content_type="application/json")
+    response = client.post(path, declaration(), content_type="application/json")
 
     assert response.status_code == 201, response.content
     plant = response.json()["plant"]
     assert plant["parameters"]["production_start"] == "2026-06-01"
-    assert plant["capacity"]["rows"][0]["first_day"] == (first_day or "2026-06-01")
+    assert plant["capacity"]["rows"][0]["first_day"] == "2026-06-01"
     stored = PlantSubmission.objects.values("production_start").get(plant_id=plant["id"])
     assert stored["production_start"] == date(2026, 6, 1)
 
@@ -87,7 +85,6 @@ def test_site_capacity_defaults_to_production_start(
     ("field", "value", "message"),
     [
         ("production_start", "2026-12-11", "Choose today or an earlier day."),
-        ("capacities_from", "2026-05-31", BEFORE_PRODUCTION),
         ("eic", "48W00", "Enter 16 characters."),
         ("eic", "48W00000000012_4", "Use only letters A-Z, digits or hyphens."),
         ("eic", "48w\u0131000000001234", "Use only letters A-Z, digits or hyphens."),
@@ -179,7 +176,11 @@ def test_the_customer_api_cannot_confirm_a_plant_code_as_registered(
 
 @pytest.mark.parametrize(
     ("component", "prop"),
-    [("NewSiteInput", "eic"), ("NewPlantInput", "eic"), ("PlantCodeOperationInput", "code")],
+    [
+        ("SiteRegistrationInput", "eic"),
+        ("PlantRegistrationInput", "eic"),
+        ("PlantCodeOperationInput", "code"),
+    ],
 )
 def test_the_api_describes_the_plant_code_without_a_length_cap(component: str, prop: str) -> None:
     assert components()[component]["properties"][prop] == {

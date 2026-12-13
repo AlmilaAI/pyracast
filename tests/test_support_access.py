@@ -505,6 +505,7 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "market-participant/balance-groups/", "POST"): INVALID,
     (TENANT + "sites/", "POST"): INVALID,
     (TENANT + "sites/location-check/", "POST"): INVALID,
+    (TENANT + "sites/preview/", "POST"): INVALID,
     (REGION, "DELETE"): NOT_FOUND,
     (REGION + "location-change-requests/", "POST"): NOT_FOUND,
     (REGION + "location-change-requests/<int:request_id>/withdraw/", "POST"): NOT_FOUND,

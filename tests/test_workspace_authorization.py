@@ -22,11 +22,11 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations
-from pyracast.plants.sites import submit_site
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.notifications import member_set
+from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

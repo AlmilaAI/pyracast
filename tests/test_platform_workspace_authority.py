@@ -32,7 +32,6 @@ from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantCapacityRow, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.admin_setup import form_fields
@@ -41,6 +40,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import System, declared_start, make_system, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.outbox import deliver_mail
+from tests.support.sites import submit_site
 from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, open_path, support_headers
 from tests.support.weather_loads import AS_OF, HOUR, WeatherScenario, history_load, history_rows

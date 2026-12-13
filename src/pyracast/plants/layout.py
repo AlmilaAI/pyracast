@@ -41,6 +41,7 @@ __all__ = [
     "canonical_layout_rows",
     "dated_layouts",
     "dated_layouts_if_computable",
+    "layout_all_refusals",
     "layout_filters",
     "layout_refusal",
     "layout_refusal_reasons",
@@ -225,6 +226,56 @@ def layout_refusal(
         ):
             return MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT
     return None
+
+
+def layout_all_refusals(
+    rows: Sequence[Row], measurement_basis: MeasurementBasis | str
+) -> tuple[MethodIssueStatus, ...]:
+    """Every customer-facing layout refusal that applies simultaneously to ``rows``."""
+    basis = MeasurementBasis(measurement_basis)
+    if not rows or any(not row.arrays for row in rows):
+        return ()
+    reasons: list[MethodIssueStatus] = []
+    if any(
+        array.mount in (MountKind.DUAL_AXIS, MountKind.OTHER)
+        for row in rows
+        for array in row.arrays
+    ):
+        reasons.append(MethodIssueStatus.UNSUPPORTED_MOUNTING)
+    if any(
+        array.mount == MountKind.FIXED
+        and (array.azimuth is None or array.provenance.get("azimuth") == "assumed")
+        for row in rows
+        for array in row.arrays
+    ):
+        reasons.append(MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION)
+    if basis == MeasurementBasis.NET_EXPORT:
+        if any(not _positive_finite(row.export_limit_mw) for row in rows):
+            reasons.append(MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT)
+        if any(row.storage.present is True or row.other_generation.present is True for row in rows):
+            reasons.append(MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT)
+    else:
+        if any(not _positive_finite(row.inverter_capacity_mw) for row in rows):
+            reasons.append(MethodIssueStatus.MISSING_INVERTER_CAPACITY)
+        if any(
+            row.export_limit_mw is not None
+            and (
+                not isfinite(row.export_limit_mw)
+                or (
+                    row.inverter_capacity_mw is not None
+                    and row.export_limit_mw < row.inverter_capacity_mw
+                )
+                or (row.inverter_capacity_mw is None and row.export_limit_mw <= 0)
+            )
+            for row in rows
+        ):
+            reasons.append(MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT)
+        if any(
+            row.storage.present is True and row.storage.coupling != StorageCoupling.AC
+            for row in rows
+        ):
+            reasons.append(MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT)
+    return tuple(reasons)
 
 
 @dataclass(frozen=True)

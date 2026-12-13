@@ -79,14 +79,25 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await expect(latitude).toHaveValue("41.0082");
     await expect(longitude).toHaveValue("28.9784");
     expect(await paste(longitude, "41.0082, 28.9784")).toBe(true);
-    await page.getByLabel(/^Panel capacity/).fill("12");
-    await page.getByLabel(/^Grid export limit/).fill("10");
-    const mounting = page.getByLabel(/^Mounting/);
-    await expect(mounting).toHaveValue("");
-    await mounting.selectOption("fixed");
-    await page.getByLabel(/^Production start date/).fill("2025-10-23");
-    await page.getByLabel(/^Licence status/).selectOption("licensed");
-    await page.getByLabel(/^Who sells the electricity/).selectOption("self");
+    const mount = page.getByLabel(/^How is the plant built/);
+    await expect(mount).toHaveValue("");
+    await mount.selectOption("ground_fixed");
+    await page
+        .getByLabel(/^Which way do the panels face/)
+        .selectOption("not_sure");
+    await page
+        .getByLabel(/^Does the plant hold a generation licence/)
+        .selectOption("licensed");
+    await page
+        .getByLabel(/^Who sells the energy it gives to the grid/)
+        .selectOption("self");
+    await page.getByLabel(/^Total panel power/).fill("12");
+    await page
+        .getByLabel(/^Power in licence or connection agreement/)
+        .fill("10");
+    await page
+        .getByLabel(/^When did the plant start producing/)
+        .fill("2025-10-23");
     await page.getByLabel(/^EIC code/).fill("40W0000000000014");
     await expect(
         page.getByLabel(/^Panel tilt|^Panel azimuth|^Time zone/),

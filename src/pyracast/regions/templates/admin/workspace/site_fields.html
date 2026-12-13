@@ -14,6 +14,43 @@
     {% if form.reason %}{% include "admin/workspace/field.html" with field=form.reason wide=True %}{% endif %}
   </div>
 </fieldset>
+{% if form.mount_card %}
+<fieldset class="group">
+  <legend>{% translate "How it is built" %}</legend>
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.mount_card %}
+    {% include "admin/workspace/field.html" with field=form.direction %}
+    {% include "admin/workspace/field.html" with field=form.mount_other wide=True %}
+  </div>
+</fieldset>
+<fieldset class="group">
+  <legend>{% translate "Licence and sales" %}</legend>
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.licence_choice %}
+    {% include "admin/workspace/field.html" with field=form.seller %}
+    {% include "admin/workspace/field.html" with field=form.seller_other wide=True %}
+    {% if form.eic %}
+    {% include "admin/workspace/field.html" with field=form.eic %}
+    {% if form.offers_eic_confirmation %}
+    <div class="field field--check field--wide">
+      {{ form.eic_confirmed_as_registered }}
+      {{ form.eic_confirmed_as_registered.label_tag }}
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+</fieldset>
+<fieldset class="group">
+  <legend id="capacity-title">{% translate "Size" %}</legend>
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.dc_capacity_mw %}
+    {% include "admin/workspace/field.html" with field=form.permitted_power_mw %}
+    {% include "admin/workspace/field.html" with field=form.surplus_to_grid %}
+    {% include "admin/workspace/field.html" with field=form.production_start %}
+    {% include "admin/workspace/field.html" with field=form.site_equipment wide=True %}
+  </div>
+</fieldset>
+{% else %}
 {% if form.dc_capacity_mw %}
 <fieldset class="group">
   <legend id="capacity-title">{% translate "Capacity" %}</legend>
@@ -51,4 +88,5 @@
     {% include "admin/workspace/field.html" with field=form.seller %}
   </div>
 </fieldset>
+{% endif %}
 {% endif %}

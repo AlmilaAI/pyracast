@@ -36,8 +36,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     client, base, plant = setup_plant()
     configuration = plant["current_configuration"]
-    assert plant["parameters"]["mounting_type"] == "fixed"
-    assert plant["capacity"]["rows"][0]["arrays"][0]["mount"] == "fixed"
+    assert plant["parameters"]["mounting_type"] == "tracking"
+    assert plant["capacity"]["rows"][0]["arrays"][0]["mount"] == "single_axis"
     assert "eic" not in configuration
     assert plant["market_code"] is None
     values = {
@@ -101,13 +101,13 @@ def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() ->
         base,
         {
             "name": "Browser plant",
+            "mount_card": "tracker",
             "dc_capacity_mw": 130,
-            "export_limit_mw": 100,
-            "measurement_basis": "net_export",
-            "mounting_type": "tracking",
+            "permitted_power_mw": 100,
             "production_start": "2025-01-01",
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -166,14 +166,14 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
         base,
         {
             "name": "New plant",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "dc_capacity_mw": 130,
-            "inverter_capacity_mw": 100,
-            "export_limit_mw": 100,
-            "measurement_basis": "net_export",
-            "mounting_type": "fixed",
+            "permitted_power_mw": 100,
             "production_start": plant_today(),
-            "licence_kind": "licensed",
-            "seller": "self",
+            "licence_choice": "unlicensed_own_site",
+            "surplus_to_grid": "yes",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -423,46 +423,44 @@ def test_plant_creation_requires_regime_answers_and_accepts_optional_feeds_consu
     base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
     payload = {
         "name": "Direct Regime Plant",
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": 10.0,
-        "export_limit_mw": 8.0,
-        "measurement_basis": "net_export",
-        "mounting_type": "fixed",
+        "permitted_power_mw": 8.0,
         "production_start": plant_today().isoformat(),
+        "site_equipment": "none",
     }
 
     missing = client.post(base, payload, content_type="application/json")
     assert missing.status_code == 400
-    assert "licence_kind" in missing.json()["fields"]
-    assert "seller" in missing.json()["fields"]
+    assert "licence_choice" in missing.json()["fields"]
 
     mismatched = client.post(
         base,
-        {**payload, "licence_kind": "licensed", "seller": "none"},
+        {**payload, "licence_choice": "licensed", "seller": "none"},
         content_type="application/json",
     )
     assert mismatched.status_code == 400
     assert "seller" in mismatched.json()["fields"]
 
-    licensed_consumer = client.post(
+    licensed_surplus = client.post(
         base,
         {
             **payload,
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "self",
-            "feeds_consumer_at_connection_point": False,
+            "surplus_to_grid": "yes",
         },
         content_type="application/json",
     )
-    assert licensed_consumer.status_code == 400
-    assert "feeds_consumer_at_connection_point" in licensed_consumer.json()["fields"]
+    assert licensed_surplus.status_code == 400
+    assert "surplus_to_grid" in licensed_surplus.json()["fields"]
 
     created = client.post(
         base,
         {
             **payload,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": False,
+            "licence_choice": "unlicensed_all_grid",
         },
         content_type="application/json",
     )

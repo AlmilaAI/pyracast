@@ -884,6 +884,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/sites/preview/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_sites_preview_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/trash/regions/": {
         parameters: {
             query?: never;
@@ -952,6 +968,19 @@ export interface components {
         };
         ApprovalInput: {
             review_fingerprint: string;
+        };
+        ArrayOverrideInput: {
+            position: number;
+            /** Format: decimal */
+            dc_share?: string;
+            placement?: components["schemas"]["ArrayPlacementEnum"];
+            /** Format: double */
+            tilt?: number;
+            /** Format: double */
+            azimuth?: number;
+            /** Format: double */
+            gamma_pdc?: number;
+            thermal_class?: components["schemas"]["ThermalClassEnum"];
         };
         /**
          * @description * `ground` - Ground
@@ -2140,6 +2169,14 @@ export interface components {
                 | null;
         };
         /**
+         * @description * `roof` - On a roof
+         *     * `ground_fixed` - On land, fixed
+         *     * `tracker` - On land, sun-tracking
+         *     * `other` - Something else
+         * @enum {string}
+         */
+        MountCardEnum: "roof" | "ground_fixed" | "tracker" | "other";
+        /**
          * @description * `fixed` - Fixed
          *     * `single_axis` - Single-axis tracker
          *     * `dual_axis` - Dual-axis tracker
@@ -2161,52 +2198,6 @@ export interface components {
             state: "needs_review";
             id: number;
             code: string;
-        };
-        NewPlantInput: {
-            name: string;
-            /** Format: double */
-            inverter_capacity_mw?: number | null;
-            /** @default net_export */
-            measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
-            mounting_type: components["schemas"]["MountingTypeEnum"];
-            /** Format: date */
-            production_start: string;
-            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
-            eic?: string;
-            /** Format: double */
-            dc_capacity_mw: number;
-            /** Format: double */
-            export_limit_mw: number;
-            /** Format: date */
-            capacities_from?: string;
-            licence_kind: components["schemas"]["LicenceKindEnum"];
-            seller: components["schemas"]["SellerKindEnum"];
-            feeds_consumer_at_connection_point?: boolean | null;
-        };
-        NewSiteInput: {
-            /** Format: double */
-            latitude: number;
-            /** Format: double */
-            longitude: number;
-            name: string;
-            /** Format: double */
-            inverter_capacity_mw?: number | null;
-            /** @default net_export */
-            measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
-            mounting_type: components["schemas"]["MountingTypeEnum"];
-            /** Format: date */
-            production_start: string;
-            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
-            eic?: string;
-            /** Format: double */
-            dc_capacity_mw: number;
-            /** Format: double */
-            export_limit_mw: number;
-            /** Format: date */
-            capacities_from?: string;
-            licence_kind: components["schemas"]["LicenceKindEnum"];
-            seller: components["schemas"]["SellerKindEnum"];
-            feeds_consumer_at_connection_point?: boolean | null;
         };
         NoPlantCodeConnectionOutput: {
             /**
@@ -2574,6 +2565,32 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["TrashedRegionOutput"][];
         };
+        /**
+         * @description * `south` - South
+         *     * `south_east` - South-east
+         *     * `south_west` - South-west
+         *     * `east` - East
+         *     * `west` - West
+         *     * `north_east` - North-east
+         *     * `north_west` - North-west
+         *     * `north` - North
+         *     * `east_west` - East and west (both)
+         *     * `several_directions` - Several directions
+         *     * `not_sure` - Not sure
+         * @enum {string}
+         */
+        PanelDirectionEnum:
+            | "south"
+            | "south_east"
+            | "south_west"
+            | "east"
+            | "west"
+            | "north_east"
+            | "north_west"
+            | "north"
+            | "east_west"
+            | "several_directions"
+            | "not_sure";
         PerformanceDay: {
             /** Format: date */
             date: string;
@@ -2961,6 +2978,43 @@ export interface components {
                 | null;
             /** Format: date */
             production_start: string;
+        };
+        PlantRegistrationInput: {
+            name: string;
+            mount_card: components["schemas"]["MountCardEnum"];
+            direction?:
+                | (
+                      | components["schemas"]["PanelDirectionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** @default  */
+            mount_other?: string | null;
+            licence_choice: components["schemas"]["RegistrationLicenceChoiceEnum"];
+            seller?:
+                | (
+                      | components["schemas"]["SellerKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** @default  */
+            seller_other?: string | null;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
+            eic?: string;
+            /** Format: double */
+            dc_capacity_mw: number;
+            /** Format: double */
+            permitted_power_mw?: number | null;
+            surplus_to_grid?:
+                | (
+                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            production_start: string;
+            site_equipment: components["schemas"]["SiteEquipmentChoiceEnum"];
+            array_overrides?: components["schemas"]["ArrayOverrideInput"][];
         };
         PlantResultConfigurationOutput: {
             id: number;
@@ -3510,6 +3564,74 @@ export interface components {
          * @enum {string}
          */
         RegionStatusEnum: "pending" | "approved" | "suspended" | "rejected";
+        /**
+         * @description * `licensed` - Licensed
+         *     * `unlicensed_own_site` - Unlicensed, its own site uses the energy first
+         *     * `unlicensed_all_grid` - Unlicensed, all its energy goes to the grid
+         * @enum {string}
+         */
+        RegistrationLicenceChoiceEnum:
+            "licensed" | "unlicensed_own_site" | "unlicensed_all_grid";
+        /**
+         * @description * `export_limit` - Grid export limit
+         *     * `inverter_capacity` - Inverter power (AC)
+         *     * `market_code` - Market (EIC) code
+         * @enum {string}
+         */
+        RegistrationNotKnownEnum:
+            "export_limit" | "inverter_capacity" | "market_code";
+        RegistrationPreviewOutput: {
+            timezone: string;
+            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            measurement_basis_source: components["schemas"]["ValueSourceEnum"];
+            arrays: components["schemas"]["CapacityArrayOutput"][];
+            /** Format: double */
+            inverter_capacity_mw: number | null;
+            inverter_capacity_source:
+                | (
+                      | components["schemas"]["ValueSourceEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: double */
+            export_limit_mw: number | null;
+            export_limit_source:
+                | (
+                      | components["schemas"]["ValueSourceEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            seller: components["schemas"]["SellerKindEnum"];
+            seller_source: components["schemas"]["ValueSourceEnum"];
+            grid_level:
+                | (
+                      | components["schemas"]["GridLevelEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            grid_level_source:
+                | (
+                      | components["schemas"]["ValueSourceEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            forecast_unavailable_reason:
+                | (
+                      | components["schemas"]["ForecastUnavailableReasonEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            forecast_unavailable_reasons: components["schemas"]["ForecastUnavailableReasonEnum"][];
+            not_known: components["schemas"]["RegistrationNotKnownEnum"][];
+            warnings: components["schemas"]["RegistrationWarningEnum"][];
+        };
+        /**
+         * @description * `dc_capacity_high` - Panel power is over 1,000 MWp.
+         *     * `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power.
+         * @enum {string}
+         */
+        RegistrationWarningEnum:
+            "dc_capacity_high" | "export_limit_above_panels";
         RejectionInput: {
             reason: string;
         };
@@ -3805,6 +3927,15 @@ export interface components {
          * @enum {string}
          */
         SiteAttentionEnum: "setup_incomplete" | "review_rejected" | "suspended";
+        /**
+         * @description * `none` - No
+         *     * `storage` - A battery
+         *     * `other_generation` - Other generation
+         *     * `both` - Both
+         * @enum {string}
+         */
+        SiteEquipmentChoiceEnum:
+            "none" | "storage" | "other_generation" | "both";
         SiteOutput: {
             readonly id: number;
             readonly name: string;
@@ -3845,6 +3976,88 @@ export interface components {
                 | null;
             readonly reminder:
                 components["schemas"]["ReminderSummaryOutput"] | null;
+        };
+        SitePreviewInput: {
+            /** Format: double */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            name: string;
+            mount_card: components["schemas"]["MountCardEnum"];
+            direction?:
+                | (
+                      | components["schemas"]["PanelDirectionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** @default  */
+            mount_other?: string | null;
+            licence_choice: components["schemas"]["RegistrationLicenceChoiceEnum"];
+            seller?:
+                | (
+                      | components["schemas"]["SellerKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** @default  */
+            seller_other?: string | null;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
+            eic?: string;
+            /** Format: double */
+            dc_capacity_mw: number;
+            /** Format: double */
+            permitted_power_mw?: number | null;
+            surplus_to_grid?:
+                | (
+                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            production_start: string;
+            site_equipment: components["schemas"]["SiteEquipmentChoiceEnum"];
+            array_overrides?: components["schemas"]["ArrayOverrideInput"][];
+        };
+        SiteRegistrationInput: {
+            /** Format: double */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            name: string;
+            mount_card: components["schemas"]["MountCardEnum"];
+            direction?:
+                | (
+                      | components["schemas"]["PanelDirectionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** @default  */
+            mount_other?: string | null;
+            licence_choice: components["schemas"]["RegistrationLicenceChoiceEnum"];
+            seller?:
+                | (
+                      | components["schemas"]["SellerKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** @default  */
+            seller_other?: string | null;
+            /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
+            eic?: string;
+            /** Format: double */
+            dc_capacity_mw: number;
+            /** Format: double */
+            permitted_power_mw?: number | null;
+            surplus_to_grid?:
+                | (
+                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            production_start: string;
+            site_equipment: components["schemas"]["SiteEquipmentChoiceEnum"];
+            array_overrides?: components["schemas"]["ArrayOverrideInput"][];
         };
         /**
          * @description * `daylight` - daylight
@@ -3900,6 +4113,13 @@ export interface components {
         SupportEditingInput: {
             editing: boolean;
         };
+        /**
+         * @description * `yes` - Yes
+         *     * `no` - No
+         *     * `not_sure` - Not sure
+         * @enum {string}
+         */
+        SurplusToGridEnum: "yes" | "no" | "not_sure";
         /**
          * @description * `single_rate` - Single-rate
          *     * `time_of_use` - Three-time
@@ -5793,7 +6013,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewPlantInput"];
+                "application/json": components["schemas"]["PlantRegistrationInput"];
             };
         };
         responses: {
@@ -8525,7 +8745,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewSiteInput"];
+                "application/json": components["schemas"]["SiteRegistrationInput"];
             };
         };
         responses: {
@@ -8653,6 +8873,76 @@ export interface operations {
             };
             /** @description Too many requests; Retry-After gives the seconds to wait. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_sites_preview_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SitePreviewInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationPreviewOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

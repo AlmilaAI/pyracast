@@ -14,7 +14,6 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantCapacityRow
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
@@ -23,6 +22,7 @@ from tests.support.errors import raises_code
 from tests.support.ob4 import SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant
+from tests.support.sites import submit_site
 from tests.support.trash_operations import sibling, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -211,12 +211,14 @@ def test_a_location_already_in_the_portfolio_names_the_plant_that_holds_it() -> 
             "name": "Second",
             "latitude": 37,
             "longitude": 31,
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "dc_capacity_mw": 4,
-            "export_limit_mw": 4,
+            "permitted_power_mw": 4,
             "production_start": "2025-10-23",
-            "mounting_type": "fixed",
-            "licence_kind": "licensed",
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )

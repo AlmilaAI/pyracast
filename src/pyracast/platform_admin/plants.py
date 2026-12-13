@@ -22,7 +22,6 @@ from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.eic import EicRefusal, RefusedEic, check_eic, normalize_eic
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.metering.plant_codes import plant_code_state, propose_code
 from pyracast.method_forecasts.capacity_save import revise_pending_declaration
 from pyracast.method_forecasts.operator import ALTITUDE_REQUIRED, FORECAST_DETAILS_CHANGED
 from pyracast.plants.capacity import (
@@ -39,16 +38,27 @@ from pyracast.plants.capacity import (
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
-    LicenceKind,
     MeasurementBasis,
     MountingType,
     Plant,
     SellerKind,
 )
 from pyracast.plants.parameters import MOUNTING_REQUIRED, PRODUCTION_START_REQUIRED, declaration
-from pyracast.plants.regime_api import LICENCE_KIND_REQUIRED, SELLER_REQUIRED
-from pyracast.plants.site_api import NewSiteInput, SiteInput
-from pyracast.plants.sites import submit_site
+from pyracast.plants.regime import LICENSED_SELLERS
+from pyracast.plants.registration import register_plant
+from pyracast.plants.registration_rules import (
+    CHOOSE_ONE,
+    MountCard,
+    PanelDirection,
+    RegistrationLicenceChoice,
+    SiteEquipmentChoice,
+    SurplusToGrid,
+)
+from pyracast.plants.site_api import (
+    SiteInput,
+    SiteRegistrationInput,
+    propose_registration_eic,
+)
 from pyracast.platform_admin.forms import add_refusal, form_data, form_page, submitted
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import canonical_coordinate, correct_location, validate_location
@@ -120,7 +130,7 @@ def _coordinate_input() -> forms.TextInput:
     )
 
 
-class SiteForm(forms.Form):
+class _PlantFormBase(forms.Form):
     name = forms.CharField(label=gettext_lazy("Plant name"))
     latitude = PlantNumberField(
         label=gettext_lazy("Latitude (°)"),
@@ -129,23 +139,6 @@ class SiteForm(forms.Form):
     longitude = PlantNumberField(
         label=gettext_lazy("Longitude (°)"),
         widget=_coordinate_input(),
-    )
-    export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"), error=POSITIVE_CAPACITY)
-    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), error=POSITIVE_CAPACITY)
-    production_start = forms.DateField(
-        label=gettext_lazy("Production start date"),
-        widget=_date_input(),
-        error_messages={"required": PRODUCTION_START_REQUIRED},
-    )
-    capacities_from = forms.DateField(
-        label=gettext_lazy("These values apply from (optional)"),
-        required=False,
-        widget=_date_input(),
-    )
-    mounting_type = forms.ChoiceField(
-        label=gettext_lazy("Mounting"),
-        choices=[("", gettext_lazy("Choose the panel mounting.")), *MountingType.choices],
-        error_messages=dict.fromkeys(("required", "invalid_choice"), MOUNTING_REQUIRED),
     )
     eic = forms.CharField(
         label=gettext_lazy("EIC code (optional)"),
@@ -164,14 +157,8 @@ class SiteForm(forms.Form):
         required=False,
         initial=False,
     )
-    site_serializer: ClassVar[type[SiteInput]] = SiteInput
-    site: SiteInput
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        today = local_day(timezone.now(), ISTANBUL_ZONE).isoformat()
-        for name in ("production_start", "capacities_from"):
-            self.fields[name].widget.attrs["max"] = today
+    site_serializer: ClassVar[type[serializers.Serializer[Any]]]
+    site: Any
 
     @property
     def offers_eic_confirmation(self) -> bool:
@@ -202,20 +189,106 @@ class SiteForm(forms.Form):
         return data
 
 
-class NewSiteForm(SiteForm):
-    site_serializer: ClassVar[type[SiteInput]] = NewSiteInput
-    site: NewSiteInput
+class SiteForm(_PlantFormBase):
+    export_limit_mw = _number(gettext_lazy("Grid export limit (MW)"), error=POSITIVE_CAPACITY)
+    dc_capacity_mw = _number(gettext_lazy("Panel capacity (MWp)"), error=POSITIVE_CAPACITY)
+    production_start = forms.DateField(
+        label=gettext_lazy("Production start date"),
+        widget=_date_input(),
+        error_messages={"required": PRODUCTION_START_REQUIRED},
+    )
+    capacities_from = forms.DateField(
+        label=gettext_lazy("These values apply from (optional)"),
+        required=False,
+        widget=_date_input(),
+    )
+    mounting_type = forms.ChoiceField(
+        label=gettext_lazy("Mounting"),
+        choices=[("", gettext_lazy("Choose the panel mounting.")), *MountingType.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), MOUNTING_REQUIRED),
+    )
+    site_serializer: ClassVar[type[SiteInput]] = SiteInput
+    site: SiteInput
 
-    licence_kind = forms.ChoiceField(
-        label=gettext_lazy("Licence status"),
-        choices=[("", gettext_lazy("Choose licensed or unlicensed.")), *LicenceKind.choices],
-        error_messages=dict.fromkeys(("required", "invalid_choice"), LICENCE_KIND_REQUIRED),
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        today = local_day(timezone.now(), ISTANBUL_ZONE).isoformat()
+        for name in ("production_start", "capacities_from"):
+            self.fields[name].widget.attrs["max"] = today
+
+
+class NewSiteForm(_PlantFormBase):
+    site_serializer: ClassVar[type[SiteRegistrationInput]] = SiteRegistrationInput
+    site: SiteRegistrationInput
+
+    mount_card = forms.ChoiceField(
+        label=gettext_lazy("How is the plant built?"),
+        choices=[("", gettext_lazy("Choose one.")), *MountCard.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), CHOOSE_ONE),
+    )
+    direction = forms.ChoiceField(
+        label=gettext_lazy("Which way do the panels face?"),
+        required=False,
+        choices=[("", gettext_lazy("Choose")), *PanelDirection.choices],
+        error_messages={"invalid_choice": CHOOSE_ONE},
+    )
+    mount_other = forms.CharField(
+        label=gettext_lazy("Describe in one sentence how the panels are mounted."),
+        required=False,
+        max_length=300,
+    )
+    licence_choice = forms.ChoiceField(
+        label=gettext_lazy("Does the plant hold a generation licence?"),
+        choices=[("", gettext_lazy("Choose one.")), *RegistrationLicenceChoice.choices],
+        error_messages=dict.fromkeys(("required", "invalid_choice"), CHOOSE_ONE),
     )
     seller = forms.ChoiceField(
-        label=gettext_lazy("Who sells the electricity?"),
-        choices=[("", gettext_lazy("Choose who sells the electricity.")), *SellerKind.choices],
-        error_messages=dict.fromkeys(("required", "invalid_choice"), SELLER_REQUIRED),
+        label=gettext_lazy("Who sells the energy it gives to the grid?"),
+        required=False,
+        choices=[
+            ("", gettext_lazy("Not applicable")),
+            *(
+                (kind, SellerKind(kind).label)
+                for kind in ("self", "aggregator", "other")
+                if kind in LICENSED_SELLERS
+            ),
+        ],
     )
+    seller_other = forms.CharField(
+        label=gettext_lazy("Describe in one sentence who sells the energy."),
+        required=False,
+        max_length=200,
+    )
+    dc_capacity_mw = _number(gettext_lazy("Total panel power (DC, MWp)"), error=POSITIVE_CAPACITY)
+    permitted_power_mw = _number(
+        gettext_lazy("Power in licence or connection agreement (MW, optional)"),
+        required=False,
+        error=POSITIVE_CAPACITY,
+    )
+    surplus_to_grid = forms.ChoiceField(
+        label=gettext_lazy("Does the surplus go to the grid? (own site first)"),
+        required=False,
+        choices=[("", gettext_lazy("Not applicable")), *SurplusToGrid.choices],
+        error_messages={"invalid_choice": CHOOSE_ONE},
+    )
+    production_start = forms.DateField(
+        label=gettext_lazy("When did the plant start producing?"),
+        widget=_date_input(),
+        error_messages={"required": PRODUCTION_START_REQUIRED},
+    )
+    site_equipment = forms.ChoiceField(
+        label=gettext_lazy(
+            "Is there energy storage (a battery) or other generation (wind, cogeneration) on site?"
+        ),
+        choices=SiteEquipmentChoice.choices,
+        initial=SiteEquipmentChoice.NONE,
+        error_messages=dict.fromkeys(("required", "invalid_choice"), CHOOSE_ONE),
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        today = local_day(timezone.now(), ISTANBUL_ZONE).isoformat()
+        self.fields["production_start"].widget.attrs["max"] = today
 
 
 class PlantDetailsForm(SiteForm):
@@ -389,27 +462,19 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
                 actor = User.objects.select_for_update(no_key=True).get(
                     pk=cast(User, request.user).pk
                 )
-                region = submit_site(
-                    Platform(actor),
+                access = Platform(actor)
+                plant = register_plant(
+                    access,
                     tenant.pk,
-                    form.site.parameters(),
-                    form.site.capacity_values(),
-                    regime=form.site.initial_regime(),
-                    **form.site.location(),
-                )
-                if eic := form.site.validated_data.get("eic", ""):
-                    plant = Plant.objects.get(region=region)
-                    propose_code(
-                        Platform(actor),
+                    form.site.registration_answers(),
+                    location=form.site.location(),
+                    on_plant_created=propose_registration_eic(
+                        access,
                         tenant.pk,
-                        region.pk,
-                        plant.pk,
-                        eic,
-                        plant_code_state(plant).version,
                         confirmed_as_registered=form.cleaned_data["eic_confirmed_as_registered"],
-                        from_creation=True,
-                        field="eic",
-                    )
+                    ),
+                )
+                region = plant.region
         except Tenant.DoesNotExist as missing:
             raise Http404 from missing
         messages.success(

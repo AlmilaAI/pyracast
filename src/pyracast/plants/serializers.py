@@ -49,7 +49,7 @@ from pyracast.plants.layout import LAYOUT_REFUSALS, layout_refusal, simple_assum
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
     ArrayPlacement,
-    LicenceKind,
+    GridLevel,
     MeasurementBasis,
     MountingType,
     MountKind,
@@ -60,12 +60,14 @@ from pyracast.plants.models import (
     SellerKind,
     StorageCoupling,
     ThermalClass,
+    ValueSource,
 )
 from pyracast.plants.parameters import (
     MOUNTING_REQUIRED,
     PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
+    without_negative_zero,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -77,13 +79,23 @@ from pyracast.plants.plan_comparison import (
 )
 from pyracast.plants.plan_financial_scenario import PlanFinancialScenario
 from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT, ROW_TIME_INVALID
-from pyracast.plants.regime import InitialRegime
 from pyracast.plants.regime_api import (
-    LICENCE_KIND_REQUIRED,
-    SELLER_REQUIRED,
     RegimeOutput,
     serialize_plant_regime,
-    validate_initial_regime_attrs,
+)
+from pyracast.plants.registration_rules import (
+    CHOOSE_ONE,
+    OVERRIDES_NOT_ALLOWED,
+    ArrayOverride,
+    BuiltRegistration,
+    MountCard,
+    PanelDirection,
+    RegistrationAnswers,
+    RegistrationLicenceChoice,
+    RegistrationNotKnown,
+    RegistrationWarning,
+    SiteEquipmentChoice,
+    SurplusToGrid,
 )
 
 
@@ -193,30 +205,120 @@ class PlantInput(PlantParametersInput):
         )
 
 
-class NewPlantInput(PlantInput):
-    licence_kind = serializers.ChoiceField(
-        choices=LicenceKind.choices,
-        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), LICENCE_KIND_REQUIRED),
+class PermittedPowerField(FiniteFloat):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            min_value=0,
+            allow_null=True,
+            error_messages=dict.fromkeys(("invalid", "min_value"), POSITIVE_CAPACITY),
+            **kwargs,
+        )
+
+    def to_internal_value(self, data: Any) -> float:
+        value = super().to_internal_value(data)
+        if not isfinite(value) or value <= 0:
+            raise serializers.ValidationError(POSITIVE_CAPACITY)
+        return value
+
+
+class ArrayOverrideInput(InputSerializer):
+    position = serializers.IntegerField(min_value=1)
+    dc_share = serializers.DecimalField(max_digits=7, decimal_places=6, required=False)
+    placement = serializers.ChoiceField(choices=ArrayPlacement.choices, required=False)
+    tilt = FiniteFloat(min_value=0, max_value=90, required=False)
+    azimuth = FiniteFloat(min_value=0, max_value=360, required=False)
+    gamma_pdc = FiniteFloat(required=False)
+    thermal_class = serializers.ChoiceField(choices=ThermalClass.choices, required=False)
+
+
+class PlantRegistrationInput(InputSerializer):
+    name = PlantName()
+    mount_card = serializers.ChoiceField(
+        choices=MountCard.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), CHOOSE_ONE),
+    )
+    direction = serializers.ChoiceField(
+        choices=PanelDirection.choices,
+        required=False,
+        allow_null=True,
+        default=None,
+        error_messages={"invalid_choice": CHOOSE_ONE},
+    )
+    mount_other = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, allow_null=True, default=""
+    )
+    licence_choice = serializers.ChoiceField(
+        choices=RegistrationLicenceChoice.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), CHOOSE_ONE),
     )
     seller = serializers.ChoiceField(
         choices=SellerKind.choices,
-        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), SELLER_REQUIRED),
+        required=False,
+        allow_null=True,
+        default=None,
     )
-    feeds_consumer_at_connection_point = serializers.BooleanField(
-        required=False, allow_null=True, default=None
+    seller_other = serializers.CharField(
+        max_length=200, required=False, allow_blank=True, allow_null=True, default=""
+    )
+    eic = DeclaredEicField(required=False, allow_blank=True)
+    dc_capacity_mw = CapacityValueField()
+    permitted_power_mw = PermittedPowerField(required=False, default=None)
+    surplus_to_grid = serializers.ChoiceField(
+        choices=SurplusToGrid.choices,
+        required=False,
+        allow_null=True,
+        default=None,
+        error_messages={"invalid_choice": CHOOSE_ONE},
+    )
+    production_start = serializers.DateField(
+        error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
+    )
+    site_equipment = serializers.ChoiceField(
+        choices=SiteEquipmentChoice.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), CHOOSE_ONE),
+    )
+    array_overrides = serializers.ListField(
+        child=ArrayOverrideInput(), required=False, default=list
     )
 
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        attrs = super().validate(attrs)
-        validate_initial_regime_attrs(attrs)
-        return attrs
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if (
+            isinstance(data, dict)
+            and data.get("mount_card") in (MountCard.TRACKER, MountCard.OTHER)
+            and data.get("array_overrides")
+        ):
+            raise serializers.ValidationError({"array_overrides": [OVERRIDES_NOT_ALLOWED]})
+        return super().to_internal_value(data)
 
-    def initial_regime(self) -> InitialRegime:
+    def registration_answers(self) -> RegistrationAnswers:
         data = self.validated_data
-        return InitialRegime(
-            licence_kind=data["licence_kind"],
-            seller=data["seller"],
-            feeds_consumer_at_connection_point=data.get("feeds_consumer_at_connection_point"),
+        overrides = tuple(
+            ArrayOverride(
+                position=item["position"],
+                dc_share=item.get("dc_share"),
+                placement=item.get("placement"),
+                tilt=item.get("tilt"),
+                azimuth=item.get("azimuth"),
+                gamma_pdc=item.get("gamma_pdc"),
+                thermal_class=item.get("thermal_class"),
+            )
+            for item in data.get("array_overrides", ())
+        )
+        return RegistrationAnswers(
+            name=data["name"],
+            mount_card=data["mount_card"],
+            direction=data.get("direction"),
+            mount_other=data.get("mount_other") or "",
+            licence_choice=data["licence_choice"],
+            seller=data.get("seller"),
+            seller_other=data.get("seller_other") or "",
+            eic=data.get("eic") or "",
+            dc_capacity_mw=data["dc_capacity_mw"],
+            permitted_power_mw=data.get("permitted_power_mw"),
+            surplus_to_grid=data.get("surplus_to_grid"),
+            production_start=data["production_start"],
+            site_equipment=data["site_equipment"],
+            array_overrides=overrides,
         )
 
 
@@ -394,6 +496,83 @@ class CapacityRowOutput(serializers.Serializer[dict[str, Any]]):
 class CapacityOutput(serializers.Serializer[dict[str, Any]]):
     revision = serializers.IntegerField()
     rows = CapacityRowOutput(many=True)
+
+
+class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
+    timezone = serializers.CharField()
+    measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
+    measurement_basis_source = serializers.ChoiceField(choices=ValueSource.choices)
+    arrays = CapacityArrayOutput(many=True)
+    inverter_capacity_mw = serializers.FloatField(allow_null=True)
+    inverter_capacity_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
+    export_limit_mw = serializers.FloatField(allow_null=True)
+    export_limit_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
+    seller = serializers.ChoiceField(choices=SellerKind.choices)
+    seller_source = serializers.ChoiceField(choices=ValueSource.choices)
+    grid_level = serializers.ChoiceField(choices=GridLevel.choices, allow_null=True)
+    grid_level_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
+    forecast_unavailable_reason = serializers.ChoiceField(
+        choices=ForecastUnavailableReason.choices, allow_null=True
+    )
+    forecast_unavailable_reasons = serializers.ListField(
+        child=serializers.ChoiceField(choices=ForecastUnavailableReason.choices)
+    )
+    not_known = serializers.ListField(
+        child=serializers.ChoiceField(choices=RegistrationNotKnown.choices)
+    )
+    warnings = serializers.ListField(
+        child=serializers.ChoiceField(choices=RegistrationWarning.choices)
+    )
+
+
+def serialize_registration_preview(
+    built: BuiltRegistration, *, timezone_name: str
+) -> dict[str, Any]:
+    payload = {
+        "timezone": timezone_name,
+        "measurement_basis": built.measurement_basis,
+        "measurement_basis_source": built.measurement_basis_source,
+        "arrays": [
+            {
+                "position": position,
+                "dc_share": f"{array.dc_share:.6f}",
+                "placement": array.placement,
+                "mount": array.mount,
+                "tilt": without_negative_zero(array.tilt),
+                "azimuth": without_negative_zero(array.azimuth),
+                "axis_azimuth": without_negative_zero(array.axis_azimuth),
+                "gcr": without_negative_zero(array.gcr),
+                "max_angle": without_negative_zero(array.max_angle),
+                "backtrack": array.backtrack,
+                "other_description": array.other_description,
+                "bifacial": array.bifacial,
+                "bifaciality": without_negative_zero(array.bifaciality),
+                "gamma_pdc": without_negative_zero(array.gamma_pdc),
+                "thermal_class": array.thermal_class,
+                "field_sources": dict(array.provenance),
+            }
+            for position, array in enumerate(built.arrays, start=1)
+        ],
+        "inverter_capacity_mw": without_negative_zero(built.inverter_capacity_mw),
+        "inverter_capacity_source": built.inverter_capacity_source,
+        "export_limit_mw": without_negative_zero(built.export_limit_mw),
+        "export_limit_source": built.export_limit_source,
+        "seller": built.seller,
+        "seller_source": built.seller_source,
+        "grid_level": built.grid_level,
+        "grid_level_source": built.grid_level_source,
+        "forecast_unavailable_reason": (
+            built.forecast_unavailable_reason.value
+            if built.forecast_unavailable_reason is not None
+            else None
+        ),
+        "forecast_unavailable_reasons": [
+            reason.value for reason in built.forecast_unavailable_reasons
+        ],
+        "not_known": [item.value for item in built.not_known],
+        "warnings": [item.value for item in built.warnings],
+    }
+    return dict(RegistrationPreviewOutput(payload).data)
 
 
 def _customer_capacity_row(row: Row, current: Row | None, today: Any) -> dict[str, Any]:

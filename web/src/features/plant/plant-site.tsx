@@ -1,17 +1,25 @@
 "use client";
 import { useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import { useParams, useSearchParams } from "next/navigation";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { cadence, useApiList, useRefresh } from "@/lib/api/query";
 import { useNavigate } from "@/lib/leave-guard";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { isPlantSection, plantAddress, routes } from "@/lib/routes";
-import { PlantOnboarding } from "@/features/portfolio/plant-onboarding";
 import { PlantWorkspace } from "./plant-workspace";
 import { ReviewNotice } from "./review-notice";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
+
+const PlantOnboarding = dynamic(() =>
+    import("@/features/portfolio/plant-onboarding").then(
+        (module) => module.PlantOnboarding,
+        sectionUnavailable,
+    ),
+);
 
 export function PlantSite({
     siteId,
@@ -75,13 +83,15 @@ export function PlantSite({
                     {label("PlantEditBlock", site.edit_blocked_reason)}
                 </Notice>
             ) : canManage ? (
-                <PlantOnboarding
-                    existing={site}
-                    tenant={tenant.id}
-                    onCancel={back}
-                    onCreated={() => void refresh.workspace(tenant.id)}
-                    onOpen={(id) => navigate(routes.plant(tenant.id, id))}
-                />
+                <Suspense fallback={null}>
+                    <PlantOnboarding
+                        existing={site}
+                        tenant={tenant.id}
+                        onCancel={back}
+                        onCreated={() => void refresh.workspace(tenant.id)}
+                        onOpen={(id) => navigate(routes.plant(tenant.id, id))}
+                    />
+                </Suspense>
             ) : site.status === "rejected" || site.status === "suspended" ? (
                 <ReviewNotice
                     region={site}

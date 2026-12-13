@@ -362,21 +362,24 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
+        await page.getByLabel(/On land, sun-tracking/).check();
         await page
-            .getByRole("radio", { name: "Licensed", exact: true })
-            .check();
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await page.getByLabel(/^Licensed/).check();
+        await page.getByLabel(/The plant's own company/).check();
         await page
-            .getByRole("radio", {
-                name: "The plant's own company",
-                exact: true,
-            })
-            .check();
-        await page.getByRole("radio", { name: "Single-axis tracking" }).check();
-        await page.getByLabel("Panel capacity (MWp)").fill("5");
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await page.getByLabel("Total panel power (DC)").fill("5");
+        await page.getByLabel("Enter power (MW)").check();
+        await page.locator('input[name="permitted_power_text"]').fill("4");
         await page
-            .getByLabel("Grid export limit (MW)", { exact: true })
-            .fill("4");
-        await page.getByLabel("Production start date").fill("2025-10-01");
+            .getByLabel("When did the plant start producing?")
+            .fill("2025-10-01");
+        await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect(
             page.getByText(/Waiting for approval by Pyracast/),
@@ -426,6 +429,7 @@ for (const section of ["Forecast", "Settings"] as const) {
         expect(writes).toBe(1);
         expect(mutations).toEqual([
             "POST /api/tenants/1/sites/location-check/",
+            "POST /api/tenants/1/sites/preview/",
             "POST /api/tenants/1/sites/",
         ]);
     });
@@ -442,7 +446,7 @@ test("plant submission errors preserve the declaration for retry", async ({
         expect(route.request().postDataJSON()).toMatchObject({
             name: "West plant",
             dc_capacity_mw: 5,
-            export_limit_mw: 4,
+            permitted_power_mw: 4,
             production_start: "2025-10-01",
         });
         if (attempts === 1)
@@ -461,20 +465,23 @@ test("plant submission errors preserve the declaration for retry", async ({
     await page.getByLabel("Latitude").fill("37");
     await page.getByLabel("Longitude").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByLabel(/The plant's own company/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("4");
     await page
-        .getByRole("radio", { name: "The plant's own company", exact: true })
-        .check();
-    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
-    await page.getByLabel("Production start date").fill("2025-10-01");
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(page.locator("main").getByRole("alert")).toContainText(
         "already has a plant at this location",
     );
-    await expect(page.getByLabel("Production start date")).toBeVisible();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("5");
+    await expect(page.getByText("Step 5 of 5")).toBeVisible();
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByRole("heading", { name: "West plant" }),
@@ -506,14 +513,18 @@ test("an existing location without a plant offers complete setup", async ({
     await expect(
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
-    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByLabel(/The plant's own company/).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Enter power (MW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("4");
     await page
-        .getByRole("radio", { name: "The plant's own company", exact: true })
-        .check();
-    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
-    await page.getByLabel("Production start date").fill("2025-10-01");
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect(page.getByRole("heading", { name: plant.name })).toBeVisible();
 });
@@ -623,12 +634,12 @@ for (const [language, copy] of [
             latitude: "Latitude",
             longitude: "Longitude",
             continueBtn: "Continue",
-            tracking: "Single-axis tracking",
-            panelCap: "Panel capacity (MWp)",
-            exportLimit: "Grid export limit (MW)",
-            prodStart: "Production start date",
-            licensed: "Licensed",
-            unlicensed: "Unlicensed",
+            tracker: /On land, sun-tracking/,
+            panelCap: "Total panel power (DC)",
+            enterPower: "Enter power (MW)",
+            prodStart: "When did the plant start producing?",
+            licensed: /^Licensed/,
+            unlicensedAllGrid: /Unlicensed, all its energy goes to the grid/,
             selfSeller: "The plant's own company",
             incumbent: "Incumbent supplier",
             aggregator: "Aggregator",
@@ -645,12 +656,12 @@ for (const [language, copy] of [
             latitude: "Enlem",
             longitude: "Boylam",
             continueBtn: "Devam et",
-            tracking: "Tek eksenli takip",
-            panelCap: "Panel kurulu gücü (MWp)",
-            exportLimit: "Şebekeye veriş sınırı (MW)",
-            prodStart: "Üretime başlama tarihi",
-            licensed: "Lisanslı",
-            unlicensed: "Lisanssız",
+            tracker: /Arazide, güneşi izleyen/,
+            panelCap: "Panellerin toplam gücü (DC)",
+            enterPower: "Güç girin (MW)",
+            prodStart: "Santral ne zaman üretime başladı?",
+            licensed: /^Lisanslı/,
+            unlicensedAllGrid: /Lisanssız, enerjinin tamamı şebekeye veriliyor/,
             selfSeller: "Santralin kendi şirketi",
             incumbent: "Görevli tedarik şirketi",
             aggregator: "Toplayıcı",
@@ -695,7 +706,7 @@ for (const [language, copy] of [
                         "Check the highlighted values and try again.",
                         {
                             fields: {
-                                licence_kind:
+                                licence_choice:
                                     "Choose whether the plant is licensed or unlicensed.",
                             },
                         },
@@ -735,10 +746,14 @@ for (const [language, copy] of [
             .getByRole("button", { name: copy.continueBtn, exact: true })
             .click();
 
-        // Seller is hidden before licence_kind is chosen.
-        await expect(
-            page.getByRole("radio", { name: copy.licensed, exact: true }),
-        ).toBeVisible();
+        await page.getByLabel(copy.tracker).check();
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
+
+        // Seller is hidden before licence_choice is chosen.
+        const licensedRadio = page.getByLabel(copy.licensed);
+        await expect(licensedRadio).toBeVisible();
         await expect(
             page.getByRole("radio", { name: copy.selfSeller, exact: true }),
         ).toHaveCount(0);
@@ -747,10 +762,6 @@ for (const [language, copy] of [
         ).toHaveCount(0);
 
         // Licensed reveals self, aggregator, other — never incumbent or nobody.
-        const licensedRadio = page.getByRole("radio", {
-            name: copy.licensed,
-            exact: true,
-        });
         await licensedRadio.check();
         await expect(
             page.getByRole("radio", { name: copy.selfSeller, exact: true }),
@@ -771,41 +782,35 @@ for (const [language, copy] of [
             await expect(page.getByText("Şirketimiz")).toHaveCount(0);
         }
 
-        // Choosing self then switching to unlicensed clears the incompatible seller.
+        // Switching to unlicensed hides seller completely and clears it.
         await page
             .getByRole("radio", { name: copy.selfSeller, exact: true })
             .check();
-        await page
-            .getByRole("radio", { name: copy.unlicensed, exact: true })
-            .check();
-        await expect(
-            page.getByRole("radio", { name: copy.incumbent, exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("radio", { name: copy.incumbent, exact: true }),
-        ).not.toBeChecked();
-        await expect(
-            page.getByRole("radio", { name: copy.nobody, exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("radio", { name: copy.selfSeller, exact: true }),
-        ).toHaveCount(0);
+        await page.getByLabel(copy.unlicensedAllGrid).check();
+        await expect(page.locator('input[name="seller"]')).toHaveCount(0);
 
-        // Fill remaining fields, select licensed + self, verify 390px overflow=false and server refusal focus.
+        // Switch back to licensed + self, complete Size & Review, verify 390px overflow=false and server refusal focus.
         await licensedRadio.check();
         await page
             .getByRole("radio", { name: copy.selfSeller, exact: true })
             .check();
-        await page.getByRole("radio", { name: copy.tracking }).check();
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
+
         await page.getByLabel(copy.panelCap).fill("10");
-        await page.getByLabel(copy.exportLimit, { exact: true }).fill("8");
+        await page.getByLabel(copy.enterPower).check();
+        await page.locator('input[name="permitted_power_text"]').fill("8");
         await page.getByLabel(copy.prodStart).fill("2025-10-01");
         const overflow = await page.evaluate(
             () => document.documentElement.scrollWidth > window.innerWidth,
         );
         expect(overflow).toBe(false);
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
 
-        // First server refusal targets licence_kind and links its field error via aria-describedby.
+        // First server refusal targets licence_choice on Licence step and links its field error via aria-describedby.
         await page.getByRole("button", { name: copy.submit }).click();
         await expect(
             page.getByText(
@@ -820,6 +825,12 @@ for (const [language, copy] of [
             "Choose whether the plant is licensed or unlicensed.",
         );
 
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
         await page.getByRole("button", { name: copy.submit }).click();
         await expect(
             page.getByText("Choose who sells the electricity."),
@@ -835,10 +846,16 @@ for (const [language, copy] of [
             "Choose who sells the electricity.",
         );
 
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: copy.continueBtn, exact: true })
+            .click();
         await page.getByRole("button", { name: copy.submit }).click();
         await expect.poll(() => submitted.length).toBe(3);
         expect(submitted[2]).toMatchObject({
-            licence_kind: "licensed",
+            licence_choice: "licensed",
             seller: "self",
         });
     });

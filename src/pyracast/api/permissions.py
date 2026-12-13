@@ -94,6 +94,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
         "POST": Policy(Access.ADMIN, Throttle.SUBMISSION),
     },
     TENANT + "sites/location-check/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
+    TENANT + "sites/preview/": {"POST": MEMBER},
     TENANT + "trash/regions/": {"GET": ADMIN},
     REGION: {"DELETE": ADMIN},
     REGION + "location-change-requests/": {

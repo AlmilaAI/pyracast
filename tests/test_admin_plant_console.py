@@ -108,7 +108,7 @@ def test_console_add_and_preapproval_edit_record_the_platform_capacity(
     client, operator = verified_admin()
     response = client.post(
         f"/admin/workspaces/{tenant.pk}/plants/new/",
-        site_values(export_limit_mw="10", dc_capacity_mw="130,48"),
+        site_values(permitted_power_mw="10", dc_capacity_mw="130,48"),
     )
     assert response.status_code == 302, response.content
     region = Region.objects.get(tenant=tenant)
@@ -134,8 +134,8 @@ def test_capacity_date_is_optional_on_add_and_required_on_edit(
     client, _ = verified_admin()
     add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
     add_page = client.get(add_url)
-    assert add_page.context["form"]["capacities_from"].label == "These values apply from (optional)"
-    assert add_page.context["form"].fields["capacities_from"].widget.attrs["max"] == "2026-12-10"
+    assert "capacities_from" not in add_page.context["form"].fields
+    assert add_page.context["form"].fields["production_start"].widget.attrs["max"] == "2026-12-10"
     assert client.post(add_url, site_values()).status_code == 302
     region = Region.objects.get(tenant=tenant)
     edit_url = f"/admin/plants/{region.pk}/details/"
@@ -319,12 +319,11 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
         "surface_tilt_degrees",
         "surface_azimuth_degrees",
     }.isdisjoint(fields)
-    assert form["mounting_type"].value() in (None, "")
-    assert dict(fields["mounting_type"].choices)[""]
-    assert fields["capacities_from"].label == "These values apply from (optional)"
+    assert form["mount_card"].value() in (None, "")
+    assert dict(fields["mount_card"].choices)[""]
+    assert "capacities_from" not in fields
     assert fields["eic"].label == "EIC code (optional)"
-    for field in ("production_start", "capacities_from"):
-        assert fields[field].widget.attrs["max"] == "2026-12-10"
+    assert fields["production_start"].widget.attrs["max"] == "2026-12-10"
 
     saved = client.post(
         path,
@@ -332,13 +331,14 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
             "name": "Istanbul plant",
             "latitude": "41.0082",
             "longitude": "28.9784",
-            "mounting_type": "fixed",
+            "mount_card": "ground_fixed",
+            "direction": "south",
             "production_start": "2026-06-01",
-            "capacities_from": "2026-09-01",
             "dc_capacity_mw": "100",
-            "export_limit_mw": "80",
-            "licence_kind": "licensed",
+            "permitted_power_mw": "80",
+            "licence_choice": "licensed",
             "seller": "self",
+            "site_equipment": "none",
         },
         follow=True,
     )
@@ -346,7 +346,7 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
     assert saved.redirect_chain == [(f"/admin/plants/{region.pk}/", 302)]
     assert b"Plant Istanbul plant created." in saved.content
     assert PlantCapacityRow.objects.get(capacity__plant__region=region).first_day == date(
-        2026, 9, 1
+        2026, 6, 1
     )
 
 
@@ -651,26 +651,27 @@ def test_plant_forms_ask_for_production_start_before_the_capacity_date(
     site_free: SiteFree,
 ) -> None:
     client = site_free.client
-    for path in (
-        f"/admin/workspaces/{site_free.tenant.pk}/plants/new/",
-        f"/admin/plants/{site_free.region.pk}/details/",
-    ):
-        page = client.get(path)
+    add_page = client.get(f"/admin/workspaces/{site_free.tenant.pk}/plants/new/")
+    assert add_page.status_code == 200, add_page.content
+    add_fields = list(add_page.context["form"].fields)
+    assert "capacities_from" not in add_fields
+    assert add_fields.index("dc_capacity_mw") < add_fields.index("permitted_power_mw")
 
-        assert page.status_code == 200, page.content
-        assert page.content.index(b'name="production_start"') < page.content.index(
-            b'name="capacities_from"'
-        )
-        fields = list(page.context["form"].fields)
-        assert fields.index("export_limit_mw") < fields.index("dc_capacity_mw")
-        assert fields.index("production_start") < fields.index("capacities_from")
+    page = client.get(f"/admin/plants/{site_free.region.pk}/details/")
+    assert page.status_code == 200, page.content
+    assert page.content.index(b'name="production_start"') < page.content.index(
+        b'name="capacities_from"'
+    )
+    fields = list(page.context["form"].fields)
+    assert fields.index("export_limit_mw") < fields.index("dc_capacity_mw")
+    assert fields.index("production_start") < fields.index("capacities_from")
 
 
 @pytest.mark.parametrize(
     ("language", "label", "message"),
     [
-        ("en", "Production start date", "Choose the production start date."),
-        ("tr", "Üretime başlama tarihi", "Üretime başlama tarihini seçin."),
+        ("en", "When did the plant start producing?", "Choose the production start date."),
+        ("tr", "Santral ne zaman üretime başlad\u0131?", "Üretime başlama tarihini seçin."),
     ],
 )
 def test_add_plant_asks_for_the_missing_production_start(
@@ -735,12 +736,27 @@ def site_values(**changes: str) -> dict[str, str]:
         "name": "Console solar",
         "latitude": "41.0082",
         "longitude": "28.9784",
+        "mount_card": "ground_fixed",
+        "direction": "south",
+        "licence_choice": "licensed",
+        "seller": "self",
+        "dc_capacity_mw": "12.5",
+        "permitted_power_mw": "10",
+        "production_start": "2025-01-01",
+        "site_equipment": "none",
+        **changes,
+    }
+
+
+def _site_form_values(**changes: str) -> dict[str, str]:
+    return {
+        "name": "Console solar",
+        "latitude": "41.0082",
+        "longitude": "28.9784",
         "dc_capacity_mw": "12.5",
         "export_limit_mw": "10",
         "mounting_type": "fixed",
         "production_start": "2025-01-01",
-        "licence_kind": "licensed",
-        "seller": "self",
         **changes,
     }
 
@@ -802,16 +818,16 @@ def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
 def test_adding_a_plant_to_a_workspace_removed_meanwhile_answers_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants.sites import submit_site
+    from pyracast.plants.registration import register_plant
 
     tenant = Tenant.objects.create(name="Console customer")
     client, _ = verified_admin()
 
-    def removed_first(*args: Any, **kwargs: Any) -> Region:
+    def removed_first(*args: Any, **kwargs: Any) -> Plant:
         committed_elsewhere(lambda: Tenant.objects.filter(pk=tenant.pk).delete())
-        return submit_site(*args, **kwargs)
+        return register_plant(*args, **kwargs)
 
-    monkeypatch.setattr("pyracast.platform_admin.plants.submit_site", removed_first)
+    monkeypatch.setattr("pyracast.platform_admin.plants.register_plant", removed_first)
     response = client.post(f"/admin/workspaces/{tenant.pk}/plants/new/", site_values())
 
     assert response.status_code == 404, response.content
@@ -824,9 +840,9 @@ def test_adding_a_plant_to_a_workspace_removed_meanwhile_answers_not_found(
         ({"latitude": "91"}, "latitude", "Ensure this value is less than or equal to 90."),
         ({"dc_capacity_mw": "0"}, "dc_capacity_mw", "Enter a value above 0."),
         ({"dc_capacity_mw": ""}, "dc_capacity_mw", "Enter a value above 0."),
-        ({"export_limit_mw": ""}, "export_limit_mw", "Enter a value above 0."),
+        ({"permitted_power_mw": "0"}, "permitted_power_mw", "Enter a value above 0."),
         ({"eic": "12"}, "eic", "Enter 16 characters."),
-        ({"mounting_type": ""}, "mounting_type", "Choose the panel mounting."),
+        ({"mount_card": ""}, "mount_card", "Choose one."),
         (
             {"latitude": "52.52", "longitude": "13.405"},
             "latitude",
@@ -880,7 +896,7 @@ REFUSED_COORDINATES = [
 def test_a_console_coordinate_with_one_decimal_comma_or_point_is_that_number(
     axis: str, text: str, value: float
 ) -> None:
-    form = SiteForm(data=site_values(**{axis: text}))
+    form = SiteForm(data=_site_form_values(**{axis: text}))
     assert form.is_valid(), form.errors
     point = form.site.location()
     assert (point["latitude"] if axis == "latitude" else point["longitude"]) == value
@@ -890,7 +906,7 @@ def test_a_console_coordinate_with_one_decimal_comma_or_point_is_that_number(
 def test_a_console_coordinate_that_is_not_one_plain_number_in_range_is_refused(
     axis: str, text: str, message: str
 ) -> None:
-    form = SiteForm(data=site_values(**{axis: text}))
+    form = SiteForm(data=_site_form_values(**{axis: text}))
     assert not form.is_valid()
     assert form.errors[axis] == [message]
 
@@ -1018,7 +1034,13 @@ def test_details_are_shown_as_plain_numbers_and_saved_back_unchanged(
 ) -> None:
     tenant = Tenant.objects.create(name="Console customer")
     client, _ = verified_admin()
-    created = client.post(f"/admin/workspaces/{tenant.pk}/plants/new/", site_values(**values))
+    create_values = {
+        ("permitted_power_mw" if name == "export_limit_mw" else name): value
+        for name, value in values.items()
+    }
+    created = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/", site_values(**create_values)
+    )
     assert created.status_code == 302
     region = Region.objects.get(tenant=tenant)
     stored = (region.latitude, region.longitude, region.revision)
@@ -1861,12 +1883,13 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
             "name": "Roof Plant",
             "latitude": 38.9,
             "longitude": 30.9,
+            "mount_card": "roof",
+            "direction": "south",
+            "licence_choice": "unlicensed_all_grid",
             "dc_capacity_mw": 2.0,
-            "export_limit_mw": 1.5,
-            "mounting_type": "fixed",
+            "permitted_power_mw": 1.5,
             "production_start": day1,
-            "licence_kind": "unlicensed",
-            "seller": "aggregator",
+            "site_equipment": "none",
         },
         content_type="application/json",
     )
@@ -2034,27 +2057,37 @@ def test_console_add_plant_requires_regime_answers_and_edit_keeps_undeclared_edi
         "name": "Console Solar",
         "latitude": "39.1",
         "longitude": "32.1",
-        "export_limit_mw": "10",
+        "mount_card": "ground_fixed",
+        "direction": "south",
         "dc_capacity_mw": "12",
+        "permitted_power_mw": "10",
         "production_start": plant_today().isoformat(),
-        "mounting_type": "fixed",
+        "site_equipment": "none",
     }
 
-    # Missing licence_kind and seller refused with 400.
+    # Seller choices offer only licensed sellers with the customer question label.
+    add_page = admin_client.get(add_url)
+    assert add_page.status_code == 200
+    seller_field = add_page.context["form"].fields["seller"]
+    assert seller_field.label == "Who sells the energy it gives to the grid?"
+    seller_values = [value for value, _label in seller_field.choices]
+    assert seller_values == ["", "self", "aggregator", "other"]
+
+    # Missing licence_choice and seller refused with 400.
     missing = admin_client.post(add_url, base_form)
     assert missing.status_code == 400
     assert not Region.objects.filter(tenant=tenant).exists()
 
-    # Mismatched licence_kind / seller refused with 400.
+    # Mismatched licence_choice / seller refused with 400.
     mismatched = admin_client.post(
-        add_url, {**base_form, "licence_kind": "licensed", "seller": "incumbent_supplier"}
+        add_url, {**base_form, "licence_choice": "licensed", "seller": "incumbent_supplier"}
     )
     assert mismatched.status_code == 400
     assert not Region.objects.filter(tenant=tenant).exists()
 
     # Valid licensed + self succeeds and creates regime revision 1 on production_start.
     created = admin_client.post(
-        add_url, {**base_form, "licence_kind": "licensed", "seller": "self"}
+        add_url, {**base_form, "licence_choice": "licensed", "seller": "self"}
     )
     assert created.status_code == 302, created.content
     region = Region.objects.get(tenant=tenant)
@@ -2078,6 +2111,76 @@ def test_console_edit_plant_keeps_undeclared_pending_plant_editable_guard(
     saved = site_free.client.post(url, details(site_free.client, site_free.region, name="Renamed"))
     assert saved.status_code == 302, saved.content
     assert Plant.objects.get(pk=site_free.plant.pk).name == "Renamed"
+
+
+def test_console_add_plant_records_layout_regime_and_equipment(
+    site_free: SiteFree,
+) -> None:
+    from pyracast.plants.capacity import capacity_rows, current_capacity
+    from pyracast.plants.regime import plant_regime
+
+    tenant = Tenant.objects.create(name="Console Registration Co")
+    admin_client, _ = verified_admin()
+    add_url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+
+    missing = admin_client.post(
+        add_url,
+        {
+            "name": "Incomplete Console Plant",
+            "latitude": "39.1",
+            "longitude": "32.1",
+        },
+    )
+    assert missing.status_code == 400
+    assert not Region.objects.filter(tenant=tenant).exists()
+
+    created = admin_client.post(
+        add_url,
+        {
+            "name": "Factory Roof Console",
+            "latitude": "39.2",
+            "longitude": "32.2",
+            "mount_card": "roof",
+            "direction": "east_west",
+            "licence_choice": "unlicensed_own_site",
+            "dc_capacity_mw": "1.5",
+            "permitted_power_mw": "1.2",
+            "surplus_to_grid": "no",
+            "production_start": plant_today().isoformat(),
+            "site_equipment": "storage",
+        },
+    )
+    assert created.status_code == 302, created.content
+    region = Region.objects.get(tenant=tenant)
+    plant = Plant.objects.get(region=region)
+    assert plant.submission.measurement_basis == "ac_generation"
+    rows = capacity_rows(current_capacity(plant.pk))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.dc_capacity_mw == 1.5
+    assert row.inverter_capacity_mw == 1.2
+    assert row.provenance.get("inverter_capacity_mw") == "assumed"
+    assert row.export_limit_mw == 0.0
+    assert len(row.arrays) == 2
+    assert all(array.placement == "roof" for array in row.arrays)
+    assert row.storage.present is True
+    assert row.other_generation.present is False
+
+    loaded_regime = plant_regime(plant)
+    assert loaded_regime is not None
+    reg_row = loaded_regime[1][0]
+    assert reg_row.licence_kind == "unlicensed"
+    assert reg_row.feeds_consumer_at_connection_point is True
+    assert reg_row.seller == "none"
+    assert reg_row.field_sources["seller"] == "assumed"
+
+    # Existing pre-approval edit page still works cleanly.
+    edit_url = f"/admin/plants/{site_free.region.pk}/details/"
+    saved = site_free.client.post(
+        edit_url, details(site_free.client, site_free.region, name="Still Editable")
+    )
+    assert saved.status_code == 302, saved.content
+    assert Plant.objects.get(pk=site_free.plant.pk).name == "Still Editable"
 
 
 def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
@@ -2544,3 +2647,72 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
     assert "<dt>Domestic parts or other addition</dt><dd>Yes · Domestic panel</dd>" in en
     assert "<dt>Destek dönemi</dt><dd>2026-v1</dd>" in tr
     assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic panel</dd>" in tr
+
+
+def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_limit() -> None:
+    admin_client, _ = verified_admin()
+    system = make_system(approved=True)
+    url = f"/admin/workspaces/{system.tenant.pk}/plants/new/"
+
+    en_page = html.unescape(
+        admin_client.get(url, headers={"Accept-Language": "en"}).content.decode()
+    )
+    tr_page = html.unescape(
+        admin_client.get(url, headers={"Accept-Language": "tr"}).content.decode()
+    )
+
+    def _select_html(body: str, field_name: str) -> str:
+        return body.split(f'name="{field_name}"', 1)[1].split("</select>", 1)[0]
+
+    assert ">Choose</option>" in _select_html(en_page, "direction")
+    assert ">Not applicable</option>" not in _select_html(en_page, "direction")
+    assert ">Not applicable</option>" in _select_html(en_page, "seller")
+    assert ">Not applicable</option>" in _select_html(en_page, "surplus_to_grid")
+
+    assert ">Seçin</option>" in _select_html(tr_page, "direction")
+    assert ">Geçerli değil</option>" not in _select_html(tr_page, "direction")
+    assert ">Geçerli değil</option>" in _select_html(tr_page, "seller")
+    assert ">Geçerli değil</option>" in _select_html(tr_page, "surplus_to_grid")
+
+    assert 'name="seller_other"' in en_page
+    assert 'maxlength="200"' in en_page.split('name="seller_other"', 1)[1].split(">", 1)[0]
+
+    today = plant_today().isoformat()
+    base = {
+        "name": "All Grid Console",
+        "latitude": "38.6",
+        "longitude": "32.6",
+        "mount_card": "tracker",
+        "licence_choice": "unlicensed_all_grid",
+        "dc_capacity_mw": "10",
+        "permitted_power_mw": "8",
+        "surplus_to_grid": "yes",
+        "production_start": today,
+        "site_equipment": "none",
+    }
+    en_refused = html.unescape(
+        admin_client.post(url, base, headers={"Accept-Language": "en"}).content.decode()
+    )
+    assert (
+        "This question applies only when the plant's own site uses the energy first." in en_refused
+    )
+
+    tr_refused = html.unescape(
+        admin_client.post(url, base, headers={"Accept-Language": "tr"}).content.decode()
+    )
+    assert (
+        "Bu soru yaln\u0131zca enerjiyi önce kendi tesisi kullanan santraller için geçerlidir."
+        in tr_refused
+    )
+
+    licensed_refused = html.unescape(
+        admin_client.post(
+            url,
+            {**base, "licence_choice": "licensed", "seller": "self"},
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert (
+        "This question applies only when the plant's own site uses the energy first."
+        in licensed_refused
+    )

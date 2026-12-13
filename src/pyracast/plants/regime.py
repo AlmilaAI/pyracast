@@ -143,7 +143,9 @@ def _clean_text(value: str | None) -> str | None:
 class InitialRegime:
     licence_kind: str
     seller: str
+    seller_other: str | None = None
     feeds_consumer_at_connection_point: bool | None = None
+    seller_source: str = ValueSource.DECLARED
 
 
 @dataclass(frozen=True)
@@ -408,10 +410,15 @@ def build_site_sources(site: ConsumptionSiteSpec) -> dict[str, str]:
     return sources
 
 
-def build_row_sources(row: RegimeRow, *, grid_level_source: str | None = None) -> dict[str, str]:
+def build_row_sources(
+    row: RegimeRow,
+    *,
+    grid_level_source: str | None = None,
+    seller_source: str | None = None,
+) -> dict[str, str]:
     sources: dict[str, str] = {
         "licence_kind": ValueSource.DECLARED,
-        "seller": ValueSource.DECLARED,
+        "seller": seller_source or ValueSource.DECLARED,
     }
     for attr in (
         "licence_power_mwe",
@@ -460,6 +467,10 @@ def _with_declared_sites(sites: Sequence[ConsumptionSiteSpec]) -> tuple[Consumpt
     )
 
 
+def default_unlicensed_grid_level() -> tuple[str, str]:
+    return GridLevel.DISTRIBUTION, ValueSource.ASSUMED
+
+
 def _inherit_unlicensed_grid_level(
     latest: Sequence[RegimeRow], first_day: date, current: RegimeRow | None = None
 ) -> tuple[str, str]:
@@ -478,7 +489,7 @@ def _inherit_unlicensed_grid_level(
             source_row.grid_level or GridLevel.DISTRIBUTION,
             source_row.field_sources.get("grid_level", ValueSource.ASSUMED),
         )
-    return GridLevel.DISTRIBUTION, ValueSource.ASSUMED
+    return default_unlicensed_grid_level()
 
 
 def _check_workspace_seller_other(row: RegimeRow) -> None:
@@ -591,6 +602,11 @@ def check_initial_regime(initial: InitialRegime) -> None:
     else:
         if initial.seller not in UNLICENSED_SELLERS:
             raise DomainError(ErrorCode.INVALID_REQUEST, UNLICENSED_SELLER_ERROR, field="seller")
+    cleaned_other = _clean_text(initial.seller_other)
+    if initial.seller == SellerKind.OTHER and not cleaned_other:
+        raise DomainError(ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other")
+    if initial.seller != SellerKind.OTHER and cleaned_other is not None:
+        raise DomainError(ErrorCode.INVALID_REQUEST, OTHER_SELLER_ONLY_FIELD, field="seller_other")
 
 
 def _check_single_row(row: RegimeRow) -> None:
@@ -1147,13 +1163,18 @@ def declare_initial_regime(
     check_initial_regime(initial)
     now = timezone.now()
     today = local_day(now, region.timezone)
-    grid_level = GridLevel.DISTRIBUTION if initial.licence_kind == LicenceKind.UNLICENSED else None
-    grid_source = ValueSource.ASSUMED if grid_level is not None else None
+    if initial.licence_kind == LicenceKind.UNLICENSED:
+        grid_level: str | None
+        grid_source: str | None
+        grid_level, grid_source = default_unlicensed_grid_level()
+    else:
+        grid_level, grid_source = None, None
     row = RegimeRow(
         entry=1,
         first_day=production_start,
         licence_kind=initial.licence_kind,
         seller=initial.seller,
+        seller_other=initial.seller_other,
         grid_level=grid_level,
         feeds_consumer_at_connection_point=initial.feeds_consumer_at_connection_point,
     )
@@ -1162,9 +1183,12 @@ def declare_initial_regime(
         first_day=row.first_day,
         licence_kind=row.licence_kind,
         seller=row.seller,
+        seller_other=row.seller_other,
         grid_level=row.grid_level,
         feeds_consumer_at_connection_point=row.feeds_consumer_at_connection_point,
-        field_sources=build_row_sources(row, grid_level_source=grid_source),
+        field_sources=build_row_sources(
+            row, grid_level_source=grid_source, seller_source=initial.seller_source
+        ),
     )
     check_regime_rows([row], today)
     return record_regime(
