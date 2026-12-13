@@ -210,17 +210,11 @@ def _scalar_inputs(plant_id: int, day: date) -> tuple[float | None, str | None]:
 
 def plant_display_units(plant: Plant, *, today: date | None = None) -> DisplayUnits:
     day = today if today is not None else local_day(timezone.now(), plant.region.timezone)
-    has_capacity = hasattr(plant, "capacity_version")
-    has_regime = hasattr(plant, "regime_version")
-    if has_capacity and has_regime:
+    if hasattr(plant, "capacity_version") and hasattr(plant, "regime_version"):
         dc_mw = _annotated_dc_mw(plant, day)
         licence_kind = _annotated_licence_kind(plant, day)
     else:
         dc_mw, licence_kind = _scalar_inputs(plant.pk, day)
-        if has_capacity:
-            dc_mw = _annotated_dc_mw(plant, day)
-        if has_regime:
-            licence_kind = _annotated_licence_kind(plant, day)
     return display_units_for(dc_mw, licence_kind)
 
 
@@ -230,23 +224,20 @@ def plant_display_units_and_configuration(
     today: date,
     configuration: PlantConfiguration | None,
 ) -> tuple[DisplayUnits, PlantConfiguration | None]:
-    has_capacity = hasattr(plant, "capacity_version")
-    has_regime = hasattr(plant, "regime_version")
-    if configuration is not None or (has_capacity and has_regime):
+    if configuration is not None or (
+        hasattr(plant, "capacity_version") and hasattr(plant, "regime_version")
+    ):
         return plant_display_units(plant, today=today), configuration
     dc_expr, licence_expr = _scalar_expressions(plant.pk, today)
     loaded = (
-        Plant.objects.filter(pk=plant.pk)
-        .select_related("current_configuration")
+        Plant.objects.select_related("current_configuration")
         .annotate(_display_dc_mw=dc_expr, _display_licence_kind=licence_expr)
-        .first()
+        .get(pk=plant.pk)
     )
-    if loaded is None:
-        return display_units_for(None, None), None
-    dc_mw = _annotated_dc_mw(plant, today) if has_capacity else getattr(loaded, "_display_dc_mw")
-    licence_kind = (
-        _annotated_licence_kind(plant, today)
-        if has_regime
-        else getattr(loaded, "_display_licence_kind")
+    return (
+        display_units_for(
+            getattr(loaded, "_display_dc_mw", None),
+            getattr(loaded, "_display_licence_kind", None),
+        ),
+        loaded.current_configuration,
     )
-    return display_units_for(dc_mw, licence_kind), loaded.current_configuration

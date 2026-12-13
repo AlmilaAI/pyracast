@@ -1155,4 +1155,3 @@ def test_unlicensed_outage_and_capacity_validation_errors_use_plant_units(
     field_error = too_small.json()["fields"]["dc_capacity_mw"]
     assert "600 kWp" in field_error
     assert "MWp" not in field_error
-
