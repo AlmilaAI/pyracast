@@ -223,7 +223,9 @@ def latest_measurement_day(
     run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     if policy == MEASUREMENT_POLICY:
-        scope = manual_observation_scope(configuration.plant_id, configuration.measurement_basis, run)
+        scope = manual_observation_scope(
+            configuration.plant_id, configuration.measurement_basis, run
+        )
         active_run_scope = Q(
             plant_id=configuration.plant_id,
             measurement_basis=configuration.measurement_basis,

@@ -2856,7 +2856,9 @@ function basisSwitchHistory(
                   pending_request_id: null,
               },
           ];
-    const measuredByStart = new Map(measured.map((row) => [row.starts_at, row]));
+    const measuredByStart = new Map(
+        measured.map((row) => [row.starts_at, row]),
+    );
     const midnight = Date.parse(`${date}T00:00:00+03:00`);
     const offsetIso = (ms: number) => {
         const local = new Date(ms + 3 * 3_600_000);
