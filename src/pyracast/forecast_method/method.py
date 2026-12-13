@@ -35,8 +35,6 @@ from .open_blend import (
 
 OPEN_BLEND_V2 = "open-blend-v2"
 OPEN_BLEND_V3 = "open-blend-v3"
-_ISSUED_VERSION = OPEN_BLEND_V2
-_CANDIDATE_VERSION = OPEN_BLEND_V3
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 _SHARE_SUM_TOLERANCE = 1e-9
@@ -234,7 +232,9 @@ def _member_weather(
     return HourlyWeather(starts, ghi, dni, dhi, temperature, wind)
 
 
-def _open_blend(version: str, inputs: MethodInput) -> MethodOutput:
+def _open_blend(
+    version: str, inputs: MethodInput, *, minimum_reference_mw: float | None = None
+) -> MethodOutput:
     inputs, day_starts = _validated_inputs(inputs)
     site = inputs.plant.site
     hours = world_hours(inputs)
@@ -250,17 +250,23 @@ def _open_blend(version: str, inputs: MethodInput) -> MethodOutput:
         member: chain.hourly_chain(site, layouts, _member_weather(hours, runs, day_starts))
         for member, runs in by_member.items()
     }
-    return MethodOutput(version, tuple(issue_day(world, chains, day) for day in inputs.target_days))
+    days = tuple(
+        issue_day(world, chains, day)
+        if minimum_reference_mw is None
+        else issue_day(world, chains, day, minimum_reference_mw=minimum_reference_mw)
+        for day in inputs.target_days
+    )
+    return MethodOutput(version, days)
 
 
 def open_blend_v2(inputs: MethodInput) -> MethodOutput:
     if any(layout.arrays != (OPEN_BLEND_V2_TRACKER,) for layout in inputs.plant.layouts_by_date):
-        raise ValueError(f"{_ISSUED_VERSION} computes only its single-axis tracker")
-    return _open_blend(_ISSUED_VERSION, inputs)
+        raise ValueError(f"{OPEN_BLEND_V2} computes only its single-axis tracker")
+    return _open_blend(OPEN_BLEND_V2, inputs)
 
 
 def open_blend_v3(inputs: MethodInput) -> MethodOutput:
-    return _open_blend(_CANDIDATE_VERSION, inputs)
+    return _open_blend(OPEN_BLEND_V3, inputs)
 
 
 VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]] = MappingProxyType(

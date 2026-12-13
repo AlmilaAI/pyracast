@@ -226,12 +226,8 @@ def _stops_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEviden
     return _stops(records)
 
 
-def _candidate_version(span: _Span, prepared: Prepared) -> str:
-    return (
-        span.arms.candidate
-        if span.arms.candidate is not None
-        else choose_version(prepared.inputs.plant.layouts_by_date)
-    )
+def _arm_b_version(span: _Span, default: str) -> str:
+    return default if span.arms.candidate is None else span.arms.candidate
 
 
 def _recorded_counterfactual(
@@ -254,7 +250,11 @@ def _recorded_counterfactual(
         prepared = changed.prepare(incident_revision_ids=_ids(records))
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
-    output = run_arm(_candidate_version(span, prepared), prepared, changed.site)
+    output = run_arm(
+        _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
+        prepared,
+        changed.site,
+    )
     return _from_output(output, day, capacity, known_at, known_at)
 
 
@@ -264,7 +264,11 @@ def _recorded_b(
     known_at = span.arms.records_known_at
     if known_at is not None:
         return _recorded_counterfactual(span, row, call, day, known_at)
-    output = run_arm(_candidate_version(span, prepared), prepared, call.site)
+    output = run_arm(
+        _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
+        prepared,
+        call.site,
+    )
     return _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
 
 
@@ -381,7 +385,11 @@ def _stand_in_b(
     if known_at is None:
         if prepared is None:
             return _b_not_run(span, a)
-        output = run_arm(_candidate_version(span, prepared), prepared, site)
+        output = run_arm(
+            _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
+            prepared,
+            site,
+        )
         return _from_output(output, day, site.capacity, span.now, slot)
     capacity = span.records_capacity
     if capacity is None:

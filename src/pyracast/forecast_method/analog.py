@@ -127,10 +127,19 @@ def _low_sun(
     return np.where(low_sun[target], adjusted, np.nan), corrected
 
 
-def analog_day(world: World, blend: Blend, target: BoolArray, meter: FloatArray) -> AnalogDay:
+def analog_day(
+    world: World,
+    blend: Blend,
+    target: BoolArray,
+    meter: FloatArray,
+    *,
+    minimum_reference_mw: float = MIN_REFERENCE_MW,
+) -> AnalogDay:
     power = blend.power_mw.mean(axis=1)
     clear = blend.clear_mw.mean(axis=1)
-    usable = world.daylight & np.isfinite(power) & np.isfinite(clear) & (clear >= MIN_REFERENCE_MW)
+    usable = (
+        world.daylight & np.isfinite(power) & np.isfinite(clear) & (clear >= minimum_reference_mw)
+    )
     history = usable & np.isfinite(meter)
     target_usable = usable[target]
     history_hours = int(np.count_nonzero(history))
