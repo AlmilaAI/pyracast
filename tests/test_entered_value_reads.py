@@ -457,16 +457,24 @@ def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v3(
     assert recorded_inputs_match(legacy_issue, v2_replay) is True
 
 
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import hashlib
+    import json
+
+    from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY, select_archived_actual_source
+    from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
+    from pyracast.forecasts.intraday import completed_actual_intervals
+    from pyracast.plants.forecast_sources import compose_snapshots
+
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
     start, end = local_day_bounds(DAY, c1.timezone)
     saved_actuals(system, DAY)
     obs1_id = write(system, plant, [edit(start + 10 * HOUR, 2.0)])["ids"][0]
-    write(system, plant, [edit(start + 11 * HOUR, 3.0)])
     revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -480,19 +488,81 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     plant.refresh_from_db()
     c2 = plant.current_configuration
     assert c2 is not None
+    obs2_id = write(system, plant, [edit(start + 11 * HOUR, 3.0)])["ids"][0]
+    # A post-watermark earlier-configuration observation is ignored under v2 and counted under v3.
+    late_c1 = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=c1,
+        measurement_basis=c1.measurement_basis,
+        code_run=0,
+        starts_at=start + 12 * HOUR,
+        ends_at=start + 13 * HOUR,
+        energy_mwh=4.0,
+        source="operator",
+        recorded_by=system.member,
+    )
+    assert late_c1.pk > obs2_id
+
+    # Independently derive the canonical v2 fingerprint payload without calling selection_fingerprint.
+    source = select_archived_actual_source(c2.binding, DAY, NOW)
+    assert source is not None and source.snapshot is not None
+    composition = source.composition or compose_snapshots([source.snapshot], start, end)
+    reference_content = {
+        DAY.isoformat(): {
+            "intervals": [
+                {
+                    key: value
+                    for key, value in row.items()
+                    if key not in {"source_snapshot_id", "source_kind"}
+                }
+                for row in completed_actual_intervals(composition.intervals, NOW)
+            ],
+            "endpoint": "estimated_actuals",
+            "historical_import": False,
+            "selection_policy": ACTUAL_COMPOSITION_POLICY,
+        }
+    }
+
+    def independent_sha256(policy: str, rows_payload: list[dict[str, Any]]) -> str:
+        payload = {
+            "policy": policy,
+            "reference_selection_policy": HISTORY_SELECTION_POLICY,
+            "native_composition_policy": ACTUAL_COMPOSITION_POLICY,
+            "configuration": c2.pk,
+            "rows": rows_payload,
+            "reference": reference_content,
+            "excluded_periods": [],
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+
+    obs1_row = {
+        "start": (start + 10 * HOUR).astimezone(UTC).isoformat(),
+        "end": (start + 11 * HOUR).astimezone(UTC).isoformat(),
+        "energy": 2.0,
+        "quality": "valid",
+        "source": "meter",
+        "manual_id": obs1_id,
+        "provider": None,
+    }
+    obs2_row = {
+        "start": (start + 11 * HOUR).astimezone(UTC).isoformat(),
+        "end": (start + 12 * HOUR).astimezone(UTC).isoformat(),
+        "energy": 3.0,
+        "quality": "valid",
+        "source": "meter",
+        "manual_id": obs2_id,
+        "provider": None,
+    }
+    assert (c2.pk, obs1_id, obs2_id) == (2, 1, 2)
+    pinned_v2_sha = "7f8384e066d599dbe761386c8f782b29cd577245dcdd1c07a2aeb8f1470590ba"
+    expected_v2_sha = independent_sha256(V2_POLICY, [obs2_row])
+    assert expected_v2_sha == pinned_v2_sha
+    expected_v3_sha = independent_sha256(V3_POLICY, [obs1_row, obs2_row])
+    assert expected_v2_sha != expected_v3_sha
 
     assert MEASUREMENT_POLICY == V3_POLICY
-    v2_rows, _ = select_measurements(
-        c2,
-        start,
-        end,
-        NOW,
-        observation_id_cutoff=obs1_id,
-        code_run=0,
-        policy=V2_POLICY,
-    )
-    assert v2_rows == []
-    v2_sha, refs = selection_fingerprint(c2, v2_rows, NOW, policy=V2_POLICY)
     v2_run = CalibrationRun.objects.create(
         plant=plant,
         configuration=c2,
@@ -503,14 +573,42 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
         window_end=DAY,
         cutoff_at=NOW,
         code_run=0,
-        observation_id_cutoff=obs1_id,
+        observation_id_cutoff=obs2_id,
         measurement_selection_policy=V2_POLICY,
-        input_sha256=v2_sha,
-        reference_snapshot_ids=refs,
+        input_sha256=expected_v2_sha,
+        reference_snapshot_ids={DAY.isoformat(): source.pin},
     )
     v2_dataset = build_calibration_dataset(v2_run, c2)
-    assert v2_dataset.manifest["observations"] == []
+    assert [row["observation_id"] for row in v2_dataset.manifest["observations"]] == [obs2_id]
     assert v2_dataset.selection["recorded_after_cutoff"] == 0
+
+    reread_v2_rows, _ = select_measurements(
+        c2,
+        start,
+        end,
+        NOW,
+        observation_id_cutoff=v2_run.observation_id_cutoff,
+        code_run=v2_run.code_run,
+        policy=v2_run.measurement_selection_policy,
+    )
+    assert [row.pk for row in reread_v2_rows] == [obs2_id]
+    reread_v2_sha, _ = selection_fingerprint(
+        c2, reread_v2_rows, NOW, policy=v2_run.measurement_selection_policy
+    )
+    assert reread_v2_sha == v2_run.input_sha256 == expected_v2_sha
+
+    v3_rows, _ = select_measurements(
+        c2,
+        start,
+        end,
+        NOW,
+        observation_id_cutoff=obs2_id,
+        code_run=0,
+        policy=V3_POLICY,
+    )
+    assert [row.pk for row in v3_rows] == [obs1_id, obs2_id]
+    v3_sha, _ = selection_fingerprint(c2, v3_rows, NOW, policy=V3_POLICY)
+    assert v3_sha == expected_v3_sha
 
     fresh_run = CalibrationRun(
         plant=plant,

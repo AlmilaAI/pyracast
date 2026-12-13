@@ -186,8 +186,27 @@ def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mo
 def test_an_issue_retains_the_configuration_it_was_published_with(
     series_reads: SeriesReads,
 ) -> None:
+    from pyracast.plants.models import PlantConfiguration
+
     issue = series_reads.issue(1)
-    Plant.objects.filter(pk=series_reads.plant.pk).update(current_configuration=None)
+    published = issue.configuration
+    assert published is not None
+    replacement = PlantConfiguration.objects.create(
+        plant=published.plant,
+        region=published.region,
+        binding=published.binding,
+        revision=published.revision + 1,
+        region_revision=published.region_revision,
+        latitude=published.latitude,
+        longitude=published.longitude,
+        timezone=published.timezone,
+        production_start=published.production_start,
+        measurement_basis=published.measurement_basis,
+        code_run=published.code_run,
+        eic=published.eic,
+        created_by=published.created_by,
+    )
+    Plant.objects.filter(pk=series_reads.plant.pk).update(current_configuration=replacement)
 
     answer = series_reads.forecast(1)
     assert answer["configuration_id"] == issue.configuration_id

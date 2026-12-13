@@ -662,6 +662,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "plants_plantregime",
         "plants_plantregimeevidence",
         "plants_plantregimerow",
+        "plants_productionimport",
     ):
         rows = after.pop(table)
         assert rows == [], table
@@ -728,6 +729,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         code_run = row.pop("code_run")
         assert capacity_id is None
         assert code_run is None
+    configurations = {row["id"]: row for row in after["plants_plantconfiguration"]}
+    for row in after["plants_productionobservation"]:
+        measurement_basis = row.pop("measurement_basis")
+        production_import_id = row.pop("production_import_id")
+        assert measurement_basis == configurations[row["configuration_id"]]["measurement_basis"]
+        assert production_import_id is None
     expected = renamed(before)
     for table in ("incidents_plantincident", "change_requests_incidentchange"):
         for row in expected[table]:

@@ -53,11 +53,11 @@ the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.m
   writer lock the plant row (`lock_incident_plant`), so no revision stamped by the slot appears after the
   first claim. A capacity save takes the same lock, as it is checked against the partial outages. A writer
   that skips that lock breaks this.
-- `forecast_method_status` shows a plant's mornings read-only; its input export holds customer data, so keep
-  it out of the repository. `day_ahead_accuracy` scores the issue each day had at its decision time against
-  each meter and beside the First KGÜP, read-only; screens keep their own pick.
-- `replay_forecast_method` replays past target days on each counted issue's recorded inputs (other days are
-  labelled stand-ins, prepared from what is stored now), compares two method versions or record sets per slot
-  with the same scoring, and fails when a recorded issue does not reproduce; run it with
-  `bash deploy/one-off.sh pyracast replay_forecast_method` and its options, in a one-off container that the
-  watchdog ignores and a release waits for, never inside the serving `api`.
+- `forecast_method_status` shows a plant's mornings read-only; keep its customer-data export out of the repo.
+  `day_ahead_accuracy` and fresh outage-shadow scoring and enrollment select only paid live issues matching the
+  plant's current measurement basis (screens keep their pick; stored shadow decisions, retrospective generation
+  and frozen plan comparisons do not move on a basis switch).
+- `replay_forecast_method` replays past days on each issue's recorded inputs—including earlier-basis issues under
+  their recorded measurement policy—(missing days become stand-ins from current data), compares two versions or
+  record sets per slot, and fails on mismatch; run it with `bash deploy/one-off.sh pyracast replay_forecast_method`
+  in a one-off container, never inside `api`.

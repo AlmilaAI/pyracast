@@ -2007,6 +2007,7 @@ def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
     system, plant, _ = measured_plant(monkeypatch, settings)
     configuration = configuration_of_plant(plant)
     PlantConfiguration.objects.filter(pk=configuration.pk).update(measurement_basis="ac_generation")
+    configuration.refresh_from_db()
     set_plant_inverter(plant, 100)
     gap = local_day_bounds(HELD_DAY, "Europe/Istanbul")[0] + 12 * HOUR
     ProductionObservation.objects.bulk_create(

@@ -37,6 +37,7 @@ from pyracast.plants.models import (
     Plant,
     PlantRegime,
     PlantRegimeRow,
+    ProductionImport,
     ProductionObservation,
 )
 from pyracast.plants.regime import latest_regime, regime_rows
@@ -71,6 +72,7 @@ class WorkspaceObjects:
     location_change: RegionLocationChangeRequest
     issue: MethodIssue
     observation: ProductionObservation
+    production_import: ProductionImport
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
     participant: MarketParticipant
@@ -215,6 +217,16 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         enrol_capacity(plant, system.admin, NOW - timedelta(days=9), (*ROWS, A_ONLY_ROW))
     plant.refresh_from_db()
     observation = ProductionObservation.objects.get(plant=plant)
+    production_import = ProductionImport.objects.create(
+        plant=plant,
+        import_key=uuid4(),
+        file_sha256="a" * 64 if canary else "b" * 64,
+        file_name=labelled("meter.csv", canary),
+        unit="MWh",
+        interval_minutes=60,
+        measurement_basis=observation.measurement_basis,
+        imported_by=screens.admin,
+    )
     series = SeriesReads(system, plant, facts, Client())
     issue = series.issue(1)
     # Each workspace meters its own amount, so a report can only show the figures of one.
@@ -312,6 +324,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         _pending_location_change(screens, canary),
         issue,
         observation,
+        production_import,
         hourly_meter_mwh,
         code_proposal,
         participant,
@@ -1534,6 +1547,10 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             lambda pair, values: {
                 "configuration_id": values["body:/configuration_id"],
                 "unit": "MWh",
+                "origin": "csv_import",
+                "file_name": "b-meter.csv",
+                "file_sha256": "b" * 64,
+                "import_key": str(pair.a.production_import.import_key),
                 "changes": _production_changes(pair, values),
             }
         ),
@@ -1794,7 +1811,12 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
                 "/changes/*/ends_at": TIME,
                 "/changes/*/expected_revert_token": VERSION,
             }
-            | {"/changes/*/source": TEXT, "/file_name": FILE, "/file_sha256": FILE}
+            | {
+                "/changes/*/source": TEXT,
+                "/file_name": FILE,
+                "/file_sha256": FILE,
+                "/import_key": KEY,
+            }
         ),
     ),
     **_noted(

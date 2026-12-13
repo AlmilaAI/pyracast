@@ -332,6 +332,8 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
         second_row.first_day,
     ]
     assert plant.layouts_by_date == (DatedLayout(first_row.first_day, (OPEN_BLEND_V2_TRACKER,)),)
+    from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
+
     assert set(prepared.manifest) == {
         "as_of",
         "site",
@@ -343,9 +345,11 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
         "facts_sha256",
         "layout_sha256",
         "provider_outcomes",
+        "measurement_selection_policy",
         "meter_policy",
         "target_days",
     }
+    assert prepared.manifest["measurement_selection_policy"] == MEASUREMENT_POLICY
     for key in ("history_sha256", "meter_sha256", "facts_sha256", "layout_sha256"):
         assert prepared.manifest[key] == issue.inputs[key]
 
