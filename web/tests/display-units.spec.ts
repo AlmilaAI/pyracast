@@ -880,6 +880,76 @@ for (const { language, width, height } of MATRIX) {
     });
 }
 
+test("production editor in Turkish sends 1200 kWh after choosing the whole-number option for 1.200", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setupPlantApi(page, { language: "tr" });
+    const submittedBodies: unknown[] = [];
+
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.123456,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: 0.123456,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/production/changes/", (route) => {
+        submittedBodies.push(route.request().postDataJSON());
+        return route.fulfill({ json: { saved: 1 } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
+    const energyInput = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
+    await expect(energyInput).toHaveValue("123,456");
+
+    await energyInput.fill("1.200");
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    const warningButtons = page.locator(".field-dot-warning button");
+    await expect(warningButtons.nth(0)).toHaveText("1.200 kWh kullan");
+    await expect(warningButtons.nth(1)).toHaveText("1,2 kWh kullan");
+    await expect(
+        page.getByRole("button", { name: "Güncel değerleri yükle" }),
+    ).toHaveCount(0);
+    expect(submittedBodies).toHaveLength(0);
+
+    await warningButtons.nth(0).click();
+    await expect(energyInput).toHaveValue("1200");
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect(page.getByText("Kaydedildi.", { exact: true })).toBeVisible();
+    expect(submittedBodies).toHaveLength(1);
+    expect(submittedBodies[0]).toMatchObject({
+        unit: "kWh",
+        changes: [expect.objectContaining({ energy: 1200 })],
+    });
+});
+
 for (const { language, width, height } of MATRIX) {
     const tr = language === "tr";
 
