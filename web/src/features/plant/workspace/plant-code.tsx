@@ -1,12 +1,12 @@
 "use client";
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, liftedInPlace } from "@/lib/api/errors";
 import { keys } from "@/lib/api/keys";
-import { cadence, QueryOwner, useApiQuery, type Stored } from "@/lib/api/query";
+import { cadence, useApiQuery, useOwner, type Stored } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { normalizeEic } from "@/features/portfolio/eic";
@@ -95,9 +95,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const announce = useAnnounce();
     const writeErrorMessage = useWriteErrorMessage();
     const client = useQueryClient();
-    const owner = useContext(QueryOwner);
-    if (owner === undefined)
-        throw new Error("Server state needs a signed-in session.");
+    const owner = useOwner();
 
     const codeQueryKey = keys.request(owner, CODE_PATH, { path: scope });
     const cached = client.getQueryData<Stored<PlantCodeOutput>>(codeQueryKey);
@@ -337,7 +335,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         );
     }
 
-    function renderState({ connection, proposal, version }: PlantCodeOutput) {
+    function renderBody({ connection, proposal, version }: PlantCodeOutput) {
         const connected = connection.state === "connected";
         const held = connection.state === "held";
         const correcting = effectiveMode.kind === "correcting";
@@ -370,13 +368,21 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             </>
         );
 
+        function content(controls: ReactNode, showingForm = false) {
+            return (
+                <>
+                    {renderAlert(showingForm)}
+                    {current}
+                    {controls}
+                </>
+            );
+        }
+
         if (proposal.state !== "none") {
             if (correcting)
-                return (
-                    <>
-                        {current}
-                        {renderProposeForm(version, "correct", proposal.code)}
-                    </>
+                return content(
+                    renderProposeForm(version, "correct", proposal.code),
+                    true,
                 );
 
             const found = proposal.state === "found";
@@ -426,9 +432,8 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             }
             const progressFirst =
                 proposal.state === "accepted" && !connected && !held;
-            return (
+            return content(
                 <>
-                    {current}
                     {progressFirst && message}
                     {matched &&
                         line(
@@ -481,99 +486,73 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             () => void decide("withdraw"),
                         )}
                     </div>
-                </>
+                </>,
             );
         }
 
-        if (!connected)
-            return (
-                <>
-                    {current}
-                    {renderProposeForm(version, null)}
-                </>
+        if (!connected || effectiveMode.kind === "changing")
+            return content(
+                renderProposeForm(version, connected ? "change" : null),
+                true,
             );
 
-        return (
-            <>
-                {current}
-                {effectiveMode.kind === "idle" && (
-                    <div className="button-group">
-                        {actionButton(
-                            t("changeCode"),
-                            () => enterMode({ kind: "changing" }),
-                            "change",
-                        )}
-                        {actionButton(
-                            t("removeCode"),
-                            () =>
-                                enterMode({
-                                    kind: "confirmingRemove",
-                                    code: connection.code,
-                                    version,
-                                }),
-                            "remove",
-                        )}
-                    </div>
-                )}
-                {effectiveMode.kind === "changing" &&
-                    renderProposeForm(version, "change")}
-                {effectiveMode.kind === "confirmingRemove" && (
-                    <div
-                        className={`notice ${styles.confirm}`}
-                        role="region"
-                        aria-label={t("removeConfirmLabel")}
-                    >
-                        <p data-focus="confirm" tabIndex={-1}>
-                            {t("removeConfirm")}
-                        </p>
-                        <div className="button-group">
-                            {actionButton(t("cancel"), () =>
-                                cancelMode("remove"),
-                            )}
-                            {actionButton(
-                                submitting
-                                    ? common("working")
-                                    : t("removeCode"),
-                                () =>
-                                    void submitOperation({
-                                        operation: "remove",
-                                        code: effectiveMode.code,
-                                        expected_version: effectiveMode.version,
-                                    }),
-                                undefined,
-                                "button danger",
-                            )}
-                        </div>
-                    </div>
-                )}
-            </>
+        if (effectiveMode.kind !== "confirmingRemove")
+            return content(
+                <div className="button-group">
+                    {actionButton(
+                        t("changeCode"),
+                        () => enterMode({ kind: "changing" }),
+                        "change",
+                    )}
+                    {actionButton(
+                        t("removeCode"),
+                        () =>
+                            enterMode({
+                                kind: "confirmingRemove",
+                                code: connection.code,
+                                version,
+                            }),
+                        "remove",
+                    )}
+                </div>,
+            );
+        return content(
+            <div
+                className={`notice ${styles.confirm}`}
+                role="region"
+                aria-label={t("removeConfirmLabel")}
+            >
+                <p data-focus="confirm" tabIndex={-1}>
+                    {t("removeConfirm")}
+                </p>
+                <div className="button-group">
+                    {actionButton(t("cancel"), () => cancelMode("remove"))}
+                    {actionButton(
+                        submitting ? common("working") : t("removeCode"),
+                        () =>
+                            void submitOperation({
+                                operation: "remove",
+                                code: effectiveMode.code,
+                                expected_version: effectiveMode.version,
+                            }),
+                        undefined,
+                        "button danger",
+                    )}
+                </div>
+            </div>,
         );
     }
 
-    function renderBody(state: PlantCodeOutput) {
-        const showingForm =
-            effectiveMode.kind === "correcting" ||
-            (state.proposal.state === "none" &&
-                (state.connection.state !== "connected" ||
-                    effectiveMode.kind === "changing"));
-        const error = write.status === "error" ? write : null;
-        const errorText = error ? writeErrorMessage(error.error) : null;
-        const showAlert =
-            error !== null && !(showingForm && error.fields.code === errorText);
-
+    function renderAlert(showingForm: boolean) {
+        if (write.status !== "error") return null;
+        const text = writeErrorMessage(write.error);
+        if (showingForm && write.fields.code === text) return null;
         return (
-            <>
-                {showAlert && (
-                    <Notice key={error.attempt} error focus>
-                        <UnconfirmedTitle error={error.error} />
-                        {error.connectRefused && (
-                            <strong>{t("connectRefused")}</strong>
-                        )}
-                        <p className={styles.noticeText}>{errorText}</p>
-                    </Notice>
-                )}
-                {renderState(state)}
-            </>
+            <Notice key={write.attempt} error focus>
+                <UnconfirmedTitle error={write.error} />
+                {write.connectRefused && <strong>{t("connectRefused")}</strong>}
+                <p className={styles.noticeText}>{text}</p>
+            </Notice>
         );
     }
 
