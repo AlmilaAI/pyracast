@@ -972,8 +972,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
                 approved and configuration is not None and bool(layout_refusal_reason)
             ),
             "readiness_notices": notices if approved else (),
-            "forecast_waiting_for_weather": approved
-            and any(reason.code == ForecastWaitCode.WAITING_FOR_WEATHER_DATA for reason in reasons),
             "forecast_details": page.forecast_details,
             "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
             if page.forecast_details is not None and page.forecast_details.altitude_recorded_here

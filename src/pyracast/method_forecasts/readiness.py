@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from math import isfinite
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypeGuard, TypedDict
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.utils import timezone
@@ -455,7 +455,15 @@ class _ReadinessFields(TypedDict):
     has_observations: bool
 
 
-def with_readiness(plants: QuerySet[Plant], now: datetime) -> QuerySet[Plant]:
+def _has_readiness(
+    plants: Sequence[Plant],
+) -> TypeGuard[Sequence[WithAnnotations[Plant, _ReadinessFields]]]:
+    return all(hasattr(plant, "has_observations") for plant in plants)
+
+
+def with_readiness(
+    plants: QuerySet[Plant], now: datetime
+) -> QuerySet[WithAnnotations[Plant, _ReadinessFields]]:
     facts = (
         facts_in_cell_queryset(OuterRef("cell_latitude"), OuterRef("cell_longitude"))
         .filter(plant_id=OuterRef("pk"))
@@ -491,20 +499,22 @@ def plants_forecast_reasons(
 ) -> dict[int, tuple[ForecastReason, ...]]:
     if not plants:
         return {}
-    if any(not hasattr(plant, "has_observations") for plant in plants):
-        plants = list(with_readiness(Plant.objects.filter(pk__in=[p.pk for p in plants]), now))
-    details = {p.pk: cast("WithAnnotations[Plant, _ReadinessFields]", p) for p in plants}
+    annotated: Sequence[WithAnnotations[Plant, _ReadinessFields]] = (
+        plants
+        if _has_readiness(plants)
+        else list(with_readiness(Plant.objects.filter(pk__in=[p.pk for p in plants]), now))
+    )
+    details = {p.pk: p for p in annotated}
     codes = batched_workspace_code_readiness(
-        plants, [p.pk for p in details.values() if p.has_proposal]
+        annotated, [p.pk for p in details.values() if p.has_proposal]
     )
     states: dict[int, PlantReadinessInput] = {}
     windows: dict[int, MeterEvidenceWindow] = {}
-    for plant in plants:
+    for plant in annotated:
         pk = plant.pk
         record = declaration(plant)
-        if record is None or details[pk].capacity_pk is None:
+        if record is None or plant.capacity_pk is None:
             continue
-        info = details[pk]
         zone = plant.region.timezone
         today = local_day(now, zone)
         _, rows = plant_capacity(plant)
@@ -523,18 +533,18 @@ def plants_forecast_reasons(
             if current
             else None,
             market_code=codes[pk],
-            has_ever_issued=info.issued,
-            has_facts_in_cell=info.facts_pk is not None,
-            has_open_weather_history=info.downloading,
+            has_ever_issued=plant.issued,
+            has_facts_in_cell=plant.facts_pk is not None,
+            has_open_weather_history=plant.downloading,
         )
-        if not info.has_observations and codes[pk].connection_state != "connected":
+        if not plant.has_observations and codes[pk].connection_state != "connected":
             continue
         configuration = plant.current_configuration
         first = max(
             today - ANNUAL_WINDOW,
             record.production_start,
             rows[0].first_day,
-            info.history_start or rows[0].first_day,
+            plant.history_start or rows[0].first_day,
         )
         windows[pk] = MeterEvidenceWindow(
             plant.current_configuration_id,
@@ -567,7 +577,7 @@ def plants_forecast_reasons(
             states[pk] = replace(
                 states[pk], stored_progress=_stored_progress(issue, states[pk].timezone_name)
             )
-    result: dict[int, tuple[ForecastReason, ...]] = {plant.pk: () for plant in plants}
+    result: dict[int, tuple[ForecastReason, ...]] = {pk: () for pk in details}
     for pk, state in states.items():
         result[pk] = forecast_reasons_for_state(state)
     return result
