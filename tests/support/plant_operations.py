@@ -1,6 +1,6 @@
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from django.db import transaction
@@ -33,6 +33,14 @@ from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, System, labelled, make_system
 from tests.support.invariants import stored_again
 
+if TYPE_CHECKING:
+    from pyracast.plants.models import PlantConfiguration
+
+    class ConfiguredPlant(Plant):
+        current_configuration: PlantConfiguration
+else:
+    ConfiguredPlant = Plant
+
 
 def make_plant(
     monkeypatch: pytest.MonkeyPatch,
@@ -40,7 +48,7 @@ def make_plant(
     eic: str = "",
     label: str = "",
     mounting_type: str = "fixed",
-) -> tuple[System, Plant]:
+) -> tuple[System, ConfiguredPlant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)
     with monkeypatch.context() as clock:
@@ -64,7 +72,8 @@ def make_plant(
                 code=eic,
                 from_creation=True,
             )
-    return system, plant
+    assert plant.current_configuration is not None
+    return system, cast(ConfiguredPlant, plant)
 
 
 def add_capacity_row(system: System, plant: Plant, **values: Any) -> Any:

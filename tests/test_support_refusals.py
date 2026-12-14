@@ -157,15 +157,10 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         ("POST", tenant_url + "change-requests/seen/", {}),
         ("POST", plant_url + "production/changes/", changes),
         ("POST", plant_url + "production/changes/preview/", changes),
-        (
-            "POST",
-            plant_url + "production/preview/",
-            {
-                "configuration_id": plant.current_configuration_id,
-                "unit": "MWh",
-                "observations": [observation | {"source": "Meter"}],
-            },
-        ),
+        ("POST", plant_url + "production/imports/", {}),
+        ("POST", plant_url + "production/imports/1/answers/", {"review_version": 1, "unit": "MW"}),
+        ("POST", plant_url + "production/imports/1/confirm/", {"review_version": 1}),
+        ("POST", plant_url + "production/imports/1/cancel/", {}),
         (
             "POST",
             plant_url + "production-plan/",

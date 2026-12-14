@@ -756,7 +756,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/preview/": {
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["production_imports_list"];
+        put?: never;
+        post: operations["tenants_regions_plants_production_imports_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_production_imports_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/answers/": {
         parameters: {
             query?: never;
             header?: never;
@@ -765,7 +797,55 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["tenants_regions_plants_production_preview_create"];
+        post: operations["tenants_regions_plants_production_imports_answers_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_production_imports_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_production_imports_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/refused.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_production_imports_refused.csv_retrieve"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1603,6 +1683,10 @@ export interface components {
          *     * `incident_ends_before_start` - Incident Ends Before Start
          *     * `incident_ends_in_future` - Incident Ends In Future
          *     * `incident_capacity_exceeded` - Incident Capacity Exceeded
+         *     * `production_import_in_progress` - Production Import In Progress
+         *     * `production_import_stale_review` - Production Import Stale Review
+         *     * `unsupported_import_format` - Unsupported Import Format
+         *     * `import_file_too_large` - Import File Too Large
          *     * `production_implausible` - Production Implausible
          *     * `invitation_unavailable` - Invitation Unavailable
          *     * `platform_account_cannot_join` - Platform Account Cannot Join
@@ -1698,6 +1782,10 @@ export interface components {
             | "incident_ends_before_start"
             | "incident_ends_in_future"
             | "incident_capacity_exceeded"
+            | "production_import_in_progress"
+            | "production_import_stale_review"
+            | "unsupported_import_format"
+            | "import_file_too_large"
             | "production_implausible"
             | "invitation_unavailable"
             | "platform_account_cannot_join"
@@ -1901,6 +1989,21 @@ export interface components {
             /** Format: date */
             as_of: string;
         };
+        ImportAnswersInput: {
+            review_version: number;
+            column?: string;
+            timestamp_edge?: components["schemas"]["TimestampEdgeEnum"];
+            unit?: components["schemas"]["ImportAnswersInputUnitEnum"];
+            measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
+        };
+        /**
+         * @description * `MWh` - MWh
+         *     * `kWh` - kWh
+         *     * `kW` - kW
+         *     * `MW` - MW
+         * @enum {string}
+         */
+        ImportAnswersInputUnitEnum: "MWh" | "kWh" | "kW" | "MW";
         IncidentBeforeOutput: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2380,11 +2483,6 @@ export interface components {
             | "cancelled";
         /** @enum {unknown} */
         NullEnum: null;
-        ObservationImport: {
-            configuration_id: number;
-            unit: components["schemas"]["UnitEnum"];
-            observations: components["schemas"]["ObservationRow"][];
-        };
         ObservationImportOutput: {
             created: number;
             existing: number;
@@ -2416,23 +2514,6 @@ export interface components {
          * @enum {string}
          */
         ObservationQualityEnum: "valid" | "outage" | "curtailed" | "invalid";
-        ObservationRow: {
-            /** Format: date-time */
-            starts_at: string;
-            /** Format: date-time */
-            ends_at: string;
-            /** Format: double */
-            energy: number;
-            /** @default valid */
-            quality?: components["schemas"]["ObservationQualityEnum"];
-            source: string;
-        };
-        /**
-         * @description * `editor` - editor
-         *     * `csv_import` - csv_import
-         * @enum {string}
-         */
-        OriginEnum: "editor" | "csv_import";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -2956,6 +3037,7 @@ export interface components {
          *     * `configuration_created` - Technical details revision created
          *     * `plant_renamed` - Plant renamed
          *     * `observations_imported` - Observations imported
+         *     * `production_imported` - Production imported
          *     * `production_changed` - Production changed
          *     * `calibration_requested` - Calibration requested
          *     * `calibration_scheduled` - Calibration scheduled
@@ -2976,6 +3058,7 @@ export interface components {
             | "configuration_created"
             | "plant_renamed"
             | "observations_imported"
+            | "production_imported"
             | "production_changed"
             | "calibration_requested"
             | "calibration_scheduled"
@@ -3234,11 +3317,6 @@ export interface components {
             configuration_id: number;
             unit: components["schemas"]["UnitEnum"];
             changes: components["schemas"]["ProductionChangeRow"][];
-            origin?: components["schemas"]["OriginEnum"];
-            file_name?: string;
-            file_sha256?: string;
-            /** Format: uuid */
-            import_key?: string;
             /** @default false */
             confirm_implausible?: boolean;
         };
@@ -3293,6 +3371,10 @@ export interface components {
             source: string | null;
             provisional: boolean | null;
         };
+        ProductionFileInput: {
+            /** Format: binary */
+            file: string;
+        };
         ProductionHistoryOutput: {
             plant_id: number;
             configuration_id: number | null;
@@ -3312,7 +3394,58 @@ export interface components {
             days: components["schemas"]["ProductionDayOutput"][];
             intervals: components["schemas"]["ProductionIntervalOutput"][];
         };
+        ProductionImportOutput: {
+            id: number | null;
+            file_name: string;
+            status: components["schemas"]["ProductionImportOutputStatusEnum"];
+            stop_reason: string;
+            file_unit: string;
+            interval_minutes: number | null;
+            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            timezone: string;
+            review_version: number;
+            review: {
+                [key: string]: unknown;
+            };
+            progress: {
+                [key: string]: unknown;
+            };
+            has_refused_csv: boolean;
+            duplicate_of_existing: boolean;
+            /** Format: date-time */
+            finished_at: string | null;
+            display_units: components["schemas"]["DisplayUnitsOutput"];
+        };
+        /**
+         * @description * `uploaded` - Uploaded
+         *     * `analysing` - Analysing
+         *     * `review` - Review
+         *     * `queued` - Queued
+         *     * `writing` - Writing
+         *     * `succeeded` - Succeeded
+         *     * `stopped` - Stopped
+         *     * `refused` - Refused
+         *     * `cancelled` - Cancelled
+         *     * `expired` - Expired
+         * @enum {string}
+         */
+        ProductionImportOutputStatusEnum:
+            | "uploaded"
+            | "analysing"
+            | "review"
+            | "queued"
+            | "writing"
+            | "succeeded"
+            | "stopped"
+            | "refused"
+            | "cancelled"
+            | "expired";
+        ProductionImportsOutput: {
+            active: components["schemas"]["ProductionImportOutput"] | null;
+            latest: components["schemas"]["ProductionImportOutput"] | null;
+        };
         ProductionIntervalOutput: {
+            has_quarters?: boolean;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -3391,36 +3524,6 @@ export interface components {
          * @enum {string}
          */
         ProductionPlanSourceEnum: "company";
-        ProductionPreviewOutput: {
-            changes: components["schemas"]["ProductionChangeRow"][];
-            preview: components["schemas"]["ProductionPreviewRowOutput"][];
-            warnings: components["schemas"]["ProductionPreviewWarningOutput"][];
-        };
-        ProductionPreviewRowOutput: {
-            /** Format: date-time */
-            starts_at: string;
-            /** Format: date-time */
-            ends_at: string;
-            /** Format: double */
-            current_energy_mwh: number | null;
-            /** Format: double */
-            new_energy_mwh: number;
-            corrected: boolean;
-        };
-        ProductionPreviewWarningOutput: {
-            code: components["schemas"]["ProductionPreviewWarningOutputCodeEnum"];
-            /** Format: date-time */
-            starts_at: string;
-            /** Format: date-time */
-            ends_at: string;
-        };
-        /**
-         * @description * `provider_hour_incomplete` - provider_hour_incomplete
-         *     * `energy_exceeds_capacity` - energy_exceeds_capacity
-         * @enum {string}
-         */
-        ProductionPreviewWarningOutputCodeEnum:
-            "provider_hour_incomplete" | "energy_exceeds_capacity";
         ProductionProviderOutput: {
             /** Format: date-time */
             starts_at: string;
@@ -3966,6 +4069,9 @@ export interface components {
             intervals: components["schemas"]["RevertIntervalOutput"][];
             token: string;
         };
+        ReviewVersionInput: {
+            review_version: number;
+        };
         RevisionInput: {
             expected_revision: number;
         };
@@ -4278,6 +4384,12 @@ export interface components {
             /** Format: date-time */
             end: string;
         };
+        /**
+         * @description * `start` - start
+         *     * `end` - end
+         * @enum {string}
+         */
+        TimestampEdgeEnum: "start" | "end";
         TrashedRegionOutput: {
             readonly id: number;
             readonly name: string;
@@ -4404,7 +4516,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -4472,7 +4584,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -4568,7 +4680,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -4636,7 +4748,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -4953,7 +5065,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -5033,7 +5145,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -5342,7 +5454,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -5592,7 +5704,7 @@ export interface operations {
                     "application/json": components["schemas"]["MarketParticipantConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -5670,7 +5782,7 @@ export interface operations {
                     "application/json": components["schemas"]["MarketParticipantConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -5973,7 +6085,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -6191,7 +6303,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -6280,7 +6392,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlantConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -6369,7 +6481,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlantConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -6458,7 +6570,7 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -6548,7 +6660,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -6705,7 +6817,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlantCodeConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7015,7 +7127,7 @@ export interface operations {
                     "application/json": components["schemas"]["OutageCandidateConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7105,7 +7217,7 @@ export interface operations {
                     "application/json": components["schemas"]["OutageCandidateConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7195,7 +7307,7 @@ export interface operations {
                     "application/json": components["schemas"]["OutageCandidateConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7346,7 +7458,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7436,7 +7548,7 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7526,7 +7638,7 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7616,7 +7728,7 @@ export interface operations {
                     "application/json": components["schemas"]["IncidentConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -7967,7 +8079,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8116,7 +8228,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8206,7 +8318,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8226,7 +8338,66 @@ export interface operations {
             };
         };
     };
-    tenants_regions_plants_production_preview_create: {
+    production_imports_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionImportsOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_production_imports_create: {
         parameters: {
             query?: never;
             header?: never;
@@ -8239,7 +8410,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ObservationImport"];
+                "multipart/form-data": components["schemas"]["ProductionFileInput"];
             };
         };
         responses: {
@@ -8248,7 +8419,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductionPreviewOutput"];
+                    "application/json": components["schemas"]["ProductionImportOutput"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionImportOutput"];
                 };
             };
             /** @description The request input was refused. */
@@ -8287,7 +8466,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8298,6 +8477,386 @@ export interface operations {
             };
             /** @description Too many requests; Retry-After gives the seconds to wait. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_production_imports_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionImportOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_production_imports_answers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportAnswersInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionImportOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_production_imports_cancel_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionImportOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_production_imports_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewVersionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionImportOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "tenants_regions_plants_production_imports_refused.csv_retrieve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8385,7 +8944,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlantConflict"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8531,7 +9090,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8619,7 +9178,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8775,7 +9334,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8914,7 +9473,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -8992,7 +9551,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -9071,7 +9630,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Send the request as JSON. */
+            /** @description Use the content type specified for this request. */
             415: {
                 headers: {
                     [name: string]: unknown;

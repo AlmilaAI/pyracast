@@ -1675,36 +1675,102 @@ details details {
     min-width: 44px;
     padding-inline: 0;
 }
-.production-import .production-preview-table {
-    width: 100%;
+.production-import,
+.import-panel,
+.import-review,
+.import-review form {
+    display: grid;
     min-width: 0;
-    table-layout: fixed;
-}
-.production-import .production-preview-table th,
-.production-import .production-preview-table td {
-    padding: var(--space-3) var(--space-1-5);
-    text-align: right;
-    white-space: normal;
+    gap: var(--space-3);
     overflow-wrap: anywhere;
-    vertical-align: top;
 }
-.production-import .production-preview-table th:first-child {
-    width: 44%;
-    text-align: left;
+.import-panel {
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--neutral-33);
 }
-.production-import .production-preview-table td {
-    white-space: nowrap;
+.import-panel progress {
+    width: 100%;
+    accent-color: var(--teal-753);
+}
+.import-panel dialog {
+    width: min(24rem, calc(100% - 32px));
+    padding: var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--white);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+}
+.import-panel dialog::backdrop {
+    background: var(--neutral-0-a16);
+}
+.import-panel dialog h3 {
+    margin: 0;
+}
+.import-review h3,
+.import-review dl,
+.import-review dd {
+    margin: 0;
+}
+.import-review fieldset {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border: 0;
+}
+.import-review legend {
+    font-weight: 600;
+}
+.import-review .check-field {
+    min-height: 44px;
+    padding-block: var(--space-2);
+}
+.import-review .check-field .fine {
+    display: inline-block;
+}
+.import-facts,
+.import-controls {
+    display: grid;
+    gap: var(--space-2);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.import-facts dt,
+.import-sample span {
+    font-size: 13px;
+    color: var(--muted);
+}
+.import-facts dd,
+.import-counts dd {
+    font-weight: 600;
+}
+.import-counts > div,
+.import-sample {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
 }
-.production-preview-date,
-.production-preview-time {
-    display: block;
-    white-space: nowrap;
+.import-sample {
+    flex-wrap: wrap;
 }
-.production-preview-time {
-    margin-top: var(--space-1);
-    color: var(--muted);
-    font-size: 12px;
+.production-import .button,
+.production-import select {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+}
+@media (min-width: 640px) {
+    .production-import > .button {
+        justify-self: start;
+    }
+    .import-controls {
+        display: flex;
+        flex-wrap: wrap;
+    }
 }
 .production-value {
     display: block;
@@ -1793,8 +1859,7 @@ details details {
 .production-import {
     margin: var(--space-5) 0;
 }
-.production-source summary,
-.production-import > summary {
+.production-source summary {
     display: flex;
     align-items: center;
     min-height: 44px;
@@ -1803,14 +1868,12 @@ details details {
     font-weight: 600;
     cursor: pointer;
 }
-.production-source summary::before,
-.production-import > summary::before {
+.production-source summary::before {
     content: "+";
     width: 24px;
     flex-shrink: 0;
 }
-.production-source details[open] > summary::before,
-.production-import[open] > summary::before {
+.production-source details[open] > summary::before {
     content: "−";
 }
 .forecast-interval-table {

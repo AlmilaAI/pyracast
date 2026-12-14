@@ -18,7 +18,13 @@ from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.issued_forecasts import latest_current_issue_at
-from pyracast.plants.models import active_plant
+from pyracast.plants.models import (
+    ProductionImportJob,
+    active_plant,
+)
+from pyracast.plants.models import (
+    ProductionImportJobStatus as ImportStatus,
+)
 from pyracast.update_clock import in_update_window
 
 from .background_admission import BackgroundKind, quiet
@@ -143,7 +149,28 @@ def _past_day_candidate(now: datetime) -> Candidate | None:
     return Candidate(BackgroundKind.PAST_DAY, job_id, plant_id, 2, False, served_at)
 
 
+def _ready_production_imports(now: datetime) -> QuerySet[ProductionImportJob]:
+    return ProductionImportJob.objects.defer("file_bytes", "refused_csv_gz").filter(
+        active_plant("plant__"),
+        Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED))
+        | claimable(ImportStatus.ANALYSING, now)
+        | claimable(ImportStatus.WRITING, now),
+        Q(fenced_until__isnull=True) | Q(fenced_until__lte=now),
+        available_at__lte=now,
+        expires_at__gt=now,
+    )
+
+
 def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
+    selected = (
+        _ready_production_imports(now)
+        .order_by(F("plant__last_background_served_at").asc(nulls_first=True), "available_at", "pk")
+        .values_list("pk", "plant_id", "plant__last_background_served_at")
+        .first()
+    )
+    if selected:
+        job_id, plant_id, served_at = selected
+        yield Candidate(BackgroundKind.PRODUCTION_IMPORT, job_id, plant_id, -1, False, served_at)
     preparation = (_weather_candidate(now), _production_candidate(now))
     yield from sorted((job for job in preparation if job is not None), key=Candidate.rank)
     if past_day := _past_day_candidate(now):
@@ -158,8 +185,14 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
         return False
     due: dict[
         BackgroundKind,
-        Callable[[datetime], QuerySet[WeatherHistoryLoad | EpiasCollectionJob | RetrospectiveUnit]],
+        Callable[
+            [datetime],
+            QuerySet[
+                WeatherHistoryLoad | EpiasCollectionJob | RetrospectiveUnit | ProductionImportJob
+            ],
+        ],
     ] = {
+        BackgroundKind.PRODUCTION_IMPORT: _ready_production_imports,
         BackgroundKind.WEATHER: _ready_weather,
         BackgroundKind.PRODUCTION: due_background_epias_jobs,
         BackgroundKind.PAST_DAY: due_units,
@@ -189,10 +222,23 @@ def has_background_candidates() -> bool:
     production = EpiasCollectionJob.objects.filter(
         background=True, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
     )
+    imports = ProductionImportJob.objects.filter(
+        status__in=(
+            ImportStatus.UPLOADED,
+            ImportStatus.QUEUED,
+            ImportStatus.ANALYSING,
+            ImportStatus.WRITING,
+        )
+    )
     units = RetrospectiveUnit.objects.exclude(status=UnitStatus.DONE)
     return (
         weather.order_by()
         .values("pk")
-        .union(production.order_by().values("pk"), units.order_by().values("pk"), all=True)
+        .union(
+            imports.order_by().values("pk"),
+            production.order_by().values("pk"),
+            units.order_by().values("pk"),
+            all=True,
+        )
         .exists()
     )

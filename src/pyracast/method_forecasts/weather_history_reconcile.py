@@ -22,7 +22,8 @@ from pyracast.hosted_weather.store import reconcile_pending_availability
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.layout import served_plant_ids
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, ProductionImportJob
+from pyracast.plants.models import ProductionImportJobStatus as ImportStatus
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES
 
@@ -68,7 +69,10 @@ class _Planner:
         self.failures = Deferrals(BACK_OFF)
 
     def candidate(self, now: datetime) -> _PlantIdentity | None:
-        eligible = _eligible_plants()
+        importing = ProductionImportJob.objects.filter(
+            status__in=(ImportStatus.QUEUED, ImportStatus.WRITING)
+        )
+        eligible = _eligible_plants().exclude(pk__in=importing.values("plant_id"))
         active = set(eligible.filter(pk__in=self.no_work).values_list("pk", flat=True))
         self.no_work = {
             pk: decision
@@ -94,6 +98,10 @@ class _Planner:
                     candidate.tenant_id, candidate.region_id, candidate.plant_id, nowait=True
                 )
                 if plant is None or _open_loads().filter(plant=plant).exists():
+                    return
+                if ProductionImportJob.objects.filter(
+                    plant=plant, status__in=(ImportStatus.QUEUED, ImportStatus.WRITING)
+                ).exists():
                     return
                 now = _fresh_time(now)
                 if not quiet_for_planning(now) or (site := history_site(plant, now)) is None:

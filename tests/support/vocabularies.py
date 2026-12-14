@@ -93,6 +93,7 @@ from pyracast.plants.models import (
     PlantRegimeRow,
     PlantSubmission,
     ProductionImport,
+    ProductionImportJob,
     ProductionImportUnit,
     ProductionObservation,
     ProductionPlanSource,
@@ -103,9 +104,8 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
     ObservationInput,
     ProductionChange,
-    import_observations,
 )
-from pyracast.plants.serializers import ObservationRow, PlantInput, ProductionChangeRow
+from pyracast.plants.serializers import PlantInput, ProductionChangeRow
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import configure_binding
 from tests.support.change_request_boundaries import (
@@ -121,6 +121,7 @@ from tests.support.metering import connected
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
 from tests.support.notifications import chosen, configured, member_set, ready
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
+from tests.support.production_files import enter_observations
 
 OUTSIDE = "xx"
 COVERED_APPS = (
@@ -470,6 +471,26 @@ def _production_import(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _import_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    return ProductionImportJob.objects.create(
+        plant=plant,
+        configuration=plant.current_configuration,
+        actor=system.member,
+        measurement_basis="net_export",
+        code_run=0,
+        capacity_revision=1,
+        file_name="test.csv",
+        file_format="csv",
+        file_sha256="a" * 64,
+        file_bytes=b"x",
+        file_size=1,
+        cutoff_at=NOW,
+        available_at=NOW,
+        expires_at=NOW + timedelta(days=1),
+    )
+
+
 def _observation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     configuration = PlantConfiguration.objects.get(plant=plant)
@@ -780,6 +801,11 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantCapacityArray, "thermal_class", _plant_capacity_array),
     StoredVocabulary(PlantProductionPlan, "measurement_basis", _production_plan),
     StoredVocabulary(PlantProductionPlan, "source", _production_plan),
+    StoredVocabulary(ProductionImportJob, "measurement_basis", _import_job, published=True),
+    StoredVocabulary(ProductionImportJob, "status", _import_job, published=False),
+    StoredVocabulary(ProductionImportJob, "file_format", _import_job, published=False),
+    StoredVocabulary(ProductionImportJob, "file_unit", _import_job, published=False),
+    StoredVocabulary(ProductionImportJob, "stop_reason", _import_job, published=False),
     StoredVocabulary(ProductionImport, "unit", _production_import, published=False),
     StoredVocabulary(ProductionImport, "measurement_basis", _production_import),
     StoredVocabulary(ProductionObservation, "measurement_basis", _observation),
@@ -957,7 +983,7 @@ def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obje
     assert configuration is not None
     end = NOW - timedelta(days=1)
     saved_actuals(system, end.date())
-    return lambda quality: import_observations(
+    return lambda quality: enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -1127,8 +1153,8 @@ INPUT_VOCABULARIES = (
     ),
     InputVocabulary(
         "observation_quality",
-        ObservationRow,
-        OBSERVATION_DATA,
+        ProductionChangeRow,
+        OBSERVATION_DATA | {"expected_revision_id": None, "action": "set"},
         "quality",
         _import_observation,
         accepted="outage",
@@ -1258,6 +1284,8 @@ FREE_TEXT = frozenset(
         ("plants.BalanceGroupMembership", "group_code"),
         ("plants.ProductionImport", "file_sha256"),
         ("plants.ProductionImport", "file_name"),
+        ("plants.ProductionImportJob", "file_name"),
+        ("plants.ProductionImportJob", "file_sha256"),
         ("plants.ProductionObservation", "source"),
         ("plants.CalibrationRun", "measurement_selection_policy"),
         ("plants.CalibrationRun", "input_sha256"),

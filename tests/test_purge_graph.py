@@ -167,6 +167,9 @@ FOREIGN_KEYS = {
     ("plants.PublishedSeries", "plant"): ORDERED,
     ("plants.PlantSubmission", "base_configuration"): ORDERED,
     ("plants.PlantSubmission", "plant"): ORDERED,
+    ("plants.ProductionImportJob", "production_import"): ORDERED,
+    ("plants.ProductionImportJob", "configuration"): ORDERED,
+    ("plants.ProductionImportJob", "plant"): ORDERED,
     ("plants.ProductionImport", "plant"): ORDERED,
     ("plants.ProductionObservation", "configuration"): ORDERED,
     ("plants.ProductionObservation", "plant"): ORDERED,
@@ -636,3 +639,69 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         for outgoing in mail.outbox:
             assert marker.encode() not in outgoing.message().as_bytes()
             assert marker not in str(outgoing.attachments)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("keep_neighbor", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
+    monkeypatch: pytest.MonkeyPatch, keep_neighbor: bool, interrupted: bool
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import EicVerification, EpiasConnection
+    from pyracast.metering.operations import reconnect_epias
+    from tests.support.meter_periods import attach
+
+    if keep_neighbor:
+        make_plant(monkeypatch, label="neighbor")
+    system, plant = make_plant(monkeypatch, label="outgoing")
+    seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
+    run = HostedRun.objects.get()
+    HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(run.mode, run.model, run.kind),
+        latitude=run.latitude,
+        longitude=run.longitude,
+        model=run.model,
+        mode=run.mode,
+        kind=run.kind,
+        first_hour=run.first_hour,
+        recorded_at=NOW,
+    )
+    protected = {
+        key: value
+        for key, value in database_fingerprint().items()
+        if key[0] in {model._meta.db_table for model in OBSERVATIONS}
+    }
+    assert len(protected) >= 2
+    meter = attach(monkeypatch, plant, system.admin, NOW)
+    connected = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
+    assert connected.accepted_at is not None
+    assert connected.accepted_by_id == system.admin.pk
+    markers = (CODE, connected.accepted_version, "removed-meter-name-2389")
+    EpiasConnection.objects.filter(pk=meter.pk).update(name=markers[2])
+    assert reconnect_epias(
+        plant.pk, access=Platform(system.admin), expected_version=plant_code_state(plant).version
+    )
+    assert EicVerification.objects.filter(lookup__plant=plant).exists()
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    meter.refresh_from_db()
+    assert not meter.enabled
+    assert meter.reconnect_required
+    assert meter.disconnect_cause == "bin"
+    assert not EicVerification.objects.exists()
+    before = _retained_data()
+    assert all(marker in before for marker in markers)
+    due = NOW + RETENTION
+    if interrupted:
+        with monkeypatch.context() as limit:
+            limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+        assert protected.items() <= database_fingerprint().items()
+    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    assert protected.items() <= database_fingerprint().items()
+    assert Plant.objects.count() == int(keep_neighbor)
+    assert not EpiasConnection.objects.exists()
+    assert not PlantCodeProposal.objects.exists()
+    after = _retained_data()
+    assert all(marker not in after for marker in markers)

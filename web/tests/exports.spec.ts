@@ -16,9 +16,8 @@ import {
     plantExport,
     productionExport,
 } from "../src/lib/exports";
-import { parseProduction } from "../src/lib/production";
 import type { Language } from "../src/i18n/language";
-import { csvTexts, fileTexts } from "./support/production-csv";
+import { fileTexts } from "./support/production-csv";
 import { test as browserTest } from "./support/test";
 import {
     defaultDisplayUnits,
@@ -404,7 +403,7 @@ for (const [language, curtailed] of [
     ["en", "Production curtailed"],
     ["tr", "Üretim kısıldı"],
 ] as const)
-    test(`a downloaded production file in ${language} is imported again after a value and a status are corrected`, () => {
+    test(`a downloaded production file in ${language} keeps local boundaries when a value and a status are corrected`, () => {
         const file = productionExport(
             plant,
             "2026-11-10",
@@ -428,29 +427,25 @@ for (const [language, curtailed] of [
                 .replace(",0.25,", ",0.375,")
                 .replace('"Normal"', `"${curtailed}"`),
         ].join("\r\n");
-        for (const reader of ["en", "tr"] as const) {
-            const parsed = parseProduction(corrected, ...csvTexts(reader));
-            expect(parsed.unit).toBe("MWh");
-            expect(parsed.observations).toEqual([
-                {
-                    starts_at: "2026-11-10T08:00:00+03:00",
-                    ends_at: "2026-11-10T08:30:00+03:00",
-                    energy: 0.5,
-                    quality: "valid",
-                    source: "meter",
-                },
-                {
-                    starts_at: "2026-11-10T08:30:00+03:00",
-                    ends_at: "2026-11-10T09:00:00+03:00",
-                    energy: 0.375,
-                    quality: "curtailed",
-                    source: "UEVM",
-                },
-            ]);
-        }
+        expect(Papa.parse<string[]>(corrected).data.slice(1, 3)).toEqual([
+            [
+                "2026-11-10T08:00:00+03:00",
+                "2026-11-10T08:30:00+03:00",
+                "0.5",
+                "Normal",
+                "meter",
+            ],
+            [
+                "2026-11-10T08:30:00+03:00",
+                "2026-11-10T09:00:00+03:00",
+                "0.375",
+                curtailed,
+                "UEVM",
+            ],
+        ]);
     });
 
-test("a saved source that starts like a formula comes back as saved from the downloaded file in either language", () => {
+test("a saved source that starts like a formula is guarded in the downloaded file in either language", () => {
     const sources = [
         "+meter",
         "=meter",
@@ -481,197 +476,17 @@ test("a saved source that starts like a formula comes back as saved from the dow
         expect(rows[6]).toBe(
             `"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1,"Normal","''+meter"`,
         );
-        const parsed = parseProduction(
-            written(file, language),
-            ...csvTexts(language),
-        );
-        expect(parsed.observations.map(({ source }) => source)).toEqual(
-            sources,
-        );
-    }
-});
-
-const half = (start: string, end: string) =>
-    `2026-01-01T${start}:00+03:00,2026-01-01T${end}:00+03:00`;
-
-test("the production import reads the column names of either language and of earlier files, with the unit in the energy column", () => {
-    for (const [header, row, unit] of [
-        [
-            "Start,End,Actual (kWh),Status,Source",
-            `${half("09:00", "09:30")},250,Production curtailed,Meter`,
-            "kWh",
-        ],
-        [
-            "Başlangıç,Bitiş,Gerçekleşen (MWh),Durum,Kaynak",
-            `${half("09:00", "09:30")},0.25,Üretim kısıldı,Meter`,
-            "MWh",
-        ],
-        [
-            "Kaynak,Status,Gerçekleşen (kWh),End,starts_at",
-            "Meter,curtailed,250,2026-01-01T09:30:00+03:00,2026-01-01T09:00:00+03:00",
-            "kWh",
-        ],
-    ] as const) {
-        const parsed = parseProduction(`${header}\n${row}`, ...csvTexts());
-        expect(parsed.unit).toBe(unit);
-        expect(parsed.observations).toEqual([
-            {
-                starts_at: "2026-01-01T09:00:00+03:00",
-                ends_at: "2026-01-01T09:30:00+03:00",
-                energy: unit === "kWh" ? 250 : 0.25,
-                quality: "curtailed",
-                source: "Meter",
-            },
-        ]);
-    }
-});
-
-test("status cells are read in either language and source cells as written, whatever the header's language", () => {
-    for (const [header, status, source, quality] of [
-        [
-            "starts_at,ends_at,energy_mwh,quality,source",
-            "valid",
-            "Entered",
-            "valid",
-        ],
-        [
-            "starts_at,ends_at,energy_mwh,quality,source",
-            "valid",
-            "Girilen",
-            "valid",
-        ],
-        ["Start,End,Actual (MWh),Status,Source", "Normal", "Girilen", "valid"],
-        ["Start,End,Actual (MWh),Status,Source", "Kesinti", "UEVM", "outage"],
-        [
-            "Başlangıç,Bitiş,Gerçekleşen (MWh),Durum,Kaynak",
-            "Production curtailed",
-            "Entered",
-            "curtailed",
-        ],
-    ] as const)
         expect(
-            parseProduction(
-                `${header}\n${half("09:00", "10:00")},1,${status},${source}`,
-                ...csvTexts(),
-            ).observations,
-        ).toEqual([
-            {
-                starts_at: "2026-01-01T09:00:00+03:00",
-                ends_at: "2026-01-01T10:00:00+03:00",
-                energy: 1,
-                quality,
-                source,
-            },
-        ]);
+            Papa.parse<string[]>(written(file, language), {
+                skipEmptyLines: true,
+            })
+                .data.slice(1)
+                .map((row) => row.at(-1)),
+        ).toEqual(sources.map((value) => "'" + value));
+    }
 });
 
-for (const [name, end] of [
-    ["CRLF", "\r\n"],
-    ["LF", "\n"],
-] as const)
-    test(`a file starting with a byte order mark names the line of each row (${name})`, () => {
-        const file = [
-            "\uFEFFStart,End,Actual (MWh),Status,Source",
-            `${half("09:00", "09:30")},1,Normal,Meter`,
-            `${half("09:30", "10:00")},-1,Normal,Meter`,
-        ].join(end);
-        expect(() => parseProduction(file, ...csvTexts())).toThrow(
-            "Row 3: write Actual (MWh) as zero or a positive number.",
-        );
-    });
-
-test("the production import refuses a file with another column and names its columns as the file has them in its messages", () => {
-    expect(() =>
-        parseProduction(
-            `Plant,Start,End,Actual (MWh),Status,Source\nA,${half("09:00", "09:30")},1,Normal,Meter`,
-            ...csvTexts(),
-        ),
-    ).toThrow(
-        "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
-    );
-    const turkish = "Başlangıç,Bitiş,Gerçekleşen (MWh),Durum,Kaynak\n";
-    expect(() =>
-        parseProduction(
-            `${turkish}${half("09:00", "09:30")},-1,Normal,Sayaç`,
-            ...csvTexts("tr"),
-        ),
-    ).toThrow(
-        "Satır 2: Gerçekleşen (MWh) sütununa sıfır veya pozitif bir sayı yazın.",
-    );
-    expect(() =>
-        parseProduction(
-            `${turkish}2026-01-01T09:00:00,2026-01-01T09:30:00+03:00,1,Normal,Sayaç`,
-            ...csvTexts("tr"),
-        ),
-    ).toThrow(
-        "Satır 2: Başlangıç ve Bitiş sütunlarına saatleri örnekteki gibi saat farkıyla, aralarında 30 veya 60 dakika olacak şekilde yazın.",
-    );
-    expect(() =>
-        parseProduction(
-            `${turkish}${half("09:00", "09:30")},1,Bilinmiyor,Sayaç`,
-            ...csvTexts("tr"),
-        ),
-    ).toThrow(
-        "Satır 2: Durum sütununa Normal, Kesinti, Üretim kısıldı veya Geçersiz değer; Kaynak sütununa en fazla 200 karakter yazın.",
-    );
-    expect(() =>
-        parseProduction(
-            `starts_at,ends_at,energy_mwh,quality,source\n${half("09:00", "09:30")},1,Normal,`,
-            ...csvTexts(),
-        ),
-    ).toThrow(
-        "Row 2: write Normal, Outage, Production curtailed or Invalid value in the quality column and up to 200 characters in the source column.",
-    );
-});
-
-test("an overlap names the two rows of the file that cover the same time", () => {
-    const file = [
-        "Start,End,Actual (MWh),Status,Source",
-        `${half("10:00", "10:30")},1,Normal,Meter`,
-        `${half("09:00", "09:30")},1,Normal,Meter`,
-        `${half("10:00", "10:30")},2,Normal,Meter`,
-    ].join("\n");
-    expect(() => parseProduction(file, ...csvTexts())).toThrow(
-        "Rows 2 and 4 cover the same time. Remove one of them or correct its time.",
-    );
-    expect(() => parseProduction(file, ...csvTexts("tr"))).toThrow(
-        "Satır 2 ile satır 4 aynı saati kapsıyor. Birini kaldırın veya saatini düzeltin.",
-    );
-});
-
-test("row messages name the line where each record starts, past blank lines and text quoted over several lines", () => {
-    const header = "Start,End,Actual (MWh),Status,Source";
-    const overlapping = [
-        header,
-        `${half("10:00", "10:30")},1,Normal,"Meter`,
-        `north"`,
-        "",
-        `${half("09:00", "09:30")},1,Normal,Meter`,
-        "  ",
-        `${half("10:00", "10:30")},2,Normal,Meter`,
-        "",
-    ].join("\r\n");
-    expect(() => parseProduction(overlapping, ...csvTexts())).toThrow(
-        "Rows 2 and 7 cover the same time. Remove one of them or correct its time.",
-    );
-    expect(() => parseProduction(overlapping, ...csvTexts("tr"))).toThrow(
-        "Satır 2 ile satır 7 aynı saati kapsıyor. Birini kaldırın veya saatini düzeltin.",
-    );
-    expect(() =>
-        parseProduction(
-            [
-                header,
-                "",
-                `${half("09:00", "09:30")},1,Normal,"Meter`,
-                `north"`,
-                `${half("10:00", "10:30")},-1,Normal,Meter`,
-            ].join("\n"),
-            ...csvTexts(),
-        ),
-    ).toThrow("Row 5: write Actual (MWh) as zero or a positive number.");
-});
-
-test("an hour of half hours with different statuses is exported as such and refused on import with its way out", () => {
+test("an hour of half hours with different statuses is marked as mixed in both languages", () => {
     const row = interval("2026-11-10T05:00:00Z", "2026-11-10T06:00:00Z", 0.75);
     const file = productionExport(
         plant,
@@ -697,14 +512,6 @@ test("an hour of half hours with different statuses is exported as such and refu
     );
     expect(lines(file, "tr")[1]).toBe(
         '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",0.75,"Farklı durumlar","Girilen"',
-    );
-    expect(() => parseProduction(written(file), ...csvTexts())).toThrow(
-        "Row 2: the half hours of this hour have different statuses. Correct each half hour separately.",
-    );
-    expect(() =>
-        parseProduction(written(file, "tr"), ...csvTexts("tr")),
-    ).toThrow(
-        "Satır 2: bu saatin yarım saatlerinin durumu farklı. Her yarım saati ayrı düzeltin.",
     );
 });
 

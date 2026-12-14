@@ -82,7 +82,12 @@ API_ROUTES = sorted(
         (PLANT + "production/", ("GET",)),
         (PLANT + "production/changes/", ("POST",)),
         (PLANT + "production/changes/preview/", ("POST",)),
-        (PLANT + "production/preview/", ("POST",)),
+        (PLANT + "production/imports/", ("GET", "POST")),
+        (PLANT + "production/imports/<int:job_id>/", ("GET",)),
+        (PLANT + "production/imports/<int:job_id>/answers/", ("POST",)),
+        (PLANT + "production/imports/<int:job_id>/confirm/", ("POST",)),
+        (PLANT + "production/imports/<int:job_id>/cancel/", ("POST",)),
+        (PLANT + "production/imports/<int:job_id>/refused.csv", ("GET",)),
         (PLANT + "regime/", ("POST",)),
     ]
 )
@@ -138,6 +143,7 @@ CONSOLE_ROUTES = sorted(
         "admin/plants/",
         "admin/plants/<int:region_id>/",
         "admin/plants/<int:region_id>/capacity/<int:entry>/layout/",
+        "admin/plants/<int:region_id>/code-holder/",
         "admin/plants/<int:region_id>/decision/",
         "admin/plants/<int:region_id>/details/",
         "admin/plants/<int:region_id>/historical-import/",

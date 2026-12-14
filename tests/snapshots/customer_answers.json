@@ -1330,6 +1330,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-08T22:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1347,6 +1348,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-08T23:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1364,6 +1366,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T00:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1381,6 +1384,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T01:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1398,6 +1402,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T02:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1415,6 +1420,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T03:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1432,6 +1438,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T04:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1449,6 +1456,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T05:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1466,6 +1474,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T06:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1483,6 +1492,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T07:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1500,6 +1510,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T08:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1517,6 +1528,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T09:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1541,6 +1553,7 @@
                 "source_kind": "manual"
               },
               "ends_at": "2026-11-09T10:00:00Z",
+              "has_quarters": false,
               "observation": {
                 "configuration_id": 1,
                 "created_at": "2026-11-09T13:00:00Z",
@@ -1573,6 +1586,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T11:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1590,6 +1604,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T12:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1607,6 +1622,7 @@
               "edit_unavailable_reason": null,
               "effective": null,
               "ends_at": "2026-11-09T13:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1624,6 +1640,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T14:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1641,6 +1658,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T15:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1658,6 +1676,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T16:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1675,6 +1694,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T17:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1692,6 +1712,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T18:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1709,6 +1730,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T19:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1726,6 +1748,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T20:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1743,6 +1766,7 @@
               "edit_unavailable_reason": "interval_not_completed",
               "effective": null,
               "ends_at": "2026-11-09T21:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -1760,6 +1784,181 @@
           "start_date": "2026-11-09",
           "timezone": "Europe/Istanbul"
         }
+      ],
+      "/api/tenants/1/regions/1/plants/1/production/imports/": [
+        200,
+        {
+          "active": null,
+          "latest": {
+            "display_units": {
+              "ac_power": "MW AC",
+              "dc_power": "MWp",
+              "energy": "MWh",
+              "hourly_decimals": 3,
+              "hourly_step": 0.001,
+              "power": "MW",
+              "regime": "not_recorded",
+              "scale": 1,
+              "summary_decimals": 2,
+              "summary_step": 0.01
+            },
+            "duplicate_of_existing": false,
+            "file_name": "meter.csv",
+            "file_unit": "MW",
+            "finished_at": "2026-11-09T13:00:00Z",
+            "has_refused_csv": true,
+            "id": 1,
+            "interval_minutes": 60,
+            "measurement_basis": "net_export",
+            "progress": {
+              "days_done": 0,
+              "days_total": 0,
+              "gap_intervals": 23,
+              "refused": 1,
+              "refused_by_reason": {
+                "unreadable_value": 1
+              },
+              "unchanged": 0,
+              "written": 0
+            },
+            "review": {
+              "capacity_max_mw": 100.0,
+              "capacity_min_mw": 100.0,
+              "column": "MW",
+              "column_options": [
+                {
+                  "column": "MW",
+                  "example_producing_row": {},
+                  "fits_capacity": false,
+                  "inferred_unit": "MW",
+                  "non_empty": 0,
+                  "samples": [],
+                  "unit_choices": []
+                }
+              ],
+              "daylight_rest_zeroed": 0,
+              "duplicates": 0,
+              "file_unit": "MW",
+              "frozen_invalid": 0,
+              "gap_intervals": 23,
+              "incomplete_hours": 24,
+              "interval_minutes": 60,
+              "measurement_basis": "net_export",
+              "night_zeroed": 0,
+              "period": {
+                "days": 1,
+                "first_day": "2026-11-09",
+                "last_day": "2026-11-09"
+              },
+              "questions": [],
+              "refusal_code": "no_valid_rows",
+              "refused": 1,
+              "refused_by_reason": {
+                "unreadable_value": 1
+              },
+              "samples": [],
+              "timestamp_edge": "",
+              "timezone": "Europe/Istanbul",
+              "unchanged": 0,
+              "warnings": [
+                "sun_check_skipped"
+              ],
+              "writable": 0
+            },
+            "review_version": 1,
+            "status": "refused",
+            "stop_reason": "no_valid_rows",
+            "timezone": "Europe/Istanbul"
+          }
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/production/imports/1/": [
+        200,
+        {
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "duplicate_of_existing": false,
+          "file_name": "meter.csv",
+          "file_unit": "MW",
+          "finished_at": "2026-11-09T13:00:00Z",
+          "has_refused_csv": true,
+          "id": 1,
+          "interval_minutes": 60,
+          "measurement_basis": "net_export",
+          "progress": {
+            "days_done": 0,
+            "days_total": 0,
+            "gap_intervals": 23,
+            "refused": 1,
+            "refused_by_reason": {
+              "unreadable_value": 1
+            },
+            "unchanged": 0,
+            "written": 0
+          },
+          "review": {
+            "capacity_max_mw": 100.0,
+            "capacity_min_mw": 100.0,
+            "column": "MW",
+            "column_options": [
+              {
+                "column": "MW",
+                "example_producing_row": {},
+                "fits_capacity": false,
+                "inferred_unit": "MW",
+                "non_empty": 0,
+                "samples": [],
+                "unit_choices": []
+              }
+            ],
+            "daylight_rest_zeroed": 0,
+            "duplicates": 0,
+            "file_unit": "MW",
+            "frozen_invalid": 0,
+            "gap_intervals": 23,
+            "incomplete_hours": 24,
+            "interval_minutes": 60,
+            "measurement_basis": "net_export",
+            "night_zeroed": 0,
+            "period": {
+              "days": 1,
+              "first_day": "2026-11-09",
+              "last_day": "2026-11-09"
+            },
+            "questions": [],
+            "refusal_code": "no_valid_rows",
+            "refused": 1,
+            "refused_by_reason": {
+              "unreadable_value": 1
+            },
+            "samples": [],
+            "timestamp_edge": "",
+            "timezone": "Europe/Istanbul",
+            "unchanged": 0,
+            "warnings": [
+              "sun_check_skipped"
+            ],
+            "writable": 0
+          },
+          "review_version": 1,
+          "status": "refused",
+          "stop_reason": "no_valid_rows",
+          "timezone": "Europe/Istanbul"
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/production/imports/1/refused.csv": [
+        200,
+        "Sheet,Row,Time,Raw value,Reason code,Reason\r\nCSV,2,2026-11-09 11:00,bad,unreadable_value,Unreadable value\r\n"
       ],
       "/api/tenants/1/regions/1/reminders/": [
         200,
@@ -3492,6 +3691,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-08T22:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3509,6 +3709,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-08T23:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3526,6 +3727,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T00:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3543,6 +3745,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T01:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3560,6 +3763,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T02:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3577,6 +3781,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T03:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3594,6 +3799,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T04:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3611,6 +3817,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T05:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3628,6 +3835,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T06:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3645,6 +3853,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T07:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3662,6 +3871,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T08:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3679,6 +3889,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T09:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3703,6 +3914,7 @@
                 "source_kind": "manual"
               },
               "ends_at": "2026-11-09T10:00:00Z",
+              "has_quarters": false,
               "observation": {
                 "configuration_id": 1,
                 "created_at": "2026-11-09T13:00:00Z",
@@ -3735,6 +3947,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T11:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3752,6 +3965,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T12:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3769,6 +3983,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T13:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": 1,
@@ -3786,6 +4001,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T14:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3803,6 +4019,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T15:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3820,6 +4037,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T16:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3837,6 +4055,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T17:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3854,6 +4073,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T18:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3871,6 +4091,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T19:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3888,6 +4109,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T20:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3905,6 +4127,7 @@
               "edit_unavailable_reason": "workspace_readonly",
               "effective": null,
               "ends_at": "2026-11-09T21:00:00Z",
+              "has_quarters": false,
               "observation": null,
               "other_basis_observations": [],
               "pending_request_id": null,
@@ -3921,6 +4144,27 @@
           "slot_scope": "full_day",
           "start_date": "2026-11-09",
           "timezone": "Europe/Istanbul"
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/production/imports/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/production/imports/1/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/production/imports/1/refused.csv": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
         }
       ],
       "/api/tenants/1/regions/1/reminders/": [
@@ -4534,14 +4778,36 @@
           "message": "Check the highlighted values and try again."
         }
       ],
-      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/": [
+        415,
+        {
+          "code": "unsupported_media_type",
+          "message": "Something went wrong. Try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/<int:job_id>/answers/": [
         400,
         {
           "code": "invalid_request",
           "fields": {
-            "configuration_id": "This field is required.",
-            "observations": "This field is required.",
-            "unit": "This field is required."
+            "review_version": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/<int:job_id>/cancel/": [
+        409,
+        {
+          "code": "production_import_stale_review",
+          "message": "The review changed. Check the updated summary before confirming."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/<int:job_id>/confirm/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "review_version": "This field is required."
           },
           "message": "Check the highlighted values and try again."
         }
@@ -4943,7 +5209,28 @@
           "message": "Check the highlighted values and try again."
         }
       ],
-      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/preview/": [
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/<int:job_id>/answers/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/<int:job_id>/cancel/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/production/imports/<int:job_id>/confirm/": [
         403,
         {
           "code": "workspace_admin_required",

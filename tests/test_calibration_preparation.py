@@ -30,7 +30,7 @@ from pyracast.plants.numerics import POLICY_VERSION, FitResult
 from pyracast.plants.operations import request_calibration, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import prepare_calibration
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.calibration_preparation import add_days
 from tests.support.domain import NOW, System
@@ -38,6 +38,7 @@ from tests.support.invariants import stored_again
 from tests.support.metering import connect
 from tests.support.plant_operations import add_capacity_row, make_plant, ready_run, request_run
 from tests.support.plant_training import actual_snapshot_for
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -494,7 +495,7 @@ def record_a_sixty_day_pool(system: System, plant: Plant) -> None:
     for day in (date(2026, 9, 8), date(2026, 9, 9)):
         actual_snapshot_for(system, day)
         start, _ = local_day_bounds(day, system.binding.timezone)
-        import_observations(
+        enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -601,7 +602,7 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
     old_day = date(2026, 11, 4)
     actual_snapshot_for(system, old_day)
     old_start, _ = local_day_bounds(old_day, system.binding.timezone)
-    obs_old_id = import_observations(
+    obs_old_id = enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -682,7 +683,7 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
     p2_cfg1 = plant2.current_configuration
     assert p2_cfg1 is not None
     actual_snapshot_for(plant2_system, old_day)
-    p2_old_id = import_observations(
+    p2_old_id = enter_observations(
         Member(plant2_system.member),
         plant2_system.tenant.pk,
         plant2_system.region.pk,

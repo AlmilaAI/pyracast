@@ -37,8 +37,9 @@ from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.plants.models import Plant
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from tests.support.concurrency import committed_elsewhere, paused_in
+from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
     AS_OF,
     DAY,
@@ -103,7 +104,7 @@ def _record_production(plant: Plant, day: date) -> None:
     assert plant.current_configuration_id is not None
     tenant_id = plant.region.tenant_id
     user = Membership.objects.get(tenant_id=tenant_id).user
-    result = import_observations(
+    result = enter_observations(
         Member(user),
         tenant_id,
         plant.region_id,

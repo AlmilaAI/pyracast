@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from _pytest.mark import ParameterSet
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DataError, IntegrityError, connection, models, transaction
 from django.db.models import F
 
@@ -25,7 +26,14 @@ from pyracast.forecasts.models import (
 )
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    CalibrationRun,
+    Plant,
+    PlantConfiguration,
+    ProductionImportJob,
+    ProductionObservation,
+)
+from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.models import AuditEvent
 from tests.support.capacity_normalization import normalize, scaled_system
 from tests.support.change_request_boundaries import (
@@ -172,6 +180,18 @@ def reference_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
 def epias_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
     connected(monkeypatch)
     return EpiasCollectionJob.objects.filter(pk=EpiasCollectionJob.objects.earliest("pk").pk)
+
+
+def production_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
+    system, plant = make_plant(monkeypatch)
+    job, _ = upload(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        SimpleUploadedFile("meter.csv", b"time,kW\n2026-05-01 12:00,850\n"),
+    )
+    return ProductionImportJob.objects.filter(pk=job.pk)
 
 
 def meter_period_continued_over(**identity: object) -> Stage:
@@ -503,6 +523,21 @@ BREACHES = [
         {"failed-with-lease": {"status": "failed", "lease_token": TOKEN, "lease_expires_at": NOW}},
     ),
     *lease_breaches(RUNS, calibration_run, "running", "pending"),
+    *lease_breaches(
+        "plants_productionimportjob",
+        production_import_job,
+        "analysing",
+        "uploaded",
+        {
+            "writing-without-lease": {"status": "writing"},
+            "writing-with-expiry-only": {"status": "writing", **OWNERLESS},
+            "queued-with-lease": {
+                "status": "queued",
+                "lease_token": TOKEN,
+                "lease_expires_at": NOW,
+            },
+        },
+    ),
     *lease_breaches(
         "notifications_notificationdelivery",
         delivery,

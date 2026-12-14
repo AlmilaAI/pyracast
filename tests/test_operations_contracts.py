@@ -682,12 +682,24 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
         name: routed_router(path)
         for name, path in [
             ("api", "/api/tenants/1/sites/"),
+            ("api_production_import", "/api/tenants/1/regions/1/plants/1/production/imports/"),
             ("authentication", "/api/auth/browser/v1/auth/login"),
             ("admin", "/admin/historical/"),
             ("backend", "/health/ready/"),
             ("frontend", "/app/"),
         ]
-    } == {name: name for name in ("api", "authentication", "admin", "backend", "frontend")}
+    } == {
+        name: name
+        for name in (
+            "api_production_import",
+            "api",
+            "authentication",
+            "admin",
+            "backend",
+            "frontend",
+        )
+    }
+    assert body_limit("api_production_import") == 8 * 1024 * 1024
     assert body_limit("admin") > MAX_UPLOAD_BYTES
     assert body_limit("api") == body_limit("authentication") == settings.DATA_UPLOAD_MAX_MEMORY_SIZE
     assert body_limit("backend") == body_limit("frontend") < body_limit("api")
@@ -1322,6 +1334,7 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
         queries[name] = errors["query"]
 
     assert queries == {
+        "api_production_import": "/api",
         "api": "/api",
         "authentication": "/api",
         "admin": "/api",
@@ -1718,6 +1731,15 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
     chains = {name: router["middlewares"] for name, router in routers().items()}
 
     assert chains == {
+        "api_production_import": [
+            "security",
+            "api-refusals",
+            "client-rate",
+            "client-in-flight",
+            "production-import-body-limit",
+            "maintenance-api",
+            "compression",
+        ],
         "api": [
             "security",
             "api-refusals",
@@ -1805,9 +1827,15 @@ def test_a_body_over_the_api_limit_is_refused_with_the_api_error_body() -> None:
     body = '{"code": "request_too_large", "message": "Something went wrong. Try again."}'
 
     assert errors == {"status": ["413"], "service": "maintenance", "query": "/api/413"}
-    for path in ("/api/session/", "/api/auth/browser/v1/config"):
+    for path in (
+        "/api/session/",
+        "/api/auth/browser/v1/config",
+        "/api/tenants/1/regions/1/plants/1/production/imports/",
+    ):
+        name = routed_router(path)
+        assert name is not None
         assert (
-            f"[[ $(too_large {body_limit('api') + 1} {path}) == 413 ]]\n"
+            f"[[ $(too_large {body_limit(name) + 1} {path}) == 413 ]]\n"
             f"[[ $(<\"$temporary/too-large\") == '{body}' ]]\n"
         ) in smoke, path
     assert not [

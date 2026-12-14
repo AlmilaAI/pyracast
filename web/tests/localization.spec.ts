@@ -15,8 +15,6 @@ import {
     sessionIdentity,
 } from "./support/workspace";
 import { messages } from "../src/i18n/messages";
-import { parseProduction } from "../src/lib/production";
-import { csvTexts } from "./support/production-csv";
 import { errorBody } from "./support/errors";
 
 type Language = "en" | "tr";
@@ -449,22 +447,8 @@ test("all translated messages are valid ICU and preserve keys and interpolation 
     }
 });
 
-test("CSV validation is localized while ISO timestamps, units and values remain unchanged", () => {
-    const csv =
-        "starts_at,ends_at,energy_kwh,quality,source\n2026-01-01T09:00:00+03:00,2026-01-01T10:00:00+03:00,1234.5,valid,meter";
-    expect(parseProduction(csv, ...csvTexts("tr"))).toEqual(
-        parseProduction(csv, ...csvTexts("en")),
-    );
-    expect(() =>
-        parseProduction(csv.replace("1234.5", "-1"), ...csvTexts("tr")),
-    ).toThrow(
-        "Satır 2: energy_kwh sütununa sıfır veya pozitif bir sayı yazın.",
-    );
-});
-
 test("a count in a sentence is grouped as the language groups numbers", () => {
     const count = { count: 1284 };
-    const row = { row: 1284 };
     const sentences: [
         string,
         Record<string, number | string>,
@@ -490,42 +474,6 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
             "2.391 kurtarma kodundan 1.284 tanesi kullanılmamış.",
         ],
         [
-            "ProductionCsv.interval",
-            { ...row, start: "starts_at", end: "ends_at" },
-            "Row 1,284: write starts_at and ends_at with their offset, 30 or 60 minutes apart, as in the example.",
-            "Satır 1.284: starts_at ve ends_at sütunlarına saatleri örnekteki gibi saat farkıyla, aralarında 30 veya 60 dakika olacak şekilde yazın.",
-        ],
-        [
-            "ProductionCsv.future",
-            row,
-            "Row 1,284: the end lies in the future. Remove the row or correct its time.",
-            "Satır 1.284: bitiş zamanı gelecekte. Satırı kaldırın veya saatini düzeltin.",
-        ],
-        [
-            "ProductionCsv.energy",
-            { ...row, column: "energy_kwh" },
-            "Row 1,284: write energy_kwh as zero or a positive number.",
-            "Satır 1.284: energy_kwh sütununa sıfır veya pozitif bir sayı yazın.",
-        ],
-        [
-            "ProductionCsv.quality",
-            { ...row, status: "quality", source: "source" },
-            "Row 1,284: write Normal, Outage, Production curtailed or Invalid value in the quality column and up to 200 characters in the source column.",
-            "Satır 1.284: quality sütununa Normal, Kesinti, Üretim kısıldı veya Geçersiz değer; source sütununa en fazla 200 karakter yazın.",
-        ],
-        [
-            "ProductionCsv.mixed",
-            row,
-            "Row 1,284: the half hours of this hour have different statuses. Correct each half hour separately.",
-            "Satır 1.284: bu saatin yarım saatlerinin durumu farklı. Her yarım saati ayrı düzeltin.",
-        ],
-        [
-            "ProductionCsv.overlap",
-            { first: 1284, second: 2391 },
-            "Rows 1,284 and 2,391 cover the same time. Remove one of them or correct its time.",
-            "Satır 1.284 ile satır 2.391 aynı saati kapsıyor. Birini kaldırın veya saatini düzeltin.",
-        ],
-        [
             "ForecastPerformance.unavailable_dates",
             count,
             "Days not compared (1,284)",
@@ -538,23 +486,18 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
             "1.284 aralıkta değer yok",
         ],
         [
-            "ProductionImport.validated_file",
-            { ...count, file: "production.csv" },
-            "production.csv · 1,284 rows read",
-            "production.csv · 1.284 satır okundu",
+            "ProductionImport.success.written",
+            { written: 1284 },
+            "Imported 1,284 values",
+            "1.284 değer içe aktarıldı",
         ],
         [
-            "ProductionImport.import_complete",
-            { created: 1284, existing: 2391 },
-            "Imported. New values: 1,284 · Already saved: 2,391",
-            "İçe aktarıldı. Yeni değer: 1.284 · Zaten kayıtlı: 2.391",
+            "ProductionImport.success.unchanged",
+            { unchanged: 2391 },
+            "2,391 unchanged",
+            "2.391 değişmedi",
         ],
-        [
-            "ProductionImport.confirm_import",
-            { count: 1000 },
-            "Import 1,000 values",
-            "1.000 değeri içe aktar",
-        ],
+        ["ProductionImport.rows", count, "1,284 values", "1.284 değer"],
         [
             "PlantOnboarding.inBinMore",
             count,

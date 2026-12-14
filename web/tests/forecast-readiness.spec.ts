@@ -182,8 +182,8 @@ for (const language of ["en", "tr"] as const)
             for (const [remedy, en, turkish] of [
                 [
                     "market_code_connect",
-                    "Market (EIC) code found. Connect it in Settings → Technical details to receive production data.",
-                    "Piyasa (EIC) kodu bulundu. Üretim verisi almak için Ayarlar → Teknik bilgiler bölümünden bağlayın.",
+                    "Market (EIC) code found. Confirm it in Settings → Technical details.",
+                    "Piyasa (EIC) kodu bulundu. Ayarlar → Teknik bilgiler bölümünden onaylayın.",
                 ],
                 [
                     "market_code_correct",
@@ -225,8 +225,8 @@ for (const language of ["en", "tr"] as const)
                     const action =
                         remedy === "market_code_connect"
                             ? tr
-                                ? "Bağla"
-                                : "Connect"
+                                ? "Onayla"
+                                : "Confirm"
                             : tr
                               ? "Değiştir"
                               : "Change";
@@ -307,6 +307,12 @@ for (const language of ["en", "tr"] as const)
         }) => {
             await page.setViewportSize({ width, height: 844 });
             const show = await workspace(page, language, false, "viewer");
+            await show(
+                [production("market_code_connect")],
+                tr
+                    ? "Piyasa (EIC) kodu bulundu. Çalışma alanı yöneticisinin kodu onaylaması gerekiyor."
+                    : "Market (EIC) code found. The workspace administrator needs to confirm it.",
+            );
             await show(
                 [production("market_code_held")],
                 tr

@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from typing import Self
@@ -97,6 +98,7 @@ class PlantEventAction(models.TextChoices):
     )
     PLANT_RENAMED = "plant_renamed", gettext_lazy("Plant renamed")
     OBSERVATIONS_IMPORTED = "observations_imported", gettext_lazy("Observations imported")
+    PRODUCTION_IMPORTED = "production_imported", gettext_lazy("Production imported")
     PRODUCTION_CHANGED = "production_changed", gettext_lazy("Production changed")
     EPIAS_CONNECTED = "epias_connected", gettext_lazy("EPIAS connected")
     EPIAS_DISCONNECTED = "epias_disconnected", gettext_lazy("EPIAS disconnected")
@@ -607,6 +609,7 @@ class ProductionImportUnit(models.TextChoices):
     MWH = "MWh", "MWh"
     KWH = "kWh", "kWh"
     KW = "kW", "kW"
+    MW = "MW", "MW"
 
 
 class ProductionImport(models.Model):
@@ -648,6 +651,162 @@ class ProductionImport(models.Model):
 
     def __str__(self) -> str:
         return f"Import {self.file_name} for plant {self.plant_id}"
+
+
+class ProductionImportJobStatus(models.TextChoices):
+    UPLOADED = "uploaded"
+    ANALYSING = "analysing"
+    REVIEW = "review"
+    QUEUED = "queued"
+    WRITING = "writing"
+    SUCCEEDED = "succeeded"
+    STOPPED = "stopped"
+    REFUSED = "refused"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+
+class ProductionImportFormat(models.TextChoices):
+    CSV = "csv"
+    XLSX = "xlsx"
+
+
+class ProductionImportStopReason(models.TextChoices):
+    BASIS_CHANGED = "basis_changed"
+    CODE_RUN_CHANGED = "code_run_changed"
+    CONFIGURATION_CHANGED = "configuration_changed"
+    CAPACITY_CHANGED = "capacity_changed"
+    REVISIONS_CHANGED = "revisions_changed"
+    FILE_REFUSED = "file_refused"
+    NO_VALID_ROWS = "no_valid_rows"
+    ATTEMPTS_EXHAUSTED = "attempts_exhausted"
+    CANCELLED = "cancelled"
+    TRASHED = "trashed"
+    EXPIRED = "expired"
+
+
+OPEN_IMPORT_STATUSES = (
+    ProductionImportJobStatus.UPLOADED,
+    ProductionImportJobStatus.ANALYSING,
+    ProductionImportJobStatus.REVIEW,
+    ProductionImportJobStatus.QUEUED,
+    ProductionImportJobStatus.WRITING,
+)
+LEASED_IMPORT_STATUSES = (ProductionImportJobStatus.ANALYSING, ProductionImportJobStatus.WRITING)
+TERMINAL_IMPORT_STATUSES = (
+    ProductionImportJobStatus.SUCCEEDED,
+    ProductionImportJobStatus.STOPPED,
+    ProductionImportJobStatus.REFUSED,
+    ProductionImportJobStatus.CANCELLED,
+    ProductionImportJobStatus.EXPIRED,
+)
+
+
+class ProductionImportJob(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    production_import = models.ForeignKey(
+        ProductionImport, on_delete=models.PROTECT, null=True, blank=True, related_name="jobs"
+    )
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    import_key = models.UUIDField(default=uuid.uuid4)
+    measurement_basis = models.CharField(max_length=20, choices=MeasurementBasis)
+    code_run = models.PositiveIntegerField()
+    capacity_revision = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=16, choices=ProductionImportJobStatus, default=ProductionImportJobStatus.UPLOADED
+    )
+    file_name = models.CharField(max_length=255)
+    file_sha256 = models.CharField(max_length=64)
+    file_size = models.PositiveIntegerField()
+    file_format = models.CharField(max_length=4, choices=ProductionImportFormat)
+    file_bytes = models.BinaryField(null=True, blank=True)
+    file_unit = models.CharField(max_length=8, choices=ProductionImportUnit, blank=True, default="")
+    interval_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+    answers = models.JSONField(default=dict)
+    review_version = models.PositiveIntegerField(default=1)
+    review = models.JSONField(default=dict)
+    refused_csv_gz = models.BinaryField(null=True, blank=True)
+    progress = models.JSONField(default=dict)
+    day_cursor = models.DateField(null=True, blank=True)
+    cutoff_at = models.DateTimeField()
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_observation_id = models.PositiveBigIntegerField(null=True, blank=True)
+    stop_reason = models.CharField(
+        max_length=32, choices=ProductionImportStopReason, blank=True, default=""
+    )
+    lease_token = models.UUIDField(null=True, blank=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    fenced_token = models.UUIDField(null=True, blank=True)
+    fenced_until = models.DateTimeField(null=True, blank=True)
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    available_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    failures = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("status", "available_at"), name="%(class)s_avail_idx"),
+            models.Index(fields=("plant", "-created_at"), name="%(class)s_plant_idx"),
+        )
+        constraints = (
+            choices_check("status", ProductionImportJobStatus),
+            choices_check("file_format", ProductionImportFormat),
+            choices_check("file_unit", ProductionImportUnit, blank=True),
+            choices_check("measurement_basis", MeasurementBasis),
+            choices_check("stop_reason", ProductionImportStopReason, blank=True),
+            lease_check(LEASED_IMPORT_STATUSES),
+            models.CheckConstraint(
+                condition=Q(fenced_token__isnull=True, fenced_until__isnull=True)
+                | Q(fenced_token__isnull=False, fenced_until__isnull=False),
+                name="%(class)s_fence_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(reviewed_at__isnull=True, reviewed_observation_id__isnull=True)
+                | Q(reviewed_at__isnull=False, reviewed_observation_id__isnull=False),
+                name="%(class)s_rsnap_chk",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status__in=TERMINAL_IMPORT_STATUSES) | Q(file_bytes__isnull=True),
+                name="%(class)s_bytes_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=TERMINAL_IMPORT_STATUSES, finished_at__isnull=False)
+                | Q(status__in=OPEN_IMPORT_STATUSES, finished_at__isnull=True),
+                name="%(class)s_done_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(file_sha256__regex=r"^[0-9a-f]{64}$"), name="%(class)s_sha_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(interval_minutes__isnull=True) | Q(interval_minutes__in=(15, 30, 60)),
+                name="%(class)s_intv_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(file_size__range=(1, 7340032)), name="%(class)s_size_chk"
+            ),
+            models.CheckConstraint(condition=Q(review_version__gte=1), name="%(class)s_rver_chk"),
+            models.UniqueConstraint(
+                fields=("plant",),
+                condition=Q(status__in=OPEN_IMPORT_STATUSES),
+                name="%(class)s_open_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("plant", "file_sha256"),
+                condition=Q(status=ProductionImportJobStatus.SUCCEEDED),
+                name="%(class)s_plant_sha_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("plant", "import_key"), name="%(class)s_plant_key_uniq"
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Production import {self.pk} for plant {self.plant_id}"
 
 
 class ProductionObservation(models.Model):

@@ -11,6 +11,11 @@ land.
   pytest arguments after `--` select parts.
 - CI's Python test parts run one xdist worker per vCPU of the hosted runner, and their number is sized to the
   organization's concurrent-job cap on GitHub Actions: if runs start to wait for runners, lower it.
+- Ordinary tests have a 360 s limit in `pyproject.toml`. In `tests/conftest.py`, the `migration` marker on
+  `test_*_migration.py` and `test_*_migrations.py` modules gives each test 900 s unless it has its own
+  `timeout` marker or you set `--timeout`, `PYTEST_TIMEOUT` or `-o timeout=...`. The fault handler dumps
+  stacks after 300 s. When `Python coverage` reports uneven parts or missing modules, refresh
+  `tests/support/test-durations.json` from a passing run's `test-durations` artifact.
 - The web package's check commands run `scripts/check_web.py` as a locked script outside the project
   environment; after a change to its header, relock with `uv lock --no-config --script scripts/check_web.py`.
   `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test` moves the mocked suite's web server off port 3100, so two

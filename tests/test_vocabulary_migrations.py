@@ -13,7 +13,6 @@ from pyracast.plants.models import CalibrationRun, PlantEvent
 from tests.support.domain import NOW, System
 from tests.support.migrations import (
     checks,
-    clear_migration_rows,
     forward,
     historical_create,
     historical_rows,
@@ -251,7 +250,13 @@ def _delivery(
 
 @pytest.mark.usefixtures("leaf")
 def test_vocabulary_migrations_keep_conforming_rows_and_reverse() -> None:
+    migrate(*INITIAL.values())
+    assert not _installed()
+    migrate(*VOCABULARIES.values())
+    assert _installed() == set(NEW_CHECKS.values())
     schema = migrate_schema(*INITIAL.values())
+    assert not _installed()
+
     system = legacy_system(schema)
     plant_id, configuration_id = legacy_configuration(schema, system)
     site = schema, system, plant_id, configuration_id
@@ -261,7 +266,6 @@ def test_vocabulary_migrations_keep_conforming_rows_and_reverse() -> None:
     created = _incident_change(*site)
     cancelled = _cancelled_incident_change(*site)
     delivery = _delivery(*site)
-    assert not _installed()
 
     record_cutover_facts(plant_id, system.admin.pk, NOW)
     forward()
@@ -287,9 +291,6 @@ def test_vocabulary_migrations_keep_conforming_rows_and_reverse() -> None:
         "unavailable",
         NOW,
     )
-    clear_migration_rows()
-    migrate(*INITIAL.values())
-    assert not _installed()
 
 
 @pytest.mark.usefixtures("leaf")

@@ -39,6 +39,7 @@ CLEAN = dict.fromkeys(
         "forecasts_collectionjob",
         "metering_epiascollectionjob",
         "plants_calibrationrun",
+        "plants_productionimportjob",
         "notifications_notificationdelivery",
         "notifications_outboundmail",
     ),

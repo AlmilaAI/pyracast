@@ -216,21 +216,6 @@ for (const [name, preview] of [
             ),
     ],
     [
-        "CSV",
-        () =>
-            api.post(
-                "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/preview/",
-                {
-                    path: { tenant_id: 1, region_id: 11, plant_id: 21 },
-                    body: {
-                        configuration_id: 31,
-                        unit: "MWh",
-                        observations: [],
-                    },
-                },
-            ),
-    ],
-    [
         "invitation",
         () =>
             api.post("/api/invitations/preview/", {

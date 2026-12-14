@@ -191,7 +191,7 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
             ...(download ? { "Accept-Language": download.language } : {}),
-            ...(body === undefined
+            ...(body === undefined || body instanceof FormData
                 ? {}
                 : { "Content-Type": "application/json" }),
             ...(csrfToken && (unsafe(method) || url.startsWith("/api/auth/"))
@@ -204,7 +204,9 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
                 ? {}
                 : { "X-Support-Visit": String(supportVisit.id) }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined
+            ? {}
+            : { body: body instanceof FormData ? body : JSON.stringify(body) }),
     };
     let response: Response;
     try {

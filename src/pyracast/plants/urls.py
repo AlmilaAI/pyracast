@@ -18,12 +18,19 @@ from pyracast.plants.api import (
     PlantView,
     ProductionChangesPreviewView,
     ProductionChangesView,
-    ProductionPreviewView,
     ProductionView,
     RegimeView,
 )
 from pyracast.plants.code_api import PlantCodeView
 from pyracast.plants.epias_api import EpiasConnectionView
+from pyracast.plants.production_import_api import (
+    ImportAnswersView,
+    ImportCancelView,
+    ImportConfirmView,
+    ProductionImportDetailView,
+    ProductionImportsView,
+    RefusedRowsView,
+)
 from pyracast.plants.production_plan_api import ProductionPlanImportView
 
 urlpatterns = [
@@ -54,7 +61,12 @@ urlpatterns = [
     path("<int:plant_id>/production/", ProductionView.as_view()),
     path("<int:plant_id>/production/changes/", ProductionChangesView.as_view()),
     path("<int:plant_id>/production/changes/preview/", ProductionChangesPreviewView.as_view()),
-    path("<int:plant_id>/production/preview/", ProductionPreviewView.as_view()),
+    path("<int:plant_id>/production/imports/", ProductionImportsView.as_view()),
+    path("<int:plant_id>/production/imports/<int:job_id>/", ProductionImportDetailView.as_view()),
+    path("<int:plant_id>/production/imports/<int:job_id>/answers/", ImportAnswersView.as_view()),
+    path("<int:plant_id>/production/imports/<int:job_id>/confirm/", ImportConfirmView.as_view()),
+    path("<int:plant_id>/production/imports/<int:job_id>/cancel/", ImportCancelView.as_view()),
+    path("<int:plant_id>/production/imports/<int:job_id>/refused.csv", RefusedRowsView.as_view()),
     path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
     path("<int:plant_id>/production-plan/", ProductionPlanImportView.as_view()),
     path("<int:plant_id>/performance/", PerformanceView.as_view()),

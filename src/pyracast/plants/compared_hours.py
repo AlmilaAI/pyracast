@@ -6,6 +6,8 @@ from itertools import pairwise
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any, overload
 
+from pyracast.plants.intervals import sum_tiled_energy, tile_exact
+
 if TYPE_CHECKING:
     from pyracast.plants.production import NativeProductionDay, NativeSlot
 
@@ -78,26 +80,21 @@ def rounded_sum(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> fl
 def _actual(
     slots: Sequence[NativeSlot], start: datetime, end: datetime
 ) -> tuple[float | None, bool]:
-    cursor = start
-    values: list[float] = []
+    group = tile_exact(
+        (slot for slot in slots if slot.ends_at > start and slot.starts_at < end), start, end
+    )
+    if group is None:
+        return None, False
+    values = []
     provisional = False
-    for slot in slots:
-        slot_end = slot.ends_at
-        if slot_end <= start:
-            continue
-        slot_start = slot.starts_at
-        if slot_start >= end:
-            break
+    for slot in group:
         value = slot.effective
-        if slot_start != cursor or slot_end > end or value is None or value["quality"] == "invalid":
+        if value is None or value["quality"] == "invalid":
             return None, False
         values.append(value["energy_mwh"])
         provisional |= bool(value["provisional"])
-        cursor = slot_end
-    try:
-        return (fsum(values), provisional) if cursor == end else (None, False)
-    except OverflowError:
-        return None, False
+    energy = sum_tiled_energy(values)
+    return energy, energy is not None and provisional
 
 
 def _forecast(value: object) -> float | None:

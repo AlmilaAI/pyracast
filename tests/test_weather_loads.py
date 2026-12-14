@@ -49,7 +49,6 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
     ObservationInput,
     change_production,
-    import_observations,
 )
 from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region, RegionStatus
@@ -60,6 +59,7 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
 from tests.support.production_changes import edit
+from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -115,7 +115,7 @@ def _member(plant: Plant) -> Member:
 def _record_day(plant: Plant, day: date, *, quality: str = "valid") -> list[int]:
     first = datetime.combine(day, datetime.min.time(), ZONE).astimezone(UTC)
     assert plant.current_configuration_id is not None
-    result = import_observations(
+    result = enter_observations(
         _member(plant),
         plant.region.tenant_id,
         plant.region_id,

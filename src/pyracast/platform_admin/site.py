@@ -147,6 +147,11 @@ class PlatformAdminSite(admin.AdminSite):
             ("language/", access.language, "workspace_language"),
             ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
+            (
+                f"{PLANT}code-holder/",
+                partial(plant_review.code_holder, site=self),
+                "workspace_plant_code_holder",
+            ),
             (f"{PLANT}decision/", plant_review.decision, "workspace_decision"),
             (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
             (

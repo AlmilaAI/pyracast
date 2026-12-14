@@ -397,6 +397,9 @@ def test_connect_and_remove_proposal_boundary_states() -> None:
             plant_code_state(plant).version,
         )
     assert unapproved_err.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    with pytest.raises(DomainError) as activation:
+        _connect_proposal(plant, None, prop, ActedBy.system(), accepted_version=pre_accept_version)
+    assert activation.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
     validate_binding(op, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     approve_region(op, system.region.pk, system.binding.pk, NOW, verified_market_code=False)
@@ -586,8 +589,11 @@ def test_internal_connect_proposal_and_acceptance_carry_boundaries() -> None:
         resolution=ProposalResolution.CONNECTED,
         connected_revision=1,
     )
-    prop2.restored_from = source_prop
-    prop2.save(update_fields=("restored_from",))
+    with transaction.atomic():
+        locked = Plant.objects.select_for_update().get(pk=p2.pk)
+        prop2 = propose_restored_code(
+            locked, CODE_B, by=ActedBy(m2, ActingRole.WORKSPACE), restored_from=source_prop
+        )
     record_proposal_result(
         p2,
         None,
@@ -599,6 +605,8 @@ def test_internal_connect_proposal_and_acceptance_carry_boundaries() -> None:
         timezone.now(),
     )
     prop2.refresh_from_db()
+    assert prop2.settlement_plant_id == 999
+    assert workspace_code_state(p2).proposal.state == "found"
     assert prop2.accepted_at is None
 
     # Trashed region causes connect_accepted_proposal to return False.

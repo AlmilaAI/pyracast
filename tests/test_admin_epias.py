@@ -2,7 +2,6 @@ from datetime import datetime, timedelta
 from html import unescape
 from re import findall
 from typing import Any, cast
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -52,11 +51,9 @@ from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
-    AuditContext,
     ObservationInput,
     ProductionChange,
     change_production,
-    import_observations,
 )
 from pyracast.platform_admin.read_models import waiting_step_actions
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
@@ -65,6 +62,7 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.production_files import import_file
 from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -136,6 +134,9 @@ def test_a_lowercase_market_code_connects_to_the_verified_epias_plant(
     assert not EpiasConnection.objects.exists()
     assert _confirm_verified(client, url, plant).status_code == 302
     assert EpiasConnection.objects.get(plant=plant).eic == eic
+    holder = client.get(reverse("admin:workspace_plant_code_holder", args=(system.region.pk,)))
+    assert eic.encode() in holder.content
+    assert b"No other plant holds this EIC code." in holder.content
 
 
 def test_admin_connects_without_membership_and_disconnects_after_approval_is_withdrawn(
@@ -431,6 +432,8 @@ def test_pending_or_missing_plant_disables_connection_without_provider_io() -> N
     page = client.get(url)
     assert not _production_controls(page.content.decode())
     assert client.post(url, connection_input()).status_code == 400
+    holder = reverse("admin:workspace_plant_code_holder", args=(system.region.pk,))
+    assert client.get(holder).status_code == 404
     submitted_plant(system)
     page = client.get(url)
     assert not _production_controls(page.content.decode())
@@ -663,7 +666,7 @@ def test_console_retry_returns_to_checking_without_reading_the_directory(
     assert provider.calls == 0
 
 
-def test_console_counts_distinct_current_file_days_from_both_import_routes(
+def test_console_counts_file_days_from_import_records_and_earlier_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -677,16 +680,15 @@ def test_console_counts_distinct_current_file_days_from_both_import_routes(
     zone = ZoneInfo(system.binding.timezone)
     saved_actuals(system, first.astimezone(zone).date())
     saved_actuals(system, second.astimezone(zone).date())
-    import_observations(
-        *scope,
-        configuration_id=plant.current_configuration_id,
-        unit="MWh",
-        observations=[
+    import_file(
+        system,
+        plant,
+        [
             ObservationInput(first, first + hour, 0, source="Imported meter"),
             ObservationInput(first + hour, first + 2 * hour, 1, source="Imported meter"),
         ],
     )
-    change_production(
+    correction = change_production(
         *scope,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
@@ -697,17 +699,11 @@ def test_console_counts_distinct_current_file_days_from_both_import_routes(
     assert b"1 day from file" in page.content
     assert b"2 days from file" not in page.content
 
-    change_production(
-        *scope,
-        configuration_id=plant.current_configuration_id,
-        unit="MWh",
-        changes=[ProductionChange(second + hour, second + 2 * hour, None, "set", 0)],
-        audit=AuditContext(
-            origin="csv_import",
-            file_name="readings.csv",
-            file_sha256="a" * 64,
-            import_key=uuid4(),
-        ),
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="production_changed",
+        details={"origin": "csv_import", "created_ids": correction["ids"]},
     )
     english = client.get(url)
     assert english.content.count(b"2 days from file") == 1
@@ -854,15 +850,18 @@ def test_console_links_only_the_plant_holding_the_code(
         )
     html = unescape(client.get(url).content.decode())
     other_url = reverse("admin:workspace_plant", args=(other_region.pk,))
+    assert f"EIC matched: {PROVIDER_PLANT.name}" in html
+    assert "EIC also declared for:" not in html
+    assert "EIC connected to another plant:" not in html
+    assert other_url not in html
+    assert not _production_controls(html)
+    holder = reverse("admin:workspace_plant_code_holder", args=(plant.region_id,))
+    assert holder in html
+    inspection = client.get(holder).content.decode()
     if owner_connected:
-        assert f'href="{other_url}">Other array</a>' in html
-        assert "EIC connected to another plant:" in html
-        assert not _production_controls(html)
+        assert f'href="{other_url}">Other array</a>' in inspection
     else:
-        assert f"EIC matched: {PROVIDER_PLANT.name}" in html
-        assert "EIC also declared for:" not in html
-        assert other_url not in html
-        assert not _production_controls(html)
+        assert "No other plant holds this EIC code." in inspection
 
 
 def test_console_reviews_conflicting_verified_identity_without_changing_the_feed(
@@ -977,6 +976,13 @@ def test_a_plant_without_a_code_proposal_shows_not_connected(
     page = client.get(reverse("admin:workspace_plant", args=(plant.region_id,)))
     assert b"Not connected" in page.content
     assert not PlantCodeProposal.objects.filter(plant=plant).exists()
+    holder = reverse("admin:workspace_plant_code_holder", args=(plant.region_id,))
+    assert holder.encode() not in page.content
+    empty = client.get(holder, {"eic": CONSOLE_EIC})
+    assert b"Not connected" in empty.content
+    assert empty.context["eic"] == ""
+    assert empty.context["holder"] is None
+    assert CONSOLE_EIC not in strip_tags(empty.content.decode())
 
 
 def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operator(
@@ -1209,3 +1215,72 @@ def test_only_local_ambiguity_needs_a_console_decision(
         (link,) = waiting_step_actions(NOW)[third.region_id]
         assert link.label == ("Santral kodunu kontrol edin" if turkish else "Check the plant code")
         assert link.url == f"{third_url}#production-data-title"
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_code_wait_keeps_the_holder_on_a_separate_operator_page(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from pyracast.trash import restore_region, trash_region
+    from tests.support.meter_periods import detach
+
+    system, a = make_plant(monkeypatch, label="north", eic=CONSOLE_EIC)
+    other, b = make_plant(monkeypatch, label="south")
+    proposal = _lookup_for(a)
+    proposal.outcome = "matched"
+    proposal.provider_plant_id = PROVIDER_PLANT.id
+    proposal.epias_name = PROVIDER_PLANT.name
+    proposal.looked_up_at = NOW
+    proposal.save()
+    version = plant_code_state(a).version
+    attach(monkeypatch, b, other.admin, NOW)
+    client, operator = verified_admin()
+    UserLanguagePreference.objects.create(user=operator, language=language)
+    tr = language == "tr"
+    url = reverse("admin:workspace_plant", args=(a.region_id,))
+    south = reverse("admin:workspace_plant", args=(b.region_id,))
+    html = unescape(client.get(url).content.decode())
+    assert b.name not in html
+    assert south not in html
+    assert other.tenant.name not in html
+    assert ("EIC eşleşti" if tr else "EIC matched") in html
+    holder = reverse("admin:workspace_plant_code_holder", args=(a.region_id,))
+    assert html.count(holder) == 1
+    assert html.index('id="production-data-title"') < html.index(holder)
+    assert ("Kod tutucusunu kontrol et" if tr else "Check code holder") in html
+    proposal.accepted_by = system.member
+    proposal.accepted_at = NOW
+    proposal.accepted_origin = "workspace"
+    proposal.accepted_version = version
+    proposal.save()
+    accepted = unescape(client.get(url).content.decode())
+    assert ("EIC kabul edildi" if tr else "EIC accepted") in accepted
+    assert b.name not in accepted
+    assert south not in accepted
+    assert client.post(holder).status_code == 405
+
+    def inspect(label: str, *, active: bool = True) -> None:
+        response = client.get(holder, {"eic": "40W0000000000014"})
+        assert response.status_code == 200
+        page = unescape(response.content.decode())
+        assert a.name in page
+        assert CONSOLE_EIC in page
+        assert b.name in page
+        assert other.tenant.name in page
+        assert label in page
+        assert (south in page) == active
+
+    inspect("Bağl\u0131" if tr else "Connected")
+    access = Member(other.member)
+    trash_region(access, other.tenant.pk, b.region_id)
+    inspect(
+        "Ayr\u0131lm\u0131ş (geri dönüşüm kutusunda)" if tr else "Reserved (in recycle bin)",
+        active=False,
+    )
+    restore_region(access, other.tenant.pk, b.region_id)
+    restoring = "Ayr\u0131lm\u0131ş (geri yükleniyor)" if tr else "Reserved (restoring)"
+    inspect(restoring)
+    assert restoring in client.get(south).content.decode()
+    attach(monkeypatch, b, other.admin, NOW)
+    detach(monkeypatch, b, other.admin, NOW)
+    inspect("Pyracast taraf\u0131ndan durduruldu" if tr else "Held by Pyracast")
