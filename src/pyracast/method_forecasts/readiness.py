@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from math import isfinite
-from typing import TYPE_CHECKING, TypeGuard, TypedDict
+from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.utils import timezone
@@ -148,6 +148,10 @@ class PlantReadinessInput:
     has_open_weather_history: bool = False
     stored_progress: StoredHistoryProgress | None = None
 
+    @property
+    def has_live_forecast(self) -> bool:
+        return self.region_status == RegionStatus.APPROVED and self.has_ever_issued
+
 
 def select_joint_member_progress(
     member_counts: Sequence[tuple[int, int]],
@@ -264,9 +268,9 @@ def _layout_reasons(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
 
 
 def _production_data_reason(state: PlantReadinessInput) -> ForecastReason | None:
-    approved = state.region_status == RegionStatus.APPROVED
-    if state.has_meter_evidence or (approved and state.has_ever_issued):
+    if state.has_meter_evidence or state.has_live_forecast:
         return None
+    approved = state.region_status == RegionStatus.APPROVED
     action = ProductionDataRemedy
     actor = ForecastReasonActor
     owner = actor.WORKSPACE_ADMIN
@@ -537,7 +541,9 @@ def plants_forecast_reasons(
             has_facts_in_cell=plant.facts_pk is not None,
             has_open_weather_history=plant.downloading,
         )
-        if not plant.has_observations and codes[pk].connection_state != "connected":
+        if states[pk].has_live_forecast or (
+            not plant.has_observations and codes[pk].connection_state != "connected"
+        ):
             continue
         configuration = plant.current_configuration
         first = max(

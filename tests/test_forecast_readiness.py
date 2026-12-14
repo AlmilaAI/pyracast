@@ -7,6 +7,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
+from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
 from pyracast.forecast_method import analog, blend, levels
@@ -274,6 +275,48 @@ def test_first_live_forecast_and_alarm_follow_the_current_meter_basis(
     assert _parameters(client, plant)["forecast_reasons"] == []
     counts = delivery_health(now).counts
     assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 0)
+
+
+def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
+    monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    from pyracast.method_forecasts.readiness import (
+        ForecastReason,
+        ForecastWaitCode,
+        plants_forecast_reasons,
+        with_readiness,
+    )
+    from pyracast.plants.models import MethodIssueOrigin
+    from tests.support.metering import connect
+    from tests.support.retrospective import held_issue
+
+    system, issuing = neutral_plant(monkeypatch, label="issuing")
+    connect(issuing, system.admin)
+    issuing.refresh_from_db()
+    facts = enroll(system, issuing, monkeypatch, at=NOW)
+    held_issue(facts, day=NOW.date(), slot=NOW, issued_at=NOW, origin=MethodIssueOrigin.LIVE)
+    other, warming = neutral_plant(monkeypatch, label="warming")
+    enroll(other, warming, monkeypatch, at=NOW)
+    assert warming.current_configuration is not None
+    ProductionObservation.objects.create(
+        plant=warming,
+        configuration=warming.current_configuration,
+        measurement_basis="net_export",
+        starts_at=NOW - timedelta(hours=1),
+        ends_at=NOW,
+        energy_mwh=2,
+        quality="valid",
+        source="manual",
+        recorded_by=other.member,
+    )
+    plants = with_readiness(Plant.objects.all(), NOW).in_bulk([issuing.pk, warming.pk])
+    with django_assert_num_queries(2):
+        assert plants_forecast_reasons(list(plants.values()), now=NOW) == {
+            issuing.pk: (),
+            warming.pk: (ForecastReason(ForecastWaitCode.GATHERING_HISTORY),),
+        }
+    with django_assert_num_queries(0):
+        assert plants_forecast_reasons([plants[issuing.pk]], now=NOW) == {issuing.pk: ()}
 
 
 def test_missing_readings_and_weather_are_independent(monkeypatch: pytest.MonkeyPatch) -> None:
