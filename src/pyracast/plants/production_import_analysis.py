@@ -207,6 +207,7 @@ def _option(
     }
     possible = [u for u, v in ratios.items() if v <= PLAUSIBLE_CAPACITY_FACTOR]
     fits = [u for u in possible if ratios[u] >= 0.05]
+    result["fits_capacity"] = bool(fits)
     if not possible:
         result["refusal_code"] = "no_unit_fits"
     elif header in possible and (explicit or not fits or header in fits):
@@ -465,12 +466,18 @@ def analyse_file(
     edge = answers.get("timestamp_edge", "") if last is None else ""
     shift = minutes * MINUTE if edge == "end" else timedelta()
     days = {(t - shift).astimezone(tz).date() for t in times if isinstance(t, datetime)}
+    first_day, last_day = min(days), max(days)
     dated = {d: row for d in days if (row := in_force(capacities, d)) is not None}
     ceilings = {d: power_ceiling_mw(meter, row) for d, row in dated.items()}
     result = Analysis()
     review = result.review
     review.update(
         interval_minutes=minutes,
+        period={
+            "first_day": first_day.isoformat(),
+            "last_day": last_day.isoformat(),
+            "days": (last_day - first_day).days + 1,
+        },
         timezone=zone,
         measurement_basis=basis,
         questions=[],

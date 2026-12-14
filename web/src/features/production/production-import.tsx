@@ -25,6 +25,7 @@ type Answers = components["schemas"]["ImportAnswersInput"];
 type Unit = NonNullable<Answers["unit"]>;
 type Column = {
     column: string;
+    fits_capacity: boolean;
     non_empty?: number;
     samples?: string[];
     inferred_unit?: Unit;
@@ -61,6 +62,7 @@ type Progress = {
 };
 type Review = Partial<Record<(typeof counts)[number], number>> & {
     column_options: Column[];
+    period?: { first_day: string; last_day: string; days: number };
     questions: string[];
     column?: string;
     capacity_min_mw?: number;
@@ -195,16 +197,22 @@ function ReviewImport({
     const describe = useReasons();
     const review = job.review as Review;
     const locale = useLocale();
-    const [answers, setAnswers] = useState<Answers>({
-        review_version: job.review_version,
-    });
     const {
         questions,
         column_options: columns,
+        period,
         capacity_min_mw: min,
         capacity_max_mw: max,
     } = review;
     const pick = questions.includes("column");
+    const [answers, setAnswers] = useState<Answers>(() => {
+        const initial: Answers = { review_version: job.review_version };
+        if (pick) {
+            const fits = columns.filter((option) => option.fits_capacity);
+            if (fits.length === 1) initial.column = fits[0]?.column;
+        }
+        return initial;
+    });
     const column = pick
         ? columns.find((c) => c.column === answers.column)
         : (columns.find((c) => c.column === review.column) ?? columns[0]);
@@ -222,6 +230,15 @@ function ReviewImport({
         <section aria-label={t("heading")} className="import-review">
             <h3>{t("heading")}</h3>
             <div className="fine">{job.file_name}</div>
+            {period && (
+                <div>
+                    {t("period", {
+                        first: format.longDay(period.first_day),
+                        last: format.longDay(period.last_day),
+                        days: period.days,
+                    })}
+                </div>
+            )}
             <dl className="import-facts">
                 <div>
                     <dt>{t("facts.timezone")}</dt>
@@ -326,27 +343,28 @@ function ReviewImport({
                 {edge && example?.raw && (
                     <fieldset disabled={disabled || !write}>
                         <legend>{t("edge")}</legend>
-                        {(["start", "end"] as const).map((key) => {
-                            const [start = "", end = ""] =
-                                example[key].split("–");
-                            return (
-                                <label key={key} className="check-field">
-                                    <input
-                                        type="radio"
-                                        name="timestamp_edge"
-                                        required
-                                        checked={answers.timestamp_edge === key}
-                                        onChange={() =>
-                                            setAnswers({
-                                                ...answers,
-                                                timestamp_edge: key,
-                                            })
-                                        }
-                                    />
-                                    {t(key, { raw: example.raw, start, end })}
-                                </label>
-                            );
-                        })}
+                        {(["start", "end"] as const).map((key) => (
+                            <label key={key} className="check-field">
+                                <input
+                                    type="radio"
+                                    name="timestamp_edge"
+                                    required
+                                    checked={answers.timestamp_edge === key}
+                                    onChange={() =>
+                                        setAnswers({
+                                            ...answers,
+                                            timestamp_edge: key,
+                                        })
+                                    }
+                                />
+                                <span>
+                                    <span>{t(key)}</span>{" "}
+                                    <span className="fine">
+                                        {example.raw} → {example[key]}
+                                    </span>
+                                </span>
+                            </label>
+                        ))}
                     </fieldset>
                 )}
                 {asking &&
@@ -395,6 +413,63 @@ function ReviewImport({
                 </div>
             </form>
         </section>
+    );
+}
+
+function CancelImport({
+    running,
+    disabled,
+    cancel,
+}: {
+    running: boolean;
+    disabled: boolean;
+    cancel: () => void;
+}) {
+    const t = useTranslations("ProductionImport");
+    const dialog = useRef<HTMLDialogElement>(null);
+    return (
+        <>
+            <button
+                type="button"
+                className="button secondary"
+                disabled={disabled}
+                onClick={() =>
+                    running ? dialog.current?.showModal() : cancel()
+                }
+            >
+                {t("actions.cancel")}
+            </button>
+            {running && (
+                <dialog
+                    ref={dialog}
+                    aria-labelledby="stop-import-title"
+                    aria-describedby="stop-import-effect"
+                >
+                    <h3 id="stop-import-title">{t("stopQuestion")}</h3>
+                    <p id="stop-import-effect">{t("stopEffect")}</p>
+                    <div className="import-controls">
+                        <button
+                            type="button"
+                            className="button"
+                            onClick={() => dialog.current?.close()}
+                        >
+                            {t("actions.keep")}
+                        </button>
+                        <button
+                            type="button"
+                            className="button danger"
+                            disabled={disabled}
+                            onClick={() => {
+                                dialog.current?.close();
+                                cancel();
+                            }}
+                        >
+                            {t("actions.stop")}
+                        </button>
+                    </div>
+                </dialog>
+            )}
+        </>
     );
 }
 
@@ -520,6 +595,8 @@ export function ProductionImport({
         }
     }
     const path = job?.id ? { ...scope, job_id: job.id } : null;
+    const running = job?.status === "writing" || job?.status === "queued";
+    const progress = job?.progress as Progress | undefined;
     const controls = job && (
         <>
             {job.has_refused_csv && path && (
@@ -533,20 +610,14 @@ export function ProductionImport({
                 </button>
             )}
             {active && write && path && (
-                <button
-                    type="button"
-                    className="button secondary"
+                <CancelImport
+                    key={active.id}
+                    running={running}
                     disabled={working}
-                    onClick={() =>
-                        void apply(
-                            api.post(`${jobPath}cancel/`, {
-                                path,
-                            }),
-                        )
+                    cancel={() =>
+                        void apply(api.post(`${jobPath}cancel/`, { path }))
                     }
-                >
-                    {t("actions.cancel")}
-                </button>
+                />
             )}
             {!active && (
                 <button
@@ -593,9 +664,19 @@ export function ProductionImport({
             ) : (
                 job && (
                     <div className="import-panel">
-                        <div role="status">
+                        <div role="status" id="import-status">
                             <ImportStatus job={job} />
                         </div>
+                        {running && progress && (
+                            <>
+                                <progress
+                                    aria-labelledby="import-status"
+                                    value={progress.days_done}
+                                    max={progress.days_total}
+                                />
+                                <div>{t("continues")}</div>
+                            </>
+                        )}
                         {job.status === "review" && path ? (
                             <ReviewImport
                                 key={`${job.id}-${job.review_version}`}
@@ -627,18 +708,24 @@ export function ProductionImport({
                     </div>
                 )
             )}
+            {(job?.status === "review" || running) && (
+                <div className="notice">{t("editWarning")}</div>
+            )}
             {write && current && !active && reading.data && !working && (
                 <>
                     <button
                         type="button"
                         className="button"
-                        aria-describedby="import-hint"
+                        aria-describedby="import-hint import-requirements"
                         onClick={() => picker.current?.click()}
                     >
                         {t("choose")}
                     </button>
                     <span id="import-hint" className="fine">
                         {t("hint")}
+                    </span>
+                    <span id="import-requirements" className="fine">
+                        {t("requirements")}
                     </span>
                     <input
                         ref={picker}

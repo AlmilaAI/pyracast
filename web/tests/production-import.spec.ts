@@ -46,6 +46,7 @@ for (const language of ["en", "tr"] as const) {
                     column_options: ["Generation", "Temperature"].map(
                         (column) => ({
                             column,
+                            fits_capacity: true,
                             unit_choices: ["kW", "kWh"],
                             inferred_unit: null,
                             example_producing_row: {
@@ -56,6 +57,11 @@ for (const language of ["en", "tr"] as const) {
                             },
                         }),
                     ),
+                    period: {
+                        first_day: "2026-01-01",
+                        last_day: "2026-12-31",
+                        days: 365,
+                    },
                     capacity_min_mw: 0.8,
                     capacity_max_mw: 0.8,
                     writable: 96,
@@ -111,6 +117,14 @@ for (const language of ["en", "tr"] as const) {
                 page.getByRole("button", { name, exact: true });
             const choose = button(tr ? "Dosya içe aktar" : "Import a file");
             await expect(choose).toBeVisible();
+            await expect(
+                page.getByText(
+                    tr
+                        ? "Dosyada bir zaman sütunu ve bir üretim sütunu olmalı; aralık 15, 30 veya 60 dakika."
+                        : "The file needs a time column and a production column at one interval: 15, 30 or 60 minutes.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
             const picker = page.waitForEvent("filechooser");
             await choose.click();
             expect((await picker).isMultiple()).toBe(false);
@@ -122,13 +136,16 @@ for (const language of ["en", "tr"] as const) {
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 buffer: Buffer.from("synthetic"),
             });
-            await page
-                .getByLabel(
-                    tr
-                        ? "Üretim değerleri hangi sütunda?"
-                        : "Which column holds production?",
-                )
-                .selectOption({ label: "Generation" });
+            const column = page.getByLabel(
+                tr
+                    ? "Üretim değerleri hangi sütunda?"
+                    : "Which column holds production?",
+            );
+            await expect(column).toHaveValue("");
+            await column.selectOption({ label: "Generation" });
+            await expect(
+                page.getByRole("radio", { checked: true }),
+            ).toHaveCount(0);
             await page.getByRole("radio", { name: /12:00.*12:15/ }).check();
             await page.getByRole("radio", { name: "kW", exact: true }).check();
             await button(tr ? "İncelemeyi güncelle" : "Update review").click();
@@ -164,6 +181,14 @@ for (const language of ["en", "tr"] as const) {
             const review = page.getByRole("region", {
                 name: tr ? "İçe aktarmayı incele" : "Review import",
             });
+            await expect(
+                review.getByText(
+                    tr
+                        ? "Dosya 1 Ocak 2026 – 31 Aralık 2026 arasını kapsıyor (365 gün)."
+                        : "The file covers 1 January 2026 to 31 December 2026 (365 days).",
+                    { exact: true },
+                ),
+            ).toBeVisible();
             await expect(review).toContainText(width === 390 ? "kWh" : "MWh");
             const reasons = tr
                 ? "Santral kapasitesinin üstünde (2), Okunamayan değer (3)"
@@ -178,12 +203,20 @@ for (const language of ["en", "tr"] as const) {
                     (await cancel.boundingBox())?.y,
                 );
             }
+            const warning = page.getByText(
+                tr
+                    ? "Dosyanın kapsadığı dönemde bir değeri değiştirmek içe aktarmayı durdurur."
+                    : "Changing a value in the file's period stops the import.",
+                { exact: true },
+            );
+            await expect(warning).toBeVisible();
             await confirm.click();
             await expect(
                 page.getByText(
                     tr ? /Geçmiş içe aktarılıyor/ : /Importing history/,
                 ),
             ).toBeVisible();
+            await expect(warning).toBeVisible();
             expect(confirms).toEqual([{ review_version: 2 }]);
             status = "succeeded";
             await expect(
@@ -198,6 +231,7 @@ for (const language of ["en", "tr"] as const) {
                         : /above plant capacity/i,
                 ),
             ).toBeVisible();
+            await expect(warning).toHaveCount(0);
             await expect(page.locator("#production-import")).toContainText(
                 (tr ? "5 reddedildi: " : "5 refused: ") + reasons,
             );
@@ -243,3 +277,179 @@ test("a partial stop after worker retries keeps the saved count without blaming 
         "Import stopped after 96 values. Saved days remain. Upload the same file again to finish.",
     );
 });
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+    test.describe(`production file decisions in ${language}`, () => {
+        test.use({ viewport: { width: 390, height: 844 } });
+        test.beforeEach(async ({ page }) => {
+            await signIn(page, { language });
+            await serveProduction(page, [{ can_edit: true }]);
+        });
+        for (const fits of [true, false]) {
+            test(`the time needs an answer with ${fits ? "one fitting column" : "no fitting columns"}`, async ({
+                page,
+            }) => {
+                const option = (column: string, fits_capacity: boolean) => ({
+                    column,
+                    fits_capacity,
+                    inferred_unit: "kW",
+                    unit_choices: [],
+                    example_producing_row: {
+                        raw: "12:00",
+                        start: "12:00–12:15",
+                        end: "11:45–12:00",
+                    },
+                });
+                const active = {
+                    id: 17,
+                    status: "review",
+                    review_version: 1,
+                    file_name: "meter.xlsx",
+                    timezone: "Europe/Istanbul",
+                    measurement_basis: "net_export",
+                    interval_minutes: 15,
+                    display_units: unlicensed800KwUnits,
+                    progress: {},
+                    review: {
+                        questions: ["column", "timestamp_edge"],
+                        column_options: [
+                            option("Low kW", false),
+                            option("Generation kW", fits),
+                        ],
+                        warnings: [],
+                        period: {
+                            first_day: "2026-01-01",
+                            last_day: "2026-12-31",
+                            days: 365,
+                        },
+                    },
+                };
+                await page.route("**/production/imports/", (route) =>
+                    route.fulfill({ json: { active, latest: null } }),
+                );
+                await openPlant(page, tr ? "Üretim" : "Production");
+                const column = page.getByRole("combobox", {
+                    name: tr
+                        ? "Üretim değerleri hangi sütunda?"
+                        : "Which column holds production?",
+                });
+                await expect(column).toHaveValue(fits ? "Generation kW" : "");
+                if (!fits) await column.selectOption("Generation kW");
+                const question = page.getByRole("group", {
+                    name: tr
+                        ? "Her satırdaki saat neyi gösteriyor?"
+                        : "What does the time in each row mark?",
+                    exact: true,
+                });
+                await expect(question).toBeVisible();
+                await expect(
+                    question.getByText(
+                        tr ? "Aralığın başını" : "The start of the interval",
+                        { exact: true },
+                    ),
+                ).toBeVisible();
+                await expect(
+                    question.getByText(
+                        tr ? "Aralığın sonunu" : "The end of the interval",
+                        { exact: true },
+                    ),
+                ).toBeVisible();
+                await expect(
+                    question.getByRole("radio", { checked: true }),
+                ).toHaveCount(0);
+                const update = page.getByRole("button", {
+                    name: tr ? "İncelemeyi güncelle" : "Update review",
+                });
+                await expect(update).toBeDisabled();
+                await question
+                    .getByRole("radio", { name: /11:45.*12:00/ })
+                    .check();
+                await expect(update).toBeEnabled();
+                await column.selectOption("Low kW");
+                await expect(column).toHaveValue("Low kW");
+                await expect(
+                    question.getByRole("radio", { checked: true }),
+                ).toHaveCount(0);
+            });
+        }
+
+        test("keeping or stopping a running import requires an explicit choice", async ({
+            page,
+        }) => {
+            let cancelled = 0;
+            const job = {
+                id: 17,
+                status: "writing",
+                progress: { days_done: 7, days_total: 21, written: 672 },
+                review: {},
+            };
+            const stopped = { ...job, status: "cancelled" };
+            await page.route("**/production/imports/", (route) =>
+                route.fulfill({
+                    json: cancelled
+                        ? { active: null, latest: stopped }
+                        : { active: job, latest: null },
+                }),
+            );
+            await page.route("**/production/imports/17/cancel/", (route) => {
+                expect(route.request().method()).toBe("POST");
+                cancelled++;
+                return route.fulfill({ json: stopped });
+            });
+            await openPlant(page, tr ? "Üretim" : "Production");
+            const progress = page.getByRole("progressbar");
+            await expect(progress).toHaveAttribute("value", "7");
+            await expect(progress).toHaveAttribute("max", "21");
+            await expect(
+                page.getByText(
+                    tr
+                        ? "Sayfadan ayrılabilirsiniz; içe aktarma sürer."
+                        : "You can leave this page; the import continues.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            const cancel = page.getByRole("button", {
+                name: tr ? "İptal" : "Cancel",
+                exact: true,
+            });
+            await cancel.click();
+            const dialog = page.getByRole("dialog", {
+                name: tr ? "İçe aktarma durdurulsun mu?" : "Stop the import?",
+                exact: true,
+            });
+            await expect(
+                dialog.getByText(
+                    tr
+                        ? "Kaydedilen günler kalır."
+                        : "Days already saved stay.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            const keep = dialog.getByRole("button", {
+                name: tr ? "Sürdür" : "Keep importing",
+                exact: true,
+            });
+            await expect(keep).toBeFocused();
+            await keep.click();
+            await expect(dialog).toBeHidden();
+            await expect(cancel).toBeFocused();
+            await expect(progress).toBeVisible();
+            expect(cancelled).toBe(0);
+            await cancel.click();
+            await dialog
+                .getByRole("button", {
+                    name: tr ? "Durdur" : "Stop",
+                    exact: true,
+                })
+                .click();
+            await expect(page.locator("#production-import")).toContainText(
+                tr
+                    ? "672 değerden sonra iptal edildi"
+                    : "cancelled after 672 values",
+            );
+            await expect(progress).toHaveCount(0);
+            expect(cancelled).toBe(1);
+        });
+    });
+}

@@ -40,6 +40,36 @@ def test_power_is_converted_exactly_and_ambiguous_units_are_reviewed() -> None:
     assert analyse(text.replace("12000", "9999999")).review["refusal_code"] == "no_unit_fits"
 
 
+def test_review_distinguishes_capacity_fit_from_a_possible_unit() -> None:
+    review = analyse(
+        "time,Generation,Low kW,Too high\n"
+        "2026-05-01 11:00,12000,0.1,90000\n"
+        "2026-05-01 12:00,11000,0.2,80000\n"
+    ).review
+    assert review["questions"] == ["column", "timestamp_edge"]
+    generation, low, high = review["column_options"]
+    assert generation["unit_choices"] == ["kW", "kWh"]
+    assert low["inferred_unit"] == "kW"
+    assert high["refusal_code"] == "no_unit_fits"
+    assert [c["fits_capacity"] for c in review["column_options"]] == [True, False, False]
+
+
+def test_review_covers_local_calendar_days_including_gaps_and_midnight_ends() -> None:
+    text = (
+        "time,MW\n2026-05-01 00:15,1\n2026-05-01 00:30,2\n2026-05-03 23:45,3\n2026-05-04 00:00,4\n"
+    )
+    assert analyse(text).review["period"] == {
+        "first_day": "2026-05-01",
+        "last_day": "2026-05-04",
+        "days": 4,
+    }
+    assert analyse(text, timestamp_edge="end").review["period"] == {
+        "first_day": "2026-05-01",
+        "last_day": "2026-05-03",
+        "days": 3,
+    }
+
+
 def test_local_end_stamps_and_decimal_comma_give_the_same_intervals() -> None:
     start = analyse(
         "time;kW\n01.05.2026 23:30;1.234,56\n01.05.2026 23:45;12000\n", timestamp_edge="start"

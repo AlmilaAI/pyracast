@@ -232,16 +232,16 @@
             "capacity": "Plant capacity used"
         },
         "column": "Which column holds production?",
-        "edge": "What does each timestamp mark?",
-        "start": "Start of the interval (e.g. {raw} means {start}–{end})",
-        "end": "End of the interval (e.g. {raw} means {start}–{end})",
+        "edge": "What does the time in each row mark?",
+        "start": "The start of the interval",
+        "end": "The end of the interval",
         "unit": "Which unit are the production values in?",
-        "sun_offset_warning": "Production times are shifted by {minutes} minutes from local daylight. Check the time stamps before confirming.",
-        "timestamp_edge_sun_mismatch": "Daylight hours fit the opposite timestamp choice better. Check your selection before confirming.",
+        "sun_offset_warning": "Production times are shifted by {minutes} minutes from local daylight. Check the times before confirming.",
+        "timestamp_edge_sun_mismatch": "Daylight hours fit the other time choice better. Check your selection before confirming.",
         "plateau": "Some midday hours stay flat near full output for more than 4 hours and will be kept as valid.",
         "no_unit_fits": "The values do not match this plant's capacity in kW, MW, kWh, or MWh. Check the file and plant capacity.",
         "zero_power_ceiling": "This plant's allowed export limit is 0 for its current meter point, so production history cannot be imported here. Check the plant's meter point or export limit.",
-        "sun_offset_exceeded": "Production times are {minutes} minutes away from local daylight (for example, UTC times instead of plant time). Fix the timestamps and upload again.",
+        "sun_offset_exceeded": "Production times are {minutes} minutes away from local daylight (for example, UTC times instead of plant time). Fix the times and upload again.",
         "wrong_meter_basis": "This file is for {fileBasis}, but the plant is set to {plantBasis}.",
         "unsupported_interval": "Every row must use one interval of 15, 30, or 60 minutes.",
         "no_valid_rows": "No valid values could be imported from this file. Download the refused rows for details.",
@@ -279,7 +279,9 @@
             "confirm": "Confirm import",
             "cancel": "Cancel",
             "download": "Download refused rows (CSV)",
-            "dismiss": "Dismiss"
+            "dismiss": "Dismiss",
+            "stop": "Stop",
+            "keep": "Keep importing"
         },
         "failed_partial": "Import stopped after {written, number} values. Saved days remain. Upload the same file again to finish.",
         "stopped_partial": "Import stopped after {written, number} values because plant settings or recent entries changed. Saved days remain; upload the same file again to finish.",
@@ -293,7 +295,13 @@
         "read_error": "Check the dates and column headings, then upload the file again.",
         "file_limits": "Split the file into smaller files and try again.",
         "sun_check_skipped": "There are too few days to check the times against daylight.",
-        "rows": "{count, number} values"
+        "rows": "{count, number} values",
+        "requirements": "The file needs a time column and a production column at one interval: 15, 30 or 60 minutes.",
+        "period": "The file covers {first} to {last} ({days, plural, one {# day} other {# days}}).",
+        "editWarning": "Changing a value in the file's period stops the import.",
+        "continues": "You can leave this page; the import continues.",
+        "stopQuestion": "Stop the import?",
+        "stopEffect": "Days already saved stay."
     },
     "DataSource": {
         "forecast_time": "Forecast time",

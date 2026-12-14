@@ -39,8 +39,11 @@ The plants application owns entered values and file imports.
   distinguish repeated hours. Semicolon CSV and Excel text accept decimal commas and unambiguous
   decimal points such as `0.250`. They refuse `12.345` because the point could group thousands.
   Numeric Excel cells keep their value. Interval energy or mean power converts to MWh at
-  entered-value precision. Review resolves uncertain columns, timestamp edges and units,
-  keeping plausible named units available even at low output. A conflicting meter point stops import.
+  entered-value precision. Review shows the inclusive span of plant-local dates, including gaps.
+  Among several columns, only a unique capacity match is preselected. A named unit can remain
+  available at low output without making that column a match. With one time per row, the
+  administrator must choose whether it starts or ends the interval. The review then updates the
+  dates and counts. A conflicting meter point stops import.
   English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
 - Support can review imports and download refused rows during a visit. Choosing a file and changing
   an import require editing to be on.
@@ -51,7 +54,9 @@ The plants application owns entered values and file imports.
   only in daylight, allowing for clipping.
 - Confirmation names the review version. Before each group of local days the worker rechecks
   configuration, code run, capacity and reviewed readings. Entered-value writes and cursor advance
-  commit together. Stops preserve committed groups and report the saved count.
+  commit together. The table warns about edits during review and import. Progress counts days
+  processed by the worker, which continues after the page closes. Stopping a confirmed import
+  requires confirmation and keeps days already saved.
 - One immutable `ProductionImport` links all revisions. Matching energy and quality preserve the
   existing source. Repeating a successful file returns the result by plant and digest. Changing
   interval length requires complete coverage of displaced entries, pre-meter values and provider

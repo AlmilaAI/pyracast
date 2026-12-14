@@ -232,16 +232,16 @@
             "capacity": "Kullanılan santral kapasitesi"
         },
         "column": "Üretim değerleri hangi sütunda?",
-        "edge": "Her zaman damgası neyi gösteriyor?",
-        "start": "Aralığın başlangıcı (örn. {raw} → {start}–{end})",
-        "end": "Aralığın bitişi (örn. {raw} → {start}–{end})",
+        "edge": "Her satırdaki saat neyi gösteriyor?",
+        "start": "Aralığın başını",
+        "end": "Aralığın sonunu",
         "unit": "Üretim değerlerinin birimi nedir?",
-        "sun_offset_warning": "Üretim saatleri yerel gün ışığından {minutes} dakika kaymış görünüyor. Onaylamadan önce zaman damgalarını kontrol edin.",
-        "timestamp_edge_sun_mismatch": "Gün ışığı saatleri diğer zaman damgası seçeneğine daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin.",
+        "sun_offset_warning": "Üretim saatleri yerel gün ışığından {minutes} dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin.",
+        "timestamp_edge_sun_mismatch": "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin.",
         "plateau": "Bazı öğle saatleri 4 saatten uzun süre tam güce yakın sabit kalıyor ve geçerli olarak saklanacak.",
         "no_unit_fits": "Değerler kW, MW, kWh veya MWh birimlerinin hiçbirinde bu santralin kapasitesiyle uyuşmuyor. Dosyayı ve santral kapasitesini kontrol edin.",
         "zero_power_ceiling": "Bu santralin mevcut ölçüm noktası için izin verilen şebeke sınırı 0 olduğundan üretim geçmişi buraya içe aktarılamaz. Santralin ölçüm noktasını veya şebeke sınırını kontrol edin.",
-        "sun_offset_exceeded": "Üretim saatleri yerel gün ışığından {minutes} dakika sapıyor (örneğin santral saati yerine UTC kullanılmış olabilir). Zaman damgalarını düzeltip yeniden yükleyin.",
+        "sun_offset_exceeded": "Üretim saatleri yerel gün ışığından {minutes} dakika sapıyor (örneğin santral saati yerine UTC kullanılmış olabilir). Saatleri düzeltip yeniden yükleyin.",
         "wrong_meter_basis": "Bu dosya {fileBasis} için, ancak santral {plantBasis} olarak ayarlı.",
         "unsupported_interval": "Tüm satırlar 15, 30 veya 60 dakikalık tek bir aralık kullanmalıdır.",
         "no_valid_rows": "Bu dosyadan geçerli hiçbir değer içe aktarılamadı. Ayrıntılar için reddedilen satırları indirin.",
@@ -279,7 +279,9 @@
             "confirm": "İçe aktarmayı onayla",
             "cancel": "İptal",
             "download": "Reddedilen satırları indir (CSV)",
-            "dismiss": "Kapat"
+            "dismiss": "Kapat",
+            "stop": "Durdur",
+            "keep": "Sürdür"
         },
         "failed_partial": "İçe aktarma {written, number} değerden sonra durdu. Kaydedilen günler korundu. Tamamlamak için aynı dosyayı yeniden yükleyin.",
         "stopped_partial": "Santral ayarları veya son kayıtlar değiştiği için içe aktarma {written, number} değerden sonra durdu. Kaydedilen günler korundu; tamamlamak için aynı dosyayı yeniden yükleyin.",
@@ -293,7 +295,13 @@
         "read_error": "Tarihleri ve sütun başlıklarını kontrol edip dosyayı yeniden yükleyin.",
         "file_limits": "Dosyayı daha küçük dosyalara bölüp tekrar deneyin.",
         "sun_check_skipped": "Saatleri gün ışığıyla karşılaştırmak için yeterli gün yok.",
-        "rows": "{count, number} değer"
+        "rows": "{count, number} değer",
+        "requirements": "Dosyada bir zaman sütunu ve bir üretim sütunu olmalı; aralık 15, 30 veya 60 dakika.",
+        "period": "Dosya {first} – {last} arasını kapsıyor ({days, number} gün).",
+        "editWarning": "Dosyanın kapsadığı dönemde bir değeri değiştirmek içe aktarmayı durdurur.",
+        "continues": "Sayfadan ayrılabilirsiniz; içe aktarma sürer.",
+        "stopQuestion": "İçe aktarma durdurulsun mu?",
+        "stopEffect": "Kaydedilen günler kalır."
     },
     "DataSource": {
         "forecast_time": "Tahmin saati",

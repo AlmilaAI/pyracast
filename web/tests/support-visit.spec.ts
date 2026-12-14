@@ -593,9 +593,10 @@ for (const language of ["en", "tr"] as const) {
             page,
             context,
         }) => {
-            const { choose, hint } = (
+            const { choose, hint, requirements } = (
                 language === "en" ? enForecast : trForecast
             ).ProductionImport;
+            const description = `${hint} ${requirements}`;
             const picker = (view: Page) =>
                 view.getByRole("button", { name: choose, exact: true });
             const owned = await administratorView(
@@ -606,7 +607,7 @@ for (const language of ["en", "tr"] as const) {
                     if (screen.name === "Production")
                         await expect(
                             picker(administrator),
-                        ).toHaveAccessibleDescription(hint);
+                        ).toHaveAccessibleDescription(description);
                     return administrator.locator("main").ariaSnapshot();
                 },
             );
@@ -625,13 +626,17 @@ for (const language of ["en", "tr"] as const) {
                 await expect(page.getByText(hint, { exact: true })).toHaveCount(
                     0,
                 );
+                await expect(
+                    page.getByText(requirements, { exact: true }),
+                ).toHaveCount(0);
                 const readOnly = shared
                     .split("\n")
                     .filter(
                         (line) =>
                             ![
                                 `- button "${choose}"`,
-                                `- text: ${hint}`,
+                                `- text: ${description}`,
+                                `- text: "${description}"`,
                             ].includes(line.trim()),
                     )
                     .join("\n");
@@ -644,7 +649,9 @@ for (const language of ["en", "tr"] as const) {
                 await page
                     .getByRole("switch", { name: Support.editing })
                     .click();
-                await expect(picker(page)).toHaveAccessibleDescription(hint);
+                await expect(picker(page)).toHaveAccessibleDescription(
+                    description,
+                );
             }
             await expect(page.locator("main")).toMatchAriaSnapshot(shared);
             await expectAccessibleScreen(page, screen.name);

@@ -1829,6 +1829,7 @@
                 {
                   "column": "MW",
                   "example_producing_row": {},
+                  "fits_capacity": false,
                   "inferred_unit": "MW",
                   "non_empty": 0,
                   "samples": [],
@@ -1844,6 +1845,11 @@
               "interval_minutes": 60,
               "measurement_basis": "net_export",
               "night_zeroed": 0,
+              "period": {
+                "days": 1,
+                "first_day": "2026-11-09",
+                "last_day": "2026-11-09"
+              },
               "questions": [],
               "refusal_code": "no_valid_rows",
               "refused": 1,
@@ -1908,6 +1914,7 @@
               {
                 "column": "MW",
                 "example_producing_row": {},
+                "fits_capacity": false,
                 "inferred_unit": "MW",
                 "non_empty": 0,
                 "samples": [],
@@ -1923,6 +1930,11 @@
             "interval_minutes": 60,
             "measurement_basis": "net_export",
             "night_zeroed": 0,
+            "period": {
+              "days": 1,
+              "first_day": "2026-11-09",
+              "last_day": "2026-11-09"
+            },
             "questions": [],
             "refusal_code": "no_valid_rows",
             "refused": 1,

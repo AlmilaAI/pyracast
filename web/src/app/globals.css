@@ -1690,6 +1690,25 @@ details details {
     border-radius: 12px;
     background: var(--neutral-33);
 }
+.import-panel progress {
+    width: 100%;
+    accent-color: var(--teal-753);
+}
+.import-panel dialog {
+    width: min(24rem, calc(100% - 32px));
+    padding: var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--white);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+}
+.import-panel dialog::backdrop {
+    background: var(--neutral-0-a16);
+}
+.import-panel dialog h3 {
+    margin: 0;
+}
 .import-review h3,
 .import-review dl,
 .import-review dd {
@@ -1707,6 +1726,9 @@ details details {
 .import-review .check-field {
     min-height: 44px;
     padding-block: var(--space-2);
+}
+.import-review .check-field .fine {
+    display: inline-block;
 }
 .import-facts,
 .import-controls {
