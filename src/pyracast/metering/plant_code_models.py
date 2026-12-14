@@ -75,7 +75,8 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
     def open(self) -> Self:
         return self.filter(retired_at__isnull=True)
 
-    def needs_review(self) -> Self:
+    @staticmethod
+    def ownership_annotations() -> dict[str, Exists | Subquery]:
         connection_model = apps.get_model("metering", "EpiasConnection")
         revision_model = apps.get_model("metering", "EpiasConnectionRevision")
         live_code = Q(enabled=True) | Q(reconnect_required=True)
@@ -117,6 +118,16 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
                 disconnect_cause=DisconnectCause.OPERATOR,
             )
         )
+        return dict(
+            _other_owner=other_owner,
+            _competing=competing,
+            _last_code_tenant=last_tenant,
+            _rt_differs=rt_differs,
+            _st_differs=st_differs,
+            _stopped=stopped,
+        )
+
+    def needs_review(self) -> Self:
         matched_review = Q(outcome=LookupOutcome.MATCHED) & (
             Q(epias_name="")
             | Q(operator_verified=True)
@@ -132,14 +143,7 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
         )
         return (
             self.filter(verification__isnull=True)
-            .alias(
-                _other_owner=other_owner,
-                _competing=competing,
-                _last_code_tenant=last_tenant,
-                _rt_differs=rt_differs,
-                _st_differs=st_differs,
-                _stopped=stopped,
-            )
+            .alias(**self.ownership_annotations())
             .filter(
                 Q(
                     outcome__in=(

@@ -175,6 +175,7 @@ class RegistrationAnswers:
 
 @dataclass(frozen=True)
 class BuiltRegistration:
+    candidate_row: Row
     measurement_basis: str
     measurement_basis_source: str
     arrays: tuple[CapacityArray, ...]
@@ -626,6 +627,7 @@ def build_registration(
         warnings.append(RegistrationWarning.EXPORT_LIMIT_ABOVE_PANELS)
 
     return BuiltRegistration(
+        candidate_row=candidate_row,
         measurement_basis=measurement_basis,
         measurement_basis_source=ValueSource.ASSUMED,
         arrays=arrays,
