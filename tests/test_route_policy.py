@@ -125,7 +125,12 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "production/": {"GET": (MEMBER, None)},
     PLANT + "production/changes/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production/changes/preview/": {"POST": (MEMBER, None)},
-    PLANT + "production/preview/": {"POST": (ADMIN, IMPORT)},
+    PLANT + "production/imports/": {"GET": (ADMIN, None), "POST": (ADMIN, IMPORT)},
+    PLANT + "production/imports/<int:job_id>/": {"GET": (ADMIN, None)},
+    PLANT + "production/imports/<int:job_id>/answers/": {"POST": (ADMIN, IMPORT)},
+    PLANT + "production/imports/<int:job_id>/confirm/": {"POST": (ADMIN, IMPORT)},
+    PLANT + "production/imports/<int:job_id>/cancel/": {"POST": (ADMIN, IMPORT)},
+    PLANT + "production/imports/<int:job_id>/refused.csv": {"GET": (ADMIN, None)},
     PLANT + "regime/": {"POST": (ADMIN, None)},
 }
 ROLES = ("anonymous", "outsider", "platform_admin", "viewer", "workspace_admin")
@@ -202,7 +207,12 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "production/": {"GET": OK},
     PLANT + "production/changes/": {"POST": INVALID},
     PLANT + "production/changes/preview/": {"POST": INVALID},
-    PLANT + "production/preview/": {"POST": INVALID},
+    PLANT + "production/imports/": {"GET": OK, "POST": (415, "unsupported_media_type")},
+    PLANT + "production/imports/<int:job_id>/": {"GET": NOT_FOUND},
+    PLANT + "production/imports/<int:job_id>/answers/": {"POST": INVALID},
+    PLANT + "production/imports/<int:job_id>/confirm/": {"POST": INVALID},
+    PLANT + "production/imports/<int:job_id>/cancel/": {"POST": NOT_FOUND},
+    PLANT + "production/imports/<int:job_id>/refused.csv": {"GET": NOT_FOUND},
     PLANT + "regime/": {"POST": INVALID},
 }
 
@@ -286,7 +296,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
     absent = dict.fromkeys(
-        ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id"), 999999
+        ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id", "job_id"), 999999
     )
     url = concrete(route, {**present, **absent})
     if route.endswith("/forecast/"):
@@ -506,7 +516,7 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
     ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
     ids.update(
         dict.fromkeys(
-            ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id"),
+            ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id", "job_id"),
             999999,
         )
     )

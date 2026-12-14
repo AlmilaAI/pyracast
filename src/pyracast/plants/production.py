@@ -1,8 +1,7 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from math import fsum
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -20,7 +19,7 @@ from pyracast.plants.availability import (
     interval_is_covered,
     reference_intervals,
 )
-from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, sum_tiled_energy
+from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
 from pyracast.plants.intervals import aligned as interval_aligned
 from pyracast.plants.measurements import (
     Measurement,
@@ -63,11 +62,10 @@ def slot_value(rows: list[Measurement], start: datetime, end: datetime) -> dict[
     contained = [row for row in rows if row.starts_at >= start and row.ends_at <= end]
     if len(contained) == 1 and contained[0].starts_at == start and contained[0].ends_at == end:
         return _value(contained[0])
-    if len(contained) != 2:
+    if tile_exact(contained, start, end) is None or any(r.quality == "invalid" for r in contained):
         return None
-    try:
-        energy = fsum(row.energy_mwh for row in contained)
-    except OverflowError:
+    energy = sum_tiled_energy(row.energy_mwh for row in contained)
+    if energy is None:
         return None
     qualities = {row.quality for row in contained}
     return {
@@ -88,9 +86,38 @@ def _total(
     return sum_tiled_energy(row.energy_mwh for row in rows if row.quality != "invalid")
 
 
+def _quarter_hours(rows: list[Measurement], start: datetime) -> set[datetime]:
+    hour = timedelta(hours=1)
+    return {
+        start + ((row.starts_at - start) // hour) * hour
+        for row in rows
+        if row.ends_at - row.starts_at < timedelta(minutes=30)
+    }
+
+
 def _day_values(
     rows: list[Measurement], start: datetime, end: datetime, windows: TimeWindows
 ) -> tuple[float | None, bool]:
+    hours = _quarter_hours(rows, start)
+    if hours:
+        hour = timedelta(hours=1)
+        hourly = [
+            row for row in rows if start + ((row.starts_at - start) // hour) * hour not in hours
+        ]
+        for begin in hours:
+            finish = begin + hour
+            effective = slot_value(rows, begin, finish)
+            if effective:
+                hourly.append(
+                    replace(
+                        rows[0],
+                        starts_at=begin,
+                        ends_at=finish,
+                        energy_mwh=effective["energy_mwh"],
+                        quality=effective["quality"],
+                    )
+                )
+        rows = sorted(hourly, key=lambda row: row.starts_at)
     return _total(rows, windows or ((start, end),)), _coverage(rows, start, end)
 
 
@@ -118,9 +145,12 @@ def _slots(
     native_intervals: bool,
 ) -> list[tuple[datetime, datetime]]:
     result = []
+    hours = _quarter_hours(rows, start)
     cursor = start
     while cursor < end:
-        if native_intervals:
+        if cursor in hours:
+            finish = cursor + timedelta(hours=1)
+        elif native_intervals:
             following = next((row for row in rows if row.starts_at >= cursor), None)
             if following is not None and following.starts_at == cursor:
                 finish = following.ends_at
@@ -375,6 +405,9 @@ def production_history(
                     "effective": slot_value(day_rows, cursor, end),
                     "revert_effective": revert_effective,
                     "provider_originals": [_provider(row) for row in originals],
+                    "has_quarters": any(
+                        r.ends_at - r.starts_at == timedelta(minutes=15) for r in overlaps
+                    ),
                     "can_edit": edit_reason is None,
                     "can_propose": may_propose and technical_reason is None,
                     "can_propose_revert": can_propose_revert,

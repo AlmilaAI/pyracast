@@ -1,5 +1,5 @@
+import { serveImport } from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
-import { createHash } from "node:crypto";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
@@ -332,9 +332,9 @@ test("actual production defaults to generation hours and full day restores every
     ).toBeVisible();
     await expect(page.getByText("Daily total: —")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Edit / })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(
-        0,
-    );
+    await expect(
+        page.getByRole("button", { name: "Import a file" }),
+    ).toHaveCount(0);
     await expect(page.getByText(/^Meter reading:/)).toHaveCount(0);
     await fullDay.uncheck();
     await expect(table(page).getByRole("row")).toHaveCount(13);
@@ -745,13 +745,11 @@ test("importing a different native interval preserves an open draft for recovery
         interval.ends_at = "2026-11-09T08:30:00+03:00";
         return route.fulfill({ json: history });
     });
-    await page.route("**/production/changes/", (route) => {
-        const body = route.request().postDataJSON();
-        state.writes.push(body);
-        imported = true;
-        return route.fulfill({
-            json: { created: 1, existing: 0, count: 1, ids: [1] },
-        });
+    await serveImport(page, undefined, {
+        confirmed(body) {
+            state.writes.push(body);
+            imported = true;
+        },
     });
     await openProduction(page);
     await page
@@ -760,17 +758,18 @@ test("importing a different native interval preserves an open draft for recovery
     await page
         .getByLabel("Actual production for 08:00–09:00 (MWh)")
         .fill("2.5");
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+    await page
+        .getByRole("button", { name: "Import a file", exact: true })
+        .click();
+    await page.locator("#production-import input").setInputFiles({
         name: "half-hour.csv",
         mimeType: "text/csv",
         buffer: Buffer.from(
             "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
         ),
     });
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
     await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
+        .getByRole("button", { name: "Confirm import", exact: true })
         .click();
     await expect(
         page.getByLabel("Your value for 9 Nov 2026, 08:00–09:00 (MWh)"),
@@ -779,9 +778,7 @@ test("importing a different native interval preserves an open draft for recovery
         page.getByRole("button", { name: "Save", exact: true }),
     ).toHaveCount(0);
     expect(state.writes).toHaveLength(1);
-    expect(state.writes[0]).toMatchObject({
-        changes: [{ ends_at: "2026-11-09T08:30:00+03:00", energy: 250 }],
-    });
+    expect(state.writes[0]).toEqual({ review_version: 1 });
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page
         .getByRole("button", { name: "Edit 08:00–08:30", exact: true })
@@ -821,14 +818,10 @@ test("a failed import refresh preserves the draft and releases an invalidated pe
         await gate;
         return route.fulfill({ json: oneInterval(9) });
     });
-    await page.route("**/production/changes/", (route) => {
-        const body = route.request().postDataJSON();
-        if (body.changes[0].ends_at !== "2026-11-09T08:30:00+03:00")
-            return route.fallback();
-        failRefresh = true;
-        return route.fulfill({
-            json: { created: 1, existing: 0, count: 1, ids: [100] },
-        });
+    await serveImport(page, undefined, {
+        confirmed() {
+            failRefresh = true;
+        },
     });
     await openProduction(page);
     await page
@@ -844,17 +837,18 @@ test("a failed import refresh preserves the draft and releases an invalidated pe
     holdReload = true;
     await page.getByRole("button", { name: "Reload current values" }).click();
     await pendingReload;
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+    await page
+        .getByRole("button", { name: "Import a file", exact: true })
+        .click();
+    await page.locator("#production-import input").setInputFiles({
         name: "half-hour.csv",
         mimeType: "text/csv",
         buffer: Buffer.from(
             "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
         ),
     });
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
     await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
+        .getByRole("button", { name: "Confirm import", exact: true })
         .click();
     await expect(
         page
@@ -1028,164 +1022,6 @@ test("production uses the server total and exposes invalid saved quality", async
         .toMatchObject({
             changes: [{ quality: "valid", energy: 9 }],
         });
-});
-
-test("CSV preview reviews effective values in the unit its energy column names and a new file needs a new preview", async ({
-    page,
-}) => {
-    const state = await productionApi(page);
-    await page.route("**/production/preview/", (route) => {
-        const body = route.request().postDataJSON();
-        return route.fulfill({
-            json: {
-                changes: body.observations.map(
-                    (item: Record<string, unknown>) => ({
-                        ...item,
-                        action: "set",
-                        expected_revision_id: null,
-                    }),
-                ),
-                preview: body.observations.map(
-                    (item: {
-                        starts_at: string;
-                        ends_at: string;
-                        energy: number;
-                    }) => ({
-                        starts_at: item.starts_at,
-                        ends_at: item.ends_at,
-                        current_energy_mwh: 1,
-                        new_energy_mwh:
-                            item.energy / (body.unit === "kWh" ? 1000 : 1),
-                        corrected: false,
-                    }),
-                ),
-                warnings: [
-                    {
-                        code: "provider_hour_incomplete",
-                        starts_at: "2026-11-09T08:00:00+03:00",
-                        ends_at: "2026-11-09T09:00:00+03:00",
-                    },
-                ],
-            },
-        });
-    });
-    await openProduction(page);
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
-        name: "production.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from(
-            "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
-        ),
-    });
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(
-        page.getByRole("table", { name: "Values to import" }),
-    ).toContainText("0.25");
-    await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
-    expect(state.writes).toHaveLength(0);
-    await expect(
-        page.getByText(/The rest of the hour will have no value\.$/),
-    ).toBeVisible();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
-        name: "production-mwh.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from(
-            "starts_at,ends_at,energy_mwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,250,valid,meter",
-        ),
-    });
-    await expect(
-        page.getByRole("button", { name: "Import 1 value", exact: true }),
-    ).toHaveCount(0);
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(
-        page.getByRole("table", { name: "Values to import" }),
-    ).toContainText("250");
-    state.provider[8] = 2;
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect(
-        page.getByText("Imported. New values: 1 · Already saved: 0"),
-    ).toBeVisible();
-    expect(state.writes[0]).toMatchObject({
-        unit: "MWh",
-        changes: [{ expected_revision_id: null, energy: 250 }],
-    });
-    expect(state.saved.get(8)?.energy).toBe(250);
-});
-
-test("a CSV import above plant capacity needs an acknowledgement and records its file identity", async ({
-    page,
-}) => {
-    const state = await productionApi(page);
-    const csv = Buffer.from(
-        "starts_at,ends_at,energy_mwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T09:00:00+03:00,250,valid,meter",
-    );
-    await page.route("**/production/preview/", (route) => {
-        const body = route.request().postDataJSON();
-        return route.fulfill({
-            json: {
-                changes: body.observations.map(
-                    (item: Record<string, unknown>) => ({
-                        ...item,
-                        action: "set",
-                        expected_revision_id: null,
-                    }),
-                ),
-                preview: [
-                    {
-                        starts_at: "2026-11-09T08:00:00+03:00",
-                        ends_at: "2026-11-09T09:00:00+03:00",
-                        current_energy_mwh: 1,
-                        new_energy_mwh: 250,
-                        corrected: false,
-                    },
-                ],
-                warnings: [
-                    {
-                        code: "energy_exceeds_capacity",
-                        starts_at: "2026-11-09T08:00:00+03:00",
-                        ends_at: "2026-11-09T09:00:00+03:00",
-                    },
-                ],
-            },
-        });
-    });
-    await openProduction(page);
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
-        name: "production.csv",
-        mimeType: "text/csv",
-        buffer: csv,
-    });
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(
-        page.getByText(/exceeds what the plant can produce/),
-    ).toBeVisible();
-    const acknowledgement = page.getByRole("checkbox", {
-        name: "I checked these values and want to save them.",
-    });
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect(acknowledgement).toBeFocused();
-    expect(state.writes).toHaveLength(0);
-    await acknowledgement.check();
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect(
-        page.getByText("Imported. New values: 1 · Already saved: 0"),
-    ).toBeVisible();
-    expect(state.writes[0]).toMatchObject({
-        unit: "MWh",
-        origin: "csv_import",
-        file_name: "production.csv",
-        file_sha256: createHash("sha256").update(csv).digest("hex"),
-        confirm_implausible: true,
-        changes: [{ energy: 250 }],
-    });
 });
 
 test("native timeline preserves half-hour and offset-hour corrections with their provider bounds", async ({
@@ -1629,151 +1465,6 @@ test("Turkish source details distinguish a failed daily update from a disconnect
     await expect(failure).toHaveCount(0);
 });
 
-for (const [language, texts] of [
-    [
-        "en",
-        {
-            tab: "Production",
-            download: "Download CSV",
-            import: "Import CSV",
-            file: "CSV file",
-            read: "corrected.csv · 1 row read",
-            preview: "Preview",
-            curtailed: "Production curtailed",
-        },
-    ],
-    [
-        "tr",
-        {
-            tab: "Üretim",
-            download: "CSV indir",
-            import: "CSV içe aktar",
-            file: "CSV dosyası",
-            read: "corrected.csv · 1 satır okundu",
-            preview: "Önizle",
-            curtailed: "Üretim kısıldı",
-        },
-    ],
-] as const)
-    test(`a production file downloaded in ${language} is imported again after a value is corrected`, async ({
-        page,
-    }) => {
-        const state = await productionApi(page);
-        if (language === "tr") {
-            state.account.current = accountWith({ language_preference: "tr" });
-            await page.route("**/api/session/", (route) =>
-                route.fulfill({
-                    json: {
-                        ...sessionIdentity(state.account.current),
-                        language: "tr",
-                    },
-                }),
-            );
-        }
-        let observations: unknown;
-        await page.route("**/production/preview/", (route) => {
-            observations = route.request().postDataJSON().observations;
-            return route.fulfill({
-                json: { changes: [], preview: [], warnings: [] },
-            });
-        });
-        await page.goto("/app/");
-        await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
-            .click();
-        await page
-            .getByRole("button", { name: texts.tab, exact: true })
-            .click();
-        const download = page.waitForEvent("download");
-        await page.getByRole("button", { name: texts.download }).click();
-        const lines = (
-            await readFile(await (await download).path(), "utf8")
-        ).split("\r\n");
-        const hour = lines.find((line) =>
-            line.startsWith('"2026-11-09T10:00:00+03:00"'),
-        )!;
-        const corrected = hour
-            .replace(",1,", ",1.5,")
-            .replace('"Normal"', `"${texts.curtailed}"`);
-        expect(corrected).not.toBe(hour);
-        await page.getByRole("button", { name: texts.import }).click();
-        await page.getByLabel(texts.file, { exact: true }).setInputFiles({
-            name: "corrected.csv",
-            mimeType: "text/csv",
-            buffer: Buffer.from([lines[0], corrected].join("\r\n")),
-        });
-        await expect(page.getByText(texts.read)).toBeVisible();
-        await page
-            .getByRole("button", { name: texts.preview, exact: true })
-            .click();
-        await expect
-            .poll(() => observations)
-            .toEqual([
-                {
-                    starts_at: "2026-11-09T10:00:00+03:00",
-                    ends_at: "2026-11-09T11:00:00+03:00",
-                    energy: 1.5,
-                    quality: "curtailed",
-                    source: "UEVM",
-                },
-            ]);
-    });
-
-test("a file in the screen's language or with earlier column names is read while the other language's column names cannot be loaded", async ({
-    page,
-}) => {
-    await productionApi(page);
-    const turkish = "**/_next/static/**/*.js";
-    await page.route(turkish, async (route) => {
-        const response = await route.fetch();
-        const body = await response.text();
-        if (body.includes("Gerçekleşen (MWh)"))
-            return route.abort("internetdisconnected");
-        return route.fulfill({ response, body });
-    });
-    await openProduction(page);
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-    const file = page.getByLabel("CSV file", { exact: true });
-    const half = "2026-11-09T08:00:00+03:00,2026-11-09T08:30:00+03:00,0.25";
-    const choose = (name: string, text: string) =>
-        file.setInputFiles({
-            name,
-            mimeType: "text/csv",
-            buffer: Buffer.from(text),
-        });
-    await choose("empty.csv", "");
-    await expect(
-        page.getByText(
-            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
-        ),
-    ).toBeVisible();
-    for (const [name, text] of [
-        [
-            "earlier.csv",
-            `starts_at,ends_at,energy_mwh,quality,source\n${half},valid,meter`,
-        ],
-        [
-            "english.csv",
-            `Start,End,Actual (MWh),Status,Source\n${half},Normal,Entered`,
-        ],
-    ] as const) {
-        await choose(name, text);
-        await expect(page.getByText(`${name} · 1 row read`)).toBeVisible();
-    }
-    const turkishFile = `Başlangıç,Bitiş,Gerçekleşen (MWh),Durum,Kaynak\n${half},Normal,Girilen`;
-    await choose("turkish.csv", turkishFile);
-    await expect(
-        page.getByText(
-            "The names of the other language could not be loaded. Try again.",
-        ),
-    ).toBeVisible();
-    await page.unroute(turkish);
-    await choose("turkish-again.csv", turkishFile);
-    await expect(
-        page.getByText("turkish-again.csv · 1 row read"),
-    ).toBeVisible();
-});
-
 test("Turkish production at 320px keeps native corrections, decimal commas and import review usable", async ({
     page,
 }, testInfo) => {
@@ -1916,19 +1607,19 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     expect(state.writes[0]).toMatchObject({
         changes: [{ energy: 0.75, expected_revision_id: 1 }],
     });
+    await serveImport(page);
     await page
-        .getByRole("button", { name: "CSV içe aktar", exact: true })
+        .getByRole("button", { name: "Dosya içe aktar", exact: true })
         .click();
-    await page.getByLabel("CSV dosyası", { exact: true }).setInputFiles({
+    await page.locator("#production-import input").setInputFiles({
         name: "production.csv",
         mimeType: "text/csv",
         buffer: Buffer.from(
             "starts_at,ends_at,energy_kwh,quality,source\n2026-11-09T08:00:00+03:00,2026-11-09T09:00:00+03:00,250,valid,meter",
         ),
     });
-    await page.getByRole("button", { name: "Önizle", exact: true }).click();
     await expect(
-        page.getByRole("button", { name: "1 değeri içe aktar", exact: true }),
+        page.getByRole("button", { name: "İçe aktarmayı onayla", exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Kaydedildi", { exact: true })).toHaveCount(0);
     await noOverflow();
@@ -2274,11 +1965,9 @@ test("editor shows bounded post-undo intervals and requires reload when the post
     });
 });
 
-test("production history shows other-basis observations under their basis name in English and Turkish and mints import_key per preview", async ({
+test("production history shows other-basis observations under their basis name in English and Turkish", async ({
     page,
 }) => {
-    const uuidPattern =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
     const account = await mockApi(page);
     const acPlant = {
@@ -2445,47 +2134,6 @@ test("production history shows other-basis observations under their basis name i
             },
         });
     });
-    const writes: Record<string, unknown>[] = [];
-    await page.route("**/production/preview/", (route) =>
-        route.fulfill({
-            json: {
-                changes: [
-                    {
-                        starts_at: "2026-11-09T09:00:00+03:00",
-                        ends_at: "2026-11-09T10:00:00+03:00",
-                        expected_revision_id: null,
-                        action: "set",
-                        energy: 250,
-                        quality: "valid",
-                        source: "csv",
-                    },
-                ],
-                preview: [
-                    {
-                        starts_at: "2026-11-09T09:00:00+03:00",
-                        ends_at: "2026-11-09T10:00:00+03:00",
-                        current_energy_mwh: null,
-                        new_energy_mwh: 250,
-                        corrected: false,
-                    },
-                ],
-                warnings: [
-                    {
-                        code: "energy_exceeds_capacity",
-                        starts_at: "2026-11-09T09:00:00+03:00",
-                        ends_at: "2026-11-09T10:00:00+03:00",
-                    },
-                ],
-            },
-        }),
-    );
-    await page.route("**/production/changes/", (route) => {
-        writes.push(route.request().postDataJSON() as Record<string, unknown>);
-        return route.fulfill({
-            json: { created: 1, existing: 0, count: 1, ids: [71] },
-        });
-    });
-
     await openProduction(page);
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
     await expect(row(page, "08:00–09:00")).toContainText(
@@ -2516,43 +2164,6 @@ test("production history shows other-basis observations under their basis name i
     expect(flatExport).not.toContain("1.1");
     expect(flatExport).not.toContain("0.5");
 
-    // CSV import mints a fresh UUID import_key per preview and drops it after commit.
-    const csv = Buffer.from(
-        "Start,End,Actual (MWh),Status,Source\n2026-11-09T09:00:00+03:00,2026-11-09T10:00:00+03:00,250,Normal,csv\n",
-    );
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
-        name: "production.csv",
-        mimeType: "text/csv",
-        buffer: csv,
-    });
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await page
-        .getByRole("checkbox", {
-            name: "I checked these values and want to save them.",
-        })
-        .check();
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect(
-        page.getByText("Imported. New values: 1 · Already saved: 0"),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await page
-        .getByRole("checkbox", {
-            name: "I checked these values and want to save them.",
-        })
-        .check();
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect.poll(() => writes.length).toBe(2);
-    expect(String(writes[0]?.import_key)).toMatch(uuidPattern);
-    expect(String(writes[1]?.import_key)).toMatch(uuidPattern);
-    expect(writes[0]?.import_key).not.toBe(writes[1]?.import_key);
-
-    // Switch to Turkish and verify Turkish basis labels and absence of retired text.
     account.current = accountWith({ language_preference: "tr" });
     await page.route("**/api/session/", (route) =>
         route.fulfill({
@@ -3534,7 +3145,11 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
         page.getByRole("columnheader", { name: "Actual (MWh)" }),
     ).toBeVisible();
     await expect(page.getByText("Daily total: 0.565\u00a0MWh")).toBeVisible();
+    const fullDay = page.getByRole("checkbox", { name: "Show full day" });
+    await expect(page.getByText(/intervals without a value/)).toHaveCount(0);
+    await fullDay.check();
     await expect(page.getByText("23 intervals without a value")).toBeVisible();
+    await fullDay.uncheck();
     await expect(row(page, "08:00–08:15")).toContainText("0.125 Entered");
     await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
     await expect(row(page, "08:00–08:15")).toContainText(
@@ -3914,44 +3529,94 @@ test("15-minute rows explain the interval restriction once above the table witho
             json: paged([{ ...region, plant: acPlant, reminder: null }]),
         }),
     );
+    function groupedDay(date: string, member = false, onlyQuarters = false) {
+        const day = quarterHourFixture(date, {
+            daylightEnd: onlyQuarters ? "09:00" : member ? "10:00" : "11:00",
+            totalMwh: null,
+            extraHourly: member
+                ? [{ hour: 9, energy: 0.5 }]
+                : [
+                      {
+                          hour: 9,
+                          energy: 0.4,
+                          canEdit: false,
+                          editReason: "observation_overlap",
+                          canPropose: false,
+                          proposeReason: "observation_overlap",
+                      },
+                      { hour: 10, energy: 0.5 },
+                  ],
+        });
+        const at = (clock: string) => date + "T" + clock + ":00+03:00";
+        const intervals = day.intervals
+            .filter(
+                (item) =>
+                    !item.starts_at.includes("T08:") ||
+                    item.starts_at === at("08:00"),
+            )
+            .map((item) => {
+                const producing = item.starts_at === at("08:00");
+                const quarter = onlyQuarters || producing;
+                const reason = quarter
+                    ? "observation_overlap"
+                    : item.edit_unavailable_reason;
+                return {
+                    ...item,
+                    ...(quarter
+                        ? {
+                              has_quarters: true,
+                              ends_at: producing ? at("09:00") : item.ends_at,
+                              observation: null,
+                              revision_id: null,
+                              other_basis_observations: [],
+                              effective: {
+                                  quality: "valid",
+                                  source: "multiple_manual",
+                                  source_kind: "manual",
+                                  provisional: false,
+                                  energy_mwh: producing ? 0.565 : 0,
+                                  aggregated: true,
+                              },
+                          }
+                        : {}),
+                    can_edit: !member && !reason,
+                    can_revert: !member && !reason && item.can_revert,
+                    edit_unavailable_reason: member
+                        ? "workspace_readonly"
+                        : reason,
+                    can_propose: member && !reason,
+                    proposal_unavailable_reason: reason,
+                };
+            });
+        return {
+            ...day,
+            intervals,
+            days: day.days.map((d) => ({
+                ...d,
+                available_count: 24,
+                recorded_count: onlyQuarters ? 24 : member ? 2 : 3,
+                missing_count: onlyQuarters ? 0 : member ? 22 : 21,
+                complete: onlyQuarters,
+                total_mwh: onlyQuarters ? 0.565 : null,
+            })),
+        };
+    }
     await page.route("**/api/**/production/?*", (route) => {
         const date = new URL(route.request().url()).searchParams.get(
             "start_date",
         )!;
-        return route.fulfill({
-            json: quarterHourFixture(date, {
-                daylightEnd: "11:00",
-                totalMwh: null,
-                extraHourly: [
-                    {
-                        hour: 9,
-                        energy: 0.4,
-                        canEdit: false,
-                        editReason: "observation_overlap",
-                        canPropose: false,
-                        proposeReason: "observation_overlap",
-                    },
-                    { hour: 10, energy: 0.5, canEdit: true, canPropose: true },
-                ],
-            }),
-        });
+        return route.fulfill({ json: groupedDay(date) });
     });
-
     await openProduction(page);
     await expect(
-        page.getByText(
-            "Only whole half-hour or hourly intervals can be changed.",
-            { exact: true },
-        ),
+        page.getByText("To correct 15-minute values, import the file again.", {
+            exact: true,
+        }),
     ).toHaveCount(1);
-    for (const slot of [
-        "08:00–08:15",
-        "08:15–08:30",
-        "08:30–08:45",
-        "08:45–09:00",
-    ]) {
-        await expect(row(page, slot).getByRole("cell").nth(1)).toHaveText("");
-    }
+    await expect(row(page, "08:00–09:00").getByRole("cell").nth(1)).toHaveText(
+        "",
+    );
+    await expect(row(page, "08:00–09:00")).toContainText("0.565");
     await expect(row(page, "09:00–10:00").getByRole("cell").nth(1)).toHaveText(
         "A saved value overlaps this interval.",
     );
@@ -3975,7 +3640,7 @@ test("15-minute rows explain the interval restriction once above the table witho
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(
         page.getByText(
-            "Yalnızca tam yarım saatlik veya saatlik aralıklar değiştirilebilir.",
+            "15 dakikalık değerleri düzeltmek için dosyayı yeniden içe aktarın.",
             { exact: true },
         ),
     ).toHaveCount(1);
@@ -3989,12 +3654,11 @@ test("15-minute rows explain the interval restriction once above the table witho
                     exact: true,
                 }),
             });
-    await expect(trRow("08:00–08:15").getByRole("cell").nth(1)).toHaveText("");
+    await expect(trRow("08:00–09:00").getByRole("cell").nth(1)).toHaveText("");
     await expect(trRow("09:00–10:00").getByRole("cell").nth(1)).toHaveText(
         "Kayıtlı bir değer bu aralıkla çakışıyor.",
     );
 
-    // Member on a mixed day sees the notice once above the table; on an all-15-minute day, none_available is not duplicated.
     account.current = accountWith({ language_preference: "en" });
     await page.route("**/api/session/", (route) =>
         route.fulfill({
@@ -4013,32 +3677,15 @@ test("15-minute rows explain the interval restriction once above the table witho
         const date = new URL(route.request().url()).searchParams.get(
             "start_date",
         )!;
-        const body = quarterHourFixture(date, {
-            daylightEnd: "10:00",
-            totalMwh: null,
-            extraHourly: [
-                { hour: 9, energy: 0.5, canEdit: true, canPropose: true },
-            ],
-        });
-        if (allUnsupported) {
-            body.intervals = body.intervals.map((item) => ({
-                ...item,
-                can_edit: false,
-                edit_unavailable_reason: "unsupported_interval",
-                can_propose: false,
-                proposal_unavailable_reason: "unsupported_interval",
-            }));
-        }
-        return route.fulfill({ json: body });
+        return route.fulfill({ json: groupedDay(date, true, allUnsupported) });
     });
     await openProduction(page);
     await expect(
-        page.getByText(
-            "Only whole half-hour or hourly intervals can be changed.",
-            { exact: true },
-        ),
+        page.getByText("To correct 15-minute values, import the file again.", {
+            exact: true,
+        }),
     ).toHaveCount(1);
-    await expect(row(page, "08:00–08:15").getByRole("cell").nth(1)).toHaveText(
+    await expect(row(page, "08:00–09:00").getByRole("cell").nth(1)).toHaveText(
         "",
     );
     await expect(
@@ -4051,17 +3698,14 @@ test("15-minute rows explain the interval restriction once above the table witho
     allUnsupported = true;
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(
-        page.getByText(
-            "Nothing on this day can be changed. Only whole half-hour or hourly intervals can be changed.",
-            { exact: true },
-        ),
-    ).toBeVisible();
-    await expect(
-        page.getByText(
-            "Only whole half-hour or hourly intervals can be changed.",
-            { exact: true },
-        ),
+        page.getByRole("columnheader", { name: "Actions" }),
     ).toHaveCount(0);
+    await expect(
+        page.getByText("To correct 15-minute values, import the file again.", {
+            exact: true,
+        }),
+    ).toHaveCount(1);
+    await expect(page.getByText(/Nothing on this day/)).toHaveCount(0);
 });
 
 test("row holding another basis labels missing current values and the editor field with the current basis", async ({

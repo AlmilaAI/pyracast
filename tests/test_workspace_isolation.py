@@ -78,6 +78,8 @@ def _workbook(response: _MonkeyPatchedWSGIResponse) -> object:
 def _answer(response: _MonkeyPatchedWSGIResponse) -> Answer:
     if response.get("Content-Type", "").startswith(XLSX_MIME):
         return response.status_code, _workbook(response)
+    if response.get("Content-Type", "").startswith("text/csv"):
+        return response.status_code, b"".join(response).decode("utf-8-sig")
     if not response.content:
         return response.status_code, None
     return response.status_code, response.json()
@@ -161,7 +163,7 @@ class InputReads:
 
 
 def _fields_read(serializer: serializers.BaseSerializer[Any]) -> Iterator[str]:
-    if isinstance(serializer.initial_data, QueryDict):
+    if isinstance(serializer.initial_data, _ReadQuery):
         return (f"query:{pointer.removeprefix('/')}" for pointer in _field_pointers(serializer, ""))
     return (f"body:{pointer}" for pointer in _field_pointers(serializer, ""))
 
@@ -326,7 +328,11 @@ class Exchange:
             response = client.generic(
                 self.method,
                 self._path(call, values),
-                b"" if call.body is None else json.dumps(call.body).encode(),
+                call.body
+                if isinstance(call.body, bytes)
+                else b""
+                if call.body is None
+                else json.dumps(call.body).encode(),
                 content_type=call.content_type,
                 headers=self.pair.headers(actor),
             )

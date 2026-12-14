@@ -260,7 +260,7 @@ def history_refusal(
         window.cutoff,
         measurement_basis=site.measurement_basis,
         incident_revision_ids=revision_ids,
-        meter_policy=MeterHourPolicy.COMPLETE_PAIRS,
+        meter_policy=MeterHourPolicy.COMPLETE_HOURS,
         policy=MEASUREMENT_POLICY,
     )
     meter_starts = tuple(row.starts_at for row in rows)
@@ -282,7 +282,7 @@ def prepare(
     weather_ids: list[int] | None = None,
     target_days: tuple[date, ...] | None = None,
     meter_known_by: datetime | None = None,
-    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     incident_revision_ids: list[int] | None = None,
     measurement_selection_policy: str = MEASUREMENT_POLICY,
 ) -> Prepared:

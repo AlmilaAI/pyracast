@@ -26,6 +26,10 @@ UNCERTAIN = NotificationDeliveryStatus.UNCERTAIN
 # Written independently of the CHECK definitions so that a writer audit can count violations
 # on a database that does not enforce them.
 LEASE_RULES = {
+    "plants_productionimportjob": (
+        "(lease_token IS NULL) = (lease_expires_at IS NULL)"
+        " AND (lease_token IS NOT NULL) = (status IN ('analysing','writing'))"
+    ),
     "forecasts_collectionjob": _held_only_while(CollectionJobStatus.RUNNING),
     "metering_epiascollectionjob": _held_only_while(EpiasJobStatus.RUNNING),
     "plants_calibrationrun": _held_only_while(CalibrationStatus.RUNNING),

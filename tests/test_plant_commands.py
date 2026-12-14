@@ -22,7 +22,6 @@ from pyracast.plants.models import (
     CalibrationRun,
     Plant,
     PlantEvent,
-    ProductionObservation,
 )
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
@@ -265,30 +264,6 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
     assert proposal.eic == "40W0000000000014"
     config_id = plant.current_configuration_id
     assert config_id is not None
-    csv_path = tmp_path / "meter.csv"
-    csv_path.write_text(
-        "\ufeffstarts_at,ends_at,energy,source\n2020-01-01T09:00:00Z,2020-01-01T09:30:00Z,500,meter\n",
-        encoding="utf-8",
-    )
-    params = dict(
-        username="member",
-        plant_id=plant.pk,
-        configuration_id=config_id,
-        unit="kWh",
-        file=csv_path,
-        stdout=out,
-    )
-    call_command("import_production", **params)
-    call_command("import_production", **params)
-    assert ProductionObservation.objects.get().energy_mwh == 0.5
-    assert "existing 1" in out.getvalue()
-    csv_path.write_text(
-        "starts_at,ends_at,energy\n2020-01-01T10:00:00Z,2020-01-01T10:30:00Z,5\n2020-01-01T09:00:00Z,2020-01-01T09:30:00Z,999\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(CommandError):
-        call_command("import_production", **params)
-    assert ProductionObservation.objects.count() == 1
     end = timezone.now().date() - timedelta(days=2)
     dates = dict(start_date=(end - timedelta(days=6)).isoformat(), end_date=end.isoformat())
     with pytest.raises(CommandError):
@@ -349,132 +324,6 @@ def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.M
         )
     with pytest.raises(CommandError):
         call_command("activate_calibration", username="intruder", plant_id=plant.pk, baseline=True)
-
-
-def test_csv_path_and_header_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    system = make_system(approved=True)
-    call_command(
-        "configure_plant",
-        production_start=date(2025, 10, 23),
-        mounting_type="tracking",
-        username="member",
-        region_id=system.region.pk,
-        name="Plant",
-        dc_capacity_mw=1.0,
-        export_limit_mw=1.0,
-    )
-    plant = Plant.objects.get()
-    monkeypatch.chdir(tmp_path)
-    params = dict(
-        username="member",
-        plant_id=plant.pk,
-        configuration_id=plant.current_configuration_id,
-        unit="MWh",
-    )
-    outside = tmp_path.parent / f"{tmp_path.name}.csv"
-    outside.write_text("starts_at,ends_at,energy\n", encoding="utf-8")
-    with pytest.raises(CommandError):
-        call_command("import_production", file=outside, **params)
-    not_csv = tmp_path / "bad.txt"
-    not_csv.write_text("starts_at,ends_at,energy\n", encoding="utf-8")
-    with pytest.raises(CommandError):
-        call_command("import_production", file=not_csv, **params)
-    path = tmp_path / "bad.csv"
-    for content in (
-        "starts_at,ends_at,energy,energy\n",
-        "starts_at,ends_at,energy,unknown\n",
-        "starts_at,ends_at,energy\n2020-01-01T09:00:00,2020-01-01T09:30:00,1\n",
-        "starts_at,ends_at,energy\n2020-01-01T09:00:00Z,2020-01-01T09:30:00Z,nan\n",
-    ):
-        path.write_text(content, encoding="utf-8")
-        with pytest.raises(CommandError):
-            call_command("import_production", file=path, **params)
-    assert not ProductionObservation.objects.exists()
-    path.write_text("x" * (2 * 1024 * 1024 + 1), encoding="utf-8")
-    with pytest.raises(CommandError):
-        call_command("import_production", file=path, **params)
-    path.write_text(
-        "starts_at,ends_at,energy\n" + "2020-01-01T09:00:00Z,2020-01-01T09:30:00Z,1\n" * 2001,
-        encoding="utf-8",
-    )
-    with pytest.raises(CommandError):
-        call_command("import_production", file=path, **params)
-
-
-def test_production_import_reports_the_specific_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    system = make_system(approved=True)
-    saved_actuals(system, date(2020, 1, 1))
-    call_command(
-        "configure_plant",
-        production_start=date(2020, 1, 1),
-        mounting_type="tracking",
-        username="member",
-        region_id=system.region.pk,
-        name="Plant",
-        dc_capacity_mw=1.0,
-        export_limit_mw=1.0,
-        capacities_from=date(2020, 1, 1),
-    )
-    plant = Plant.objects.get()
-    monkeypatch.chdir(tmp_path)
-    path = tmp_path / "meter.csv"
-    path.write_text(
-        "starts_at,ends_at,energy\n2020-01-01T09:00:00Z,2020-01-01T09:30:00Z,1\n",
-        encoding="utf-8",
-    )
-    viewer = User.objects.create_user(username="viewer")
-    Membership.objects.create(user=viewer, tenant=system.tenant)
-    params = dict(plant_id=plant.pk, configuration_id=plant.current_configuration_id, file=path)
-    with pytest.raises(CommandError, match="Only the workspace administrator can do this"):
-        call_command("import_production", username="viewer", unit="MWh", **params)
-    call_command("import_production", username="member", unit="MWh", stdout=StringIO(), **params)
-    path.write_text(
-        "starts_at,ends_at,energy\n2020-01-01T09:00:00Z,2020-01-01T09:30:00Z,2\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(CommandError, match="Some values overlap in time"):
-        call_command("import_production", username="member", unit="MWh", **params)
-    assert ProductionObservation.objects.get().energy_mwh == 1
-
-
-@pytest.mark.parametrize("start", ["2020-02-30T09:00:00+03:00", "2020-01-01T09:00:00"])
-def test_production_import_names_the_row_whose_date_or_time_is_not_valid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str
-) -> None:
-    system = make_system(approved=True)
-    call_command(
-        "configure_plant",
-        production_start=date(2025, 10, 23),
-        mounting_type="tracking",
-        username="member",
-        region_id=system.region.pk,
-        name="Plant",
-        dc_capacity_mw=1.0,
-        export_limit_mw=1.0,
-    )
-    plant = Plant.objects.get()
-    monkeypatch.chdir(tmp_path)
-    path = tmp_path / "meter.csv"
-    path.write_text(
-        "starts_at,ends_at,energy\n"
-        "2020-01-01T08:00:00Z,2020-01-01T08:30:00Z,1\n"
-        f"{start},2020-01-01T09:30:00Z,1\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(
-        CommandError, match=r"^Observation import failed: Row 3: the date or time is not valid\.$"
-    ):
-        call_command(
-            "import_production",
-            username="member",
-            unit="MWh",
-            plant_id=plant.pk,
-            configuration_id=plant.current_configuration_id,
-            file=path,
-        )
-    assert not ProductionObservation.objects.exists()
 
 
 def test_the_host_command_refuses_a_mistyped_plant_code(monkeypatch: pytest.MonkeyPatch) -> None:

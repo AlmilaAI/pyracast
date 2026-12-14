@@ -439,21 +439,18 @@ test("a customer manages one plant site through the real API", async ({
     const exportedProduction = await readFile(
         await (await productionDownload).path(),
     );
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+    await page.getByRole("button", { name: "Import a file" }).click();
+    await page.locator("#production-import input").setInputFiles({
         name: "production-export.csv",
         mimeType: "text/csv",
         buffer: exportedProduction,
     });
-    await expect(page.getByText(/1 row read/)).toBeVisible();
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.getByText("Reading your file…")).toBeVisible();
     await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
+        .locator("#production-import")
+        .getByRole("button", { name: "Cancel", exact: true })
         .click();
-    await expect(
-        page.getByText("Imported. New values: 0 · Already saved: 1"),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Import CSV" }).click();
+    await expect(page.getByText("Import cancelled.")).toBeVisible();
     await page.screenshot({
         path: testInfo.outputPath("production-desktop.png"),
         fullPage: true,

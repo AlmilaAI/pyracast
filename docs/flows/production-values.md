@@ -1,6 +1,6 @@
 # Production values
 
-Measured production and its CSV files: `src/pyracast/plants/` owns the values, `web/src/lib/csv.ts` the files.
+The plants application owns entered values and file imports. The browser creates CSV downloads.
 
 ## Which value counts
 - Entered values belong to their plant, measurement basis (`ProductionObservation.measurement_basis`), and
@@ -43,17 +43,31 @@ Measured production and its CSV files: `src/pyracast/plants/` owns the values, `
   invalidated when the basis or code run changes.
 - Mean power above `pyracast.plants.production_changes.PLAUSIBLE_CAPACITY_FACTOR` times the power ceiling
   needs confirming.
-- CSV import previews from one snapshot without row locks, mints an `import_key` per preview (reusing
-  an unconfirmed commit's key on identical re-previews) and commits the revisions it returned through the same write path,
-  recording an immutable `ProductionImport` provenance row keyed by `(plant, import_key)` when new observations
-  are written and linking every created observation to it.
-  The preview drops rows equal to the meter reading shown for their slot, so a downloaded day imported again
-  never turns readings into entered values. kWh becomes MWh by shifting the decimal text, not the float.
-- The `import_production` command is a separate insert-only writer without revision, day-span or plausibility
-  checks; it hashes the uploaded file, records a `ProductionImport` provenance row when new observations are
-  created, accepts an overlap on the same basis and code run only as an exact duplicate and needs Solcast
-  estimated actuals covering each row. The database can store 15-minute intervals ahead of bulk meter history
-  imports, while current writers accept only 30-minute and 60-minute intervals.
+
+## File imports
+- A workspace administrator uploads one CSV or Excel (.xlsx) file at a time per plant. The background
+  worker reads the entire file before any write. It uses plant-local times and converts interval energy
+  or mean power to MWh at the precision of entered values. It asks for unresolved columns,
+  timestamp edges or units before preparing the final review. A named meter point that conflicts
+  with the plant stops the import. English and Turkish exports preserve their status and source.
+  A row with mixed statuses is refused (`mixed_status`) so it cannot erase individual statuses.
+- Each local day uses its dated capacity. Zero permitted export across the file stops an export
+  import. On well-covered solar days a baseline-adjusted daylight check uses raw values and refuses
+  a median shift of an hour or more. For panels alone, valid night readings become zero before
+  plausibility checks. A negative daytime reading within 0.5% of the interval ceiling becomes zero.
+  Frozen readings are marked invalid only in daylight, with a separate allowance for clipping.
+- Confirmation names the reviewed version. The worker checks the configuration, code run, capacity and
+  reviewed readings again before applying each group of local days through the entered-values path.
+  Each committed group advances the cursor in the same transaction. A stopped import keeps completed
+  groups. Its counts report what was saved.
+- One immutable `ProductionImport` links all revisions from the file. Equal readings stay untouched.
+  Uploading a successful file again returns its result by plant and file digest. Missing intervals stay
+  missing. A different interval length replaces earlier entries only with complete coverage. This protects active entries, pre-meter values
+  and provider readings alike.
+- Files can supply 15, 30 or 60 minute intervals. Correct quarter hours by importing the file again.
+  The production table groups quarters and reports incomplete coverage as missing. Manual edits and
+  proposals accept half hours or hours. For new forecasts, `complete_utc_hours_v3` counts only complete
+  UTC hours with contiguous readings. Replay retains the policy recorded with each issue.
 
 ## CSV download
 - Files are built in the browser from what the screen holds (no request, no audit) as an explicit column list in

@@ -64,6 +64,10 @@ class ErrorCode(models.TextChoices):
     INCIDENT_ENDS_BEFORE_START = "incident_ends_before_start"
     INCIDENT_ENDS_IN_FUTURE = "incident_ends_in_future"
     INCIDENT_CAPACITY_EXCEEDED = "incident_capacity_exceeded"
+    PRODUCTION_IMPORT_IN_PROGRESS = "production_import_in_progress"
+    PRODUCTION_IMPORT_STALE_REVIEW = "production_import_stale_review"
+    UNSUPPORTED_IMPORT_FORMAT = "unsupported_import_format"
+    IMPORT_FILE_TOO_LARGE = "import_file_too_large"
     PRODUCTION_IMPLAUSIBLE = "production_implausible"
     INVITATION_UNAVAILABLE = "invitation_unavailable"
     PLATFORM_ACCOUNT_CANNOT_JOIN = "platform_account_cannot_join"
@@ -209,6 +213,17 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.INCIDENT_ENDS_BEFORE_START: _("The outage end must be after its start."),
     ErrorCode.INCIDENT_ENDS_IN_FUTURE: FUTURE_TIME,
     ErrorCode.INCIDENT_CAPACITY_EXCEEDED: _("Enter less than the plant's panel capacity."),
+    ErrorCode.PRODUCTION_IMPORT_IN_PROGRESS: _(
+        "Another import is already open on this plant. Finish or cancel it "
+        "before uploading a new file."
+    ),
+    ErrorCode.PRODUCTION_IMPORT_STALE_REVIEW: _(
+        "The review changed. Check the updated summary before confirming."
+    ),
+    ErrorCode.UNSUPPORTED_IMPORT_FORMAT: _("Choose a CSV or Excel (.xlsx) file."),
+    ErrorCode.IMPORT_FILE_TOO_LARGE: _(
+        "This file is larger than 7 MB. Split it into smaller files and try again."
+    ),
     ErrorCode.PRODUCTION_IMPLAUSIBLE: _(
         "Some values exceed what the plant can produce. Check the unit, then confirm to save."
     ),

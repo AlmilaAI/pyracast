@@ -1,8 +1,7 @@
+import { serveImport } from "./support/plant-screens";
 import type { Request } from "@playwright/test";
-import { instant, test, expect, type Page } from "./support/test";
+import { test, expect, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
-import { parseProduction } from "../src/lib/production";
-import { csvTexts } from "./support/production-csv";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import {
@@ -18,12 +17,6 @@ import {
     tenantRow,
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
-
-function productionCsv(energy: number | string, source = "meter") {
-    const start = instant.getTime() - 86_400_000;
-    const stamp = (at: number) => new Date(at).toISOString();
-    return `starts_at,ends_at,energy_kwh,quality,source\n${stamp(start)},${stamp(start + 1_800_000)},${energy},valid,${source}`;
-}
 
 test("mock contract: signs in with CSRF, selects region, and signs out", async ({
     page,
@@ -189,13 +182,8 @@ test("technical details validate, save and clear inverter capacity", async ({
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
-        name: "production.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from(productionCsv(250)),
-    });
-    await expect(page.getByText(/1 row read/)).toBeVisible();
+    await page.getByRole("button", { name: "Import a file" }).click();
+    await expect(page.locator("#production-import input")).toHaveCount(1);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("radio", { name: "Fixed" }).check();
     const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
@@ -207,7 +195,7 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(1);
     await page.getByRole("button", { name: "Production", exact: true }).click();
-    await expect(page.getByText(/1 row read/)).toHaveCount(0);
+    await expect(page.locator("#production-import input")).toHaveCount(0);
     expect(bodies[0]).toMatchObject({
         mounting_type: "fixed",
         inverter_capacity_mw: 4.25,
@@ -252,177 +240,45 @@ test("a day without plant configuration shows the empty forecast", async ({
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
 });
 
-test("mock contract: imports validated production with explicit energy units", async ({
+test("an invalid production file can be replaced before the upload", async ({
     page,
 }) => {
     await mockApi(page);
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page.getByRole("button", { name: "Production", exact: true }).click();
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
-        name: "production.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from(productionCsv(250)),
-    });
-    await expect(page.getByText(/1 row read/)).toBeVisible();
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect(
-        page.getByText("Imported. New values: 1 · Already saved: 0"),
-    ).toBeVisible();
-});
-
-test("CSV selection replaces validated rows and recovers after an invalid file", async ({
-    page,
-}) => {
-    await mockApi(page);
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page.getByRole("button", { name: "Production", exact: true }).click();
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    const input = page.getByLabel("CSV file", { exact: true });
-    const select = (name: string, energy: string) =>
-        input.setInputFiles({
+    await serveImport(page);
+    await page.goto("/app/w/1/plants/11/production/");
+    await page.getByRole("button", { name: "Import a file" }).click();
+    const input = page.locator("#production-import input");
+    for (const [name, error] of [
+        ["old.xls", "Old .xls files"],
+        ["wrong.pdf", "Choose a CSV or Excel"],
+        ["large.csv", "larger than 7 MB"],
+    ] as const) {
+        await input.setInputFiles({
             name,
-            mimeType: "text/csv",
-            buffer: Buffer.from(productionCsv(energy)),
+            mimeType: "application/octet-stream",
+            buffer: Buffer.alloc(
+                name === "large.csv" ? 7 * 1024 * 1024 + 1 : 8,
+            ),
         });
-    await select("first.csv", "250");
-    await expect(page.getByText(/first\.csv · 1 row read/)).toBeVisible();
-    await select("invalid.csv", "-1");
-    await expect(page.getByText(/rows? read/)).toHaveCount(0);
-    await expect(
-        page.getByRole("alert").filter({
-            hasText: "Row 2: write energy_kwh as zero or a positive number.",
-        }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(
-        page.getByText("Choose a CSV file first.", { exact: true }),
-    ).toBeVisible();
-    await select("replacement.csv", "777");
-    await expect(page.getByText(/replacement\.csv · 1 row read/)).toBeVisible();
-    await expect(
-        page.getByText("Row 2: write energy_kwh as zero or a positive number."),
-    ).toHaveCount(0);
-    const imported = page.waitForRequest(
-        (request) =>
-            request.method() === "POST" &&
-            request.url().includes("/production/changes/"),
-    );
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    expect((await imported).postDataJSON()).toMatchObject({
-        configuration_id: 31,
-        unit: "kWh",
-        changes: [{ energy: 777, source: "meter" }],
+        await expect(
+            page.getByRole("alert").filter({ hasText: error }),
+        ).toBeVisible();
+    }
+    await input.setInputFiles({
+        name: "meter.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("Start,End,MW"),
     });
+    await expect(
+        page.getByRole("button", { name: "Confirm import" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByText("Import cancelled.")).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Import a file" }),
+    ).toBeVisible();
 });
 
-declare global {
-    interface Window {
-        releaseOldCsv?: () => Promise<void>;
-    }
-}
-
-for (const staleRead of ["resolve", "reject"] as const) {
-    for (const selection of ["new file", "clear"] as const) {
-        test(`CSV ignores an old ${staleRead} after ${selection}`, async ({
-            page,
-        }) => {
-            await page.addInitScript(
-                ({ staleRead }) => {
-                    const read = (file: File) => new Response(file).text();
-                    File.prototype.text = function () {
-                        if (this.name !== "old.csv") return read(this);
-                        return new Promise<string>((resolve, reject) => {
-                            window.releaseOldCsv = async () => {
-                                if (staleRead === "reject")
-                                    reject(new Error("Old file read failed."));
-                                else resolve(await read(this));
-                            };
-                        });
-                    };
-                },
-                { staleRead },
-            );
-            await mockApi(page);
-            await page.goto("/app/");
-            await page
-                .getByRole("button", { name: /East array|Antalya solar park/ })
-                .click();
-            await page
-                .getByRole("button", { name: "Production", exact: true })
-                .click();
-            await page.getByRole("button", { name: "Import CSV" }).click();
-            const csv = (energy: number, source: string) =>
-                Buffer.from(productionCsv(energy, source));
-            const input = page.getByLabel("CSV file", { exact: true });
-            await input.setInputFiles({
-                name: "old.csv",
-                mimeType: "text/csv",
-                buffer: csv(250, "old-meter"),
-            });
-            if (selection === "clear") await input.setInputFiles([]);
-            else {
-                await input.setInputFiles({
-                    name: "new.csv",
-                    mimeType: "text/csv",
-                    buffer: csv(777, "new-meter"),
-                });
-                await expect(
-                    page.getByText(/new\.csv · 1 row read/),
-                ).toBeVisible();
-            }
-            await page.evaluate(async () => {
-                if (typeof window.releaseOldCsv !== "function")
-                    throw new Error(
-                        "The old CSV read has no release callback.",
-                    );
-                await window.releaseOldCsv();
-                await new Promise<void>((resolve) =>
-                    requestAnimationFrame(() => resolve()),
-                );
-            });
-            await expect(
-                page.getByText("Old file read failed.", { exact: true }),
-            ).toHaveCount(0);
-            if (selection === "clear") {
-                await expect(page.getByText(/rows? read/)).toHaveCount(0);
-                await expect(
-                    page.getByRole("button", {
-                        name: "Preview",
-                        exact: true,
-                    }),
-                ).toBeVisible();
-                return;
-            }
-            const imported = page.waitForRequest(
-                (request) =>
-                    request.method() === "POST" &&
-                    request.url().includes("/production/changes/"),
-            );
-            await page
-                .getByRole("button", { name: "Preview", exact: true })
-                .click();
-            await page
-                .getByRole("button", { name: "Import 1 value", exact: true })
-                .click();
-            expect((await imported).postDataJSON()).toMatchObject({
-                changes: [{ energy: 777, source: "new-meter" }],
-            });
-        });
-    }
-}
 test("an open plant forecast refreshes after new data arrives", async ({
     page,
 }) => {
@@ -649,26 +505,13 @@ test("the outgoing production view's disclosures stay closed while the compariso
 }) => {
     const button = await openPlant(page, "production/");
     const importer = page.locator("#production-import");
-    // A pointer click at the disclosure's position, as a person makes it.
-    const toggle = async () => {
-        const summary = importer.locator(":scope > summary");
-        await summary.scrollIntoViewIfNeeded();
-        const box = await summary.boundingBox();
-        await page.mouse.click(
-            box!.x + box!.width / 2,
-            box!.y + box!.height / 2,
-        );
-    };
-    await toggle();
-    await expect(importer).toHaveAttribute("open", "");
-    await toggle();
-    await expect(importer).not.toHaveAttribute("open", /.*/);
+    await expect(
+        importer.getByRole("button", { name: "Import a file" }),
+    ).toBeVisible();
     const comparison = await holdNavigation(page, "production");
     await button("Comparison").click();
     await comparison.requested;
-    await toggle();
-    await expect(importer).not.toHaveAttribute("open", /.*/);
-    await expect(page.getByLabel("CSV file", { exact: true })).toBeHidden();
+    await expect(page.locator("#production-import input")).toHaveCount(0);
     await comparison.release();
     await expect(page).toHaveURL(/\/production\/\?view=comparison$/);
     await expect(button("Comparison")).toHaveAttribute("aria-current", "page");
@@ -896,71 +739,6 @@ test("mock contract: visible API error, empty state and accessible mobile layout
     const scan = await accessibilityViolations(page);
     expect(scan).toEqual([]);
 });
-test("CSV rejects ambiguous units, offsets, overlaps, invalid energy and oversized batches", () => {
-    const header = "starts_at,ends_at,energy_kwh,quality,source\n";
-    for (const columns of [
-        "start,end,power",
-        "starts_at,ends_at,energy,quality,source",
-        "starts_at,ends_at,energy_kwh,energy_mwh,quality,source",
-        "starts_at,ends_at,energy_kwh,quality,source,plant",
-    ])
-        expect(() => parseProduction(`${columns}\n`, ...csvTexts())).toThrow(
-            "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
-        );
-    expect(() =>
-        parseProduction(
-            header + "2026-01-01T09:00:00,2026-01-01T09:30:00,-1,valid,meter",
-            ...csvTexts(),
-        ),
-    ).toThrow("with their offset");
-    expect(() =>
-        parseProduction(
-            header + "2026-01-01T09:00:00Z,2026-01-01T09:30:00Z,-1,valid,meter",
-            ...csvTexts(),
-        ),
-    ).toThrow("zero or a positive number");
-    const row = "2026-01-01T09:00:00Z,2026-01-01T09:30:00Z,1,valid,meter";
-    expect(() =>
-        parseProduction(header + row + "\n" + row, ...csvTexts()),
-    ).toThrow(
-        "Rows 2 and 3 cover the same time. Remove one of them or correct its time.",
-    );
-    expect(() =>
-        parseProduction(
-            header + Array(2001).fill(row).join("\n"),
-            ...csvTexts(),
-        ),
-    ).toThrow("2,000");
-});
-
-test("CSV preserves quoted commas and multiline source fields and rejects missing energy", () => {
-    const header = "starts_at,ends_at,energy_kwh,quality,source\r\n";
-    const interval = "2026-01-01T09:00:00Z,2026-01-01T09:30:00Z";
-    const parsed = parseProduction(
-        header + interval + ',0,valid,"Meter, north\nroof"\r\n',
-        ...csvTexts(),
-    );
-    expect(parsed.unit).toBe("kWh");
-    expect(parsed.observations).toEqual([
-        {
-            starts_at: "2026-01-01T09:00:00Z",
-            ends_at: "2026-01-01T09:30:00Z",
-            energy: 0,
-            quality: "valid",
-            source: "Meter, north\nroof",
-        },
-    ]);
-    expect(() =>
-        parseProduction(header + interval + ",,valid,meter", ...csvTexts()),
-    ).toThrow("zero or a positive number");
-    expect(() =>
-        parseProduction(
-            header + interval + ',1,valid,"unterminated',
-            ...csvTexts(),
-        ),
-    ).toThrow("could not be read as CSV");
-});
-
 test("mock contract: follows tenant pagination and keeps missing intervals visible", async ({
     page,
 }, testInfo) => {
@@ -1795,4 +1573,123 @@ test.describe("support changes shown to the workspace", () => {
             }
         });
     }
+});
+
+test("a finished import persists until dismissed and downloads its refused rows through the workspace session", async ({
+    page,
+}) => {
+    await mockApi(page);
+    let id = 1;
+    let state = "succeeded";
+    const content =
+        "sheet,row,timestamp,raw_value,reason_code,reason\r\nCSV,3,t,?,unreadable_value,unreadable value\r\n";
+    await page.route("**/production/imports/**", (route) => {
+        const request = route.request();
+        if (request.url().endsWith("/refused.csv")) {
+            expect(request.method()).toBe("GET");
+            expect(request.headers()["accept-language"]).toBe("en");
+            return route.fulfill({
+                body: content,
+                contentType: "text/csv; charset=utf-8",
+            });
+        }
+        return route.fulfill({
+            json: {
+                active: null,
+                latest: {
+                    id,
+                    status: state,
+                    file_name: "history.csv",
+                    display_units: defaultDisplayUnits,
+                    has_refused_csv: state === "succeeded",
+                    review: {},
+                    progress:
+                        state === "succeeded"
+                            ? {
+                                  written: 1200,
+                                  unchanged: 0,
+                                  refused: 1,
+                                  refused_by_reason: { unreadable_value: 1 },
+                              }
+                            : { written: 0 },
+                },
+            },
+        });
+    });
+    await page.goto("/app/w/1/plants/11/production/");
+    const result = page.locator("#production-import");
+    await expect(result).toContainText("Imported 1,200 values");
+    await expect(result).toContainText("1 unreadable value");
+    await expect(result).not.toContainText("unchanged");
+    const download = page.waitForEvent("download");
+    await result
+        .getByRole("button", { name: "Download refused rows (CSV)" })
+        .click();
+    expect(await readFile(await (await download).path(), "utf8")).toBe(content);
+    await result.getByRole("button", { name: "Dismiss" }).click();
+    await page.reload();
+    await expect(
+        result.getByRole("button", { name: "Import a file" }),
+    ).toBeVisible();
+    await expect(result).not.toContainText("Imported");
+    id++;
+    state = "expired";
+    await page.reload();
+    await expect(result).toContainText(
+        "The import expired after 24 hours. Upload the file again.",
+    );
+    id++;
+    state = "stopped";
+    await page.reload();
+    await expect(result).toContainText(
+        "Plant settings changed, so this import stopped. Upload the file again.",
+    );
+});
+
+test("a stale import confirmation shows the terminal settings change after refreshing", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await serveImport(page);
+    const collection = "**/production/imports/";
+    await page.route("**/production/imports/61/confirm/", async (route) => {
+        await page.route(collection, (request) =>
+            request.fulfill({
+                json: {
+                    active: null,
+                    latest: {
+                        id: 61,
+                        status: "stopped",
+                        stop_reason: "configuration_changed",
+                        progress: { written: 0 },
+                        review: {},
+                        has_refused_csv: false,
+                    },
+                },
+            }),
+        );
+        return route.fulfill({
+            status: 409,
+            json: errorBody(
+                "production_import_stale_review",
+                "Review changed.",
+            ),
+        });
+    });
+    await page.goto("/app/w/1/plants/11/production/");
+    const panel = page.locator("#production-import");
+    await panel.getByRole("button", { name: "Import a file" }).click();
+    await panel.locator("input[type=file]").setInputFiles({
+        name: "energy.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("Start,End,MW"),
+    });
+    await panel.getByRole("button", { name: "Confirm import" }).click();
+    await expect(panel).toContainText(
+        "Plant settings changed, so this import stopped. Upload the file again.",
+    );
+    await expect(panel).not.toContainText("The review changed.");
+    await expect(
+        panel.getByRole("button", { name: "Confirm import" }),
+    ).toHaveCount(0);
 });

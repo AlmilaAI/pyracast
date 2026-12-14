@@ -10,6 +10,7 @@ from pyracast.accounts.retention import (
 )
 from pyracast.notifications.outbox import purge_finished_mail
 from pyracast.notifications.retention import trim_rendered_mail
+from pyracast.plants.production_import_jobs import expire_abandoned_production_imports
 
 logger = logging.getLogger(__name__)
 # Rows one sweep removes or trims per dispatcher cycle, oldest first; the next cycle continues.
@@ -33,6 +34,7 @@ class Retention:
 # How long each kind of row is kept after it ended: the owner's privacy decision, changed only
 # with the owner.
 RETENTION = (
+    Retention("abandoned_production_imports", timedelta(0), expire_abandoned_production_imports),
     Retention("sessions", timedelta(0), end_expired_sessions),
     Retention("abandoned_signups", timedelta(days=7), reclaim_abandoned_signups),
     Retention("finished_mail", timedelta(days=7), purge_finished_mail),

@@ -46,11 +46,8 @@ from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
-    AuditContext,
-    ObservationInput,
     ProductionChange,
     change_production,
-    preview_production,
     preview_production_changes,
 )
 from pyracast.plants.regime import RegimeConflictError, save_regime, with_latest_regime
@@ -58,7 +55,6 @@ from pyracast.plants.regime_api import RegimeOperationInput
 from pyracast.plants.registration import register_plant
 from pyracast.plants.serializers import (
     CapacityOperationInput,
-    ObservationImport,
     ObservationImportOutput,
     PerformanceOutput,
     PerformanceQuery,
@@ -73,7 +69,6 @@ from pyracast.plants.serializers import (
     ProductionChangesPreviewOutput,
     ProductionCommitInput,
     ProductionHistoryOutput,
-    ProductionPreviewOutput,
     ProductionQuery,
 )
 from pyracast.plants.site_api import propose_registration_eic
@@ -220,12 +215,6 @@ class ProductionChangesView(ScopedView[Plant]):
             configuration_id=values["configuration_id"],
             unit=values["unit"],
             changes=[ProductionChange(**row) for row in values["changes"]],
-            audit=AuditContext(
-                values.get("origin", "editor"),
-                values.get("file_name", ""),
-                values.get("file_sha256", ""),
-                values.get("import_key"),
-            ),
             confirm_implausible=values["confirm_implausible"],
         )
         return Response(result)
@@ -245,22 +234,6 @@ class ProductionChangesPreviewView(ScopedView[Plant]):
             changes=[ProductionChange(**row) for row in values["changes"]],
         )
         return Response(ProductionChangesPreviewOutput(result).data)
-
-
-class ProductionPreviewView(ScopedView[Plant]):
-    @extend_schema(request=ObservationImport, responses=ProductionPreviewOutput)
-    def post(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
-        data = ObservationImport(data=request.data)
-        data.is_valid(raise_exception=True)
-        values = data.validated_data
-        result = preview_production(
-            *scope,
-            configuration_id=values["configuration_id"],
-            unit=values["unit"],
-            observations=[ObservationInput(**row) for row in values["observations"]],
-        )
-        return Response(result)
 
 
 class PerformanceView(ScopedView[Plant]):

@@ -101,9 +101,11 @@ from pyracast.plants.models import (
     PlantRegimeRow,
     PlantSubmission,
     ProductionImport,
+    ProductionImportJob,
     ProductionObservation,
     PublishedSeries,
 )
+from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import (
     AuditAction,
@@ -215,6 +217,7 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         ).update(
             status=CollectionJobStatus.STALE, last_error="", lease_token=None, lease_expires_at=None
         )
+        cancel_region_imports(region_id, now)
         cancel_region_weather_loads(region_id, now)
         _cancel_calibrations([plant.pk for plant in plants], now)
         cancel_open_deliveries(
@@ -413,6 +416,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantRegime.objects.filter(plant=plant), budget)
     _delete(PlantRegimeEvidence.objects.filter(plant=plant), budget)
     _delete_leaves_first(ProductionObservation.objects.filter(plant=plant), "supersedes", budget)
+    _delete(ProductionImportJob.objects.filter(plant=plant), budget)
     _delete(ProductionImport.objects.filter(plant=plant), budget)
     _delete(PlantProductionPlanHour.objects.filter(plan__plant=plant), budget)
     _delete(PlantProductionPlan.objects.filter(plant=plant), budget)

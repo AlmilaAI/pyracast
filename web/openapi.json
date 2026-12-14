@@ -66,7 +66,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -149,7 +149,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -255,7 +255,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -338,7 +338,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -761,7 +761,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -872,7 +872,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1281,7 +1281,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1610,7 +1610,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1713,7 +1713,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2123,7 +2123,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2431,7 +2431,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2560,7 +2560,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2689,7 +2689,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2818,7 +2818,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2947,7 +2947,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3173,7 +3173,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3652,7 +3652,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3789,7 +3789,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3926,7 +3926,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4150,7 +4150,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4287,7 +4287,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4424,7 +4424,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4561,7 +4561,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5142,7 +5142,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5360,7 +5360,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5489,7 +5489,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5511,9 +5511,96 @@
                 }
             }
         },
-        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/preview/": {
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/": {
+            "get": {
+                "operationId": "production_imports_list",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionImportsOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             "post": {
-                "operationId": "tenants_regions_plants_production_preview_create",
+                "operationId": "tenants_regions_plants_production_imports_create",
                 "parameters": [
                     {
                         "in": "path",
@@ -5543,9 +5630,9 @@
                 "tags": ["tenants"],
                 "requestBody": {
                     "content": {
-                        "application/json": {
+                        "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/ObservationImport"
+                                "$ref": "#/components/schemas/ProductionFileInput"
                             }
                         }
                     },
@@ -5561,7 +5648,17 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/ProductionPreviewOutput"
+                                    "$ref": "#/components/schemas/ProductionImportOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionImportOutput"
                                 }
                             }
                         },
@@ -5608,7 +5705,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5619,6 +5716,592 @@
                     },
                     "429": {
                         "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/": {
+            "get": {
+                "operationId": "tenants_regions_plants_production_imports_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "job_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionImportOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/answers/": {
+            "post": {
+                "operationId": "tenants_regions_plants_production_imports_answers_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "job_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ImportAnswersInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionImportOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/cancel/": {
+            "post": {
+                "operationId": "tenants_regions_plants_production_imports_cancel_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "job_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionImportOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/confirm/": {
+            "post": {
+                "operationId": "tenants_regions_plants_production_imports_confirm_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "job_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ReviewVersionInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProductionImportOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/refused.csv": {
+            "get": {
+                "operationId": "tenants_regions_plants_production_imports_refused.csv_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "job_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/csv": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5747,7 +6430,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5947,7 +6630,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6068,7 +6751,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6280,7 +6963,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6463,7 +7146,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6559,7 +7242,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6662,7 +7345,7 @@
                         }
                     },
                     "415": {
-                        "description": "Send the request as JSON.",
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -8139,6 +8822,10 @@
                     "incident_ends_before_start",
                     "incident_ends_in_future",
                     "incident_capacity_exceeded",
+                    "production_import_in_progress",
+                    "production_import_stale_review",
+                    "unsupported_import_format",
+                    "import_file_too_large",
                     "production_implausible",
                     "invitation_unavailable",
                     "platform_account_cannot_join",
@@ -8183,7 +8870,7 @@
                     "plant_edit_blocked"
                 ],
                 "type": "string",
-                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_implausible` - Production Implausible\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `participant_changed` - Participant Changed\n* `balance_group_overlap` - Balance Group Overlap\n* `plant_edit_blocked` - Plant Edit Blocked"
+                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `participant_changed` - Participant Changed\n* `balance_group_overlap` - Balance Group Overlap\n* `plant_edit_blocked` - Plant Edit Blocked"
             },
             "ForecastDayOutput": {
                 "type": "object",
@@ -8397,6 +9084,34 @@
                 "enum": ["transmission", "distribution"],
                 "type": "string",
                 "description": "* `transmission` - Transmission\n* `distribution` - Distribution"
+            },
+            "ImportAnswersInput": {
+                "type": "object",
+                "properties": {
+                    "review_version": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "column": {
+                        "type": "string",
+                        "maxLength": 512
+                    },
+                    "timestamp_edge": {
+                        "$ref": "#/components/schemas/TimestampEdgeEnum"
+                    },
+                    "unit": {
+                        "$ref": "#/components/schemas/ImportAnswersInputUnitEnum"
+                    },
+                    "measurement_basis": {
+                        "$ref": "#/components/schemas/MeasurementBasisEnum"
+                    }
+                },
+                "required": ["review_version"]
+            },
+            "ImportAnswersInputUnitEnum": {
+                "enum": ["MWh", "kWh", "kW", "MW"],
+                "type": "string",
+                "description": "* `MWh` - MWh\n* `kWh` - kWh\n* `kW` - kW\n* `MW` - MW"
             },
             "IncidentBeforeOutput": {
                 "type": "object",
@@ -9554,25 +10269,6 @@
             "NullEnum": {
                 "enum": [null]
             },
-            "ObservationImport": {
-                "type": "object",
-                "properties": {
-                    "configuration_id": {
-                        "type": "integer",
-                        "minimum": 1
-                    },
-                    "unit": {
-                        "$ref": "#/components/schemas/UnitEnum"
-                    },
-                    "observations": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/ObservationRow"
-                        }
-                    }
-                },
-                "required": ["configuration_id", "observations", "unit"]
-            },
             "ObservationImportOutput": {
                 "type": "object",
                 "properties": {
@@ -9671,42 +10367,6 @@
                 "enum": ["valid", "outage", "curtailed", "invalid"],
                 "type": "string",
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
-            },
-            "ObservationRow": {
-                "type": "object",
-                "properties": {
-                    "starts_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "ends_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "energy": {
-                        "type": "number",
-                        "format": "double",
-                        "minimum": 0
-                    },
-                    "quality": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ObservationQualityEnum"
-                            }
-                        ],
-                        "default": "valid"
-                    },
-                    "source": {
-                        "type": "string",
-                        "maxLength": 200
-                    }
-                },
-                "required": ["ends_at", "energy", "source", "starts_at"]
-            },
-            "OriginEnum": {
-                "enum": ["editor", "csv_import"],
-                "type": "string",
-                "description": "* `editor` - editor\n* `csv_import` - csv_import"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -11034,6 +11694,7 @@
                     "configuration_created",
                     "plant_renamed",
                     "observations_imported",
+                    "production_imported",
                     "production_changed",
                     "calibration_requested",
                     "calibration_scheduled",
@@ -11048,7 +11709,7 @@
                     "regime_changed"
                 ],
                 "type": "string",
-                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_changed` - Production changed\n* `calibration_requested` - Calibration requested\n* `calibration_scheduled` - Calibration scheduled\n* `calibration_completed` - Calibration completed\n* `calibration_activated` - Calibration activated\n* `calibration_automatically_activated` - Calibration automatically activated\n* `calibration_reset` - Calibration reset\n* `calibration_automation_enabled` - Automatic calibration enabled\n* `calibration_automation_disabled` - Automatic calibration disabled\n* `calibration_automatic_skipped` - Automatic calibration skipped\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed"
+                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `calibration_requested` - Calibration requested\n* `calibration_scheduled` - Calibration scheduled\n* `calibration_completed` - Calibration completed\n* `calibration_activated` - Calibration activated\n* `calibration_automatically_activated` - Calibration automatically activated\n* `calibration_reset` - Calibration reset\n* `calibration_automation_enabled` - Automatic calibration enabled\n* `calibration_automation_disabled` - Automatic calibration disabled\n* `calibration_automatic_skipped` - Automatic calibration skipped\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed"
             },
             "PlantForecastOutput": {
                 "type": "object",
@@ -11758,21 +12419,6 @@
                             "$ref": "#/components/schemas/ProductionChangeRow"
                         }
                     },
-                    "origin": {
-                        "$ref": "#/components/schemas/OriginEnum"
-                    },
-                    "file_name": {
-                        "type": "string",
-                        "maxLength": 255
-                    },
-                    "file_sha256": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                    },
-                    "import_key": {
-                        "type": "string",
-                        "format": "uuid"
-                    },
                     "confirm_implausible": {
                         "type": "boolean",
                         "default": false
@@ -11875,6 +12521,16 @@
                     "start"
                 ]
             },
+            "ProductionFileInput": {
+                "type": "object",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary"
+                    }
+                },
+                "required": ["file"]
+            },
             "ProductionHistoryOutput": {
                 "type": "object",
                 "properties": {
@@ -11947,9 +12603,123 @@
                     "timezone"
                 ]
             },
+            "ProductionImportOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "file_name": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/ProductionImportOutputStatusEnum"
+                    },
+                    "stop_reason": {
+                        "type": "string"
+                    },
+                    "file_unit": {
+                        "type": "string"
+                    },
+                    "interval_minutes": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "measurement_basis": {
+                        "$ref": "#/components/schemas/MeasurementBasisEnum"
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "review_version": {
+                        "type": "integer"
+                    },
+                    "review": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "progress": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "has_refused_csv": {
+                        "type": "boolean"
+                    },
+                    "duplicate_of_existing": {
+                        "type": "boolean"
+                    },
+                    "finished_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    }
+                },
+                "required": [
+                    "display_units",
+                    "duplicate_of_existing",
+                    "file_name",
+                    "file_unit",
+                    "finished_at",
+                    "has_refused_csv",
+                    "id",
+                    "interval_minutes",
+                    "measurement_basis",
+                    "progress",
+                    "review",
+                    "review_version",
+                    "status",
+                    "stop_reason",
+                    "timezone"
+                ]
+            },
+            "ProductionImportOutputStatusEnum": {
+                "enum": [
+                    "uploaded",
+                    "analysing",
+                    "review",
+                    "queued",
+                    "writing",
+                    "succeeded",
+                    "stopped",
+                    "refused",
+                    "cancelled",
+                    "expired"
+                ],
+                "type": "string",
+                "description": "* `uploaded` - Uploaded\n* `analysing` - Analysing\n* `review` - Review\n* `queued` - Queued\n* `writing` - Writing\n* `succeeded` - Succeeded\n* `stopped` - Stopped\n* `refused` - Refused\n* `cancelled` - Cancelled\n* `expired` - Expired"
+            },
+            "ProductionImportsOutput": {
+                "type": "object",
+                "properties": {
+                    "active": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ProductionImportOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "latest": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ProductionImportOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": ["active", "latest"]
+            },
             "ProductionIntervalOutput": {
                 "type": "object",
                 "properties": {
+                    "has_quarters": {
+                        "type": "boolean"
+                    },
                     "starts_at": {
                         "type": "string",
                         "format": "date-time"
@@ -12258,84 +13028,6 @@
                 "enum": ["company"],
                 "type": "string",
                 "description": "* `company` - Company plan"
-            },
-            "ProductionPreviewOutput": {
-                "type": "object",
-                "properties": {
-                    "changes": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/ProductionChangeRow"
-                        }
-                    },
-                    "preview": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/ProductionPreviewRowOutput"
-                        }
-                    },
-                    "warnings": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/ProductionPreviewWarningOutput"
-                        }
-                    }
-                },
-                "required": ["changes", "preview", "warnings"]
-            },
-            "ProductionPreviewRowOutput": {
-                "type": "object",
-                "properties": {
-                    "starts_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "ends_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "current_energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "new_energy_mwh": {
-                        "type": "number",
-                        "format": "double"
-                    },
-                    "corrected": {
-                        "type": "boolean"
-                    }
-                },
-                "required": [
-                    "corrected",
-                    "current_energy_mwh",
-                    "ends_at",
-                    "new_energy_mwh",
-                    "starts_at"
-                ]
-            },
-            "ProductionPreviewWarningOutput": {
-                "type": "object",
-                "properties": {
-                    "code": {
-                        "$ref": "#/components/schemas/ProductionPreviewWarningOutputCodeEnum"
-                    },
-                    "starts_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "ends_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    }
-                },
-                "required": ["code", "ends_at", "starts_at"]
-            },
-            "ProductionPreviewWarningOutputCodeEnum": {
-                "enum": ["provider_hour_incomplete", "energy_exceeds_capacity"],
-                "type": "string",
-                "description": "* `provider_hour_incomplete` - provider_hour_incomplete\n* `energy_exceeds_capacity` - energy_exceeds_capacity"
             },
             "ProductionProviderOutput": {
                 "type": "object",
@@ -13872,6 +14564,16 @@
                 },
                 "required": ["intervals", "token"]
             },
+            "ReviewVersionInput": {
+                "type": "object",
+                "properties": {
+                    "review_version": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                },
+                "required": ["review_version"]
+            },
             "RevisionInput": {
                 "type": "object",
                 "properties": {
@@ -14563,6 +15265,11 @@
                     }
                 },
                 "required": ["end", "start"]
+            },
+            "TimestampEdgeEnum": {
+                "enum": ["start", "end"],
+                "type": "string",
+                "description": "* `start` - start\n* `end` - end"
             },
             "TrashedRegionOutput": {
                 "type": "object",

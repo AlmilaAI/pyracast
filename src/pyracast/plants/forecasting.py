@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from math import isfinite
-from typing import Any
+from typing import Any, Protocol
 
 from django.core.exceptions import ValidationError
 
@@ -36,7 +36,12 @@ SCENARIO_STATUSES = ("estimated", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
 
-def power_limit(configuration: PlantConfiguration, capacity: Row) -> float | None:
+class MeterPoint(Protocol):
+    @property
+    def measurement_basis(self) -> str: ...
+
+
+def power_limit(configuration: MeterPoint, capacity: Row) -> float | None:
     limits = [capacity.inverter_capacity_mw]
     if configuration.measurement_basis == "net_export":
         limits.append(capacity.export_limit_mw)
@@ -52,7 +57,7 @@ def physical_power_ceiling_mw(capacity: Row) -> float:
     )
 
 
-def power_ceiling_mw(configuration: PlantConfiguration, capacity: Row) -> float:
+def power_ceiling_mw(configuration: MeterPoint, capacity: Row) -> float:
     limit = power_limit(configuration, capacity)
     return min(capacity.dc_capacity_mw, limit) if limit is not None else capacity.dc_capacity_mw
 

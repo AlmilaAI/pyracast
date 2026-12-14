@@ -445,6 +445,42 @@ VISIT_ACTIVITY = (
         "Plant performance spreadsheet",
         "Santral performans tablosu",
     ),
+    (
+        "GET",
+        "regions/plants/production/imports",
+        "Production imports",
+        "\xdcretim i\xe7e aktarmalar\u0131",
+    ),
+    (
+        "GET",
+        "regions/plants/production/imports/refused.csv",
+        "Refused production rows",
+        "Reddedilen \xfcretim sat\u0131rlar\u0131",
+    ),
+    (
+        "POST",
+        "regions/plants/production/imports",
+        "Production file uploaded",
+        "\xdcretim dosyas\u0131 y\xfcklendi",
+    ),
+    (
+        "POST",
+        "regions/plants/production/imports/answers",
+        "Production file details updated",
+        "\xdcretim dosyas\u0131 bilgileri g\xfcncellendi",
+    ),
+    (
+        "POST",
+        "regions/plants/production/imports/confirm",
+        "Production import confirmed",
+        "\xdcretim i\xe7e aktarma onayland\u0131",
+    ),
+    (
+        "POST",
+        "regions/plants/production/imports/cancel",
+        "Production import cancelled",
+        "\xdcretim i\xe7e aktarma iptal edildi",
+    ),
     ("GET", "regions/plants/production", "Production history", "Üretim geçmişi"),
     (
         "GET",
@@ -550,7 +586,6 @@ NON_RECORDING_POSTS = {
     ("POST", "sites/preview"),
     ("POST", "regions/reminders/preview"),
     ("POST", "regions/plants/production/changes/preview"),
-    ("POST", "regions/plants/production/preview"),
 }
 
 
@@ -657,22 +692,6 @@ def test_successful_checks_and_previews_do_not_record_a_change(
                         "energy": 1,
                         "source": "Meter",
                     },
-                ],
-            },
-            200,
-        ),
-        (
-            screens.plant_path + "production/preview/",
-            {
-                "configuration_id": screens.plant.current_configuration_id,
-                "unit": "MWh",
-                "observations": [
-                    {
-                        "starts_at": start.isoformat(),
-                        "ends_at": (start + timedelta(hours=1)).isoformat(),
-                        "energy": 1,
-                        "source": "Meter",
-                    }
                 ],
             },
             200,

@@ -7,7 +7,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from functools import reduce
-from math import isfinite
 from operator import or_
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -33,6 +32,7 @@ from pyracast.metering.models import (
 )
 from pyracast.plants.forecast_sources import compose_snapshots
 from pyracast.plants.incident_policy import ExcludedPeriods, excludes_meter_hours
+from pyracast.plants.intervals import sum_tiled_energy, tile_exact
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY as LEGACY_MEASUREMENT_POLICY,
 )
@@ -678,6 +678,7 @@ def _combine(
 
 class MeterHourPolicy(StrEnum):
     WHOLE_HOURS = "whole_utc_hours_v1"
+    COMPLETE_HOURS = "complete_utc_hours_v3"
     COMPLETE_PAIRS = "whole_utc_hours_and_complete_pairs_v2"
 
 
@@ -696,7 +697,7 @@ def select_plant_meter(
     measurement_basis: str | None = None,
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
-    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     return select_configuration_meter(
@@ -721,7 +722,7 @@ def select_configuration_meter(
     measurement_basis: str | None = None,
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
-    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     _source_kinds(policy)
@@ -798,7 +799,7 @@ def _configuration_hours(
     hour_length = timedelta(hours=1)
     half_hour = timedelta(minutes=30)
     valid_hours: dict[datetime, Measurement] = {}
-    halves: defaultdict[datetime, list[Measurement]] = defaultdict(list)
+    parts: defaultdict[datetime, list[Measurement]] = defaultdict(list)
     overlapping: set[datetime] = set()
     dropped = 0
     for row in rows:
@@ -809,8 +810,10 @@ def _configuration_hours(
         while hour < end_at:
             overlapping.add(hour)
             hour += hour_length
-        if meter_policy == MeterHourPolicy.COMPLETE_PAIRS and end_at - start_at == half_hour:
-            halves[first_hour].append(replace(row, starts_at=start_at, ends_at=end_at))
+        if (meter_policy == MeterHourPolicy.COMPLETE_PAIRS and end_at - start_at == half_hour) or (
+            meter_policy == MeterHourPolicy.COMPLETE_HOURS and end_at - start_at < hour_length
+        ):
+            parts[first_hour].append(replace(row, starts_at=start_at, ends_at=end_at))
             continue
         if row.quality != "valid":
             continue
@@ -818,39 +821,31 @@ def _configuration_hours(
             dropped += 1
             continue
         valid_hours[start_at] = replace(row, starts_at=start_at, ends_at=end_at)
-    for hour, pair in halves.items():
-        combined = _combine_half_hours(hour, pair)
+    for hour, group in parts.items():
+        combined = _combine_intervals(hour, group)
         if combined is None:
-            dropped += len(pair)
+            dropped += len(group)
         else:
             valid_hours[hour] = combined
     return valid_hours, overlapping, dropped
 
 
-def _combine_half_hours(hour: datetime, rows: list[Measurement]) -> Measurement | None:
-    if len(rows) != 2:
-        return None
-    first, second = rows
+def _combine_intervals(hour: datetime, rows: list[Measurement]) -> Measurement | None:
     end = hour + timedelta(hours=1)
-    if (
-        first.starts_at != hour
-        or first.ends_at != second.starts_at
-        or second.ends_at != end
-        or first.quality != "valid"
-        or second.quality != "valid"
-    ):
+    if tile_exact(rows, hour, end) is None or any(row.quality != "valid" for row in rows):
         return None
-    total = first.energy_mwh + second.energy_mwh
-    if not isfinite(total):
+    total = sum_tiled_energy(row.energy_mwh for row in rows)
+    if total is None:
         return None
+    sources = {row.source for row in rows}
     return Measurement(
         hour,
         end,
         total,
         "valid",
-        first.source if first.source == second.source else "multiple_manual",
+        rows[0].source if len(sources) == 1 else "multiple_manual",
         None,
-        max(first.recorded_at, second.recorded_at),
+        max(row.recorded_at for row in rows),
     )
 
 

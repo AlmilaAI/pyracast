@@ -1,3 +1,4 @@
+import { serveImport } from "./support/plant-screens";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import type { components } from "../src/lib/schema";
@@ -805,43 +806,12 @@ for (const { language, width, height } of MATRIX) {
             page.getByText(tr ? "Kaydedildi." : "Saved.", { exact: true }),
         ).toBeVisible();
 
-        // CSV import example and preview in kWh
-        await page.route("**/api/**/production/preview/", (route) =>
-            route.fulfill({
-                json: {
-                    preview: [
-                        {
-                            starts_at: "2026-11-09T08:00:00Z",
-                            ends_at: "2026-11-09T09:00:00Z",
-                            current_energy_mwh: 0.123456,
-                            new_energy_mwh: 0.25,
-                        },
-                    ],
-                    changes: [
-                        {
-                            starts_at: "2026-11-09T08:00:00Z",
-                            ends_at: "2026-11-09T09:00:00Z",
-                            expected_revision_id: 10,
-                            action: "set",
-                            energy: 250,
-                            quality: "valid",
-                            source: tr ? "Girilen" : "Entered",
-                        },
-                    ],
-                    warnings: [],
-                },
-            }),
-        );
+        await serveImport(page, undefined, { units: unlicensed800KwUnits });
         await page
             .getByRole("button", {
-                name: tr ? "CSV içe aktar" : "Import CSV",
+                name: tr ? "Dosya içe aktar" : "Import a file",
             })
             .click();
-        await page.getByText(tr ? "Dosya biçimi" : "File format").click();
-        await expect(page.locator(".csv-example")).toContainText(
-            tr ? "Gerçekleşen (kWh)" : "Actual (kWh)",
-        );
-        await expect(page.locator(".csv-example")).toContainText("250");
         await page.locator('input[type="file"]').setInputFiles({
             name: "meter.csv",
             mimeType: "text/csv",
@@ -851,32 +821,8 @@ for (const { language, width, height } of MATRIX) {
                     : "Start,End,Actual (kWh),Status,Source\n2026-11-09T11:00:00+03:00,2026-11-09T12:00:00+03:00,250,Normal,Entered\n",
             ),
         });
-        await expect(page.getByText(/meter\.csv/)).toBeVisible();
-        await page
-            .getByRole("button", {
-                name: tr ? "Önizle" : "Preview",
-                exact: true,
-            })
-            .click();
-        await expect(
-            page.getByRole("columnheader", {
-                name: tr ? "Önce (kWh)" : "Before (kWh)",
-            }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("columnheader", {
-                name: tr ? "Sonra (kWh)" : "After (kWh)",
-            }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("cell", {
-                name: tr ? "123,456" : "123.456",
-                exact: true,
-            }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("cell", { name: "250", exact: true }),
-        ).toBeVisible();
+        await expect(page.locator(".import-review")).toContainText("250 kWh");
+        await expect(page.locator(".import-review")).not.toContainText("MWh");
         await expectNoHorizontalOverflow(page);
     });
 }

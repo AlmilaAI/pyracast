@@ -364,6 +364,13 @@ msgstr ""
 "sonra yeniden deneyin."
 
 msgid ""
+"Another import is already open on this plant. Finish or cancel it before "
+"uploading a new file."
+msgstr ""
+"Bu santralde zaten açık bir içe aktarma var. Yeni bir dosya yüklemeden önce "
+"onu tamamlayın veya iptal edin."
+
+msgid ""
 "Another outage already covers part of this time. Change the start or the "
 "end."
 msgstr ""
@@ -695,6 +702,9 @@ msgstr "%(date)s veya daha sonraki bir gün seçin."
 
 msgid "Choose %(date)s or an earlier day."
 msgstr "%(date)s veya daha önceki bir günü seçin."
+
+msgid "Choose a CSV or Excel (.xlsx) file."
+msgstr "Bir CSV veya Excel (.xlsx) dosyası seçin."
 
 msgid "Choose a date range of 1 to 31 days."
 msgstr "1 ile 31 gün arasında bir tarih aralığı seçin."
@@ -2780,11 +2790,29 @@ msgstr "Üretim verisi"
 msgid "Production data connection"
 msgstr "Üretim verisi bağlantısı"
 
+msgid "Production file details updated"
+msgstr "Üretim dosyası bilgileri güncellendi"
+
+msgid "Production file uploaded"
+msgstr "Üretim dosyası yüklendi"
+
 msgid "Production history"
 msgstr "Üretim geçmişi"
 
 msgid "Production history too short"
 msgstr "Üretim geçmişi yetersiz"
+
+msgid "Production import cancelled"
+msgstr "Üretim içe aktarma iptal edildi"
+
+msgid "Production import confirmed"
+msgstr "Üretim içe aktarma onaylandı"
+
+msgid "Production imported"
+msgstr "Üretim içe aktarıldı"
+
+msgid "Production imports"
+msgstr "Üretim içe aktarmaları"
 
 msgid "Production jobs running"
 msgstr "Çalışan üretim işleri"
@@ -3069,6 +3097,9 @@ msgstr "Yenile"
 
 msgid "Refresh progress"
 msgstr "İlerlemeyi yenile"
+
+msgid "Refused production rows"
+msgstr "Reddedilen üretim satırları"
 
 msgid "Reject location change"
 msgstr "Konum değişikliğini reddet"
@@ -3366,9 +3397,6 @@ msgstr "Rol"
 
 msgid "Rotation limit (°)"
 msgstr "Dönüş sınırı (°)"
-
-msgid "Row %(row)s: the date or time is not valid."
-msgstr "Satır %(row)s: tarih veya saat geçerli değil."
 
 msgid "Running"
 msgstr "Çalışıyor"
@@ -4150,6 +4178,9 @@ msgstr ""
 msgid "The response could not be read"
 msgstr "Yanıt okunamadı"
 
+msgid "The review changed. Check the updated summary before confirming."
+msgstr "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin."
+
 msgid "The review could not be applied. Reload and review the current plant."
 msgstr "İnceleme uygulanamadı. Yeniden yükleyip güncel santrali inceleyin."
 
@@ -4392,8 +4423,9 @@ msgstr ""
 msgid "This field is required."
 msgstr "Bu alan zorunludur."
 
-msgid "This file changes no value."
-msgstr "Bu dosya hiçbir değeri değiştirmiyor."
+msgid ""
+"This file is larger than 7 MB. Split it into smaller files and try again."
+msgstr "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin."
 
 msgid "This file was already imported on %(date)s by %(actor)s."
 msgstr "Bu dosya %(date)s tarihinde %(actor)s tarafından zaten içe aktarıldı."

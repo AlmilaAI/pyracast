@@ -1,6 +1,5 @@
 import { createTranslator } from "next-intl";
 import type { CsvColumn, CsvTexts, CsvUnits } from "../../src/lib/csv";
-import { importWords } from "../../src/lib/production";
 import type { Language } from "../../src/i18n/language";
 import { messages } from "../../src/i18n/messages";
 
@@ -31,13 +30,6 @@ const DC_COLS = new Set<CsvColumn>([
     "panel_capacity_mwp",
 ]);
 const AC_COLS = new Set<CsvColumn>(["inverter_capacity_mw"]);
-
-export function csvTexts(locale: Language = "en") {
-    return [
-        createTranslator({ locale, messages: messages[locale].ProductionCsv }),
-        importWords([messages.en, messages.tr]),
-    ] as const;
-}
 
 export function fileTexts(locale: Language = "en"): CsvTexts {
     const catalogue = messages[locale];

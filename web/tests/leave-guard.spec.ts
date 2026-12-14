@@ -163,7 +163,9 @@ const meter = (name: string) => ({
 });
 
 async function openImport(page: Page) {
-    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Import a file", exact: true })
+        .click();
 }
 
 test("nothing unsaved and the sign-in form never ask before a full load", async ({
@@ -263,24 +265,25 @@ test("a typed rejection reason that a failed and a recovered read of the request
     await expect(reason).toHaveValue("The meter reading is wrong");
 });
 
-test("two registrations ask independently: saving the changed value keeps the chosen file asking", async ({
+test("saving a changed value leaves the uploaded file ready to review", async ({
     page,
 }) => {
     await page.clock.setFixedTime(now);
     await signIn(page);
     const server = await serveDirectProduction(page, answers());
     await openPlant(page, "Production");
+    await serveImport(page);
     await editValue(page, "0,5");
     await openImport(page);
     await page
-        .getByLabel("CSV file", { exact: true })
+        .locator("#production-import input")
         .setInputFiles(meter("meter.csv"));
-    await expect(page.getByText(/^meter\.csv · 1 row read/)).toBeVisible();
+    await expect(page.getByText("File ready for review.")).toBeVisible();
+    expect(await asks(page)).toBe(true);
     await saveValue(page);
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     expect(server.applied()).toBe(1);
-    expect(await asks(page)).toBe(true);
-    await page.getByLabel("CSV file", { exact: true }).setInputFiles([]);
+    await expect(page.getByText("File ready for review.")).toBeVisible();
     expect(await asks(page)).toBe(false);
 });
 
@@ -1006,49 +1009,9 @@ declare global {
     }
 }
 
-async function holdFileReads(page: Page) {
-    await page.evaluate(() => {
-        const waiting: (() => void)[] = [];
-        window.pyracastReleaseRead = () => waiting.shift()?.();
-        Blob.prototype.text = function (this: Blob) {
-            return new Promise<void>((resolve) => waiting.push(resolve)).then(
-                () => new Response(this).text(),
-            );
-        };
-    });
-    return () =>
-        page.evaluate(() => {
-            if (typeof window.pyracastReleaseRead !== "function")
-                throw new Error("The held file read has no release callback.");
-            window.pyracastReleaseRead();
-        });
-}
-
-test("a file being read asks from its choice, also when it replaces a prepared file, until it is cleared", async ({
+test("a review stored on the server does not block navigation", async ({
     page,
 }) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await serveProduction(page, [{ can_edit: true }]);
-    await openPlant(page, "Production");
-    await openImport(page);
-    const releaseRead = await holdFileReads(page);
-    const input = page.getByLabel("CSV file", { exact: true });
-    await input.setInputFiles(meter("first.csv"));
-    expect(await asks(page)).toBe(true);
-    await releaseRead();
-    await expect(page.getByText(/^first\.csv · 1 row read/)).toBeVisible();
-    expect(await asks(page)).toBe(true);
-    await input.setInputFiles(meter("second.csv"));
-    await expect(page.getByText(/^first\.csv · 1 row read/)).toHaveCount(0);
-    expect(await asks(page)).toBe(true);
-    await releaseRead();
-    await expect(page.getByText(/^second\.csv · 1 row read/)).toBeVisible();
-    await input.setInputFiles([]);
-    expect(await asks(page)).toBe(false);
-});
-
-test("a prepared import asks until it is confirmed", async ({ page }) => {
     await page.clock.setFixedTime(now);
     await signIn(page);
     await serveProduction(page, [{ can_edit: true }]);
@@ -1056,17 +1019,16 @@ test("a prepared import asks until it is confirmed", async ({ page }) => {
     await openPlant(page, "Production");
     await openImport(page);
     await page
-        .getByLabel("CSV file", { exact: true })
+        .locator("#production-import input")
         .setInputFiles(meter("meter.csv"));
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
     const confirm = page.getByRole("button", {
-        name: "Import 1 value",
+        name: "Confirm import",
         exact: true,
     });
     await expect(confirm).toBeVisible();
-    expect(await asks(page)).toBe(true);
+    expect(await asks(page)).toBe(false);
     await confirm.click();
-    await expect(page.getByText(/^Imported\./)).toBeVisible();
+    await expect(page.getByText(/^Imported 1 value/)).toBeVisible();
     expect(await asks(page)).toBe(false);
 });
 
@@ -1417,61 +1379,6 @@ const unavailable = {
     contentType: "text/html",
     body: "<p>Unavailable</p>",
 };
-
-test("a file chosen while a clean day change is on its way asks when that change falls back to a document load, and after Stay the import applies and the next navigation loads a document", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await serveOutageWrites(page, answers());
-    await serveProduction(page, [{ can_edit: true }]);
-    const server = await serveImport(page, answers(), {});
-    let observed = () => {};
-    const routerAsked = new Promise<void>((resolve) => (observed = resolve));
-    let answerRouter = () => {};
-    const routerAnswered = new Promise<void>(
-        (resolve) => (answerRouter = resolve),
-    );
-    const documents: string[] = [];
-    await page.route(
-        (url) => url.searchParams.get("date") === "2026-11-08",
-        async (route) => {
-            if (!route.request().headers()["rsc"]) {
-                documents.push(route.request().url());
-                return route.fallback();
-            }
-            observed();
-            await routerAnswered;
-            return route.fulfill(unavailable);
-        },
-    );
-    await openPlant(page, "Production");
-    await openImport(page);
-    await markDocument(page);
-    await page.getByRole("button", { name: "Previous day" }).click();
-    await routerAsked;
-    await page
-        .getByLabel("CSV file", { exact: true })
-        .setInputFiles(meter("meter.csv"));
-    await expect(page.getByText(/^meter\.csv · 1 row read/)).toBeVisible();
-    await stay(page, () => {
-        answerRouter();
-        return routerAnswered;
-    });
-    expect(documents).toEqual([]);
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Import 1 value", exact: true })
-        .click();
-    await expect(page.getByText(/^Imported\./)).toBeVisible();
-    expect(server.applied()).toBe(1);
-    expect(await marked(page)).toBe(true);
-    const asked = questions(page);
-    await page.getByRole("button", { name: "Outages", exact: true }).click();
-    await expectReloaded(page);
-    await expect(page).toHaveURL(/\/outages\//);
-    expect(asked).toEqual([]);
-});
 
 test("a clean switch to the comparison answered by a server failure loads its document without a question", async ({
     page,

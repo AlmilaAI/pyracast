@@ -17,12 +17,13 @@ from pyracast.plants.activation import activate_calibration
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import ObservationInput, import_observations, validate_batch
+from pyracast.plants.production_changes import ObservationInput, validate_batch
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_mfa_bootstrap import TEST_PASSWORD
 from tests.support.admin_recovery_security import AUTH, RECOVERY, authenticated_account, submit
 from tests.support.domain import NOW, System, declared_start, make_system, plant_today
 from tests.support.plant_operations import make_plant, ready_run
+from tests.support.production_files import enter_observations
 from tests.support.workspaces import (
     administered_workspace,
     invitation_token,
@@ -49,10 +50,6 @@ EIC_CHARACTERS = {
 EIC_MISTYPED = {
     "en": "This code looks mistyped. Check each character.",
     "tr": "Bu kod hatal\u0131 yaz\u0131lm\u0131ş görünüyor. Her karakteri kontrol edin.",
-}
-ROW_TIME = {
-    "en": "Row 3: the date or time is not valid.",
-    "tr": "Sat\u0131r 3: tarih veya saat geçerli değil.",
 }
 VALUE = {"en": "Enter a value.", "tr": "Bir değer girin."}
 TEN_UPDATE_TIMES = [f"{hour:02}:00" for hour in range(10)]
@@ -136,51 +133,15 @@ def production_row(**changes: object) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("accept", LANGUAGES)
-def test_a_production_file_row_with_a_date_that_does_not_exist_names_its_row(
-    monkeypatch: pytest.MonkeyPatch, accept: str
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    impossible = production_row(
-        starts_at="2026-02-30T09:00:00+03:00", ends_at="2026-02-30T10:00:00+03:00"
-    )
-
-    response = member_client(system).post(
-        f"{plant_url(system, plant.pk)}production/preview/",
-        {
-            "configuration_id": plant.current_configuration_id,
-            "unit": "MWh",
-            "observations": [production_row(), impossible],
-        },
-        content_type="application/json",
-        headers=language(accept),
-    )
-
-    assert (response.status_code, response.json()) == (
-        400,
-        {
-            "code": "invalid_request",
-            "message": ROW_TIME[accept],
-            "fields": {
-                "observations.1.starts_at": ROW_TIME[accept],
-                "observations.1.ends_at": ROW_TIME[accept],
-            },
-        },
-    )
-
-
-@pytest.mark.parametrize("accept", LANGUAGES)
-@pytest.mark.parametrize("place", ["file", "changes"])
+@pytest.mark.parametrize("place", ["changes/preview/", "changes/"])
 def test_a_missing_production_value_asks_for_a_value_in_every_place(
     monkeypatch: pytest.MonkeyPatch, accept: str, place: str
 ) -> None:
     system, plant = make_plant(monkeypatch)
     row = production_row()
     del row["energy"]
-    if place == "file":
-        path, rows, key = "preview/", {"observations": [row]}, "observations"
-    else:
-        path, key = "changes/", "changes"
-        rows = {"changes": [row | {"expected_revision_id": None, "action": "set"}]}
+    path, key = place, "changes"
+    rows = {"changes": [row | {"expected_revision_id": None, "action": "set"}]}
 
     response = member_client(system).post(
         f"{plant_url(system, plant.pk)}production/{path}",
@@ -199,34 +160,22 @@ def test_a_missing_production_value_asks_for_a_value_in_every_place(
     )
 
 
-@pytest.mark.parametrize(
-    ("accept", "message"),
-    [
-        ("en", "Production cannot be entered for this time range yet."),
-        ("tr", "Bu zaman aral\u0131ğ\u0131 için üretim henüz girilemiyor."),
-    ],
-)
-def test_an_unavailable_production_range_has_a_customer_message(
-    monkeypatch: pytest.MonkeyPatch, accept: str, message: str
+def test_entered_production_does_not_depend_on_weather_availability(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     end = NOW - timedelta(days=1)
-    with translation.override(accept), pytest.raises(DomainError) as refusal:
-        import_observations(
-            Member(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            plant.pk,
-            configuration_id=plant.current_configuration_id,
-            unit="MWh",
-            observations=[ObservationInput(end - timedelta(hours=1), end, 1)],
-        )
-    with translation.override(accept):
-        assert (refusal.value.code, refusal.value.messages) == (
-            "estimated_actuals_unavailable",
-            [message],
-        )
+    result = enter_observations(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=plant.current_configuration_id,
+        unit="MWh",
+        observations=[ObservationInput(end - timedelta(hours=1), end, 1)],
+    )
+    assert result["created"] == 1
 
 
 @pytest.mark.parametrize(

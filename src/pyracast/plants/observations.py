@@ -29,7 +29,10 @@ def observation_heads(
         eligible = eligible.filter(pk__lte=observation_id_cutoff)
     # Current-head metadata enforces live uniqueness; historical replay uses only
     # revisions available at the pinned timestamp and ID watermark.
-    return eligible.filter(~Exists(eligible.filter(supersedes_id=OuterRef("pk"))))
+    # An initial bulk load has no successors. Keep the anti-join small even before
+    # PostgreSQL has statistics for the new history.
+    successors = eligible.filter(supersedes_id__isnull=False, supersedes_id=OuterRef("pk"))
+    return eligible.filter(~Exists(successors))
 
 
 def run_values(heads: Sequence[ProductionObservation], run: int) -> list[ProductionObservation]:

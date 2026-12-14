@@ -13,6 +13,7 @@ import pytest
 from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.db import transaction
@@ -59,6 +60,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.outage_signals import DERATING_ALGORITHM, STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
+from pyracast.plants.production_import_runtime import deliver_production_import
 from tests.support.change_request_boundaries import (
     RequestCase,
     incident_request,
@@ -170,7 +172,6 @@ CUSTOMER_FIELDS = {
     "consumption_sites",
     "content_sha256",
     "contract_power_kw",
-    "corrected",
     "count",
     "coupling",
     "coverage_fraction",
@@ -180,7 +181,6 @@ CUSTOMER_FIELDS = {
     "csrf_token",
     "current",
     "current_configuration",
-    "current_energy_mwh",
     "currency",
     "daily_mae_mwh",
     "daily_reminder_limit",
@@ -275,7 +275,6 @@ CUSTOMER_FIELDS = {
     "fetched_at",
     "fields",
     "file_name",
-    "file_sha256",
     "financial_scenario",
     "first_day",
     "forecast",
@@ -302,7 +301,6 @@ CUSTOMER_FIELDS = {
     "idempotency_key",
     "idle_seconds",
     "ids",
-    "import_key",
     "imbalance_cost_share_pct",
     "incident",
     "incident_action",
@@ -362,16 +360,13 @@ CUSTOMER_FIELDS = {
     "mwh",
     "name",
     "native_intervals",
-    "new_energy_mwh",
     "next",
     "notes",
     "observation",
-    "observations",
     "observed_through",
     "operation",
     "options",
     "organization_id",
-    "origin",
     "outage_scenario",
     "page",
     "parameters",
@@ -399,7 +394,6 @@ CUSTOMER_FIELDS = {
     "plant_name",
     "plants_at_recipient_limit",
     "predicted_energy_mwh",
-    "preview",
     "previous",
     "other_basis_observations",
     "priced_hours",
@@ -531,6 +525,22 @@ CUSTOMER_FIELDS = {
     "workspace",
     "workspace_member_count",
     "workspace_recipients",
+    "active",
+    "column",
+    "duplicate_of_existing",
+    "file",
+    "file_unit",
+    "finished_at",
+    "has_quarters",
+    "has_refused_csv",
+    "interval_minutes",
+    "job_id",
+    "latest",
+    "progress",
+    "review",
+    "review_version",
+    "stop_reason",
+    "timestamp_edge",
 }
 PRIVATE_VALUES = (
     "987654.321",
@@ -964,15 +974,27 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         official_day(read, mapping, offset)
     company_plan(read, -1, {12: 12}, priced=True)
     candidate_ids = _outage_candidates(read)
+    upload = read.client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{read.plant.pk}/production/imports/",
+        {
+            "file": SimpleUploadedFile(
+                "history.csv", b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,=1+1\n"
+            )
+        },
+    )
+    assert upload.status_code == 201, upload.content
+    job_id = upload.json()["id"]
+    deliver_production_import(job_id, admit_background=lambda *_: True, mark_served=lambda *_: None)
 
     values = {
         "tenant_id": system.tenant.pk,
         "region_id": system.region.pk,
         "plant_id": read.plant.pk,
         "request_id": request.pk,
+        "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 21
+    assert len(routes) == 24
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -984,7 +1006,12 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                 response = read.client.get(path, query, headers={"Accept-Language": language})
                 assert response.status_code == 200, (surface, response.content)
                 assert response.headers["Content-Language"] == language, surface
-                if route == COMPARISON_EXPORT_ROUTE:
+                if route.endswith("/refused.csv"):
+                    content = b"".join(response).decode("utf-8-sig")
+                    assert "formula_cell" in content
+                    keys = set(content.splitlines()[0].split(","))
+                    strings = {content}
+                elif route == COMPARISON_EXPORT_ROUTE:
                     strings = _workbook_strings(
                         response.content,
                         response.headers["Content-Disposition"],

@@ -124,7 +124,6 @@ export function ProductionHistory({
         setSaid((said) => ({ text, count: said.count + 1 }));
     // Saves whose reload of these rows is still running; no export is built from rows being reloaded.
     const [reloads, setReloads] = useState(0);
-    const [importOpened, setImportOpened] = useState(false);
     const editButtons = useRef(new Map<string, HTMLButtonElement>());
     const pendingFocus = useRef<string | null>(null);
     const summaryRef = useRef<HTMLDivElement>(null);
@@ -230,7 +229,7 @@ export function ProductionHistory({
                   (row) =>
                       daylight.includes(row) || intervalKey(row) === editing,
               );
-    const missing = rows.filter((row) => row.effective == null).length;
+    const missing = visibleRows.filter((row) => row.effective == null).length;
     const zone = history?.timezone ?? timezone;
     const time = format.intervals(
         zone,
@@ -420,11 +419,13 @@ export function ProductionHistory({
         Boolean(configuration) &&
         unavailableCode(row) === "unsupported_interval";
     const hasUnsupported =
-        access !== "none" &&
         !noneAvailable &&
+        access !== "none" &&
         visibleRows.some((row) => !canAct(access, row) && isUnsupported(row));
     const rowUnavailable = (row: Interval) =>
-        isUnsupported(row) ? "" : unavailable(row);
+        isUnsupported(row) || row.has_quarters || noneAvailable
+            ? ""
+            : unavailable(row);
     const orphaned = {
         unavailable: t("interval_changed"),
         held: t("interval_held"),
@@ -548,6 +549,14 @@ export function ProductionHistory({
                     </div>
                 </div>
             )}
+            {canManage && (
+                <ProductionImport
+                    key={scope.plant_id}
+                    scope={scope}
+                    current={Boolean(configuration)}
+                    onChanged={() => void reloadAfterSave()}
+                />
+            )}
             <ProductionSourceDetails scope={scope} />
             {reading.loading || resyncing ? (
                 <p role="status">{t("loading_production_history")}</p>
@@ -575,7 +584,7 @@ export function ProductionHistory({
                         ref={summaryRef}
                     >
                         <strong>
-                            {missing === rows.length
+                            {rows.every((row) => row.effective == null)
                                 ? t("no_values")
                                 : day?.total_mwh == null
                                   ? t("total_unavailable")
@@ -594,13 +603,19 @@ export function ProductionHistory({
                             </span>
                         )}
                     </div>
-                    {noneAvailable && (
-                        <Notice>
-                            {t("none_available", {
-                                reason: unavailable(mostFrequentReason(rows)),
-                            })}
-                        </Notice>
+                    {visibleRows.some((row) => row.has_quarters) && (
+                        <p className="fine">{t("quarters")}</p>
                     )}
+                    {noneAvailable &&
+                        !visibleRows.every((row) => row.has_quarters) && (
+                            <Notice>
+                                {t("none_available", {
+                                    reason: unavailable(
+                                        mostFrequentReason(rows),
+                                    ),
+                                })}
+                            </Notice>
+                        )}
                     {hasUnsupported && (
                         <p className="fine">
                             {reason("unsupported_interval", t("unavailable"))}
@@ -611,7 +626,6 @@ export function ProductionHistory({
                     ) : (
                         <ProductionTable
                             tenantId={scope.tenant_id}
-                            rows={rows}
                             visibleRows={visibleRows}
                             basis={basis}
                             time={time}
@@ -710,27 +724,6 @@ export function ProductionHistory({
                         void reloadAfterSave();
                     }}
                 />
-            )}
-            {canManage && configuration && (
-                <details
-                    className="production-import"
-                    id="production-import"
-                    onToggle={(event) => {
-                        if (event.currentTarget.open) setImportOpened(true);
-                    }}
-                >
-                    <summary role="button" aria-label={t("import_csv")}>
-                        {t("import_csv")}
-                    </summary>
-                    {importOpened && (
-                        <ProductionImport
-                            scope={scope}
-                            configuration={configuration}
-                            timezone={timezone}
-                            onChanged={() => void reloadAfterSave()}
-                        />
-                    )}
-                </details>
             )}
         </section>
     );

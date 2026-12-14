@@ -15,13 +15,14 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEvent,
 )
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.training import run_calibration
 from tests.support.domain import NOW
 from tests.support.historical_reference_import import source_settings
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant
 from tests.support.plant_training import actual_snapshot_for
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -165,7 +166,7 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
         while start < end:
             observations.append(ObservationInput(start, start + timedelta(hours=1), 26))
             start += timedelta(hours=1)
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,

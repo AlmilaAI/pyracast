@@ -2,7 +2,6 @@ from datetime import datetime, timedelta
 from html import unescape
 from re import findall
 from typing import Any, cast
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -50,17 +49,16 @@ from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
-    AuditContext,
     ObservationInput,
     ProductionChange,
     change_production,
-    import_observations,
 )
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.production_files import import_file
 from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -659,7 +657,7 @@ def test_console_retry_returns_to_checking_without_reading_the_directory(
     assert provider.calls == 0
 
 
-def test_console_counts_distinct_current_file_days_from_both_import_routes(
+def test_console_counts_file_days_from_import_records_and_earlier_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -673,16 +671,15 @@ def test_console_counts_distinct_current_file_days_from_both_import_routes(
     zone = ZoneInfo(system.binding.timezone)
     saved_actuals(system, first.astimezone(zone).date())
     saved_actuals(system, second.astimezone(zone).date())
-    import_observations(
-        *scope,
-        configuration_id=plant.current_configuration_id,
-        unit="MWh",
-        observations=[
+    import_file(
+        system,
+        plant,
+        [
             ObservationInput(first, first + hour, 0, source="Imported meter"),
             ObservationInput(first + hour, first + 2 * hour, 1, source="Imported meter"),
         ],
     )
-    change_production(
+    correction = change_production(
         *scope,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
@@ -693,17 +690,11 @@ def test_console_counts_distinct_current_file_days_from_both_import_routes(
     assert b"1 day from file" in page.content
     assert b"2 days from file" not in page.content
 
-    change_production(
-        *scope,
-        configuration_id=plant.current_configuration_id,
-        unit="MWh",
-        changes=[ProductionChange(second + hour, second + 2 * hour, None, "set", 0)],
-        audit=AuditContext(
-            origin="csv_import",
-            file_name="readings.csv",
-            file_sha256="a" * 64,
-            import_key=uuid4(),
-        ),
+    PlantEvent.objects.create(
+        plant=plant,
+        actor=system.member,
+        action="production_changed",
+        details={"origin": "csv_import", "created_ids": correction["ids"]},
     )
     english = client.get(url)
     assert english.content.count(b"2 days from file") == 1

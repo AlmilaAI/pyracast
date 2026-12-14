@@ -1,6 +1,12 @@
 http:
   routers:
     # Inherit TLS and the ACME resolver from websecure; tls: {} would discard its resolver.
+    api_production_import:
+      rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && PathRegexp(`^/api/tenants/[0-9]+/regions/[0-9]+/plants/[0-9]+/production/imports/$`)'
+      entryPoints: [websecure, local]
+      priority: 110
+      middlewares: [security, api-refusals, client-rate, client-in-flight, production-import-body-limit, maintenance-api, compression]
+      service: backend
     api:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && (Path(`/api`) || PathPrefix(`/api/`))'
       entryPoints: [websecure, local]
@@ -81,6 +87,10 @@ http:
     maintenance-page:
       errors: {status: ["502"], statusRewrites: {"502": 503}, service: maintenance, query: /page}
     # The API limit is Django's DATA_UPLOAD_MAX_MEMORY_SIZE; admin uploads reach 7 MiB.
+    production-import-body-limit:
+      buffering:
+        maxRequestBodyBytes: 8388608
+        memRequestBodyBytes: 1048576
     api-body-limit:
       buffering:
         maxRequestBodyBytes: 2621440

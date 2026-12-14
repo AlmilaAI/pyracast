@@ -146,6 +146,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_epias", send_epias)
     method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
+    import_actor = MagicMock()
     retrospective_actor, weather_actor = MagicMock(), MagicMock()
     send_background = MagicMock(return_value=0)
     reconcile = MagicMock(return_value=PhaseOutcome())
@@ -165,6 +166,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         revalidate_provider_account=lambda _: revalidation_actor,
         issue_method_forecast=lambda _: method_actor,
         compute_retrospective_unit=lambda _: retrospective_actor,
+        import_production_history=lambda _: import_actor,
         load_weather_history=lambda _: weather_actor,
         detect_outages=lambda _: outage_actor,
         evaluate_outage_shadow=lambda _: shadow_actor,
@@ -183,6 +185,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     reconcile.assert_called_once_with(moment)
     send_background.assert_called_once_with(
         {
+            BackgroundKind.PRODUCTION_IMPORT: import_actor,
             BackgroundKind.WEATHER: weather_actor,
             BackgroundKind.PRODUCTION: epias_actor,
             BackgroundKind.PAST_DAY: retrospective_actor,
@@ -232,6 +235,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         revalidate_provider_account=revalidation_registration,
         issue_method_forecast=method_registration,
         compute_retrospective_unit=retrospective_registration,
+        import_production_history=MagicMock(),
         load_weather_history=weather_registration,
         detect_outages=outages_registration,
         evaluate_outage_shadow=shadow_registration,

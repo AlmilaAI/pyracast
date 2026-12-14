@@ -4,7 +4,6 @@ from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any, Self, cast
-from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
@@ -47,10 +46,9 @@ from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
     ObservationInput,
-    ProductionChange,
     change_production,
-    import_observations,
-    preview_production,
+    prepare_production_changes,
+    production_change_warnings,
 )
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
@@ -58,6 +56,7 @@ from tests.support.incident_calibration import incident
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, revert_token, write
+from tests.support.production_files import enter_observations, import_file
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_calibration import settlement
 
@@ -175,30 +174,31 @@ def _post(client: Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], response.json())
 
 
-def _preview(
-    client: Client, base: str, plant: Plant, rows: list[dict[str, Any]], unit: str = "MWh"
-) -> dict[str, Any]:
-    batch = {"configuration_id": plant.current_configuration_id, "unit": unit}
-    return _post(client, base + "preview/", batch | {"observations": rows})
-
-
 def _upload(
-    client: Client, base: str, plant: Plant, rows: list[dict[str, Any]], unit: str = "MWh"
+    system: System, plant: Plant, rows: list[dict[str, Any]], unit: str = "MWh"
 ) -> dict[str, Any]:
-    changes = _preview(client, base, plant, rows, unit)["changes"]
-    batch = {"configuration_id": plant.current_configuration_id, "unit": unit}
-    return _post(
-        client,
-        base + "changes/",
-        batch
-        | {
-            "changes": changes,
-            "origin": "csv_import",
-            "file_name": "upload.csv",
-            "file_sha256": "a" * 64,
-            "import_key": str(uuid4()),
-        },
+    values = [
+        ObservationInput(
+            datetime.fromisoformat(r["starts_at"]),
+            datetime.fromisoformat(r["ends_at"]),
+            r["energy"],
+            r["quality"],
+            r["source"],
+        )
+        for r in rows
+    ]
+    job = import_file(system, plant, values, unit=unit)
+    ids = list(
+        ProductionObservation.objects.filter(
+            plant=plant, starts_at__in=[r.starts_at for r in values], is_current=True
+        ).values_list("pk", flat=True)
     )
+    return {
+        "created": job.progress["written"],
+        "existing": job.progress["unchanged"],
+        "count": len(ids),
+        "ids": ids,
+    }
 
 
 def _file_row(start: datetime, energy: float, quality: str, source: str) -> dict[str, Any]:
@@ -225,7 +225,7 @@ def test_a_saved_status_uploaded_unchanged_under_an_outage_and_after_its_cancell
     assert (shown["observation"]["quality"], shown["observation"]["source"]) == ("valid", "meter")
     unchanged = [_file_row(slot, 2, "valid", "meter")]
     expected = {"created": 0, "existing": 1, "count": 1, "ids": [saved]}
-    assert _upload(client, base, plant, unchanged) == expected
+    assert _upload(system, plant, unchanged) == expected
     finish_incident(
         Member(system.member),
         system.tenant.pk,
@@ -235,7 +235,7 @@ def test_a_saved_status_uploaded_unchanged_under_an_outage_and_after_its_cancell
         expected_revision=outage.revision,
         cancel=True,
     )
-    assert _upload(client, base, plant, unchanged) == expected
+    assert _upload(system, plant, unchanged) == expected
     after = _shown(client, base, slot)
     assert after["effective"]["quality"] == "valid"
     assert (after["observation"]["id"], after["observation"]["quality"]) == (saved, "valid")
@@ -250,13 +250,14 @@ def test_status_and_source_cells_are_stored_as_written(
     slot = day_start + timedelta(hours=10)
     saved = write(system, plant, [edit(slot, 2)])["ids"][0]
     client, base = _production_api(system, plant)
-    relabelled = _upload(client, base, plant, [_file_row(slot, 2, "valid", word)])
+    relabelled = _upload(system, plant, [_file_row(slot, 3, "valid", word)])
     assert relabelled["created"] == 1
     stored = ProductionObservation.objects.get(pk=relabelled["ids"][0])
-    assert (stored.energy_mwh, stored.source, stored.supersedes_id) == (2, word, saved)
-    again = _upload(client, base, plant, [_file_row(slot, 2, "valid", word)])
-    assert (again["created"], again["ids"]) == (0, [stored.pk])
-    curtailed = _upload(client, base, plant, [_file_row(slot, 2, "curtailed", word)])
+    assert (stored.energy_mwh, stored.source, stored.supersedes_id) == (3, word, saved)
+    again = _upload(system, plant, [_file_row(slot, 3, "valid", word)])
+    assert again == relabelled
+    assert ProductionObservation.objects.filter(pk=stored.pk, is_current=True).exists()
+    curtailed = _upload(system, plant, [_file_row(slot, 2, "curtailed", word)])
     assert curtailed["created"] == 1
     assert ProductionObservation.objects.get(pk=curtailed["ids"][0]).quality == "curtailed"
     direct = _post(
@@ -285,7 +286,9 @@ def test_status_and_source_cells_are_stored_as_written(
     for field, value in (("quality_label", True), ("source_label", "manual")):
         row = _file_row(slot, 2, "curtailed", word) | {field: value}
         response = client.post(
-            base + "preview/", batch | {"observations": [row]}, content_type="application/json"
+            base + "changes/",
+            batch | {"changes": [row | {"action": "set", "expected_revision_id": edited.pk}]},
+            content_type="application/json",
         )
         assert response.status_code == 400
 
@@ -296,7 +299,9 @@ def test_a_downloaded_day_of_provider_values_with_one_corrected_hour_writes_one_
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    acquisition((config, provider(system, plant)))
+    values: list[str | None] = ["0"] * 9
+    values.extend(["24", "26", "28"] + ["0"] * 12)
+    acquisition((config, provider(system, plant)), values=values)
     day_start, _ = local_day_bounds(DAY, system.binding.timezone)
     corrected = day_start + timedelta(hours=10)
     incident(system, plant, corrected - timedelta(hours=1), corrected + timedelta(hours=2))
@@ -314,16 +319,11 @@ def test_a_downloaded_day_of_provider_values_with_one_corrected_hour_writes_one_
         for row in intervals
     ]
     assert len(downloaded) == 24
-    batch = {"configuration_id": plant.current_configuration_id, "unit": "MWh"}
-    unchanged = client.post(
-        base + "preview/",
-        batch | {"observations": downloaded},
-        content_type="application/json",
-    )
-    assert unchanged.status_code == 400
-    assert "This file changes no value." in unchanged.content.decode()
+    unchanged = _upload(system, plant, downloaded)
+    assert unchanged["created"] == 0
+    assert unchanged["existing"] == 24
     downloaded[10]["energy"] = 30
-    result = _upload(client, base, plant, downloaded)
+    result = _upload(system, plant, downloaded)
     assert (result["created"], result["count"]) == (1, 1)
     stored = ProductionObservation.objects.get(pk=result["ids"][0])
     assert (stored.starts_at, stored.energy_mwh, stored.quality, stored.source) == (
@@ -349,19 +349,16 @@ def test_an_energy_in_kilowatt_hours_equals_the_same_energy_in_megawatt_hours(
     provided, entered = day_start + timedelta(hours=10), day_start + timedelta(hours=11)
     saved = write(system, plant, [edit(entered, 1.23456)])["ids"][0]
     client, base = _production_api(system, plant)
-    batch = {"configuration_id": plant.current_configuration_id, "unit": "kWh"}
-    same = client.post(
-        base + "preview/",
-        batch | {"observations": [_file_row(provided, 1234.56, "valid", "Real-time (EPİAŞ)")]},
-        content_type="application/json",
+    same = _upload(
+        system, plant, [_file_row(provided, 1234.56, "valid", "Real-time (EPİAŞ)")], "kWh"
     )
-    assert same.status_code == 400
-    assert "This file changes no value." in same.content.decode()
-    kept = _upload(client, base, plant, [_file_row(entered, 1234.56, "valid", "meter")], "kWh")
+    assert same["created"] == 0
+    assert same["existing"] == 1
+    kept = _upload(system, plant, [_file_row(entered, 1234.56, "valid", "meter")], "kWh")
     assert kept == {"created": 0, "existing": 1, "count": 1, "ids": [saved]}
     assert _shown(client, base, provided)["effective"]["source_kind"] == "realtime_generation"
     last_digit = _file_row(provided, 1234.5600000000004, "valid", "Real-time (EPİAŞ)")
-    changed = _upload(client, base, plant, [last_digit], "kWh")
+    changed = _upload(system, plant, [last_digit], "kWh")
     assert changed["created"] == 1
     stored = ProductionObservation.objects.get(pk=changed["ids"][0])
     assert stored.energy_mwh == math.nextafter(1.23456, 2)
@@ -421,22 +418,20 @@ def test_preview_units_stale_token_and_missing_are_explicit(
     assert config is not None
     acquisition((config, provider(system, plant)), values=["0", None] + ["26"] * 22)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    result = preview_production(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=config.pk,
-        unit="kWh",
-        observations=[ObservationInput(start, start + timedelta(hours=1), 1500, source="csv")],
-    )
+    change = edit(start, 1500)
+    prepared = prepare_production_changes(config, "kWh", [change])
     assert not ProductionObservation.objects.exists()
-    assert result["changes"][0]["expected_revision_id"] is None
-    assert result["preview"][0]["current_energy_mwh"] == 0
-    assert result["preview"][0]["new_energy_mwh"] == 1.5
+    assert change.expected_revision_id is None
+    assert (
+        production_history(plant, start_date=DAY, end_date=DAY)["intervals"][0]["effective"][
+            "energy_mwh"
+        ]
+        == 0
+    )
+    assert prepared[0].energy_mwh == 1.5
     write(system, plant, [edit(start, 2)])
     with raises_code("production_revision_changed"):
-        write(system, plant, [ProductionChange(**result["changes"][0])], unit="kWh")
+        write(system, plant, [change], unit="kWh")
     history = production_history(plant, start_date=DAY, end_date=DAY)
     assert history["intervals"][1]["effective"] is None
     assert history["intervals"][1]["provider_originals"] == []
@@ -531,7 +526,7 @@ def test_api_permissions_and_validation(monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert (
         client.post(
-            base + "preview/",
+            base + "imports/",
             {
                 "configuration_id": plant.current_configuration_id,
                 "unit": "MWh",
@@ -682,7 +677,7 @@ def _current_cfg(plant: Plant) -> PlantConfiguration:
     return PlantConfiguration.objects.get(pk=cfg_id)
 
 
-def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
+def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -797,8 +792,8 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     assert (override_by_slot[slot10], override_by_slot[slot11]) == (7.0, 4.0)
     assert all(v == 0.0 for k, v in override_by_slot.items() if k not in (slot10, slot11))
 
-    # import_observations accepts a value at slot11 even though run 0 holds it.
-    imported = import_observations(
+    # enter_observations accepts a value at slot11 even though run 0 holds it.
+    imported = enter_observations(
         Member(sys2.member),
         sys2.tenant.pk,
         sys2.region.pk,
@@ -973,21 +968,22 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
     )
 
     # File supplies 10:30-11:00 (adjacent to run-0 10:00-10:30) and 12:30-13:00 (empty half).
-    preview = preview_production(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=cfg.pk,
-        unit="MWh",
-        observations=[
-            ObservationInput(h10_30, h11, 2.0, source="csv"),
-            ObservationInput(h12_30, h13, 2.0, source="csv"),
-        ],
+    preview = production_change_warnings(
+        cfg,
+        prepare_production_changes(
+            cfg,
+            "MWh",
+            [
+                edit(item.starts_at, item.energy, minutes=30)
+                for item in [
+                    ObservationInput(h10_30, h11, 2.0, source="csv"),
+                    ObservationInput(h12_30, h13, 2.0, source="csv"),
+                ]
+            ],
+            capture_revisions=True,
+        ),
     )
-    assert preview["warnings"] == [
-        {"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}
-    ]
+    assert preview == [{"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}]
 
     # After saving 10:30-11:00, both half hours of 10:00-11:00 have effective values.
     write(system, plant, [edit(h10_30, 2.0, minutes=30)])
@@ -1060,44 +1056,49 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
     )
 
     # Start boundary: previewing 11:30-12:00 warns because 10:00-11:00 suppresses 10:30-11:30.
-    preview_start = preview_production(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=cfg.pk,
-        unit="MWh",
-        observations=[ObservationInput(h11_30, h12, 2.0, source="csv")],
+    preview_start = production_change_warnings(
+        cfg,
+        prepare_production_changes(
+            cfg,
+            "MWh",
+            [
+                edit(item.starts_at, item.energy, minutes=30)
+                for item in [ObservationInput(h11_30, h12, 2.0, source="csv")]
+            ],
+            capture_revisions=True,
+        ),
     )
-    assert preview_start["warnings"] == [
-        {"code": "provider_hour_incomplete", "starts_at": h11, "ends_at": h12}
-    ]
+    assert preview_start == [{"code": "provider_hour_incomplete", "starts_at": h11, "ends_at": h12}]
 
     # End mirror: previewing 14:00-14:30 warns because 15:00-16:00 suppresses 14:30-15:30.
-    preview_end = preview_production(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=cfg.pk,
-        unit="MWh",
-        observations=[ObservationInput(h14, h14_30, 2.1, source="csv")],
+    preview_end = production_change_warnings(
+        cfg,
+        prepare_production_changes(
+            cfg,
+            "MWh",
+            [
+                edit(item.starts_at, item.energy, minutes=30)
+                for item in [ObservationInput(h14, h14_30, 2.1, source="csv")]
+            ],
+            capture_revisions=True,
+        ),
     )
-    assert preview_end["warnings"] == [
-        {"code": "provider_hour_incomplete", "starts_at": h14, "ends_at": h15}
-    ]
+    assert preview_end == [{"code": "provider_hour_incomplete", "starts_at": h14, "ends_at": h15}]
 
     # Control: reverted 17:00-18:00 leaves 17:30-18:30 eligible, completing 18:00-19:00.
-    preview_control = preview_production(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=cfg.pk,
-        unit="MWh",
-        observations=[ObservationInput(h18_30, h19, 2.2, source="csv")],
+    preview_control = production_change_warnings(
+        cfg,
+        prepare_production_changes(
+            cfg,
+            "MWh",
+            [
+                edit(item.starts_at, item.energy, minutes=30)
+                for item in [ObservationInput(h18_30, h19, 2.2, source="csv")]
+            ],
+            capture_revisions=True,
+        ),
     )
-    assert preview_control["warnings"] == []
+    assert preview_control == []
 
     # After saving both half hours, full-day history confirms the uncovered halves are empty.
     write(system, plant, [edit(h11_30, 2.0, minutes=30), edit(h14, 2.1, minutes=30)])

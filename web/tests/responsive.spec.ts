@@ -1,3 +1,4 @@
+import { serveImport } from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import type { components } from "../src/lib/schema";
@@ -236,26 +237,7 @@ async function setup(page: Page) {
             } satisfies components["schemas"]["ProductionHistoryOutput"],
         });
     });
-    await page.route("**/production/preview/", (route) => {
-        const observation = route.request().postDataJSON().observations[0];
-        return route.fulfill({
-            json: {
-                changes: [
-                    { ...observation, action: "set", expected_revision_id: 1 },
-                ],
-                preview: [
-                    {
-                        starts_at: observation.starts_at,
-                        ends_at: observation.ends_at,
-                        current_energy_mwh: 1.2,
-                        new_energy_mwh: 2.4,
-                        corrected: true,
-                    },
-                ],
-                warnings: [],
-            },
-        });
-    });
+    await serveImport(page);
 }
 
 function misplacedControls(page: Page) {
@@ -635,35 +617,25 @@ for (const width of [320, 390, 768, 1440]) {
                     .click();
                 await page
                     .getByRole("button", {
-                        name: "Import CSV",
+                        name: "Import a file",
                         exact: true,
                     })
                     .click();
                 await expect(
-                    page.getByLabel("CSV file", { exact: true }),
+                    page.locator("#production-import input"),
                 ).toBeVisible();
-                await page
-                    .getByLabel("CSV file", { exact: true })
-                    .setInputFiles({
-                        name: "production.csv",
-                        mimeType: "text/csv",
-                        buffer: Buffer.from(
-                            "starts_at,ends_at,energy_kwh,quality,source\n2026-01-07T10:00:00+03:00,2026-01-07T11:00:00+03:00,2400,valid,meter",
-                        ),
-                    });
-                await page
-                    .getByRole("button", {
-                        name: "Preview",
-                        exact: true,
-                    })
-                    .click();
-                const preview = page.locator(".production-preview-table");
+                await page.locator("#production-import input").setInputFiles({
+                    name: "production.csv",
+                    mimeType: "text/csv",
+                    buffer: Buffer.from(
+                        "starts_at,ends_at,energy_kwh,quality,source\n2026-01-07T10:00:00+03:00,2026-01-07T11:00:00+03:00,2400,valid,meter",
+                    ),
+                });
+                const preview = page.locator(".import-review");
                 await expect(
-                    preview.getByRole("cell", { name: "1.2", exact: true }),
+                    preview.getByText("1.2 MW", { exact: true }),
                 ).toBeVisible();
-                await expect(
-                    preview.getByRole("cell", { name: "2.4", exact: true }),
-                ).toBeVisible();
+                await expect(preview.getByText(/2400 kWh/)).toBeVisible();
                 expect(
                     await preview.evaluate(
                         (element) => element.scrollWidth - element.clientWidth,
@@ -682,11 +654,9 @@ for (const width of [320, 390, 768, 1440]) {
                     );
                 });
                 await expect(
-                    preview.getByRole("cell", { name: "1.2", exact: true }),
+                    preview.getByText("1.2 MW", { exact: true }),
                 ).toBeInViewport();
-                await expect(
-                    preview.getByRole("cell", { name: "2.4", exact: true }),
-                ).toBeInViewport();
+                await expect(preview.getByText(/2400 kWh/)).toBeInViewport();
                 await page.screenshot({
                     path: testInfo.outputPath("production-import.png"),
                     fullPage: false,

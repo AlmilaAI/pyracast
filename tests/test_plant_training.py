@@ -26,7 +26,7 @@ from pyracast.plants.models import (
 from pyracast.plants.numerics import FitResult, fit_calibration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.training import LEASE_DURATION, pending_calibration_ids, run_calibration
 from pyracast.regions.models import Region
 from pyracast.solar import DAYLIGHT_POLICY
@@ -34,6 +34,7 @@ from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, ready_run, request_run, snapshot_for
 from tests.support.plant_training import actual_snapshot_for, history
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -332,7 +333,7 @@ def test_meter_native_intervals_are_frozen_before_hourly_fitting(
     stored_again(source)
     start = datetime.fromisoformat(source.normalized_intervals[0]["start"])
     assert plant.current_configuration_id is not None
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
