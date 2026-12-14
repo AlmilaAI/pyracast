@@ -32,3 +32,7 @@ def setup_plant(
     )
     assert response.status_code == 201, response.content
     return client, base, response.json()
+
+
+def layout_codes(parameters: dict[str, Any]) -> list[str]:
+    return [reason["code"] for reason in parameters["forecast_reasons"] if reason["first_day"]]

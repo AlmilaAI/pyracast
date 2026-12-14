@@ -13,6 +13,9 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
   and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
   tracker assumptions stay read-only and are corrected through support).
+- The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
+  Missing production data appears alongside dated layout problems, including a file needed after approval.
+  Administrators can correct inputs. Viewers see who can act. Approval alone does not promise a forecast.
 - The location, its plant, its technical details, its initial capacity/layout/equipment rows and its initial
   licence-and-sales row are created in one atomic transaction (`register_plant` → `create_plant`); an optional
   licensed EIC code is proposed in the same transaction without connecting until accepted

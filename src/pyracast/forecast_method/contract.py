@@ -155,6 +155,7 @@ class DayDiagnostics:
     blend_mwh: float | None  # sum of the finite hard-capped blend hours of the day
     analog_history_hours: int
     meter_days: int  # plant-local days up to D-2 with at least one meter hour
+    member_meter_counts: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -1,32 +1,30 @@
 # Issuing the forecast
 
-Each morning `src/pyracast/method_forecasts/` issues the customer forecast per plant for today, tomorrow and
-the day after; the method itself is in [FORECAST_METHOD.md](../FORECAST_METHOD.md#weather-to-power-chain).
+Each morning `src/pyracast/method_forecasts/` issues [forecasts](../FORECAST_METHOD.md#weather-to-power-chain)
+per plant for today and the following two days.
 
 ## When a morning runs
-- One predicate (`pyracast.plants.layout.layout_refusal`) governs every forecast reader: a plant is served
-  once every row has computable fixed (with declared azimuth) or single-axis arrays, meets its meter basis's
-  cap and equipment rules, has forecast details in its current weather cell, and is approved in a supported
-  time zone.
-- Outside live priority, `reconcile` writes method facts automatically once a hosted weather run is held at
-  the cell (`altitude_m` from the earliest-fetched run, `history_from` from the start date within the past
-  year or carried and clamped on a move). Facts apply by current cell (returning reuses that cell's latest
-  revision whole); platform administrators may still correct either value as a person revision.
-- Before requesting morning weather, the runtime checks whether daylight meter hours paired with held weather
-  history can reach the method's thresholds for any checked target day; if not, it skips provider requests,
-  writes refusal rows at the window's end, records the check and stays on its ordinary schedule for catch-ups.
-- `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for every computable layout;
-  `methodissue_slot_day_uniq` enforces one row per plant, slot and target day.
-- Unmodelled declarations stop before compute with one `LAYOUT_REFUSALS` status (`UNSUPPORTED_MOUNTING`,
-  `UNDECLARED_ARRAY_DIRECTION`, `UNSUPPORTED_EXPORT_LIMIT`, `MISSING_INVERTER_CAPACITY`,
-  `UNSUPPORTED_SITE_EQUIPMENT`; unknown equipment is assumed absent). A refused job ends `failed` without
-  retries, alarms (`failed_method_jobs`, `tomorrow_missing`) or same-day requeue; refused and warming-up
-  plants appear under non-alarm `plants_not_forecast_yet`. `tomorrow_missing` alarms only after a plant's
-  first live paid issue at its current location.
-- Each morning has one job at a fixed UTC reference (`src/pyracast/update_clock.py`): window checks, then
-  catch-ups that can still issue a missing day. A location change ends the job; committed issues stay.
-- A morning missed in downtime still runs until the reference's local midnight; missed checks collapse into
-  the one due check, so an unfinished job can run its final check late that day.
+- Approved plants need a supported time zone and current-cell facts. Every dated layout must pass
+  `pyracast.plants.layout.layout_refusal` with computable fixed arrays with declared azimuth or single-axis
+  arrays, compatible equipment and a valid meter cap. Unknown equipment is assumed absent.
+- Before the first live paid issue, `src/pyracast/method_forecasts/readiness.py` explains delays to
+  customers, the console and delivery health. Missing production follows the planner's `meter_evidence`
+  in `weather_history_eligibility.py`. Evidence can precede usable hours.
+- Outside live priority, `reconcile` takes `altitude_m` from the cell's earliest-fetched weather run and
+  clamps `history_from` to the past year from production start or the previous location. Returning reuses
+  that cell's latest revision. Platform administrators can correct both values.
+- If daylight meter hours paired with held weather cannot qualify any target, the guard skips requests,
+  records the check, writes refusals at window end and keeps scheduled catch-ups.
+- Short-history refusals store preliminary `diagnostics["history_coverage"]` or measured per-member
+  `diagnostics["history_progress"]`. Reads show the local check date and paired counts only if the latest
+  live check here matches configuration, capacity and facts.
+- `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for computable layouts.
+  `methodissue_slot_day_uniq` allows one row per plant, slot and target day.
+- A `LAYOUT_REFUSALS` status stops calculation without retry, same-day requeue or alarms. Refused and
+  warming plants appear under [plants_not_forecast_yet](delivery-health-check.md).
+- One job per morning follows a UTC reference (`src/pyracast/update_clock.py`). Window checks precede
+  catch-ups for missing days. Moving ends the job and preserves issues. After downtime, missed checks
+  collapse into one due check until local midnight.
 - Each check is paid at most once, by the fresh claim that starts it (recorded before any request). Reclaiming
   an interrupted check stays unpaid: it replays a saved attempt, even past its label deadline; without one it
   leaves a later check to a fresh claim or recomputes the final check from held weather.

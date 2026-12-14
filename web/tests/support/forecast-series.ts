@@ -36,6 +36,7 @@ export function publishedForecast(resolution: 30 | 60) {
     }));
     return {
         ...answer("PlantForecastOutput", {
+            forecast_reasons: [],
             date: methodDate,
             timezone: region.timezone,
             freshness: "fresh",

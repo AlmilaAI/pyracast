@@ -1790,6 +1790,42 @@ export interface components {
             /** Format: date-time */
             slot_at: string | null;
         };
+        /**
+         * @description * `workspace_admin` - Workspace Admin
+         *     * `platform_admin` - Platform Admin
+         *     * `none` - None
+         * @enum {string}
+         */
+        ForecastReasonActorEnum: "workspace_admin" | "platform_admin" | "none";
+        ForecastReasonOutput: {
+            code: components["schemas"]["ForecastWaitCodeEnum"];
+            actor: components["schemas"]["ForecastReasonActorEnum"];
+            /** Format: date */
+            first_day: string | null;
+            missing_field:
+                | (
+                      | components["schemas"]["MissingPowerFieldEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            mount_kind:
+                | (
+                      | components["schemas"]["MountKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            other_description: string | null;
+            storage_present: boolean | null;
+            other_generation_present: boolean | null;
+            remedy:
+                | (
+                      | components["schemas"]["ProductionDataRemedyEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            after_approval: boolean | null;
+            progress: components["schemas"]["HistoryProgressOutput"] | null;
+        };
         /** @description Which forecast the answer shows: chosen automatically by `rule`, or by the reader. */
         ForecastSelectionOutput: {
             mode: components["schemas"]["SelectionModeEnum"];
@@ -1803,19 +1839,33 @@ export interface components {
             options: components["schemas"]["ForecastOptionOutput"][];
         };
         /**
-         * @description * `unsupported_mounting` - Unsupported mounting
-         *     * `undeclared_array_direction` - Array direction not declared
-         *     * `unsupported_export_limit` - Unsupported export limit
-         *     * `missing_inverter_capacity` - Inverter capacity not known
-         *     * `unsupported_site_equipment` - Unsupported site equipment
+         * @description * `missing_inverter_capacity` - Missing Inverter Capacity
+         *     * `export_limit_not_known` - Export Limit Not Known
+         *     * `undeclared_array_direction` - Undeclared Array Direction
+         *     * `unsupported_mounting` - Unsupported Mounting
+         *     * `export_limit_zero` - Export Limit Zero
+         *     * `export_limit_below_inverter_capacity` - Export Limit Below Inverter Capacity
+         *     * `unsupported_site_equipment` - Unsupported Site Equipment
+         *     * `no_production_data` - No Production Data
+         *     * `in_review` - In Review
+         *     * `waiting_for_weather_data` - Waiting For Weather Data
+         *     * `downloading_weather_history` - Downloading Weather History
+         *     * `gathering_history` - Gathering History
          * @enum {string}
          */
-        ForecastUnavailableReasonEnum:
-            | "unsupported_mounting"
-            | "undeclared_array_direction"
-            | "unsupported_export_limit"
+        ForecastWaitCodeEnum:
             | "missing_inverter_capacity"
-            | "unsupported_site_equipment";
+            | "export_limit_not_known"
+            | "undeclared_array_direction"
+            | "unsupported_mounting"
+            | "export_limit_zero"
+            | "export_limit_below_inverter_capacity"
+            | "unsupported_site_equipment"
+            | "no_production_data"
+            | "in_review"
+            | "waiting_for_weather_data"
+            | "downloading_weather_history"
+            | "gathering_history";
         FoundPlantCodeProposalOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -1840,6 +1890,17 @@ export interface components {
          * @enum {string}
          */
         GridLevelEnum: "transmission" | "distribution";
+        HistoryProgressOutput: {
+            basis: components["schemas"]["ProgressBasisEnum"];
+            meter_days: number;
+            required_meter_days: number;
+            meter_hours: number;
+            required_meter_hours: number;
+            daylight_hours: number | null;
+            required_daylight_hours: number;
+            /** Format: date */
+            as_of: string;
+        };
         IncidentBeforeOutput: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2185,6 +2246,20 @@ export interface components {
                   )
                 | null;
         };
+        /**
+         * @description * `licence_power` - Licence Power
+         *     * `agreement_power` - Agreement Power
+         *     * `export_limit` - Export Limit
+         *     * `inverter_capacity` - Inverter Capacity
+         *     * `agreement_and_export_limit` - Agreement And Export Limit
+         * @enum {string}
+         */
+        MissingPowerFieldEnum:
+            | "licence_power"
+            | "agreement_power"
+            | "export_limit"
+            | "inverter_capacity"
+            | "agreement_and_export_limit";
         /**
          * @description * `roof` - On a roof
          *     * `ground_fixed` - On land, fixed
@@ -2931,6 +3006,7 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
             /** Format: date-time */
             as_of: string;
@@ -2991,12 +3067,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            forecast_unavailable_reason:
-                | (
-                      | components["schemas"]["ForecastUnavailableReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
+            forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             /** Format: date */
             production_start: string;
         };
@@ -3171,6 +3242,30 @@ export interface components {
             /** @default false */
             confirm_implausible?: boolean;
         };
+        /**
+         * @description * `market_code` - Market Code
+         *     * `production_file` - Production File
+         *     * `production_file_or_market_code` - Production File Or Market Code
+         *     * `market_code_connect` - Market Code Connect
+         *     * `market_code_correct` - Market Code Correct
+         *     * `market_code_review` - Market Code Review
+         *     * `market_code_held` - Market Code Held
+         *     * `market_code_checking` - Market Code Checking
+         *     * `market_code_connecting` - Market Code Connecting
+         *     * `awaiting_market_readings` - Awaiting Market Readings
+         * @enum {string}
+         */
+        ProductionDataRemedyEnum:
+            | "market_code"
+            | "production_file"
+            | "production_file_or_market_code"
+            | "market_code_connect"
+            | "market_code_correct"
+            | "market_code_review"
+            | "market_code_held"
+            | "market_code_checking"
+            | "market_code_connecting"
+            | "awaiting_market_readings";
         ProductionDayOutput: {
             /** Format: date */
             date: string;
@@ -3371,6 +3466,12 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
         };
+        /**
+         * @description * `measured` - Measured
+         *     * `preliminary` - Preliminary
+         * @enum {string}
+         */
+        ProgressBasisEnum: "measured" | "preliminary";
         ProviderIntervalOutput: {
             /** Format: date-time */
             starts_at: string;
@@ -3644,13 +3745,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            forecast_unavailable_reason:
-                | (
-                      | components["schemas"]["ForecastUnavailableReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            forecast_unavailable_reasons: components["schemas"]["ForecastUnavailableReasonEnum"][];
+            forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             not_known: components["schemas"]["RegistrationNotKnownEnum"][];
             warnings: components["schemas"]["RegistrationWarningEnum"][];
         };

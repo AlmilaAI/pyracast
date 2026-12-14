@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { expect, test } from "@playwright/test";
 import type { Plant } from "../src/lib/api";
 import {
@@ -11,7 +12,7 @@ const parameters = {
     inverter_capacity_mw: 4,
     measurement_basis: "net_export",
     mounting_type: "fixed",
-    forecast_unavailable_reason: "undeclared_array_direction",
+    forecast_reasons: [reasonFor("undeclared_array_direction", "2025-10-01")],
     production_start: "2025-10-01",
 } satisfies NonNullable<Plant["parameters"]>;
 

@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
@@ -213,47 +214,57 @@ function buildMockPreview(body: PreviewPayload) {
                       ];
                   })();
 
-    const forecast_unavailable_reasons: string[] = [];
-    if (body.mount_card === "other") {
-        forecast_unavailable_reasons.push("unsupported_mounting");
-    }
+    const forecast_reasons = [];
+    const start = body.production_start;
+    if (isOwnSite && inverter_capacity_mw === null)
+        forecast_reasons.push(
+            reasonFor("missing_inverter_capacity", start, {
+                actor: "workspace_admin",
+                missing_field:
+                    export_limit_mw === null
+                        ? "agreement_and_export_limit"
+                        : "agreement_power",
+            }),
+        );
+    if (!isOwnSite && export_limit_mw === null)
+        forecast_reasons.push(
+            reasonFor("export_limit_not_known", start, {
+                actor: "workspace_admin",
+                missing_field: isLicensed ? "licence_power" : "agreement_power",
+            }),
+        );
     if (
         arrays.some(
             (a) =>
-                (a.field_sources as Record<string, "assumed">).azimuth ===
+                (a.field_sources as Record<string, string>).azimuth ===
                 "assumed",
         )
-    ) {
-        forecast_unavailable_reasons.push("undeclared_array_direction");
-    }
-    if (measurement_basis === "net_export") {
-        if (export_limit_mw === null || export_limit_mw <= 0) {
-            forecast_unavailable_reasons.push("unsupported_export_limit");
-        }
-        if (body.site_equipment !== "none") {
-            forecast_unavailable_reasons.push("unsupported_site_equipment");
-        }
-    } else {
-        if (inverter_capacity_mw === null || inverter_capacity_mw <= 0) {
-            forecast_unavailable_reasons.push("missing_inverter_capacity");
-        }
-        if (
-            export_limit_mw !== null &&
-            ((inverter_capacity_mw !== null &&
-                export_limit_mw < inverter_capacity_mw) ||
-                (inverter_capacity_mw === null && export_limit_mw <= 0))
-        ) {
-            forecast_unavailable_reasons.push("unsupported_export_limit");
-        }
-        if (
-            body.site_equipment === "storage" ||
-            body.site_equipment === "both"
-        ) {
-            forecast_unavailable_reasons.push("unsupported_site_equipment");
-        }
-    }
-    const forecast_unavailable_reason = forecast_unavailable_reasons[0] ?? null;
-
+    )
+        forecast_reasons.push(
+            reasonFor("undeclared_array_direction", start, {
+                actor: "workspace_admin",
+            }),
+        );
+    if (!isLicensed || !body.eic)
+        forecast_reasons.push(
+            reasonFor("no_production_data", null, {
+                actor: "workspace_admin",
+                remedy: isLicensed ? "market_code" : "production_file",
+                after_approval: !isLicensed,
+            }),
+        );
+    if (body.mount_card === "other")
+        forecast_reasons.push(
+            reasonFor("unsupported_mounting", start, { mount_kind: "other" }),
+        );
+    if (export_limit_mw === 0)
+        forecast_reasons.push(reasonFor("export_limit_zero", start));
+    if (
+        body.site_equipment === "storage" ||
+        body.site_equipment === "both" ||
+        (!isOwnSite && body.site_equipment === "other_generation")
+    )
+        forecast_reasons.push(reasonFor("unsupported_site_equipment", start));
     const not_known: string[] = [];
     if (isOwnSite && inverter_capacity_mw === null)
         not_known.push("inverter_capacity");
@@ -273,8 +284,7 @@ function buildMockPreview(body: PreviewPayload) {
         seller_source,
         grid_level,
         grid_level_source,
-        forecast_unavailable_reason,
-        forecast_unavailable_reasons,
+        forecast_reasons,
         not_known,
         warnings: [],
     };
@@ -318,8 +328,10 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                 measurement_basis: preview.measurement_basis,
                 mounting_type:
                     body.mount_card === "tracker" ? "tracking" : null,
-                forecast_unavailable_reason:
-                    preview.forecast_unavailable_reason,
+                forecast_reasons: [
+                    ...preview.forecast_reasons,
+                    reasonFor("in_review", null, { actor: "platform_admin" }),
+                ],
                 production_start: body.production_start,
             },
             market_code: null,
@@ -665,15 +677,13 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Piyasa (EIC) kodu: sayaç verileri için gerekir; Ayarlar → Teknik bilgiler"
-                    : "Market (EIC) code: needed for meter readings; Settings → Technical details",
+                    ? "Henüz üretim verisi yok. Ayarlar → Teknik bilgiler bölümünden piyasa (EIC) kodunu ekleyin."
+                    : "No production data yet. Add the market (EIC) code in Settings → Technical details.",
             ),
         ).toBeVisible();
         await page
             .getByRole("button", {
-                name: tr
-                    ? "Değiştir: Piyasa (EIC) kodu"
-                    : "Change: Market (EIC) code",
+                name: tr ? "Ekle: Piyasa (EIC) kodu" : "Add: Market (EIC) code",
             })
             .click();
         await expect(page.locator('input[name="eic"]')).toBeFocused();
@@ -687,8 +697,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
-                    : "Forecasts start once Pyracast approves the plant and has its production data.",
+                    ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
+                    : "After approval, forecasts wait for enough production and weather history.",
             ),
         ).toBeVisible();
 
@@ -872,6 +882,13 @@ for (const language of ["en", "tr"] as const) {
                     ? "Tahminler bunları beklemez."
                     : "Forecasts do not wait for them.",
             ),
+        ).toHaveCount(0);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın."
+                    : "No production data yet. After approval, import a production file on the Production screen.",
+            ),
         ).toBeVisible();
     });
 
@@ -940,6 +957,16 @@ for (const language of ["en", "tr"] as const) {
                 tr
                     ? "Noktasız 1200 yazın ya da MW seçin."
                     : "Write 1200 without the dot, or choose MW.",
+            ),
+        ).toBeVisible();
+        await dcInput.fill("1.200.000");
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await expect(
+            page.getByText(
+                tr ? "Noktasız 1200000 yazın." : "Write 1200000 without dots.",
+                { exact: true },
             ),
         ).toBeVisible();
         await expect(
@@ -1026,8 +1053,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
-                    : "Forecasts start once Pyracast approves the plant and has its production data.",
+                    ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
+                    : "After approval, forecasts wait for enough production and weather history.",
             ),
         ).toHaveCount(0);
         await page
@@ -1536,7 +1563,7 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     ).toBeEnabled();
 });
 
-test("V2, V5, V6, V8: pending page separates own-site agreement power from assumed inverter capacity, marks Meter point Assumed, lists missing facts, and shows all refusal reasons", async ({
+test("pending page distinguishes the agreement from the assumed inverter and meter point", async ({
     page,
 }) => {
     await setupRegistrationMock(page);
@@ -1601,8 +1628,12 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
     await expect(page.locator(".pending-plant-summary")).not.toContainText(
         "(assumed)",
     );
+});
 
-    // 2. Licensed plant without EIC: V5 lists missing Market (EIC) code with link and omits "Forecasts do not wait for them."
+test("a missing market code has one Add action after sending", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
     await page.getByLabel("Latitude (°)").fill("39.1");
@@ -1631,14 +1662,22 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
         page
             .locator(".pending-plant-summary")
             .getByText(
-                "Market (EIC) code: needed for meter readings; Settings → Technical details",
+                "No production data yet. Add the market (EIC) code in Settings → Technical details.",
             ),
     ).toBeVisible();
     await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
         0,
     );
 
-    // 3. "Something else" + unknown export limit: V6 shows BOTH refusal notices on Pending page.
+    await expect(
+        page.getByRole("button", { name: "Add: Market (EIC) code" }),
+    ).toHaveText("Add");
+});
+
+test("pending mounting and power refusals both identify their date", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
     await page.getByLabel("Latitude (°)").fill("37.4");
@@ -1673,12 +1712,12 @@ test("V2, V5, V6, V8: pending page separates own-site agreement power from assum
 
     await expect(
         page.getByText(
-            "No forecast for this mounting yet. Pyracast will read your description.",
+            "From 1 October 2025: No forecast for this mounting yet. Pyracast will read your description.",
         ),
     ).toBeVisible();
     await expect(
         page.getByText(
-            "No forecasts until you enter the power in the connection agreement (grid export limit) in Settings → Technical details.",
+            "From 1 October 2025: No forecasts until you enter the power in the connection agreement (grid export limit) in Settings → Technical details.",
         ),
     ).toBeVisible();
 });
@@ -2009,8 +2048,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Pyracast santrali onaylayıp üretim verisini aldığında tahminler başlar."
-                    : "Forecasts start once Pyracast approves the plant and has its production data.",
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın."
+                    : "No production data yet. After approval, import a production file on the Production screen.",
             ),
         ).toBeVisible();
     });
@@ -2080,7 +2119,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     await expect(mountRow).not.toContainText(/south/i);
     await expect(
         page.getByText(
-            "Forecasts start once Pyracast approves the plant and has its production data.",
+            "After approval, forecasts wait for enough production and weather history.",
         ),
     ).toHaveCount(0);
     await page.reload();
@@ -2192,114 +2231,6 @@ test("failed inline override refresh keeps the entered value on the row and expl
     await tiltRow.getByRole("button", { name: "Try again" }).click();
     await expect(tiltRow.getByRole("alert")).toHaveCount(0);
     await expect(tiltRow).toContainText("20°");
-});
-
-test("missing market code waits for the code query and uses Add on the pending page", async ({
-    page,
-}) => {
-    let holdCode = false;
-    const codeGate: { release: (() => void) | null } = { release: null };
-    let codeStatus = 200;
-    let codeResponse = {
-        connection: { state: "none" },
-        proposal: { state: "none" },
-        version: "v1",
-    };
-
-    await setupRegistrationMock(page);
-    await page.route("**/plants/*/code/", async (route) => {
-        if (holdCode) {
-            holdCode = false;
-            await new Promise<void>((resolve) => {
-                codeGate.release = resolve;
-            });
-        }
-        return route.fulfill({ status: codeStatus, json: codeResponse });
-    });
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/");
-    await page.getByRole("button", { name: "Add plant" }).click();
-    await page.getByLabel("Latitude (°)").fill("39.2");
-    await page.getByLabel("Longitude (°)").fill("33.2");
-    await page
-        .getByLabel("Plant name", { exact: true })
-        .fill("Code Query Wait");
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On land, sun-tracking/).check();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/^Licensed/).check();
-    await page.getByLabel(/The plant's own company/).check();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("10");
-    await page.getByLabel("Enter power (MW)").check();
-    await page.locator('input[name="permitted_power_text"]').fill("8");
-    await page
-        .getByLabel("When did the plant start producing?")
-        .fill("2025-10-01");
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // Hold the /code/ query open while landing on the pending page.
-    holdCode = true;
-    await page.getByRole("button", { name: "Send for approval" }).click();
-    await expect(page).toHaveURL(/\/plants\/\d+\//);
-    await expect(
-        page.getByText("Waiting for approval by Pyracast."),
-    ).toBeVisible();
-    await expect.poll(() => codeGate.release !== null).toBe(true);
-
-    const neededText =
-        "Market (EIC) code: needed for meter readings; Settings → Technical details";
-    await expect(page.getByText(neededText)).toHaveCount(0);
-    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
-        0,
-    );
-
-    // Answer with no connection and no proposal: now the missing-code line appears with "Add".
-    const finishPending = codeGate.release;
-    codeGate.release = null;
-    finishPending?.();
-    await expect(page.getByText(neededText)).toBeVisible();
-    const addButton = page.getByRole("button", {
-        name: "Add: Market (EIC) code",
-    });
-    await expect(addButton).toHaveText("Add");
-    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
-        0,
-    );
-
-    // Reload with /code/ failing: wait for the failed response before checking and reloading again.
-    codeStatus = 500;
-    const failedCode = page.waitForResponse(
-        (response) =>
-            response.url().includes("/code/") && response.status() === 500,
-    );
-    await page.reload();
-    await (await failedCode).finished();
-    await expect(
-        page.getByText("Waiting for approval by Pyracast."),
-    ).toBeVisible();
-    await expect(page.getByText(neededText)).toHaveCount(0);
-    await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
-        0,
-    );
-
-    // Reload with an active proposal: missing-code line stays hidden and Forecasts do not wait appears.
-    codeStatus = 200;
-    codeResponse = {
-        connection: { state: "none" },
-        proposal: {
-            state: "checking",
-            id: 7,
-            code: "40W0000000000014",
-        } as unknown as { state: "none" },
-        version: "v2",
-    };
-    await page.reload();
-    await expect(
-        page.getByText("Forecasts do not wait for them."),
-    ).toBeVisible();
-    await expect(page.getByText(neededText)).toHaveCount(0);
 });
 
 test("changing mount card from land to roof from Review keeps MW and sends megawatts", async ({
@@ -2570,12 +2501,19 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bu ölçüm noktasında tahmin almak için inverter gücünü girin."
-                    : "Enter the inverter capacity to receive forecasts for this meter point.",
+                    ? "Bu ölçüm noktası için inverter gücünü girin; tahminler bunu bekler."
+                    : "Enter the inverter capacity for this meter point; forecasts wait for it.",
             ),
         ).toHaveCount(0);
         await expect(page.locator(".review-not-known-list")).toHaveCount(0);
 
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın."
+                    : "No production data yet. After approval, import a production file on the Production screen.",
+            ),
+        ).toBeVisible();
         // Notice Change opens Size step at the connection agreement power question.
         await page
             .locator(".notice")
@@ -3102,6 +3040,13 @@ for (const language of ["en", "tr"] as const) {
             }),
         ).toBeVisible();
 
+        await expect(
+            page
+                .locator(".pending-plant-summary dd")
+                .getByText(tr ? "Henüz bilinmiyor" : "Not known yet", {
+                    exact: true,
+                }),
+        ).toBeVisible();
         const pendingLine = tr
             ? "Şebekeye veriş sınırı: henüz bilinmiyor — Ayarlar → Teknik bilgiler"
             : "Grid export limit: not known yet — Settings → Technical details";
@@ -3615,129 +3560,148 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.getByText(updating)).toHaveCount(0);
     });
 
-    test(`assumed inverter capacity and grid export limit offer Change opening step 4 at their question (${language})`, async ({
-        page,
-    }) => {
-        await setupRegistrationMock(page, { language });
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.goto("/app/w/1/");
-        await page
-            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
-            .click();
-        await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.9");
-        await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.1");
-        await page
-            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
-            .fill("Assumed Change Roof");
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
-        await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
-        await page.getByLabel(tr ? /^Güney$/ : /^South$/).check();
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
-        await page
-            .getByLabel(
-                tr
-                    ? /Lisanssız, enerjiyi önce kendi tesisi kullanıyor/
-                    : /Unlicensed, its own site uses the energy first/,
-            )
-            .check();
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
-        await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
-            .fill("1200");
-        await page
-            .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
-            .check();
-        await page.locator('input[name="permitted_power_text"]').fill("1000");
-        await page
-            .locator('input[name="surplus_to_grid"][value="yes"]')
-            .check();
-        await page
-            .getByLabel(
-                tr
-                    ? "Santral ne zaman üretime başladı?"
-                    : "When did the plant start producing?",
-            )
-            .fill("2025-10-01");
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
+    for (const width of [390, 1280])
+        test(`assumed inverter capacity and grid export limit offer Change opening step 4 at their question (${language}, ${width})`, async ({
+            page,
+        }) => {
+            await setupRegistrationMock(page, { language });
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto("/app/w/1/");
+            await page
+                .getByRole("button", {
+                    name: tr ? "Santral ekle" : "Add plant",
+                })
+                .click();
+            await page
+                .getByLabel(tr ? "Enlem (°)" : "Latitude (°)")
+                .fill("40.9");
+            await page
+                .getByLabel(tr ? "Boylam (°)" : "Longitude (°)")
+                .fill("29.1");
+            await page
+                .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+                .fill("Assumed Change Roof");
+            await page
+                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+                .click();
+            await page.getByLabel(tr ? /Çatıda/ : /On a roof/).check();
+            await page.getByLabel(tr ? /^Güney$/ : /^South$/).check();
+            await page
+                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+                .click();
+            await page
+                .getByLabel(
+                    tr
+                        ? /Lisanssız, enerjiyi önce kendi tesisi kullanıyor/
+                        : /Unlicensed, its own site uses the energy first/,
+                )
+                .check();
+            await page
+                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+                .click();
+            await page
+                .getByLabel(
+                    tr
+                        ? "Panellerin toplam gücü (DC)"
+                        : "Total panel power (DC)",
+                )
+                .fill("1200");
+            await page
+                .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
+                .check();
+            await page
+                .locator('input[name="permitted_power_text"]')
+                .fill("1000");
+            await page
+                .locator('input[name="surplus_to_grid"][value="yes"]')
+                .check();
+            await page
+                .getByLabel(
+                    tr
+                        ? "Santral ne zaman üretime başladı?"
+                        : "When did the plant start producing?",
+                )
+                .fill("2025-10-01");
+            await page
+                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+                .click();
 
-        const inverterRow = page.locator(".review-row").filter({
-            has: page.locator("dt", {
-                hasText: tr ? /^İnverter gücü$/ : /^Inverter capacity$/,
-            }),
-        });
-        await expect(inverterRow).toContainText(
-            tr
-                ? "Bağlantı anlaşmasından alındı; farklıysa sonra Ayarlar'da düzeltin."
-                : "Taken from the connection agreement; edit separately in Settings later.",
-        );
-        await expect(
-            inverterRow.getByRole("button", {
+            const inverterRow = page.locator(".review-row").filter({
+                has: page.locator("dt", {
+                    hasText: tr ? /^İnverter gücü$/ : /^Inverter capacity$/,
+                }),
+            });
+            await expect(inverterRow).toContainText(
+                tr
+                    ? "Bağlantı anlaşmasındaki güçten alındı. Farklıysa gönderdikten sonra Ayarlar'da düzeltin."
+                    : "From the power in the connection agreement. If it differs, correct it in Settings after sending.",
+            );
+            await expect(
+                inverterRow.getByRole("button", {
+                    name: tr
+                        ? "Değiştir: İnverter gücü"
+                        : "Change: Inverter capacity",
+                }),
+            ).toHaveCount(0);
+            const changeInverter = inverterRow.getByRole("button", {
                 name: tr
-                    ? "Değiştir: İnverter gücü"
-                    : "Change: Inverter capacity",
-            }),
-        ).toHaveCount(0);
-        const changeInverter = inverterRow.getByRole("button", {
-            name: tr
-                ? "Değiştir: Bağlantı anlaşmasındaki güç"
-                : "Change: Power in the connection agreement",
-        });
-        await expect(changeInverter).toBeVisible();
-        await changeInverter.click();
-        await expect(
-            page.locator('input[name="permitted_power_text"]'),
-        ).toBeFocused();
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
-        await expect(
-            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
-        ).toBeVisible();
+                    ? "Anlaşma gücünü değiştir"
+                    : "Change the agreement power",
+            });
+            await expect(changeInverter).toBeVisible();
+            expect(
+                await page.evaluate(
+                    () => document.documentElement.scrollWidth <= innerWidth,
+                ),
+            ).toBe(true);
+            expect(await accessibilityViolations(page, "main")).toEqual([]);
+            await changeInverter.click();
+            await expect(
+                page.locator('input[name="permitted_power_text"]'),
+            ).toBeFocused();
+            await page
+                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+                .click();
+            await expect(
+                page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
+            ).toBeVisible();
 
-        const exportLimitRow = page.locator(".review-row").filter({
-            has: page.locator("dt", {
-                hasText: tr ? /^Şebekeye veriş sınırı$/ : /^Grid export limit$/,
-            }),
-        });
-        await expect(exportLimitRow).toContainText(
-            tr
-                ? "Anlaşma ve fazla enerjiden alındı; farklıysa sonra Ayarlar'da düzeltin."
-                : "Taken from the agreement and surplus; edit separately in Settings later.",
-        );
-        await expect(
-            exportLimitRow.getByRole("button", {
+            const exportLimitRow = page.locator(".review-row").filter({
+                has: page.locator("dt", {
+                    hasText: tr
+                        ? /^Şebekeye veriş sınırı$/
+                        : /^Grid export limit$/,
+                }),
+            });
+            await expect(exportLimitRow).toContainText(
+                tr
+                    ? "Anlaşma gücünden ve fazla enerji yanıtınızdan alındı. Farklıysa gönderdikten sonra Ayarlar'da düzeltin."
+                    : "From the agreement power and your surplus answer. If it differs, correct it in Settings after sending.",
+            );
+            await expect(
+                exportLimitRow.getByRole("button", {
+                    name: tr
+                        ? "Değiştir: Şebekeye veriş sınırı"
+                        : "Change: Grid export limit",
+                }),
+            ).toHaveCount(0);
+            const changeExportLimit = exportLimitRow.getByRole("button", {
                 name: tr
-                    ? "Değiştir: Şebekeye veriş sınırı"
-                    : "Change: Grid export limit",
-            }),
-        ).toHaveCount(0);
-        const changeExportLimit = exportLimitRow.getByRole("button", {
-            name: tr
-                ? "Değiştir: Fazla enerji şebekeye veriliyor mu?"
-                : "Change: Does the surplus go to the grid?",
+                    ? "Fazla enerji yanıtını değiştir"
+                    : "Change the surplus answer",
+            });
+            await expect(changeExportLimit).toBeVisible();
+            await changeExportLimit.click();
+            await expect(
+                page.locator('input[name="surplus_to_grid"][value="yes"]'),
+            ).toBeFocused();
+            await page
+                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+                .click();
+            await expect(
+                page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
+            ).toBeVisible();
         });
-        await expect(changeExportLimit).toBeVisible();
-        await changeExportLimit.click();
-        await expect(
-            page.locator('input[name="surplus_to_grid"][value="yes"]'),
-        ).toBeFocused();
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
-        await expect(
-            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
-        ).toBeVisible();
-    });
 
     test(`review and pending unify percent style, capitalised values and spaced assumed badges (${language})`, async ({
         page,

@@ -5,10 +5,7 @@ import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ContactText } from "../contact-text";
-import {
-    resolveForecastNotice,
-    type ForecastUnavailableReason,
-} from "../forecast-notice";
+import type { ReactNode } from "react";
 import type { CapacityRow } from "./capacity-rows";
 import { formatLayoutDirection } from "./layout-direction";
 
@@ -18,41 +15,15 @@ type FieldSource = "assumed" | "derived";
 
 export function InForceLayout({
     row,
-    forecastUnavailableReason,
-    measurementBasis,
-    canEnterInverterCapacity,
+    notice,
 }: {
     row: CapacityRow | undefined;
-    forecastUnavailableReason: ForecastUnavailableReason | null;
-    measurementBasis:
-        | components["schemas"]["PlantParametersOutput"]["measurement_basis"]
-        | null;
-    canEnterInverterCapacity: boolean;
+    notice: ReactNode;
 }) {
     const t = useTranslations("PlantLayout");
-    const config = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
     const units = usePlantUnits();
-    const resolvedNotice = resolveForecastNotice({
-        reason: forecastUnavailableReason,
-        exportLimitMw: row ? row.export_limit_mw : undefined,
-        measurementBasis,
-        mount: row?.arrays[0]?.mount ?? null,
-        canWrite: canEnterInverterCapacity,
-        context: "settings",
-    });
-    const forecastNoticeText =
-        resolvedNotice?.namespace === "PlantConfiguration"
-            ? config(resolvedNotice.key)
-            : null;
-
-    const notice = forecastNoticeText && (
-        <p className="field-warning capacity-layout-forecast-notice">
-            {forecastNoticeText}
-        </p>
-    );
-
     if (!row)
         return (
             <div className="capacity-layout">

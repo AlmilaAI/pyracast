@@ -26,15 +26,16 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.plants.capacity import local_day
-from pyracast.plants.layout import layout_filters, method_serves_plant, with_latest_capacity_id
+from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import MethodFactsOrigin, Plant, PlantMethodFacts
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production import plant_today, production_timezone
-from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
+from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .background_admission import quiet_for_planning
 from .inputs import facts_in_cell_queryset, latest_facts_in_cell, recorded_in_cell
+from .weather_history_eligibility import method_served_at_approved_location
 
 logger = logging.getLogger(__name__)
 FACTS_DEFERRED = Deferrals(BACK_OFF)
@@ -92,17 +93,6 @@ type ValueOrigin = Literal["system"] | PersonOrigin
 class FactsProvenance:
     altitude: ValueOrigin | None
     history_from: ValueOrigin
-
-
-def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
-    configuration = plant.current_configuration
-    return bool(
-        configuration
-        and region.status == RegionStatus.APPROVED
-        and region.approved_revision == region.revision
-        and configuration.region_revision == region.revision
-        and method_serves_plant(plant)
-    )
 
 
 def _cell(latitude: float, longitude: float) -> tuple[Decimal, Decimal]:

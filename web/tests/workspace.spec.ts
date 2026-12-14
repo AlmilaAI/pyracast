@@ -233,6 +233,7 @@ test("a day without plant configuration shows the empty forecast", async ({
             json: {
                 timezone: region.timezone,
                 freshness: "missing",
+                forecast_reasons: [],
                 result: null,
                 configuration_id: null,
                 unavailable_reason: "configuration_unavailable",
@@ -434,6 +435,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
                 date: "2026-11-11",
                 timezone: region.timezone,
                 freshness: available ? "fresh" : "missing",
+                forecast_reasons: [],
                 result: available
                     ? { complete: true, energy_mwh: 7, intervals: [] }
                     : null,
@@ -692,6 +694,7 @@ test("a forecast recovers from a read failure through an empty day", async ({
                 date: "2026-03-27",
                 timezone: region.timezone,
                 freshness: answer === "empty" ? "missing" : "archived",
+                forecast_reasons: [],
                 source_kind: "forecast",
                 ...(answer === "empty"
                     ? {

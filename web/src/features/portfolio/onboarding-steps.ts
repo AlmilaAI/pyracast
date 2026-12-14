@@ -60,14 +60,17 @@ export function unplacedFields(
 const KW_THOUSANDS_DOT = /\.\d{3}$/;
 const KW_THOUSANDS_INTEGER = /^[1-9]\d*(?:\.\d{3})+$/;
 
-export function kwThousandsDotDigits(
+export function kwThousandsDotHint(
     text: string,
     unit: PowerUnit,
-): string | null {
+): { digits: string; multipleDots: boolean } | null {
     if (unit !== "kW") return null;
     const trimmed = text.trim();
     if (!KW_THOUSANDS_INTEGER.test(trimmed)) return null;
-    return trimmed.replaceAll(".", "");
+    return {
+        digits: trimmed.replaceAll(".", ""),
+        multipleDots: trimmed.indexOf(".") !== trimmed.lastIndexOf("."),
+    };
 }
 
 function parsePowerInput(text: string, unit: PowerUnit): number | undefined {

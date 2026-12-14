@@ -1,5 +1,8 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { ForecastNoticeLine } from "@/features/plant/forecast-notice-line";
+import { formatForecastReason } from "@/features/plant/forecast-notice";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { useLocale, useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import { useState } from "react";
 import type { Forecast } from "@/lib/api";
@@ -20,6 +23,10 @@ import {
 
 export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
+    const locale = useLocale();
+    const config = useTranslations("PlantConfiguration");
+    const onboarding = useTranslations("PlantOnboarding");
+    const canWrite = useWorkspaceCapabilities().write;
     const intervalText = useTranslations("ForecastIntervals");
     const format = useFormat();
     const [showFullDay, setShowFullDay] = useState(false);
@@ -27,7 +34,26 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     if (day.kind === "none")
         return (
             <ForecastHeading date={forecast.date}>
-                <p>{t("no_forecast_for_this_day_yet")}</p>
+                {forecast.forecast_reasons.length ? (
+                    forecast.forecast_reasons.map((reason) => (
+                        <ForecastNoticeLine
+                            key={reason.code}
+                            reason={reason}
+                            text={formatForecastReason(
+                                config,
+                                onboarding,
+                                reason,
+                                {
+                                    locale,
+                                    canWrite,
+                                    surface: "forecast",
+                                },
+                            )}
+                        />
+                    ))
+                ) : (
+                    <p>{t("no_forecast_for_this_day_yet")}</p>
+                )}
             </ForecastHeading>
         );
     const figure = day.kind === "issued" ? day.result : day.value;

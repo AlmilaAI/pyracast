@@ -23,7 +23,7 @@ from pyracast.plants.layout import plant_version
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.solar import daylight_window
 
-from .assemble import HistoryThresholds, horizons, slot_day
+from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 
@@ -130,7 +130,7 @@ def failure_rows(
 def history_refusal_rows(
     site: WeatherSite,
     configuration: PlantConfiguration | None,
-    refusals: Mapping[date, MethodIssueStatus],
+    refusals: Mapping[date, HistoryCoverageRefusal],
     errors: dict[str, str],
     *,
     label: datetime | None = None,
@@ -145,12 +145,18 @@ def history_refusal_rows(
             version,
             day,
             now,
-            status,
+            MethodIssueStatus(refusal.status),
             {"provider_outcomes": errors},
-            {},
+            {
+                "history_coverage": {
+                    "stage": refusal.status,
+                    "member_meter_counts": [list(pair) for pair in refusal.member_meter_counts],
+                    "covered_daylight_hours": refusal.covered_daylight_hours,
+                }
+            },
             label,
         )
-        for day, status in sorted(refusals.items())
+        for day, refusal in sorted(refusals.items())
     ]
 
 

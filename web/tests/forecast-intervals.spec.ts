@@ -47,6 +47,7 @@ async function openForecast(
                 date: "2026-11-14",
                 timezone: region.timezone,
                 freshness: "missing",
+                forecast_reasons: [],
                 result: null,
             };
         const rows = intervals().map((row, index) => ({

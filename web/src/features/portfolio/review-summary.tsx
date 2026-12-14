@@ -9,9 +9,8 @@ import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { ContactText } from "@/features/plant/contact-text";
 import {
-    formatForecastNotice,
-    resolveForecastNotice,
-    type ForecastUnavailableReason,
+    formatForecastReason,
+    type ForecastReason,
 } from "@/features/plant/forecast-notice";
 import { AssumedBadge } from "./assumed-badge";
 import { decimalValue } from "./decimal";
@@ -510,17 +509,15 @@ export function ReviewSummary({
         return directionTitle(answers.direction);
     };
 
-    const refusalList = (
-        data: PreviewOutput,
-    ): readonly ForecastUnavailableReason[] =>
-        data.forecast_unavailable_reasons?.length
-            ? data.forecast_unavailable_reasons
-            : data.forecast_unavailable_reason
-              ? [data.forecast_unavailable_reason]
-              : [];
-
+    const noticeText = (reason: ForecastReason) =>
+        formatForecastReason(config, t, reason, {
+            surface: "registration",
+            canWrite: true,
+            locale,
+            omitDatePrefix: true,
+        });
     const renderNotices = (data: PreviewOutput) => {
-        const list = refusalList(data);
+        const list = data.forecast_reasons.filter((r) => !r.after_approval);
         if (list.length === 0) return null;
         const undeclaredArray = data.arrays.find(
             (array) =>
@@ -530,7 +527,8 @@ export function ReviewSummary({
         );
         return (
             <Notice>
-                {list.map((reason) => {
+                {list.map((item) => {
+                    const reason = item.code;
                     if (reason === "undeclared_array_direction") {
                         return (
                             <p key={reason} className="review-notice-row">
@@ -559,55 +557,39 @@ export function ReviewSummary({
                             </p>
                         );
                     }
-                    if (
-                        (reason === "unsupported_export_limit" &&
-                            data.export_limit_mw === null &&
-                            data.measurement_basis === "net_export") ||
-                        reason === "missing_inverter_capacity"
-                    ) {
+                    const power =
+                        reason === "export_limit_not_known" ||
+                        reason === "missing_inverter_capacity";
+                    if (power || item.remedy === "market_code") {
                         return (
                             <p key={reason} className="review-notice-row">
-                                <span>
-                                    {formatForecastNotice(
-                                        {
-                                            namespace: "PlantOnboarding",
-                                            key: "unknownPowerNotice",
-                                            pending: false,
-                                            field:
-                                                reason ===
-                                                "missing_inverter_capacity"
-                                                    ? "agreement"
-                                                    : answers.licence_choice ===
-                                                        "licensed"
-                                                      ? "licensed"
-                                                      : "unlicensed",
-                                        },
-                                        t,
-                                        config,
-                                        locale,
-                                    )}
-                                </span>
-                                {renderChangeButton(powerQuestionLabel, () =>
-                                    onEditStep("size", "permitted_power_mw"),
+                                <span>{noticeText(item)}</span>
+                                {power ? (
+                                    renderChangeButton(powerQuestionLabel, () =>
+                                        onEditStep(
+                                            "size",
+                                            "permitted_power_mw",
+                                        ),
+                                    )
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="text-button"
+                                        aria-label={t("actionSubject", {
+                                            action: t("add"),
+                                            subject: t("marketCodeLabel"),
+                                        })}
+                                        onClick={() =>
+                                            onEditStep("licence", "eic")
+                                        }
+                                    >
+                                        {t("add")}
+                                    </button>
                                 )}
                             </p>
                         );
                     }
-                    const message = formatForecastNotice(
-                        resolveForecastNotice({
-                            reason,
-                            exportLimitMw: data.export_limit_mw,
-                            measurementBasis: data.measurement_basis,
-                            mount: data.arrays[0]?.mount ?? null,
-                            canWrite: true,
-                            context: "registration",
-                        }),
-                        t,
-                        config,
-                        locale,
-                    );
-                    if (!message) return null;
-                    return <p key={reason}>{message}</p>;
+                    return <p key={reason}>{noticeText(item)}</p>;
                 })}
             </Notice>
         );
@@ -962,19 +944,14 @@ export function ReviewSummary({
     };
 
     const renderNotKnown = (data: PreviewOutput) => {
-        const reasons = refusalList(data);
-        const unknownLimitRefused =
-            data.export_limit_mw === null &&
-            reasons.includes("unsupported_export_limit");
-        const missingAgreementRefused =
-            data.inverter_capacity_mw === null &&
-            reasons.includes("missing_inverter_capacity");
         const items = data.not_known.filter(
             (item): item is "export_limit" | "market_code" =>
                 item !== "inverter_capacity" &&
-                !(
-                    item === "export_limit" &&
-                    (unknownLimitRefused || missingAgreementRefused)
+                !data.forecast_reasons.some((r) =>
+                    item === "export_limit"
+                        ? r.code === "export_limit_not_known" ||
+                          r.missing_field === "agreement_and_export_limit"
+                        : r.remedy === "market_code",
                 ),
         );
         const undeclared =
@@ -1161,7 +1138,7 @@ export function ReviewSummary({
         term: string;
         value: string;
         onChange?: () => void;
-        changeSubject?: string;
+        changeLabel?: string;
         note?: string;
     }> => {
         const entries: Partial<
@@ -1170,7 +1147,7 @@ export function ReviewSummary({
                 {
                     value: string;
                     onChange?: () => void;
-                    changeSubject?: string;
+                    changeLabel?: string;
                     note?: string;
                 }
             >
@@ -1196,7 +1173,7 @@ export function ReviewSummary({
             entries.inverter_capacity = {
                 value: formatPower(data.inverter_capacity_mw, " AC"),
                 onChange: () => onEditStep("size", "permitted_power_mw"),
-                changeSubject: powerQuestionLabel,
+                changeLabel: t("changeAgreementPower"),
                 note: t("assumedInverterNote"),
             };
         if (
@@ -1206,7 +1183,7 @@ export function ReviewSummary({
             entries.export_limit = {
                 value: formatPower(data.export_limit_mw, ""),
                 onChange: () => onEditStep("size", "surplus_to_grid"),
-                changeSubject: rowLabels.surplus,
+                changeLabel: t("changeSurplusAnswer"),
                 note: t("assumedExportLimitNote"),
             };
         return REGISTRATION_ASSUMED_ROW_ORDER.flatMap((key) => {
@@ -1283,7 +1260,7 @@ export function ReviewSummary({
                                     term,
                                     value,
                                     onChange,
-                                    changeSubject,
+                                    changeLabel,
                                     note,
                                 }) => (
                                     <div key={term} className="review-row">
@@ -1306,10 +1283,13 @@ export function ReviewSummary({
                                                             label={t("assumed")}
                                                         />
                                                     </span>
-                                                    {renderChangeButton(
-                                                        changeSubject ?? term,
-                                                        onChange,
-                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="text-button"
+                                                        onClick={onChange}
+                                                    >
+                                                        {changeLabel}
+                                                    </button>
                                                 </span>
                                             ) : (
                                                 <>
@@ -1338,7 +1318,14 @@ export function ReviewSummary({
 
                     {renderNotKnown(shownData)}
 
-                    {shownData.forecast_unavailable_reason === null && (
+                    {shownData.forecast_reasons
+                        .filter((r) => r.after_approval)
+                        .map((r) => (
+                            <p className="fine review-footer" key={r.code}>
+                                {noticeText(r)}
+                            </p>
+                        ))}
+                    {!shownData.forecast_reasons.some((r) => r.first_day) && (
                         <p className="fine review-footer">
                             {t("reviewFooter")}
                         </p>

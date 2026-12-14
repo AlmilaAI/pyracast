@@ -28,6 +28,17 @@ from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_codes import require_eic_format
+from pyracast.method_forecasts.readiness import (
+    ForecastReason,
+    ForecastReasonActor,
+    ForecastWaitCode,
+    HistoryProgress,
+    MissingPowerField,
+    ProductionDataRemedy,
+    ProgressBasis,
+    plant_forecast_reasons,
+    registration_forecast_reasons,
+)
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     STATION_COUNT_RANGE,
@@ -54,7 +65,7 @@ from pyracast.plants.display_units import (
     UNIT_SCALES,
     plant_display_units,
 )
-from pyracast.plants.layout import LAYOUT_REFUSALS, layout_refusal, simple_assumed_mounting
+from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
     ArrayPlacement,
@@ -397,21 +408,36 @@ class PlantRevisionInput(PlantParametersInput):
     )
 
 
-class ForecastUnavailableReason(models.TextChoices):
-    UNSUPPORTED_MOUNTING = "unsupported_mounting", "Unsupported mounting"
-    UNDECLARED_ARRAY_DIRECTION = "undeclared_array_direction", "Array direction not declared"
-    UNSUPPORTED_EXPORT_LIMIT = "unsupported_export_limit", "Unsupported export limit"
-    MISSING_INVERTER_CAPACITY = "missing_inverter_capacity", "Inverter capacity not known"
-    UNSUPPORTED_SITE_EQUIPMENT = "unsupported_site_equipment", "Unsupported site equipment"
+class HistoryProgressOutput(serializers.Serializer[HistoryProgress]):
+    basis = serializers.ChoiceField(choices=ProgressBasis.choices)
+    meter_days = serializers.IntegerField(min_value=0)
+    required_meter_days = serializers.IntegerField(min_value=0)
+    meter_hours = serializers.IntegerField(min_value=0)
+    required_meter_hours = serializers.IntegerField(min_value=0)
+    daylight_hours = serializers.IntegerField(min_value=0, allow_null=True)
+    required_daylight_hours = serializers.IntegerField(min_value=0)
+    as_of = serializers.DateField()
+
+
+class ForecastReasonOutput(serializers.Serializer[ForecastReason]):
+    code = serializers.ChoiceField(choices=ForecastWaitCode.choices)
+    actor = serializers.ChoiceField(choices=ForecastReasonActor.choices)
+    first_day = serializers.DateField(allow_null=True)
+    missing_field = serializers.ChoiceField(choices=MissingPowerField.choices, allow_null=True)
+    mount_kind = serializers.ChoiceField(choices=MountKind.choices, allow_null=True)
+    other_description = serializers.CharField(allow_null=True)
+    storage_present = serializers.BooleanField(allow_null=True)
+    other_generation_present = serializers.BooleanField(allow_null=True)
+    remedy = serializers.ChoiceField(choices=ProductionDataRemedy.choices, allow_null=True)
+    after_approval = serializers.BooleanField(allow_null=True)
+    progress = HistoryProgressOutput(allow_null=True)
 
 
 class PlantParametersOutput(serializers.Serializer[dict[str, Any]]):
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     mounting_type = serializers.ChoiceField(choices=MountingType.choices, allow_null=True)
-    forecast_unavailable_reason = serializers.ChoiceField(
-        choices=ForecastUnavailableReason.choices, allow_null=True
-    )
+    forecast_reasons = ForecastReasonOutput(many=True)
     production_start = serializers.DateField()
 
 
@@ -520,12 +546,7 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
     seller_source = serializers.ChoiceField(choices=ValueSource.choices)
     grid_level = serializers.ChoiceField(choices=GridLevel.choices, allow_null=True)
     grid_level_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
-    forecast_unavailable_reason = serializers.ChoiceField(
-        choices=ForecastUnavailableReason.choices, allow_null=True
-    )
-    forecast_unavailable_reasons = serializers.ListField(
-        child=serializers.ChoiceField(choices=ForecastUnavailableReason.choices)
-    )
+    forecast_reasons = ForecastReasonOutput(many=True)
     not_known = serializers.ListField(
         child=serializers.ChoiceField(choices=RegistrationNotKnown.choices)
     )
@@ -570,14 +591,7 @@ def serialize_registration_preview(
         "seller_source": built.seller_source,
         "grid_level": built.grid_level,
         "grid_level_source": built.grid_level_source,
-        "forecast_unavailable_reason": (
-            built.forecast_unavailable_reason.value
-            if built.forecast_unavailable_reason is not None
-            else None
-        ),
-        "forecast_unavailable_reasons": [
-            reason.value for reason in built.forecast_unavailable_reasons
-        ],
+        "forecast_reasons": registration_forecast_reasons(built, timezone_name=timezone_name),
         "not_known": [item.value for item in built.not_known],
         "warnings": [item.value for item in built.warnings],
     }
@@ -665,12 +679,14 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
         _, rows = plant_capacity(plant)
         today = local_day(timezone.now(), plant.region.timezone)
         current = in_force(rows, today) or (rows[-1] if rows else None)
-        refused = layout_refusal(rows, record.measurement_basis)
+        reasons = self.context.get("forecast_reasons")
         payload = {
             "inverter_capacity_mw": current.inverter_capacity_mw if current is not None else None,
             "measurement_basis": record.measurement_basis,
             "mounting_type": simple_assumed_mounting(rows),
-            "forecast_unavailable_reason": refused.value if refused in LAYOUT_REFUSALS else None,
+            "forecast_reasons": reasons[plant.pk]
+            if reasons is not None
+            else plant_forecast_reasons(plant),
             "production_start": record.production_start,
         }
         return dict(PlantParametersOutput(payload).data)
@@ -1358,6 +1374,7 @@ class OutageScenarioField(serializers.JSONField):
 
 
 class PlantForecastOutput(SelectedForecastEnvelope):
+    forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
     as_of = serializers.DateTimeField()
     configuration_id = serializers.IntegerField(allow_null=True)

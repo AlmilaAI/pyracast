@@ -8326,6 +8326,97 @@
                 },
                 "required": ["fetched_at", "forecast_id", "slot_at"]
             },
+            "ForecastReasonActorEnum": {
+                "enum": ["workspace_admin", "platform_admin", "none"],
+                "type": "string",
+                "description": "* `workspace_admin` - Workspace Admin\n* `platform_admin` - Platform Admin\n* `none` - None"
+            },
+            "ForecastReasonOutput": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "$ref": "#/components/schemas/ForecastWaitCodeEnum"
+                    },
+                    "actor": {
+                        "$ref": "#/components/schemas/ForecastReasonActorEnum"
+                    },
+                    "first_day": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "missing_field": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MissingPowerFieldEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "mount_kind": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MountKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "other_description": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "storage_present": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "other_generation_present": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "remedy": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ProductionDataRemedyEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "after_approval": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "progress": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/HistoryProgressOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "actor",
+                    "after_approval",
+                    "code",
+                    "first_day",
+                    "missing_field",
+                    "mount_kind",
+                    "other_description",
+                    "other_generation_present",
+                    "progress",
+                    "remedy",
+                    "storage_present"
+                ]
+            },
             "ForecastSelectionOutput": {
                 "type": "object",
                 "description": "Which forecast the answer shows: chosen automatically by `rule`, or by the reader.",
@@ -8357,16 +8448,23 @@
                 },
                 "required": ["forecast_id", "mode", "options", "rule"]
             },
-            "ForecastUnavailableReasonEnum": {
+            "ForecastWaitCodeEnum": {
                 "enum": [
-                    "unsupported_mounting",
-                    "undeclared_array_direction",
-                    "unsupported_export_limit",
                     "missing_inverter_capacity",
-                    "unsupported_site_equipment"
+                    "export_limit_not_known",
+                    "undeclared_array_direction",
+                    "unsupported_mounting",
+                    "export_limit_zero",
+                    "export_limit_below_inverter_capacity",
+                    "unsupported_site_equipment",
+                    "no_production_data",
+                    "in_review",
+                    "waiting_for_weather_data",
+                    "downloading_weather_history",
+                    "gathering_history"
                 ],
                 "type": "string",
-                "description": "* `unsupported_mounting` - Unsupported mounting\n* `undeclared_array_direction` - Array direction not declared\n* `unsupported_export_limit` - Unsupported export limit\n* `missing_inverter_capacity` - Inverter capacity not known\n* `unsupported_site_equipment` - Unsupported site equipment"
+                "description": "* `missing_inverter_capacity` - Missing Inverter Capacity\n* `export_limit_not_known` - Export Limit Not Known\n* `undeclared_array_direction` - Undeclared Array Direction\n* `unsupported_mounting` - Unsupported Mounting\n* `export_limit_zero` - Export Limit Zero\n* `export_limit_below_inverter_capacity` - Export Limit Below Inverter Capacity\n* `unsupported_site_equipment` - Unsupported Site Equipment\n* `no_production_data` - No Production Data\n* `in_review` - In Review\n* `waiting_for_weather_data` - Waiting For Weather Data\n* `downloading_weather_history` - Downloading Weather History\n* `gathering_history` - Gathering History"
             },
             "FoundPlantCodeProposalOutput": {
                 "type": "object",
@@ -8397,6 +8495,53 @@
                 "enum": ["transmission", "distribution"],
                 "type": "string",
                 "description": "* `transmission` - Transmission\n* `distribution` - Distribution"
+            },
+            "HistoryProgressOutput": {
+                "type": "object",
+                "properties": {
+                    "basis": {
+                        "$ref": "#/components/schemas/ProgressBasisEnum"
+                    },
+                    "meter_days": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "required_meter_days": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "meter_hours": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "required_meter_hours": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "daylight_hours": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "required_daylight_hours": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "as_of": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": [
+                    "as_of",
+                    "basis",
+                    "daylight_hours",
+                    "meter_days",
+                    "meter_hours",
+                    "required_daylight_hours",
+                    "required_meter_days",
+                    "required_meter_hours"
+                ]
             },
             "IncidentBeforeOutput": {
                 "type": "object",
@@ -9441,6 +9586,17 @@
                     }
                 },
                 "required": ["address", "memberships", "role"]
+            },
+            "MissingPowerFieldEnum": {
+                "enum": [
+                    "licence_power",
+                    "agreement_power",
+                    "export_limit",
+                    "inverter_capacity",
+                    "agreement_and_export_limit"
+                ],
+                "type": "string",
+                "description": "* `licence_power` - Licence Power\n* `agreement_power` - Agreement Power\n* `export_limit` - Export Limit\n* `inverter_capacity` - Inverter Capacity\n* `agreement_and_export_limit` - Agreement And Export Limit"
             },
             "MountCardEnum": {
                 "enum": ["roof", "ground_fixed", "tracker", "other"],
@@ -11093,6 +11249,12 @@
                         ],
                         "nullable": true
                     },
+                    "forecast_reasons": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ForecastReasonOutput"
+                        }
+                    },
                     "plant_id": {
                         "type": "integer"
                     },
@@ -11141,6 +11303,7 @@
                     "as_of",
                     "configuration_id",
                     "date",
+                    "forecast_reasons",
                     "freshness",
                     "plant_id",
                     "result",
@@ -11321,16 +11484,11 @@
                             }
                         ]
                     },
-                    "forecast_unavailable_reason": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
+                    "forecast_reasons": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ForecastReasonOutput"
+                        }
                     },
                     "production_start": {
                         "type": "string",
@@ -11338,7 +11496,7 @@
                     }
                 },
                 "required": [
-                    "forecast_unavailable_reason",
+                    "forecast_reasons",
                     "inverter_capacity_mw",
                     "measurement_basis",
                     "mounting_type",
@@ -11779,6 +11937,22 @@
                     }
                 },
                 "required": ["changes", "configuration_id", "unit"]
+            },
+            "ProductionDataRemedyEnum": {
+                "enum": [
+                    "market_code",
+                    "production_file",
+                    "production_file_or_market_code",
+                    "market_code_connect",
+                    "market_code_correct",
+                    "market_code_review",
+                    "market_code_held",
+                    "market_code_checking",
+                    "market_code_connecting",
+                    "awaiting_market_readings"
+                ],
+                "type": "string",
+                "description": "* `market_code` - Market Code\n* `production_file` - Production File\n* `production_file_or_market_code` - Production File Or Market Code\n* `market_code_connect` - Market Code Connect\n* `market_code_correct` - Market Code Correct\n* `market_code_review` - Market Code Review\n* `market_code_held` - Market Code Held\n* `market_code_checking` - Market Code Checking\n* `market_code_connecting` - Market Code Connecting\n* `awaiting_market_readings` - Awaiting Market Readings"
             },
             "ProductionDayOutput": {
                 "type": "object",
@@ -12482,6 +12656,11 @@
                     }
                 },
                 "required": ["code", "ends_at", "starts_at"]
+            },
+            "ProgressBasisEnum": {
+                "enum": ["measured", "preliminary"],
+                "type": "string",
+                "description": "* `measured` - Measured\n* `preliminary` - Preliminary"
             },
             "ProviderIntervalOutput": {
                 "type": "object",
@@ -13193,21 +13372,10 @@
                             }
                         ]
                     },
-                    "forecast_unavailable_reason": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
-                    "forecast_unavailable_reasons": {
+                    "forecast_reasons": {
                         "type": "array",
                         "items": {
-                            "$ref": "#/components/schemas/ForecastUnavailableReasonEnum"
+                            "$ref": "#/components/schemas/ForecastReasonOutput"
                         }
                     },
                     "not_known": {
@@ -13227,8 +13395,7 @@
                     "arrays",
                     "export_limit_mw",
                     "export_limit_source",
-                    "forecast_unavailable_reason",
-                    "forecast_unavailable_reasons",
+                    "forecast_reasons",
                     "grid_level",
                     "grid_level_source",
                     "inverter_capacity_mw",

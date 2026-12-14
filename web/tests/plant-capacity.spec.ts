@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { readFile } from "node:fs/promises";
 import type { components } from "../src/lib/schema";
 import { accessibilityViolations } from "./support/accessibility";
@@ -70,7 +71,7 @@ function snapshot(rows: Row[] = [current, past], revision = 3) {
             inverter_capacity_mw: 4,
             measurement_basis: "net_export",
             mounting_type: "tracking",
-            forecast_unavailable_reason: null,
+            forecast_reasons: [] as Schemas["ForecastReasonOutput"][],
             production_start: "2025-10-01",
         },
         market_code: {
@@ -1612,8 +1613,8 @@ for (const language of ["en", "tr"] as const) {
             inverter_capacity_mw: null,
         };
         let currentRows: Row[] = [unknownRow];
-        let currentReason: Schemas["PlantParametersOutput"]["forecast_unavailable_reason"] =
-            "unsupported_export_limit";
+        let currentReason: Parameters<typeof reasonFor>[0] | null =
+            "export_limit_not_known";
         let currentBasis: Schemas["PlantParametersOutput"]["measurement_basis"] =
             "net_export";
         let role: "admin" | "viewer" = "admin";
@@ -1662,7 +1663,23 @@ for (const language of ["en", "tr"] as const) {
                                     null,
                                 measurement_basis: currentBasis,
                                 mounting_type: "tracking",
-                                forecast_unavailable_reason: currentReason,
+                                forecast_reasons: currentReason
+                                    ? [
+                                          reasonFor(
+                                              currentReason,
+                                              currentRows.find(
+                                                  (r) => r.state === "current",
+                                              )?.first_day ?? "2025-10-01",
+                                              {
+                                                  missing_field:
+                                                      currentReason ===
+                                                      "export_limit_not_known"
+                                                          ? "export_limit"
+                                                          : "inverter_capacity",
+                                              },
+                                          ),
+                                      ]
+                                    : [],
                                 production_start: "2025-10-01",
                             },
                         },
@@ -1691,7 +1708,7 @@ for (const language of ["en", "tr"] as const) {
                         inverter_capacity_mw: null,
                         measurement_basis: currentBasis,
                         mounting_type: "tracking",
-                        forecast_unavailable_reason: null,
+                        forecast_reasons: [],
                         production_start: "2025-10-01",
                     },
                 },
@@ -1714,8 +1731,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Tahmin almak için şebekeye veriş sınırını girin."
-                    : "Enter the grid export limit to receive forecasts.",
+                    ? "Şebekeye veriş sınırını girin; tahminler bunu bekler."
+                    : "Enter the grid export limit; forecasts wait for it.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1724,8 +1741,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girdiğinde tahminler başlar."
-                    : "Forecasts start once the workspace administrator enters the grid export limit.",
+                    ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girene kadar tahminler bekler."
+                    : "Forecasts wait until the workspace administrator enters the grid export limit.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1767,18 +1784,18 @@ for (const language of ["en", "tr"] as const) {
         expect(capWrites).toHaveLength(1);
         expect(capWrites[0]?.export_limit_mw).toBe(2.5);
 
-        // (b) Positive export limit below inverter capacity shows main's unsupported_export_limit notice.
+        // (b) Positive export limit below inverter capacity shows main's export_limit_below_inverter_capacity notice.
         currentBasis = "ac_generation";
         currentRows = [
             { ...current, export_limit_mw: 1.0, inverter_capacity_mw: 1.2 },
         ];
-        currentReason = "unsupported_export_limit";
+        currentReason = "export_limit_below_inverter_capacity";
         await page.goto("/app/w/1/plants/11/");
         await expect(
             page.getByText(
                 tr
-                    ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
-                    : "Forecasts are not yet available for this export limit.",
+                    ? "8 Mart 2026 tarihinden itibaren: Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
+                    : "From 8 March 2026: Forecasts are not yet available while the grid export limit is below the inverter capacity.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1789,11 +1806,11 @@ for (const language of ["en", "tr"] as const) {
         ];
         currentReason = "missing_inverter_capacity";
         const actionable = tr
-            ? "Bu ölçüm noktasında tahmin almak için inverter gücünü girin."
-            : "Enter the inverter capacity to receive forecasts for this meter point.";
+            ? "Bu ölçüm noktası için inverter gücünü girin; tahminler bunu bekler."
+            : "Enter the inverter capacity for this meter point; forecasts wait for it.";
         const readonly = tr
-            ? "Çalışma alanı yöneticisi inverter gücünü girdiğinde tahminler başlar."
-            : "Forecasts start once the workspace administrator enters the inverter capacity.";
+            ? "Çalışma alanı yöneticisi inverter gücünü girene kadar tahminler bekler."
+            : "Forecasts wait until the workspace administrator enters the inverter capacity.";
 
         for (const scenario of [
             {
@@ -1813,7 +1830,12 @@ for (const language of ["en", "tr"] as const) {
             supportVisitEditing = scenario.visitEdit;
             await page.goto("/app/w/1/plants/11/");
             await expect(
-                page.getByText(scenario.want, { exact: true }),
+                page.getByText(
+                    tr
+                        ? `8 Mart 2026 tarihinden itibaren: ${scenario.want}`
+                        : `From 8 March 2026: ${scenario.want}`,
+                    { exact: true },
+                ),
             ).toBeVisible();
         }
     });
@@ -1877,8 +1899,14 @@ for (const language of ["en", "tr"] as const) {
                                 inverter_capacity_mw: 1.2,
                                 measurement_basis: currentBasis,
                                 mounting_type: "tracking",
-                                forecast_unavailable_reason:
-                                    "unsupported_export_limit",
+                                forecast_reasons: [
+                                    reasonFor(
+                                        currentBasis === "net_export"
+                                            ? "export_limit_not_known"
+                                            : "export_limit_below_inverter_capacity",
+                                        unknownRow.first_day,
+                                    ),
+                                ],
                                 production_start: "2025-10-01",
                             },
                         },
@@ -1889,14 +1917,14 @@ for (const language of ["en", "tr"] as const) {
         );
 
         const genericUnsupported = tr
-            ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
-            : "Forecasts are not yet available for this export limit.";
+            ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
+            : "Forecasts are not yet available while the grid export limit is below the inverter capacity.";
         const actionableUnknown = tr
-            ? "Tahmin almak için şebekeye veriş sınırını girin."
-            : "Enter the grid export limit to receive forecasts.";
+            ? "Şebekeye veriş sınırını girin; tahminler bunu bekler."
+            : "Enter the grid export limit; forecasts wait for it.";
         const readonlyUnknown = tr
-            ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girdiğinde tahminler başlar."
-            : "Forecasts start once the workspace administrator enters the grid export limit.";
+            ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girene kadar tahminler bekler."
+            : "Forecasts wait until the workspace administrator enters the grid export limit.";
 
         const scenarios = [
             { nextRole: "admin" as const, visitEdit: undefined },
@@ -1933,3 +1961,68 @@ for (const language of ["en", "tr"] as const) {
         }
     });
 }
+
+test("capacity warnings stay with their dated row", async ({ page }) => {
+    const site = snapshot([current, { ...past, export_limit_mw: null }]);
+    await mockCapacity(page, {
+        read: () => ({
+            ...site,
+            parameters: {
+                ...site.parameters,
+                forecast_reasons: [
+                    reasonFor("export_limit_not_known", past.first_day),
+                    reasonFor("undeclared_array_direction", past.first_day),
+                ],
+            },
+        }),
+    });
+    await openCapacity(page);
+    const warnings = page.locator(
+        ".capacity-rows .capacity-layout-forecast-notice",
+    );
+    await expect(warnings).toHaveText([
+        "Enter the grid export limit; forecasts wait for it.",
+        "Forecasts wait until Pyracast records the direction your fixed panels face.",
+    ]);
+    await expect(
+        page
+            .locator(".capacity-row + .capacity-layout-forecast-notice")
+            .first()
+            .locator("xpath=preceding-sibling::*[1]"),
+    ).toContainText("2025");
+});
+
+test("capacity keeps past and current blockers under the corresponding dates", async ({
+    page,
+}) => {
+    const site = snapshot([
+        { ...current, export_limit_mw: 0 },
+        { ...past, export_limit_mw: null },
+    ]);
+    await mockCapacity(page, {
+        read: () => ({
+            ...site,
+            parameters: {
+                ...site.parameters,
+                forecast_reasons: [
+                    reasonFor("export_limit_not_known", past.first_day),
+                    reasonFor("export_limit_zero", current.first_day),
+                ],
+            },
+        }),
+    });
+    await openCapacity(page);
+    const warnings = page.locator(
+        ".capacity-rows .capacity-layout-forecast-notice",
+    );
+    await expect(warnings).toHaveCount(2);
+    await expect(
+        page.locator(".capacity-row + .capacity-layout-forecast-notice"),
+    ).toHaveText("Enter the grid export limit; forecasts wait for it.");
+    await expect(
+        warnings.filter({
+            hasText:
+                "Forecasts are not yet available when the grid export limit is zero.",
+        }),
+    ).toHaveCount(1);
+});

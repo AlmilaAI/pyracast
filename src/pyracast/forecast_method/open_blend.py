@@ -25,7 +25,7 @@ from .contract import (
     MethodInput,
     TimeArray,
 )
-from .levels import METER_LAG_DAYS, fit_levels
+from .levels import METER_LAG_DAYS, fit_levels, level_gate_counts
 
 EMPTY_STAGES = DayStages((), (), (), (), (), (), ())
 
@@ -218,8 +218,18 @@ def issue_day(
     )
     if len(present) < MIN_MEMBERS:
         return DayForecast(day, "too_few_members", used, (), diagnostics, EMPTY_STAGES)
+
+    def history_diagnostics() -> DayDiagnostics:
+        counts = tuple(
+            level_gate_counts(world, chains[member].power_mw, meter, day_index - METER_LAG_DAYS)
+            for member in present
+        )
+        return replace(diagnostics, member_meter_counts=counts)
+
     if len(used) < MIN_MEMBERS:
-        return DayForecast(day, "short_meter_history", used, (), diagnostics, EMPTY_STAGES)
+        return DayForecast(
+            day, "short_meter_history", used, (), history_diagnostics(), EMPTY_STAGES
+        )
 
     blend = blend_members(chains, levels, world.day_index, world.cap_mw)
     boundary = (
@@ -237,7 +247,9 @@ def issue_day(
         analog_history_hours=analog.history_hours,
     )
     if not analog.ready:
-        return DayForecast(day, "short_analog_history", used, (), diagnostics, EMPTY_STAGES)
+        return DayForecast(
+            day, "short_analog_history", used, (), history_diagnostics(), EMPTY_STAGES
+        )
     hours = _day_hours(world.starts[target], daylight, hard, analog)
     if any(hour.power_mw is None for hour in hours):
         return DayForecast(day, "missing_hours", used, hours, diagnostics, None)

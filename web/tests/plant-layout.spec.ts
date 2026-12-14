@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import { accessibilityViolations } from "./support/accessibility";
@@ -89,13 +90,7 @@ type LayoutPlant = {
         inverter_capacity_mw: number | null;
         measurement_basis: "net_export" | "ac_generation";
         mounting_type: "fixed" | "tracking" | null;
-        forecast_unavailable_reason:
-            | "unsupported_mounting"
-            | "undeclared_array_direction"
-            | "unsupported_export_limit"
-            | "missing_inverter_capacity"
-            | "unsupported_site_equipment"
-            | null;
+        forecast_reasons: ReturnType<typeof reasonFor>[];
         production_start: string;
         eic: string;
     };
@@ -241,7 +236,7 @@ function makePlant({
 }: {
     rows: LayoutRow[];
     mountingType: "fixed" | "tracking" | null;
-    forecastUnavailableReason?: LayoutPlant["parameters"]["forecast_unavailable_reason"];
+    forecastUnavailableReason?: Parameters<typeof reasonFor>[0] | null;
     inverterCapacityMw?: number | null;
 }): LayoutPlant {
     return {
@@ -261,7 +256,17 @@ function makePlant({
             inverter_capacity_mw: inverterCapacityMw,
             measurement_basis: "net_export",
             mounting_type: mountingType,
-            forecast_unavailable_reason: forecastUnavailableReason,
+            forecast_reasons: forecastUnavailableReason
+                ? [
+                      reasonFor(
+                          forecastUnavailableReason,
+                          rows.find((r) => r.state === "current")?.first_day ??
+                              rows[0]?.first_day ??
+                              "2025-10-01",
+                          {},
+                      ),
+                  ]
+                : [],
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -502,8 +507,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar."
-                    : "Forecasts start once Pyracast records the direction your fixed panels face.",
+                    ? "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedilene kadar tahminler bekler."
+                    : "Forecasts wait until Pyracast records the direction your fixed panels face.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -574,7 +579,7 @@ for (const language of ["en", "tr"] as const) {
                 plantData: makePlant({
                     rows: [zeroExportRow],
                     mountingType: null,
-                    forecastUnavailableReason: "unsupported_export_limit",
+                    forecastUnavailableReason: "export_limit_zero",
                     inverterCapacityMw: 2.5,
                 }),
                 role,
@@ -609,8 +614,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 capacity.getByText(
                     tr
-                        ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
-                        : "Forecasts are not yet available for this export limit.",
+                        ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
+                        : "Forecasts are not yet available when the grid export limit is zero.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -686,7 +691,7 @@ for (const language of ["en", "tr"] as const) {
         const plantData = makePlant({
             rows: [unknownLimitRow],
             mountingType: null,
-            forecastUnavailableReason: "unsupported_export_limit",
+            forecastUnavailableReason: "export_limit_not_known",
             inverterCapacityMw: 2.5,
         });
         await mockLayoutSettings(page, { plantData, role: "admin", language });
@@ -836,7 +841,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     const zeroPlant = makePlant({
         rows: [zeroRow],
         mountingType: null,
-        forecastUnavailableReason: "unsupported_export_limit",
+        forecastUnavailableReason: "export_limit_zero",
         inverterCapacityMw: 2.5,
     });
     await mockLayoutSettings(page, { plantData: zeroPlant, role: "admin" });
@@ -910,7 +915,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
 type ForecastUnavailableReason =
     | "unsupported_mounting"
     | "undeclared_array_direction"
-    | "unsupported_export_limit"
+    | "export_limit_below_inverter_capacity"
     | "missing_inverter_capacity"
     | "unsupported_site_equipment"
     | null;
@@ -997,7 +1002,17 @@ async function mockForecastNoticeSettings(
                         rows[0]?.arrays[0]?.mount === "single_axis"
                       ? "tracking"
                       : null,
-            forecast_unavailable_reason: reason,
+            forecast_reasons: reason
+                ? [
+                      reasonFor(
+                          reason,
+                          rows.find((r) => r.state === "current")?.first_day ??
+                              rows[0]?.first_day ??
+                              "2025-10-01",
+                          {},
+                      ),
+                  ]
+                : [],
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -1040,13 +1055,13 @@ const forecastReasonCopy = {
         unsupported_mounting:
             "Forecasts are not yet available for this panel mounting.",
         undeclared_array_direction:
-            "Forecasts start once Pyracast records the direction your fixed panels face.",
-        unsupported_export_limit:
-            "Forecasts are not yet available for this export limit.",
+            "Forecasts wait until Pyracast records the direction your fixed panels face.",
+        export_limit_below_inverter_capacity:
+            "Forecasts are not yet available while the grid export limit is below the inverter capacity.",
         missing_inverter_capacity:
-            "Enter the inverter capacity to receive forecasts for this meter point.",
+            "Enter the inverter capacity for this meter point; forecasts wait for it.",
         missing_inverter_capacity_readonly:
-            "Forecasts start once the workspace administrator enters the inverter capacity.",
+            "Forecasts wait until the workspace administrator enters the inverter capacity.",
         unsupported_site_equipment:
             "Forecasts are not yet available while storage or other generation shares this meter.",
         assumedAbsent: "Not known (assumed absent)",
@@ -1054,13 +1069,13 @@ const forecastReasonCopy = {
     tr: {
         unsupported_mounting: "Bu panel montajı için henüz tahmin yapılmıyor.",
         undeclared_array_direction:
-            "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedildiğinde tahminler başlar.",
-        unsupported_export_limit:
-            "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor.",
+            "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedilene kadar tahminler bekler.",
+        export_limit_below_inverter_capacity:
+            "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor.",
         missing_inverter_capacity:
-            "Bu ölçüm noktasında tahmin almak için inverter gücünü girin.",
+            "Bu ölçüm noktası için inverter gücünü girin; tahminler bunu bekler.",
         missing_inverter_capacity_readonly:
-            "Çalışma alanı yöneticisi inverter gücünü girdiğinde tahminler başlar.",
+            "Çalışma alanı yöneticisi inverter gücünü girene kadar tahminler bekler.",
         unsupported_site_equipment:
             "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor.",
         assumedAbsent: "Bilinmiyor (yok varsayılır)",
@@ -1093,29 +1108,31 @@ for (const language of ["en", "tr"] as const) {
 }
 
 for (const language of ["en", "tr"] as const) {
-    test(`every forecast_unavailable_reason shows its named plain notice (${language})`, async ({
+    test(`every forecast reason shows its named plain notice (${language})`, async ({
         page,
     }) => {
         const copy = forecastReasonCopy[language];
         const reasons: Exclude<ForecastUnavailableReason, null>[] = [
             "unsupported_mounting",
             "undeclared_array_direction",
-            "unsupported_export_limit",
+            "export_limit_below_inverter_capacity",
             "missing_inverter_capacity",
             "unsupported_site_equipment",
         ];
         for (const reason of reasons) {
+            const limited = reason === "export_limit_below_inverter_capacity";
             await mockForecastNoticeSettings(page, {
                 reason,
                 rows: [
                     {
                         ...declaredRoofRow,
+                        export_limit_mw: limited ? 10 : 12,
                         inverter_capacity_mw:
                             reason === "missing_inverter_capacity" ? null : 12,
                     },
                 ],
                 measurementBasis:
-                    reason === "missing_inverter_capacity"
+                    limited || reason === "missing_inverter_capacity"
                         ? "ac_generation"
                         : "net_export",
                 role: "admin",

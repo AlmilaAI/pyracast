@@ -876,7 +876,7 @@ def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
     body = listing.content.decode()
     assert served_sys.region.name not in body
     assert "Fixed array direction is assumed. Declare the direction the panels face." in body
-    assert "Export limit is zero or not known." in body
+    assert "From 23 October 2025: Export limit is zero." in body
     assert "Storage is behind the measured meter." in body
 
     # Plausibility falls back to physical ceiling (DC or min(DC, AC)) when export_limit_mw == 0.

@@ -4,6 +4,7 @@ from math import isfinite
 from typing import Any
 
 from django.core.exceptions import ValidationError
+from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.capacity_normalization import normalization_provenance
@@ -373,19 +374,40 @@ def _stored_instant(value: object) -> datetime:
     return moment.astimezone(UTC)
 
 
-def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
+def _known_configurations(now: datetime) -> QuerySet[PlantConfiguration]:
+    return PlantConfiguration.objects.filter(created_at__lte=now).order_by("-created_at", "-pk")
+
+
+def with_latest_known_configuration(plants: QuerySet[Plant], now: datetime) -> QuerySet[Plant]:
+    newest = _known_configurations(now).filter(plant_id=OuterRef("pk"))
+    return plants.select_related("current_configuration").annotate(
+        latest_known_configuration_id=Subquery(newest.values("pk")[:1])
+    )
+
+
+def _configuration_before_cutoff(
+    plant: Plant, target_date: date, now: datetime
+) -> PlantConfiguration | None:
     from pyracast.plants.forecast_archive import forecast_cutoff
 
-    configuration = next(
+    if plant.current_configuration_id and plant.current_configuration_id == getattr(
+        plant, "latest_known_configuration_id", None
+    ):
+        current = plant.current_configuration
+        if current is not None and current.created_at < forecast_cutoff(target_date, current):
+            return current
+    return next(
         (
             candidate
-            for candidate in PlantConfiguration.objects.filter(
-                plant=plant, created_at__lte=now
-            ).order_by("-created_at", "-pk")
+            for candidate in _known_configurations(now).filter(plant=plant)
             if candidate.created_at < forecast_cutoff(target_date, candidate)
         ),
         None,
     )
+
+
+def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
+    configuration = _configuration_before_cutoff(plant, target_date, now)
     return {
         "plant_id": plant.pk,
         "date": target_date.isoformat(),

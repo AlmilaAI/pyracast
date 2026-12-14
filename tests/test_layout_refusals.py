@@ -148,16 +148,16 @@ REFUSAL_CASES = [
         MeasurementBasis.NET_EXPORT,
         Row(1, HISTORY_FROM, 0.0, 90.0, arrays=TRACKING_ARRAYS),
         "unsupported_export_limit",
-        "Export limit is zero or not known.",
-        "Şebekeye veriş s\u0131n\u0131r\u0131 s\u0131f\u0131r veya bilinmiyor.",
+        "Export limit is zero.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 s\u0131f\u0131r.",
     ),
     (
         "net_export_unknown_limit",
         MeasurementBasis.NET_EXPORT,
         Row(1, HISTORY_FROM, None, 90.0, arrays=TRACKING_ARRAYS),
         "unsupported_export_limit",
-        "Export limit is zero or not known.",
-        "Şebekeye veriş s\u0131n\u0131r\u0131 s\u0131f\u0131r veya bilinmiyor.",
+        "Export limit is not known.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 bilinmiyor.",
     ),
     (
         "ac_generation_limit_below_ac",
@@ -172,8 +172,8 @@ REFUSAL_CASES = [
         MeasurementBasis.AC_GENERATION,
         Row(1, HISTORY_FROM, 0.0, 90.0, inverter_capacity_mw=80.0, arrays=TRACKING_ARRAYS),
         "unsupported_export_limit",
-        "Export limit is below declared inverter capacity.",
-        "Şebekeye veriş s\u0131n\u0131r\u0131 beyan edilen inverter gücünün alt\u0131nda.",
+        "Export limit is zero.",
+        "Şebekeye veriş s\u0131n\u0131r\u0131 s\u0131f\u0131r.",
     ),
     (
         "ac_generation_missing_ac",
@@ -330,6 +330,28 @@ def test_every_ruling_3_refusal_stops_before_compute_and_lists_with_reason(
     assert "plants_not_forecast_yet" not in report.alarms
     assert report.healthy is True
 
+    from django.test import Client
+
+    member = Client()
+    member.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}"
+    reasons = member.get(f"{base}/sites/").json()["results"][0]["plant"]["parameters"][
+        "forecast_reasons"
+    ]
+    forecast = member.get(
+        f"{base}/regions/{system.region.pk}/plants/{plant.pk}/forecast/",
+        {"date": DUE.date().isoformat()},
+    )
+    assert forecast.json()["forecast_reasons"] == reasons
+    (layout,) = [r for r in reasons if r["first_day"]]
+    assert layout["first_day"] == HISTORY_FROM.isoformat()
+    assert layout["code"] == {
+        "net_export_zero_limit": "export_limit_zero",
+        "net_export_unknown_limit": "export_limit_not_known",
+        "ac_generation_zero_limit": "export_limit_zero",
+        "ac_generation_limit_below_ac": "export_limit_below_inverter_capacity",
+    }.get(case_id, expected_status)
+    assert received == []
     client, admin = verified_admin()
     for language, expected_reason in (("en", reason_en), ("tr", reason_tr)):
         UserLanguagePreference.objects.update_or_create(user=admin, defaults={"language": language})
@@ -337,7 +359,16 @@ def test_every_ruling_3_refusal_stops_before_compute_and_lists_with_reason(
         assert response.status_code == 200
         html = response.content.decode()
         assert plant.name in html
-        assert escape(expected_reason) in html
+        prefix = (
+            "From 1 November 2025: "
+            if language == "en"
+            else "1 Kas\u0131m 2025 tarihinden itibaren: "
+        )
+        assert escape(prefix + expected_reason) in html
+        assert (
+            escape(prefix + expected_reason)
+            in client.get(f"/admin/plants/{system.region.pk}/").content.decode()
+        )
 
 
 def test_served_controls_and_actionable_failures_keep_alarming(
@@ -480,7 +511,6 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
         dated_layouts,
         dated_layouts_if_computable,
         layout_refusal,
-        layout_refusal_reasons,
         method_serves_plant,
         plant_layout_refusal,
     )
@@ -556,8 +586,19 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
             ),
         ),
     )
-    assert layout_refusal_reasons((undescribed_other,), MeasurementBasis.NET_EXPORT) == (
-        "Mounting type not supported.",
+    from pyracast.method_forecasts.readiness import PlantReadinessInput, forecast_reasons_for_state
+    from pyracast.platform_admin.read_models import console_reason_texts
+
+    reasons = forecast_reasons_for_state(
+        PlantReadinessInput(
+            timezone_name="Europe/Istanbul",
+            rows=(undescribed_other,),
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            has_meter_evidence=True,
+        )
+    )
+    assert console_reason_texts(reasons[0]) == (
+        "From 1 November 2025: Mounting type not supported.",
     )
 
     system, plant = neutral_plant(monkeypatch, label="no-cap-edge")
@@ -575,7 +616,11 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
         _plant_in_service(site_without_basis, ())
 
     PlantCapacityArray.objects.filter(row__capacity__plant=plant).delete()
+    from pyracast.method_forecasts.readiness import plant_forecast_reasons
+
     PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
+    assert plant_forecast_reasons(plant, now=REFERENCE) == ()
     PlantCapacity.objects.filter(plant=plant).delete()
+    assert plant_forecast_reasons(plant, now=REFERENCE) == ()
     assert method_serves_plant(plant) is False
     assert plant_layout_refusal(plant) is None

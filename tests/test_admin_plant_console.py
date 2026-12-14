@@ -16,6 +16,7 @@ from django.http import Http404
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone, translation
+from django.utils.formats import date_format
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -53,6 +54,7 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
+from tests.support.plant_api import layout_codes
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -352,6 +354,7 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
 
 @pytest.mark.parametrize("with_site", [False, True])
 def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool) -> None:
+    start = plant_today()
     system = make_system()
     if not with_site:
         system.binding.delete()
@@ -359,13 +362,16 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Fixed plant"),
+        PlantParameters(production_start=start, name="Fixed plant"),
         Values(80, 100),
     )
     client, _ = verified_admin()
     page = client.get(f"/admin/plants/{system.region.pk}/")
 
-    notice = b"Fixed array direction is assumed. Declare the direction the panels face."
+    notice = (
+        f"From {date_format(start, 'j F Y')}: Fixed array direction is assumed. "
+        "Declare the direction the panels face."
+    ).encode()
     button = b'value="approve"'
     assert notice in page.content
     assert page.content.index(notice) < page.content.index(button)
@@ -1738,7 +1744,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     sites_data = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()
     params = sites_data["results"][0]["plant"]["parameters"]
     assert "forecast_available" not in params
-    assert params["forecast_unavailable_reason"] is None
+    assert layout_codes(params) == []
 
     # 3. Missing inverter capacity on ac_generation shows named reason on console and customer API.
     assert plant.current_configuration_id is not None
@@ -1756,7 +1762,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     params = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0][
         "plant"
     ]["parameters"]
-    assert params["forecast_unavailable_reason"] == "missing_inverter_capacity"
+    assert layout_codes(params) == ["missing_inverter_capacity"]
 
     # 4. Storage behind net-export meter shows named reason on console and customer API.
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
@@ -1788,7 +1794,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     params = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0][
         "plant"
     ]["parameters"]
-    assert params["forecast_unavailable_reason"] == "unsupported_site_equipment"
+    assert layout_codes(params) == ["unsupported_site_equipment"]
 
 
 def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -> None:

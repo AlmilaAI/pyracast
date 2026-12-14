@@ -1,4 +1,5 @@
 "use client";
+import { formatForecastReason } from "../forecast-notice";
 import { useLocale, useTranslations } from "next-intl";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
@@ -156,9 +157,32 @@ export function CapacityList({
     const replacesRow =
         active?.row && rows.some((row) => row.entry === active.row?.entry);
     const hasCurrent = rows.some((row) => row.state === "current");
-    const forecastUnavailableReason =
-        plant.parameters?.forecast_unavailable_reason ?? null;
-    const measurementBasis = plant.parameters?.measurement_basis ?? null;
+    const reasons = plant.parameters?.forecast_reasons ?? [];
+    const config = useTranslations("PlantConfiguration");
+    const onboarding = useTranslations("PlantOnboarding");
+    const language = useLocale();
+    const notices = (target?: CapacityRow) =>
+        reasons.map((reason) => {
+            if (!reason.first_day) return null;
+            const match = rows.find(
+                (row) => row.first_day === reason.first_day,
+            );
+            if (match ? match !== target : target && target.state !== "current")
+                return null;
+            return (
+                <p
+                    key={reason.code}
+                    className="field-warning capacity-layout-forecast-notice"
+                >
+                    {formatForecastReason(config, onboarding, reason, {
+                        surface: "settings",
+                        locale: language,
+                        canWrite: canEnterInverterCapacity,
+                        omitDatePrefix: !!match,
+                    })}
+                </p>
+            );
+        });
 
     return (
         <section className="panel capacity-panel" ref={panel}>
@@ -200,17 +224,13 @@ export function CapacityList({
                                             : undefined
                                     }
                                 />
-                                {row.state === "current" && (
+                                {row.state === "current" ? (
                                     <InForceLayout
                                         row={row}
-                                        forecastUnavailableReason={
-                                            forecastUnavailableReason
-                                        }
-                                        measurementBasis={measurementBasis}
-                                        canEnterInverterCapacity={
-                                            canEnterInverterCapacity
-                                        }
+                                        notice={notices(row)}
                                     />
+                                ) : (
+                                    notices(row)
                                 )}
                             </Fragment>
                         ),
@@ -220,13 +240,7 @@ export function CapacityList({
                               <InForceLayout
                                   key="in-force-empty"
                                   row={undefined}
-                                  forecastUnavailableReason={
-                                      forecastUnavailableReason
-                                  }
-                                  measurementBasis={measurementBasis}
-                                  canEnterInverterCapacity={
-                                      canEnterInverterCapacity
-                                  }
+                                  notice={notices()}
                               />,
                           ]
                         : []),

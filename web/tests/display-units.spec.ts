@@ -33,7 +33,7 @@ const ROOF_800_PLANT: Mock<Schemas["PlantOutput"]> = {
         inverter_capacity_mw: 0.7,
         measurement_basis: "ac_generation",
         mounting_type: "fixed",
-        forecast_unavailable_reason: null,
+        forecast_reasons: [],
         production_start: "2026-01-01",
     },
     capacity: {
