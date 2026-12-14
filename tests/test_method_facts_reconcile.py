@@ -5,6 +5,7 @@ from threading import Barrier
 from typing import Any
 
 import pytest
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import connection, connections
 from django.test.utils import CaptureQueriesContext
@@ -72,6 +73,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.delivery_health import answering_broker
+from tests.support.domain import provider_key
 from tests.support.hosted_weather import seed_hosted_run
 from tests.support.method_issues import capacity_of
 
@@ -83,6 +85,11 @@ QUIET_NOW = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
 START = date(2025, 10, 23)
 CELL_A = (39.0, 35.0)
 CELL_B = (39.9334, 32.8597)
+
+
+@pytest.fixture(autouse=True)
+def paid_weather(settings: LazySettings) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
 
 
 def _actors() -> dict[str, Actor[[int], None]]:
@@ -966,3 +973,31 @@ def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_p
 
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.get(plant=plant, revision=1).altitude_m == 812.0
+
+
+def test_unavailable_access_cannot_supply_automatic_altitude(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test import override_settings
+
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    *_, plant = _make_site()
+    _seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
+        assert proposed_facts(plant, QUIET_NOW.date()).source_run_id is None
+        assert not _run_phase("reconcile", QUIET_NOW).error
+    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+
+
+def test_free_access_uses_free_weather_for_proposal_and_reconciliation(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    settings.DEBUG = True
+    settings.PYRACAST_OPENMETEO_API_KEY = ""
+    *_, plant = _make_site()
+    _seed_run(*CELL_A, elevation_m=850, fetched_at=QUIET_NOW - 2 * HOUR)
+    free = _seed_run(*CELL_A, elevation_m=812, mode="free")
+    assert proposed_facts(plant, QUIET_NOW.date()).source_run_id == free.pk
+    assert not _run_phase("reconcile", QUIET_NOW).error
+    assert PlantMethodFacts.objects.get(plant=plant).source_run_id == free.pk

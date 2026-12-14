@@ -672,7 +672,13 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ]
     weather_history_hold = after.pop("hosted_weather_weatherhistoryhold")
     assert weather_history_hold == [{"key": 1, "access_refused": False, "until": None}]
-    for table in ("weatherhistoryallowance", "weatherhistoryload", "hostedrunrecheck"):
+    for table in (
+        "weatherhistoryallowance",
+        "weatherhistoryload",
+        "hostedrunrecheck",
+        "hostedrunevidence",
+        "hostedrunavailability",
+    ):
         rows = after.pop(f"hosted_weather_{table}")
         assert rows == [], table
     market_accounts = after.pop("metering_marketaccount")

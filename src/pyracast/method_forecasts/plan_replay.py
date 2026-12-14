@@ -14,6 +14,7 @@ from pyracast.method_forecasts.inputs import _pinned_ids
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.issued_forecasts import plan_replay_issues
 from pyracast.plants.models import MethodIssue
+from pyracast.update_clock import qualified_zone
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,11 +33,12 @@ class _RetrospectiveEvidence:
     as_of: datetime
     weather: tuple[_RetrospectiveWeather, ...]
     site: Site
+    timezone: str
     day: date
     pins: frozenset[int]
 
     def supported_by(self, archive: dict[int, HostedRun]) -> bool:
-        daylight = daylight_starts(self.site, hours_on(self.day, "Europe/Istanbul"))
+        daylight = daylight_starts(self.site, hours_on(self.day, self.timezone))
         candidates = [
             summary(row)
             for pk in self.pins
@@ -84,6 +86,7 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
             target_runs = issue.inputs["target_runs"]
             if (
                 issue.mode != Mode.PAID
+                or not qualified_zone(site["timezone"])
                 or type(assumed) is not bool
                 or as_of.utcoffset() is None
                 or not isinstance(target_runs, dict)
@@ -101,6 +104,7 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
                 as_of,
                 weather,
                 Site(site["latitude"], site["longitude"], issue.facts.altitude_m),
+                site["timezone"],
                 issue.target_date,
                 frozenset(_pinned_ids(issue.inputs["weather_ids"]))
                 if "weather_ids" in issue.inputs

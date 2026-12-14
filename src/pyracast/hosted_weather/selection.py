@@ -1,6 +1,6 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import TypedDict
 
@@ -123,6 +123,7 @@ class HeldItem:
     next_version: int
     awaiting_publication: bool
     slot_blocked: bool
+    invalid_fetched_at: datetime | None
 
     @property
     def ready(self) -> bool:
@@ -133,7 +134,7 @@ class HeldItem:
         return max(self.versions, key=lambda row: row.version, default=None)
 
     def buyable(self, before: datetime) -> bool:
-        if self.awaiting_publication or self.slot_blocked:
+        if self.awaiting_publication or self.slot_blocked or self.invalid_fetched_at is not None:
             return False
         latest = self.latest
         return latest is None or (
@@ -147,6 +148,7 @@ class WeatherInventory:
     physical: dict[ItemKey, int]
     pending: set[ItemKey]
     blocked: set[ItemKey]
+    invalid: dict[ItemKey, tuple[int, datetime]] = field(default_factory=dict)
 
 
 def _inventory(
@@ -178,7 +180,11 @@ def _inventory(
         if not evidence.legacy and not metadata_valid(
             row.cell_latitude, row.cell_longitude, row.elevation_m
         ):
-            inventory.blocked.add(key)
+            if row.kind == "single_run":
+                invalid = (row.version, row.fetched_at)
+                inventory.invalid[key] = max(invalid, inventory.invalid.get(key, invalid))
+            else:
+                inventory.blocked.add(key)
             continue
         inventory.versions[key].append(summary(row))
     return inventory
@@ -245,12 +251,14 @@ def evaluate_held_weather(
     for item, key in groups.items():
         versions = tuple(inventory.versions[key])
         days = {day: _day_selection(item, versions, day, light) for day in required[item]}
+        invalid = inventory.invalid.get(key)
         held[item] = HeldItem(
             versions,
             days,
             inventory.physical.get(key, 0) + 1,
             key in inventory.pending,
             key in inventory.blocked,
+            invalid[1] if invalid and all(row.version < invalid[0] for row in versions) else None,
         )
     return held
 

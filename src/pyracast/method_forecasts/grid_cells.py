@@ -27,7 +27,6 @@ def grid_cell_changes(
         latitude=OuterRef("latitude"),
         longitude=OuterRef("longitude"),
         mode=OuterRef("mode"),
-        availability__available_at__lte=now,
         evidence__contract_sha256=OuterRef("evidence__contract_sha256"),
         model=OuterRef("model"),
         kind=OuterRef("kind"),

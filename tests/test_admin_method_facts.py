@@ -32,7 +32,7 @@ from pyracast.regions.operations import approve_location_change, request_locatio
 from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -157,6 +157,7 @@ def test_forecast_details_show_the_existing_altitude_and_save_a_located_revision
 
 
 @pytest.mark.parametrize("weather_held", [True, False])
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
 def test_the_altitude_proposal_follows_the_approved_cell(weather_held: bool) -> None:
     system, plant = approved_plant()
     facts(plant, system.admin)
@@ -558,6 +559,7 @@ def _forecast_detail_entries(html: str) -> dict[str, str]:
         ),
     ],
 )
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
 def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     monkeypatch: pytest.MonkeyPatch,
     language: str,

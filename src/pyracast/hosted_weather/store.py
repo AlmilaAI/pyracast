@@ -4,6 +4,7 @@ from functools import partial
 from typing import Literal
 
 from django.db import IntegrityError, transaction
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from pyracast.db import violated_constraint
@@ -71,19 +72,19 @@ def store_series(
         model=item.model,
         kind=item.kind,
         first_hour=item.window.start,
+        version__gte=version,
     )
-    if item.run_time is not None:
-        latest = (
-            physical.order_by("-version")
-            .values_list("version", "evidence__contract_version", "evidence__contract_sha256")
-            .first()
-        )
-        if latest and latest[0] >= version:
-            if latest[1:] == (CONTRACT_VERSION, contract):
-                return "held"
-            version = latest[0] + 1
+    compatible = Q(evidence__contract_version=CONTRACT_VERSION, evidence__contract_sha256=contract)
     retries = 3
     while True:
+        if item.run_time is not None:
+            occupied = physical.aggregate(
+                latest=Max("version"), matching=Max("version", filter=compatible)
+            )
+            if occupied["matching"] is not None:
+                return "held"
+            if occupied["latest"] is not None:
+                version = occupied["latest"] + 1
         try:
             with transaction.atomic():
                 run = HostedRun.objects.create(**values, sha256=digest, version=version)
@@ -96,15 +97,8 @@ def store_series(
         except IntegrityError as error:
             if violated_constraint(error) != RUN_UNIQUE or retries == 0:
                 raise
-            if physical.filter(
-                version__gte=version,
-                evidence__contract_version=CONTRACT_VERSION,
-                evidence__contract_sha256=contract,
-            ).exists():
-                return "held"
             if item.run_time is None:
-                return "slot_blocked"
+                return "held" if physical.filter(compatible).exists() else "slot_blocked"
             retries -= 1
-            version = physical.order_by("-version").values_list("version", flat=True)[0] + 1
         else:
             return "stored"

@@ -4,8 +4,10 @@ from datetime import UTC, date, datetime
 from functools import cached_property
 from typing import cast
 
+from pyracast.hosted_weather.completeness import SETTLED_AFTER
 from pyracast.hosted_weather.models import HostedRunRecheck, WeatherHistoryLoad
 from pyracast.hosted_weather.plan import (
+    EVENING_MODELS,
     NAMED_RUN_LOOKBACK,
     HistoryItem,
     history_horizon,
@@ -24,7 +26,7 @@ from pyracast.hosted_weather.selection import (
 )
 from pyracast.metering.models import EpiasConnection
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import Point
+from pyracast.openmeteo.series import HOUR, Point
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 
 from .weather_history_eligibility import (
@@ -125,9 +127,7 @@ def _scope_markers(
     for identifier, markers in previous.values_list("pk", "set_aside"):
         same_load = load is not None and load.pk == identifier
         for key, entry in cast(dict[str, SetAsideEntry], markers).items():
-            deferred_until = marker_time(entry.get("deferred_until"))
-            if deferred_until is not None and deferred_until > now:
-                _merge_latest(deferred, key, deferred_until)
+            _merge_latest(deferred, key, marker_time(entry.get("deferred_until")))
             _merge_latest(recheck, key, marker_time(entry.get("recheck_at")))
             if (attempt := marker_time(entry.get("recovered_at"))) is not None and (
                 same_load or attempt.astimezone(scope.site.zone).date() == today
@@ -180,13 +180,14 @@ def _required_days(
     start = item.window.start
     candidates: tuple[date, ...]
     if item.run_time is None:
-        candidates = (
-            start.astimezone(scope.site.zone).date(),
-            item.window.end.astimezone(scope.site.zone).date(),
+        candidates = tuple(
+            dict.fromkeys(
+                at.astimezone(scope.site.zone).date() for at in (start, item.window.end - HOUR)
+            )
         )
     else:
-        # An evening cycle serves the following local days.
-        first_offset = 1 if start.hour == 18 else 0
+        # The morning gate for evening models precedes their midnight run's publication.
+        first_offset = 1 if start.hour == 18 or item.model in EVENING_MODELS else 0
         candidates = tuple(
             start.date() + i * DAY for i in range(first_offset, NAMED_RUN_LOOKBACK.days + 1)
         )
@@ -224,6 +225,7 @@ def _select_pending(
         (item, held[item].next_version)
         for item in missing
         if held[item].buyable(before)
+        or held[item].invalid_fetched_at is not None
         or (
             _item_key(item) in named_rechecks
             and (latest := held[item].latest) is not None
@@ -244,10 +246,19 @@ def _select_pending(
             if item.run_time is None
             else named_rechecks.get(_item_key(item))
         )
+        deadline = markers.deferred.get(identity)
+        invalid_at = held[item].invalid_fetched_at
+        if invalid_at is not None:
+            # Invalid metadata alone never authorizes a new purchase.
+            if invalid_at - item.window.start < SETTLED_AFTER:
+                if deadline is None or deadline <= invalid_at:
+                    continue
+            elif recheck_at is None or recheck_at - HISTORY_RECHECK_INTERVAL < invalid_at:
+                continue
         if recheck_at is not None and recheck_at > now:
             awaiting_recheck += 1
             deferred.append(max(markers.deferred.get(identity, recheck_at), recheck_at))
-        elif deadline := markers.deferred.get(identity):
+        elif deadline is not None and deadline > now:
             deferred.append(deadline)
         elif version == 1 or identity not in markers.recovery:
             deliverable.append(PendingPurchase(item, version, recheck=recheck_at is not None))

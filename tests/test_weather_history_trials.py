@@ -283,7 +283,7 @@ def test_finished_twentieth_miss_delays_the_next_load(weather: WeatherScenario) 
     initial = _keys(20)
     additional = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 10 * DAY))
     keys = [*initial, additional]
-    production_days = sorted({key.first_hour.date() for key in initial})
+    production_days = sorted({key.first_hour.date() + DAY for key in initial})
     plant = weather.plant(
         first=FIRST_DAY, reference_days=(*production_days, additional.first_hour.date())
     )
@@ -1356,3 +1356,119 @@ def test_a_stored_unusable_recheck_renews_the_receipt_without_another_miss(
     assert _receipt_rows(plant).get().recorded_at == now
     assert _held_for(plant, keys[0]).get().version == 1
     assert not _pinned(load, weather)
+
+
+def test_summer_history_counts_a_complete_run_after_its_permanent_leading_gap(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+    from tests.support.hosted_weather import recorded_history
+
+    day = date(2026, 6, 21)
+    key = WeatherKey(Model.ECMWF_AIFS025_SINGLE, midnight(day))
+    weather.clock.now = midnight(day + 2 * DAY) + 9 * HOUR
+    plant = weather.plant(first=day)
+    weather.connect(plant)
+    keys = complete_horizon(day, day + 2 * DAY)
+    seed_held(plant, keys - {key}, fetched_at=weather.clock.now)
+    weather.answer = recorded_history
+    weather.slice(_load(weather, plant).pk)
+
+    assert _sent(weather) == [key]
+    assert _held_for(plant, key).get().ghi[:3] == [None] * 3
+    quote = quote_weather_history(plant, weather.clock.now)
+    assert quote.ready == quote.total == len(keys)
+    assert weather_history_progress(plant, weather.clock.now).state == "ready"
+
+
+def test_an_isolated_day_needs_only_the_midnight_runs_available_that_morning(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+
+    day = date(2026, 6, 21)
+    plant = weather.plant(first=day, reference_days=(day,))
+    _record_production(plant, day)
+    quote = quote_weather_history(plant, AS_OF)
+    assert {item.model for item in quote.keys if item.run_time == midnight(day)} == {
+        Model.ICON_GLOBAL,
+        Model.GFS_GLOBAL,
+    }
+
+
+@pytest.mark.parametrize("young", [True, False])
+def test_invalid_named_metadata_waits_for_its_recorded_retry(
+    weather: WeatherScenario, young: bool
+) -> None:
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY)) if young else _keys(1)[0]
+    plant = _plant(weather, [key])
+    load = _load(weather, plant)
+
+    def invalid_height(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={**weather_answer(request).json(), "elevation": 50000})
+
+    weather.answer = invalid_height
+    weather.slice(load.pk)
+    assert _sent(weather) == [key]
+    assert _breaker(load) == (1, None)
+    retry_at = key.first_hour + DAY + 5 * HOUR if young else AS_OF + HISTORY_RECHECK_INTERVAL
+    quote = quote_weather_history(plant, weather.clock.now)
+    assert quote.ready + 1 == quote.total
+    assert quote.planned == 0
+    assert quote.deferred_until == retry_at
+    assert quote.awaiting_recheck == int(not young)
+    weather.clock.now = retry_at - SECOND
+    assert key not in _pinned(load, weather)
+    weather.clock.now = retry_at
+    assert key in _pinned(load, weather)
+    assert _sent(weather) == [key]
+
+
+@pytest.mark.parametrize("young", [True, False])
+def test_invalid_named_metadata_alone_does_not_authorize_a_purchase(
+    weather: WeatherScenario, young: bool
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.hosted_weather.fetching import fetch_history_item
+    from pyracast.hosted_weather.store import store_series
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+    from pyracast.openmeteo.access import configured_access
+    from tests.support.hosted_weather import POINT
+
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY)) if young else _keys(1)[0]
+    plant = _plant(weather, [key])
+    item = _history_item(key)
+    series = fetch_history_item(
+        item,
+        configured_access(),
+        POINT,
+        now=lambda: AS_OF,
+        transport=httpx.MockTransport(weather_answer),
+    )
+    invalid = replace(series, cell=replace(series.cell, elevation_m=50000))
+    assert store_series(item, invalid, POINT) == "stored"
+    quote = quote_weather_history(plant, AS_OF + SECOND)
+    assert quote.ready + 1 == quote.total
+    assert quote.planned == quote.awaiting_recheck == 0
+    assert quote.deferred_until is None
+
+
+def test_a_fixed_window_ending_at_local_midnight_does_not_serve_the_next_day(
+    weather: WeatherScenario,
+) -> None:
+    from dataclasses import replace
+    from zoneinfo import ZoneInfo
+
+    from pyracast.method_forecasts.weather_history_eligibility import history_site
+
+    first = date(2026, 3, 20)
+    plant = weather.plant(first=first)
+    site = history_site(plant, AS_OF)
+    assert site is not None
+    days = frozenset({first, first + 2 * DAY})
+    scope = WeatherScope(replace(site, zone=ZoneInfo("UTC")), days)
+    quote = quote_scope(scope, plant.pk, AS_OF)
+    assert {item.window.start.date() for item in quote.keys} == days

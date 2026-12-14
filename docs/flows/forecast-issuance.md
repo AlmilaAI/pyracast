@@ -40,7 +40,8 @@ per plant for today and the following two days.
 - Fallbacks move from newest published run to older ones down to a fixed floor
   (`src/pyracast/method_forecasts/gate.py`).
 - Morning checks, facts and replay use [held weather](hosted-weather.md) available by the cutoff.
-  Checks pin the same snapshot for all horizons. Repairs use request-point daylight and computation
+  Checks pin the same snapshot for all horizons. Plan comparisons verify daylight in the recorded
+  site's time zone and refuse unsupported zones. Repairs use request-point daylight and computation
   uses site daylight. Hours a model never delivers
   (`src/pyracast/hosted_weather/completeness.py`) are final gaps, not reasons to wait.
 - A refused weather key stops requests for the rest of the morning and computes from stored weather; a

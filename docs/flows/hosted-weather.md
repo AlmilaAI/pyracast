@@ -20,8 +20,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   sites and matching returned cells alone confer no access. A multi-domain response carries no claim
   about the domain of individual hours.
 - Immutable runs keep their numerical digests. Separate immutable evidence binds the returned cell,
-  height, receipt and contract to that digest. The earliest available compatible run supplies automatic
-  altitude and remains protected while referenced.
+  height, receipt and contract to that digest. The earliest available compatible run in the configured
+  access mode supplies automatic altitude and remains protected while referenced.
 - Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
   then records availability no earlier than receipt. Dispatch recovers missing publications.
   An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
@@ -42,6 +42,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   an open job of the current activation is collecting it.
 - Open-Meteo's archive refuses named runs before a fixed start, so earlier days use fixed 24-hour leads. The
   start is in `src/pyracast/hosted_weather/plan.py` and also bounds the first past-day estimate.
+- A midnight run published after the morning decision serves later days. Its permanent gap at
+  sunrise on the initialization day cannot lower readiness. A fixed window ends before the next UTC day.
 - Each call is reserved against the load and UTC-month limits before it is sent and keeps its charge if it
   fails. The month limit in `src/pyracast/hosted_weather/models.py` leaves a fifth of the subscription for
   live work.
@@ -55,3 +57,5 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   ready. The administrator sees partial data when buying ends with gaps. Occupied fixed slots are final, including incompatible
   slots. A stored, settled named run without usable daylight data can be retried only on its
   contract’s recorded recheck schedule. Young runs can recover fillable gaps on uncovered days.
+  Invalid returned metadata cannot trigger a purchase by itself. A recorded deferral or recheck
+  can still come due, and a later valid version can cover the day.

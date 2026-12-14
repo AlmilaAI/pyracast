@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from django.contrib.auth.models import User
 from django.db import OperationalError
+from django.test import override_settings
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -57,6 +58,7 @@ from pyracast.regions.operations import (
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import paused_in
+from tests.support.domain import provider_key
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -159,6 +161,7 @@ def test_history_refusal_returns_none_for_empty_target_days(
     )
 
 
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
 def test_reconcile_method_facts_defensive_rechecks_and_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -168,7 +171,7 @@ def test_reconcile_method_facts_defensive_rechecks_and_errors(
 
     member, _, tenant, region, plant = _make_site(label="defensive")
     _seed_run(39.0, 35.0)
-    candidate = _FactsCandidate(plant.pk, region.pk, tenant.pk, region.revision, 0)
+    candidate = _FactsCandidate(plant.pk, region.pk, tenant.pk, region.revision, 0, Mode.PAID)
 
     # Quiet window closes between candidate listing and per-plant write.
     quiet_answers = iter([True, False])
@@ -180,13 +183,13 @@ def test_reconcile_method_facts_defensive_rechecks_and_errors(
     # Candidate revision stale or region revision stale under lock returns None.
     assert (
         _record_candidate_facts(
-            _FactsCandidate(plant.pk, region.pk, tenant.pk, region.revision + 1, 0), now
+            _FactsCandidate(plant.pk, region.pk, tenant.pk, region.revision + 1, 0, Mode.PAID), now
         )
         is None
     )
     assert (
         _record_candidate_facts(
-            _FactsCandidate(plant.pk, region.pk, tenant.pk, region.revision, 1), now
+            _FactsCandidate(plant.pk, region.pk, tenant.pk, region.revision, 1, Mode.PAID), now
         )
         is None
     )

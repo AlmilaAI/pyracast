@@ -145,8 +145,9 @@ def test_nonfinite_coordinates_have_no_weather_key(coordinate: float) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_invalid_returned_metadata_keeps_provenance_but_cannot_fund_a_repair() -> None:
-    item, series = _answer()
+@pytest.mark.parametrize("fixed", [False, True])
+def test_invalid_returned_metadata_keeps_provenance_but_cannot_fund_a_repair(fixed: bool) -> None:
+    item, series = _answer(fixed)
     series = replace(series, cell=replace(series.cell, elevation_m=50000))
     assert store_series(item, series, POINT, clock=lambda: NOW) == "stored"
     assert HostedRunEvidence.objects.exists()
@@ -155,6 +156,7 @@ def test_invalid_returned_metadata_keeps_provenance_but_cannot_fund_a_repair() -
         item
     ]
     assert not held.ready
+    assert held.slot_blocked == fixed
     assert not held.buyable(NOW + HOUR)
 
 
@@ -171,6 +173,7 @@ def test_new_named_profile_uses_the_next_physical_version_across_holes() -> None
 def test_shared_fixed_coverage_clips_to_utc_but_named_runs_need_all_daylight() -> None:
     item, series = _answer(fixed=True)
     assert store_series(item, series, POINT, clock=lambda: NOW) == "stored"
+    assert store_series(item, series, POINT, clock=lambda: NOW) == "held"
     days = (RUN.date(), (RUN + 24 * HOUR).date())
     held = evaluate_held_weather(
         POINT, Mode.FREE, {item: days}, cutoff=NOW, zone="Europe/Istanbul"
@@ -178,3 +181,37 @@ def test_shared_fixed_coverage_clips_to_utc_but_named_runs_need_all_daylight() -
     assert held.ready
     row = held.versions[0]
     assert not row.complete(frozenset({RUN + 24 * HOUR}))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_newer_incompatible_run_does_not_hide_a_compatible_version() -> None:
+    item, series = _answer()
+    assert store_series(item, series, POINT, clock=lambda: NOW) == "stored"
+    values = row_values(item, series)
+    other = HostedRun.objects.create(**values, version=2, sha256=row_sha256(values))
+    evidence = evidence_values(other, received_at=NOW)
+    evidence["contract_sha256"] = "f" * 64
+    HostedRunEvidence.objects.create(run=other, **evidence)
+    HostedRunAvailability.objects.create(run=other, available_at=NOW)
+    assert store_series(item, series, POINT, clock=lambda: NOW) == "held"
+    assert HostedRun.objects.count() == 2
+    assert store_series(item, series, POINT, version=2, clock=lambda: NOW) == "stored"
+    assert sorted(admissible_runs(Mode.FREE, NOW).values_list("version", flat=True)) == [1, 3]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_valid_young_version_can_recover_after_invalid_metadata() -> None:
+    item, series = _answer()
+    invalid = replace(series, cell=replace(series.cell, elevation_m=50000))
+    assert store_series(item, invalid, POINT, clock=lambda: NOW) == "stored"
+    values = row_values(item, series)
+    values["dni"][12] = None
+    row = HostedRun.objects.create(**values, version=2, sha256=row_sha256(values))
+    HostedRunEvidence.objects.create(run=row, **evidence_values(row, received_at=NOW))
+    HostedRunAvailability.objects.create(run=row, available_at=NOW)
+    held = evaluate_held_weather(POINT, Mode.FREE, {item: (RUN.date(),)}, cutoff=NOW, zone="UTC")[
+        item
+    ]
+    assert [version.id for version in held.versions] == [row.pk]
+    assert not held.ready
+    assert held.buyable(NOW + HOUR)

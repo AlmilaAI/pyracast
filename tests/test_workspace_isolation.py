@@ -1238,8 +1238,15 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     if load := weather.loads(b).first():
         weather.slice(load.pk)
     together = visible_weather_snapshot(site, as_of=weather.clock.now)
-    if alone != together:
+    if weather.requests:
         assert [request_key(request) for _, request in weather.requests] == [missing]
         assert len(together) == len(alone) + 1
+        assert set(alone) < set(together)
+        (added,) = set(together) - set(alone)
+        assert (added.member.value, added.first_hour, added.kind) == (
+            missing.model,
+            missing.first_hour,
+            missing.kind,
+        )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
