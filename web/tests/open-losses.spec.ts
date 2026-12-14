@@ -768,9 +768,13 @@ test("stale answers and uncertain proposals reconcile with live records", async 
     await expect(group(page).getByText("Still so")).toHaveCount(0);
     data.pending = false;
     await page.reload();
-    await expect(group(page).getByText("Still so")).toBeVisible();
+    await expect(
+        group(page).getByRole("button", { name: "Still so", exact: true }),
+    ).toBeVisible();
     data.closed = true;
-    await group(page).getByText("Still so").click();
+    await group(page)
+        .getByRole("button", { name: "Still so", exact: true })
+        .click();
     await expect(
         page.getByText("This record was already updated."),
     ).toBeFocused();
@@ -784,7 +788,9 @@ test("a return checks the current revision and respects support editing", async 
         const data = await site(page, role);
         await page.goto(forecast);
         await expect(group(page)).toBeVisible();
-        await group(page).getByText("Still so").click();
+        await group(page)
+            .getByRole("button", { name: "Still so", exact: true })
+            .click();
         await expect(group(page)).toContainText("Still recorded as open.");
         await group(page).getByText("Back in service", { exact: true }).click();
         if (role === "admin") data.response = "conflict";
