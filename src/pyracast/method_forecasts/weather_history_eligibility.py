@@ -27,7 +27,7 @@ from pyracast.metering.models import (
 )
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import check_rows, plant_capacity
-from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.layout import method_serves_plant, method_serves_rows
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -37,10 +37,10 @@ from pyracast.plants.models import (
     PlantSubmission,
 )
 from pyracast.plants.observations import manual_observation_scope, observation_heads
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import qualified_zone
 
 from .inputs import latest_facts_in_cell
-from .operator import method_served_at_approved_location
 
 DAY = timedelta(days=1)
 ANNUAL_WINDOW = 365 * DAY
@@ -89,6 +89,17 @@ class MeterEvidenceWindow:
 type ManualWindow = tuple[int, HistorySite, int, tuple[int, ...]]
 _manual_day_cache: OrderedDict[ManualWindow, frozenset[date]] = OrderedDict()
 _manual_day_cache_lock = Lock()
+
+
+def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
+    configuration = plant.current_configuration
+    return bool(
+        configuration
+        and region.status == RegionStatus.APPROVED
+        and region.approved_revision == region.revision
+        and configuration.region_revision == region.revision
+        and method_serves_plant(plant)
+    )
 
 
 def history_site(
