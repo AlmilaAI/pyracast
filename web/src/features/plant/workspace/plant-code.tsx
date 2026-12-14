@@ -1,12 +1,12 @@
 "use client";
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, liftedInPlace } from "@/lib/api/errors";
 import { keys } from "@/lib/api/keys";
-import { cadence, QueryOwner, useApiQuery, type Stored } from "@/lib/api/query";
+import { cadence, useApiQuery, useOwner, type Stored } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { normalizeEic } from "@/features/portfolio/eic";
@@ -17,8 +17,10 @@ import {
     UnconfirmedTitle,
     useWriteErrorMessage,
 } from "@/ui/form";
+import { useAnnounce } from "@/ui/live-region";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
+import { ContactText } from "../contact-text";
 import styles from "./plant-code.module.css";
 
 type PlantCodeOutput = components["schemas"]["PlantCodeOutput"];
@@ -29,7 +31,12 @@ type LocalMode =
     | { kind: "idle" }
     | { kind: "changing" }
     | { kind: "confirmingRemove"; code: string; version: string }
-    | { kind: "correcting"; proposalId: number };
+    | {
+          kind: "correcting";
+          proposalId: number;
+          state: "not_found" | "needs_review" | "accepted" | "found";
+          version: string;
+      };
 
 const IDLE: LocalMode = { kind: "idle" };
 
@@ -39,6 +46,7 @@ type WriteState =
     | {
           status: "error";
           error: unknown;
+          connectRefused: boolean;
           fields: Record<string, string>;
           attempt: number;
       };
@@ -84,11 +92,10 @@ function conflictState(error: unknown): PlantCodeOutput | null {
 export function PlantCode({ scope }: { scope: PlantScope }) {
     const t = useTranslations("PlantCode");
     const common = useTranslations("Common");
+    const announce = useAnnounce();
     const writeErrorMessage = useWriteErrorMessage();
     const client = useQueryClient();
-    const owner = useContext(QueryOwner);
-    if (owner === undefined)
-        throw new Error("Server state needs a signed-in session.");
+    const owner = useOwner();
 
     const codeQueryKey = keys.request(owner, CODE_PATH, { path: scope });
     const cached = client.getQueryData<Stored<PlantCodeOutput>>(codeQueryKey);
@@ -104,9 +111,12 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const [write, setWrite] = useState<WriteState>(WRITE_IDLE);
     const runningRef = useRef(false);
     const attemptRef = useRef(0);
-    const previousVersion = useRef<string | undefined>(undefined);
+    const previousState = useRef<{ key: string; revision?: number } | null>(
+        null,
+    );
+    const statusLine = useRef<HTMLParagraphElement>(null);
     const returnFocusRef = useRef<FocusTarget | null>(null);
-    const confirmFocusedRef = useRef(false);
+    const panelFocused = useRef(false);
     const panelRef = useRef<HTMLElement>(null);
     const codeInputRef = useRef<HTMLInputElement>(null);
 
@@ -114,7 +124,8 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const effectiveMode: LocalMode =
         data &&
         mode.kind === "correcting" &&
-        data.proposal.state === "not_found" &&
+        data.proposal.state === mode.state &&
+        data.version === mode.version &&
         data.proposal.id === mode.proposalId
             ? mode
             : data &&
@@ -131,48 +142,70 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const stateKey = data
         ? `${data.version}:${data.proposal.state === "accepted" && data.proposal.awaits_approval}`
         : undefined;
+    const revision =
+        data?.connection.state === "connected"
+            ? data.connection.revision
+            : undefined;
+    const waiting = shouldPoll(data);
     useEffect(() => {
         if (stateKey === undefined) return;
-        const previous = previousVersion.current;
-        previousVersion.current = stateKey;
-        if (previous !== undefined && previous !== stateKey) {
+        const previous = previousState.current;
+        previousState.current = { key: stateKey, revision };
+        if (previous && previous.key !== stateKey) {
+            const message = statusLine.current?.textContent;
+            if (message && (waiting || previous.revision !== revision))
+                announce(message);
             const key = keys.request(owner, CODE_PATH, { path: scope });
             void client.invalidateQueries({
                 queryKey: keys.workspace(owner, scope.tenant_id),
                 predicate: (query) => !partialMatchKey(query.queryKey, key),
             });
         }
-    }, [client, stateKey, owner, scope]);
+    }, [announce, client, stateKey, owner, revision, scope, waiting]);
 
     useEffect(() => {
-        const panel = panelRef.current;
-        const hadConfirmFocus = confirmFocusedRef.current;
-        confirmFocusedRef.current = false;
-        if (!panel) return;
-        const find = (selector: string) =>
-            panel.querySelector<HTMLElement>(selector);
+        function outside(event: PointerEvent) {
+            if (!panelRef.current?.contains(event.target as Node))
+                panelFocused.current = false;
+        }
+        document.addEventListener("pointerdown", outside, true);
+        return () => document.removeEventListener("pointerdown", outside, true);
+    }, []);
+
+    useEffect(() => {
         if (effectiveMode.kind === "confirmingRemove") {
-            find('[data-focus="confirm"]')?.focus();
-        } else if (
-            effectiveMode.kind === "changing" ||
-            effectiveMode.kind === "correcting"
-        ) {
+            returnFocusRef.current = "remove";
+            panelRef.current
+                ?.querySelector<HTMLElement>('[data-focus="confirm"]')
+                ?.focus();
+        } else if (effectiveMode.kind !== "idle") {
             codeInputRef.current?.focus();
-        } else {
-            const target = returnFocusRef.current;
-            returnFocusRef.current = null;
-            if (
-                target ||
-                (hadConfirmFocus && document.activeElement === document.body)
-            ) {
-                (
-                    find(`[data-focus="${target ?? "remove"}"]`) ??
-                    find(":is(button,input):enabled") ??
-                    find("h2")
-                )?.focus();
-            }
         }
     }, [effectiveMode.kind]);
+
+    const submitting = write.status === "submitting";
+    useEffect(() => {
+        const panel = panelRef.current;
+        if (!panel || effectiveMode.kind !== "idle" || submitting) return;
+        const target = returnFocusRef.current;
+        returnFocusRef.current = null;
+        const find = (selector: string) =>
+            panel.querySelector<HTMLElement>(selector);
+        const heading = find("h2");
+        if (
+            !panelFocused.current ||
+            (document.activeElement !== document.body &&
+                document.activeElement !== heading)
+        )
+            return;
+        (
+            (target && find(`[data-focus="${target}"]`)) ??
+            (waiting ? heading : null) ??
+            find('[data-focus="correct"],[data-focus="change"]') ??
+            find(":is(button,input):enabled") ??
+            heading
+        )?.focus();
+    }, [effectiveMode.kind, stateKey, submitting, waiting]);
 
     function enterMode(next: LocalMode) {
         setMode(next);
@@ -206,6 +239,11 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                 setWrite({
                     status: "error",
                     error,
+                    connectRefused:
+                        body.operation === "connect" &&
+                        error instanceof ApiError &&
+                        error.status >= 400 &&
+                        error.status < 500,
                     fields:
                         !current && error instanceof ApiError
                             ? error.fields
@@ -218,12 +256,18 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         }
     }
 
-    const submitting = write.status === "submitting";
-    const line = (text: string, status?: boolean) => (
-        <p className={styles.line} role={status ? "status" : undefined}>
+    const line = (text: ReactNode, status?: boolean) => (
+        <p className={styles.line} ref={status ? statusLine : undefined}>
             {text}
         </p>
     );
+
+    function contact(
+        key: "held" | "checkWithUs" | "needsReview" | "acceptedApproved",
+        code = "",
+    ) {
+        return <ContactText text={t(key, { code, contact: contactEmail })} />;
+    }
 
     function renderProposeForm(
         version: string,
@@ -261,15 +305,10 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                     ? common("working")
                                     : t("checkCode")}
                             </button>
-                            {cancelable && (
-                                <button
-                                    type="button"
-                                    className="button secondary"
-                                    onClick={() => cancelMode(cancelTarget)}
-                                >
-                                    {t("cancel")}
-                                </button>
-                            )}
+                            {cancelable &&
+                                actionButton(t("cancel"), () =>
+                                    cancelMode(cancelTarget),
+                                )}
                         </div>
                     </fieldset>
                 </form>
@@ -277,300 +316,261 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         );
     }
 
-    function renderState(state: PlantCodeOutput) {
-        const { connection, proposal, version } = state;
+    function actionButton(
+        label: string,
+        onClick: () => void,
+        focus?: FocusTarget,
+        className = "button secondary",
+    ) {
+        return (
+            <button
+                type="button"
+                className={className}
+                disabled={submitting}
+                data-focus={focus}
+                onClick={onClick}
+            >
+                {label}
+            </button>
+        );
+    }
+
+    function renderBody({ connection, proposal, version }: PlantCodeOutput) {
         const connected = connection.state === "connected";
-        const currentPlant =
-            connection.state === "none"
-                ? ""
-                : plantLabel(connection.registered_name, connection.code);
-        const connectedLine = connected
-            ? line(t("registeredPlant", { plant: currentPlant }))
-            : null;
-        const switchLines = (nextPlant: string) => (
+        const held = connection.state === "held";
+        const correcting = effectiveMode.kind === "correcting";
+        const matched =
+            proposal.state === "found" || proposal.state === "accepted";
+        const showCurrent = held
+            ? proposal.state !== "none"
+            : matched && !correcting;
+        const current = connection.state !== "none" && (
             <>
-                {line(t("currentPlant", { plant: currentPlant }))}
-                {line(t("newPlant", { plant: nextPlant }))}
+                {line(
+                    t(showCurrent ? "currentPlant" : "registeredPlant", {
+                        plant: plantLabel(
+                            connection.registered_name,
+                            connection.code,
+                        ),
+                    }),
+                    connected && proposal.state === "none",
+                )}
+                {connected &&
+                    proposal.state === "accepted" &&
+                    line(t("staysOn"))}
+                {held && (
+                    <Notice>
+                        <p className={styles.noticeText}>
+                            {showCurrent ? t("stopped") : contact("held")}
+                        </p>
+                    </Notice>
+                )}
             </>
         );
 
-        if (proposal.state !== "none") {
-            const withdrawButton = (
-                <button
-                    type="button"
-                    className="button secondary"
-                    disabled={submitting}
-                    onClick={() =>
-                        void submitOperation({
-                            operation: "withdraw",
-                            expected_version: version,
-                            proposal_id: proposal.id,
-                        })
-                    }
-                >
-                    {t("cancel")}
-                </button>
+        function content(controls: ReactNode, showingForm = false) {
+            return (
+                <>
+                    {renderAlert(showingForm)}
+                    {current}
+                    {controls}
+                </>
             );
+        }
 
+        if (proposal.state !== "none") {
+            if (correcting)
+                return content(
+                    renderProposeForm(version, "correct", proposal.code),
+                    true,
+                );
+
+            const found = proposal.state === "found";
+            const decide = (operation: "connect" | "withdraw") =>
+                submitOperation({
+                    operation,
+                    expected_version: version,
+                    proposal_id: proposal.id,
+                });
+            const code = proposal.code;
+            let message: ReactNode;
             switch (proposal.state) {
                 case "checking":
-                    return (
-                        <>
-                            {connectedLine}
-                            {line(
-                                t(
-                                    connected
-                                        ? "checkingConnected"
-                                        : "checkingEmpty",
-                                    { code: proposal.code },
-                                ),
-                                true,
-                            )}
-                            <div className="button-group">{withdrawButton}</div>
-                        </>
+                    message = line(
+                        t(connected ? "checkingConnected" : "checkingEmpty", {
+                            code,
+                        }),
+                        true,
                     );
-
+                    break;
                 case "not_found":
-                    if (effectiveMode.kind === "correcting") {
-                        return (
-                            <>
-                                {connectedLine}
-                                {renderProposeForm(
-                                    version,
-                                    "correct",
-                                    proposal.code,
-                                )}
-                            </>
-                        );
-                    }
-                    return (
+                    message = (
                         <>
-                            {connectedLine}
                             {line(
                                 t(
                                     connected
                                         ? "notFoundConnected"
                                         : "notFoundEmpty",
-                                    { code: proposal.code },
+                                    { code },
                                 ),
                             )}
-                            <div className="button-group">
-                                <button
-                                    data-focus="correct"
-                                    type="button"
-                                    className="button"
-                                    disabled={submitting}
-                                    onClick={() =>
-                                        enterMode({
-                                            kind: "correcting",
-                                            proposalId: proposal.id,
-                                        })
-                                    }
-                                >
-                                    {t("correctCode")}
-                                </button>
-                                {withdrawButton}
-                            </div>
+                            {line(contact("checkWithUs"))}
                         </>
                     );
-
+                    break;
                 case "needs_review":
-                    return (
-                        <>
-                            {connectedLine}
-                            {line(t("needsReview", { code: proposal.code }))}
-                            <div className="button-group">{withdrawButton}</div>
-                        </>
+                    message = line(contact("needsReview", code));
+                    break;
+                case "accepted":
+                    message = line(
+                        proposal.awaits_approval
+                            ? t("acceptedPending")
+                            : contact("acceptedApproved"),
+                        true,
                     );
-
-                case "found": {
-                    const nextPlant = plantLabel(
-                        proposal.registered_name,
-                        proposal.code,
-                    );
-                    return (
-                        <>
-                            {connected
-                                ? switchLines(nextPlant)
-                                : line(t("firstFound", { plant: nextPlant }))}
-                            <div className="button-group">
-                                <button
-                                    type="button"
-                                    className="button"
-                                    disabled={submitting}
-                                    onClick={() =>
-                                        void submitOperation({
-                                            operation: "connect",
-                                            expected_version: version,
-                                            proposal_id: proposal.id,
-                                        })
-                                    }
-                                >
-                                    {submitting
-                                        ? common("working")
-                                        : t(
-                                              connected
-                                                  ? "switchConnection"
-                                                  : "connect",
-                                          )}
-                                </button>
-                                {withdrawButton}
-                            </div>
-                        </>
-                    );
-                }
-
-                case "accepted": {
-                    const acceptedPlant = plantLabel(
-                        proposal.registered_name,
-                        proposal.code,
-                    );
-                    return (
-                        <>
-                            {connected
-                                ? switchLines(acceptedPlant)
-                                : line(
-                                      t("registeredPlant", {
-                                          plant: acceptedPlant,
-                                      }),
-                                  )}
-                            {line(
-                                t(
-                                    proposal.awaits_approval
-                                        ? "acceptedPending"
-                                        : "acceptedApproved",
-                                ),
-                                true,
-                            )}
-                            <div className="button-group">{withdrawButton}</div>
-                        </>
-                    );
-                }
+                    break;
             }
-        }
-
-        if (connection.state === "none")
-            return renderProposeForm(version, null);
-
-        if (connection.state === "held") {
-            return (
+            const progressFirst =
+                proposal.state === "accepted" && !connected && !held;
+            return content(
                 <>
-                    {line(t("registeredPlant", { plant: currentPlant }))}
-                    <Notice>
-                        <p className={styles.noticeText}>
-                            {t("held", { contact: contactEmail })}
-                        </p>
-                    </Notice>
-                    {renderProposeForm(version, null)}
-                </>
+                    {progressFirst && message}
+                    {matched &&
+                        line(
+                            t(
+                                connected || held
+                                    ? "newPlant"
+                                    : found
+                                      ? "firstFound"
+                                      : "registeredPlant",
+                                {
+                                    plant: plantLabel(
+                                        proposal.registered_name,
+                                        code,
+                                    ),
+                                },
+                            ),
+                        )}
+                    {!progressFirst && message}
+                    <div className="button-group">
+                        {found &&
+                            actionButton(
+                                submitting
+                                    ? common("working")
+                                    : t(
+                                          connected
+                                              ? "switchConnection"
+                                              : "connect",
+                                      ),
+                                () => void decide("connect"),
+                                undefined,
+                                "button",
+                            )}
+                        {proposal.state !== "checking" &&
+                            actionButton(
+                                t("correctCode"),
+                                () =>
+                                    enterMode({
+                                        kind: "correcting",
+                                        proposalId: proposal.id,
+                                        state: proposal.state,
+                                        version,
+                                    }),
+                                "correct",
+                                proposal.state === "not_found"
+                                    ? "button"
+                                    : "button secondary",
+                            )}
+                        {actionButton(
+                            t("withdraw"),
+                            () => void decide("withdraw"),
+                        )}
+                    </div>
+                </>,
             );
         }
 
-        return (
-            <>
-                {connectedLine}
-                {effectiveMode.kind === "idle" && (
-                    <div className="button-group">
-                        <button
-                            data-focus="change"
-                            type="button"
-                            className="button secondary"
-                            onClick={() => enterMode({ kind: "changing" })}
-                        >
-                            {t("changeCode")}
-                        </button>
-                        <button
-                            data-focus="remove"
-                            type="button"
-                            className="button secondary"
-                            onClick={() =>
-                                enterMode({
-                                    kind: "confirmingRemove",
-                                    code: connection.code,
-                                    version,
-                                })
-                            }
-                        >
-                            {t("removeCode")}
-                        </button>
-                    </div>
-                )}
-                {effectiveMode.kind === "changing" &&
-                    renderProposeForm(version, "change")}
-                {effectiveMode.kind === "confirmingRemove" && (
-                    <div
-                        className={`notice ${styles.confirm}`}
-                        role="region"
-                        aria-label={t("removeConfirmLabel")}
-                        onFocus={() => {
-                            confirmFocusedRef.current = true;
-                        }}
-                        onBlur={(event) => {
-                            if (document.activeElement !== event.target)
-                                confirmFocusedRef.current = false;
-                        }}
-                    >
-                        <p data-focus="confirm" tabIndex={-1}>
-                            {t("removeConfirm")}
-                        </p>
-                        <div className="button-group">
-                            <button
-                                type="button"
-                                className="button secondary"
-                                disabled={submitting}
-                                onClick={() => cancelMode("remove")}
-                            >
-                                {t("cancel")}
-                            </button>
-                            <button
-                                type="button"
-                                className="button danger"
-                                disabled={submitting}
-                                onClick={() =>
-                                    void submitOperation({
-                                        operation: "remove",
-                                        code: effectiveMode.code,
-                                        expected_version: effectiveMode.version,
-                                    })
-                                }
-                            >
-                                {submitting
-                                    ? common("working")
-                                    : t("removeCode")}
-                            </button>
-                        </div>
-                    </div>
-                )}
-            </>
+        if (!connected || effectiveMode.kind === "changing")
+            return content(
+                renderProposeForm(version, connected ? "change" : null),
+                true,
+            );
+
+        if (effectiveMode.kind !== "confirmingRemove")
+            return content(
+                <div className="button-group">
+                    {actionButton(
+                        t("changeCode"),
+                        () => enterMode({ kind: "changing" }),
+                        "change",
+                    )}
+                    {actionButton(
+                        t("removeCode"),
+                        () =>
+                            enterMode({
+                                kind: "confirmingRemove",
+                                code: connection.code,
+                                version,
+                            }),
+                        "remove",
+                    )}
+                </div>,
+            );
+        return content(
+            <div
+                className={`notice ${styles.confirm}`}
+                role="region"
+                aria-label={t("removeConfirmLabel")}
+            >
+                <p data-focus="confirm" tabIndex={-1}>
+                    {t("removeConfirm")}
+                </p>
+                <div className="button-group">
+                    {actionButton(t("cancel"), () => cancelMode("remove"))}
+                    {actionButton(
+                        submitting ? common("working") : t("removeCode"),
+                        () =>
+                            void submitOperation({
+                                operation: "remove",
+                                code: effectiveMode.code,
+                                expected_version: effectiveMode.version,
+                            }),
+                        undefined,
+                        "button danger",
+                    )}
+                </div>
+            </div>,
         );
     }
 
-    function renderBody(state: PlantCodeOutput) {
-        const showingForm =
-            effectiveMode.kind === "correcting" ||
-            (state.proposal.state === "none" &&
-                (state.connection.state !== "connected" ||
-                    effectiveMode.kind === "changing"));
-        const error = write.status === "error" ? write : null;
-        const errorText = error ? writeErrorMessage(error.error) : null;
-        const showAlert =
-            error !== null && !(showingForm && error.fields.code === errorText);
-
+    function renderAlert(showingForm: boolean) {
+        if (write.status !== "error") return null;
+        const text = writeErrorMessage(write.error);
+        if (showingForm && write.fields.code === text) return null;
         return (
-            <>
-                {showAlert && (
-                    <Notice key={error.attempt} error focus>
-                        <UnconfirmedTitle error={error.error} />
-                        <p className={styles.noticeText}>{errorText}</p>
-                    </Notice>
-                )}
-                {renderState(state)}
-            </>
+            <Notice key={write.attempt} error focus>
+                <UnconfirmedTitle error={write.error} />
+                {write.connectRefused && <strong>{t("connectRefused")}</strong>}
+                <p className={styles.noticeText}>{text}</p>
+            </Notice>
         );
     }
 
     return (
-        <section ref={panelRef} className={`panel ${styles.panel}`}>
+        <section
+            ref={panelRef}
+            className={`panel ${styles.panel}`}
+            onFocus={() => {
+                panelFocused.current = true;
+            }}
+            onBlur={(event) => {
+                if (
+                    event.relatedTarget &&
+                    !event.currentTarget.contains(event.relatedTarget)
+                )
+                    panelFocused.current = false;
+            }}
+        >
             <h2 tabIndex={-1}>{t("title")}</h2>
             <Resource resource={resource} loading={t("loading")}>
                 {renderBody}

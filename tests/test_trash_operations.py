@@ -622,7 +622,41 @@ def test_the_recycle_bin_disconnects_the_meter_in_the_name_of_the_person_who_tra
         meter.disconnected_by_id,
     ) == (
         False,
-        False,
+        True,
         "bin",
         None,
     )
+
+
+def test_code_wait_keeps_operator_restrictions_through_the_bin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import PlantCodeProposal
+    from tests.support.meter_periods import attach, detach, release
+
+    for removed in (False, True):
+        system, plant = make_plant(monkeypatch, label=f"meter-{removed}")
+        meter = attach(monkeypatch, plant, system.admin, NOW)
+        (release if removed else detach)(monkeypatch, plant, system.admin, NOW)
+        member = Member(system.member)
+        trash_region(member, system.tenant.pk, plant.region_id)
+        restore_region(member, system.tenant.pk, plant.region_id)
+        meter.refresh_from_db()
+        assert not meter.enabled
+        assert meter.reconnect_required is not removed
+        assert meter.disconnected_by_id == (None if removed else system.admin.pk)
+        has_open_proposal = PlantCodeProposal.objects.open().filter(plant=plant).exists()
+        assert not has_open_proposal
+        if not removed:
+            release_code = meter.eic
+            from pyracast.accounts.authorization import Platform
+            from pyracast.metering.plant_codes import plant_code_state, remove_code
+
+            remove_code(
+                Platform(system.admin),
+                system.tenant.pk,
+                plant.region_id,
+                plant.pk,
+                release_code,
+                plant_code_state(plant).version,
+            )

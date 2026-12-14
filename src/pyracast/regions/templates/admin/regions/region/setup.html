@@ -446,6 +446,7 @@
   {% endif %}
     {% include "admin/regions/region/production_state.html" %}
     {% if production.eic %}<p class="row-meta">{% translate "EIC code" %}: {{ production.eic }}</p>{% endif %}
+    {% if can_check_holder %}<p><a class="text-link" href="{% url 'admin:workspace_plant_code_holder' region.pk %}">{% translate "Check code holder" %}</a></p>{% endif %}
     {% if production.detail %}<p class="row-meta">{{ production.detail }}</p>{% endif %}
     {% if production.imported %}<p class="row-meta">{{ production.imported }}</p>{% endif %}
     {% if production.error %}<p class="callout callout--warn">{{ production.error }}</p>{% endif %}
@@ -513,7 +514,7 @@
     <section class="panel production-data" aria-labelledby="epias-title">
       <div class="panel-head"><h2 id="epias-title">{% translate "EPİAŞ production connection" %}</h2></div>
       <dl class="facts facts--tinted">
-        {% if not production.shows_connection_status %}<div><dt>{% translate "Status" %}</dt><dd>{% if epias_connection.enabled %}{% translate "Connected" %}{% else %}{% translate "Disconnected" %}{% endif %}</dd></div>{% endif %}
+        {% if not production.shows_connection_status %}<div><dt>{% translate "Status" %}</dt><dd>{% if epias_connection.enabled %}{% translate "Connected" %}{% elif restoring_code %}{% translate "Reserved (restoring)" %}{% else %}{% translate "Disconnected" %}{% endif %}</dd></div>{% endif %}
         <div><dt>{% translate "Real-time" %}</dt><dd>{{ epias_connection.name }} · {{ epias_connection.provider_plant_id|unlocalize }}</dd></div>
         {% if epias_connection.settlement_plant_id %}<div><dt>{% translate "Settlement" %}</dt><dd>{{ epias_connection.settlement_plant_id|unlocalize }}</dd></div>{% endif %}
         <div><dt>EIC</dt><dd>{{ epias_connection.eic }}</dd></div>

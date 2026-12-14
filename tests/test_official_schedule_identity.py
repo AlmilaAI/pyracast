@@ -63,7 +63,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     revoke_official_schedule,
 )
-from pyracast.metering.plant_codes import connect_proposal, remove_code
+from pyracast.metering.plant_codes import connect_accepted_proposal, connect_proposal, remove_code
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant_outcome
@@ -636,6 +636,7 @@ def _switch_code_via_proposal(
         proposal_id=proposal.pk,
         expected_version=plant_code_state(plant).version,
     )
+    assert connect_accepted_proposal(proposal.pk)
     remove_code(
         WorkspaceMember(system.member),
         system.tenant.pk,

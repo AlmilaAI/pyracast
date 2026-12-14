@@ -122,6 +122,7 @@ PAGES = (
     ("workspace_operations", (), 200),
     ("workspace_settings", (), 200),
     ("workspace_plant", ("region_id",), 200),
+    ("workspace_plant_code_holder", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
     ("workspace_plant_layout", ("region_id", "entry"), 200),
     ("workspace_historical_import", ("region_id",), 200),
@@ -722,3 +723,72 @@ def test_calibration_records_keep_status_factor_and_window_where_rendered(
         run.window_end,
     )
     assert b'<td data-label="Period">' in operations.content
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.accounts.models import UserLanguagePreference
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import PlantCodeProposal
+    from tests.support.meter_periods import CODE
+    from tests.support.plant_operations import make_plant
+    from tests.support.support_visits import operator_in_visit, operator_session
+
+    system, plant = make_plant(monkeypatch, label="visit", eic=CODE)
+    client, visit = operator_in_visit(system.tenant)
+    UserLanguagePreference.objects.create(user=visit.user, language=language)
+    tr = language == "tr"
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    holder = reverse("admin:workspace_plant_code_holder", args=(plant.region_id,))
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    proposal.outcome = "not_found"
+    proposal.looked_up_at = NOW
+    proposal.save()
+    for session in (client, operator_session(visit.user)):
+        with CaptureQueriesContext(connection) as queries:
+            refusal = session.get(holder)
+        assert refusal.status_code == 403
+        assert not any(
+            'FROM "plants_plant"' in q["sql"] or "metering_epiasconnection" in q["sql"]
+            for q in queries
+        )
+        assert (
+            "Kod tutucular\u0131n\u0131 incelemeden önce etkin "
+            "destek ziyaretini sonland\u0131r\u0131n."
+            if tr
+            else "End the active support visit before inspecting code holders."
+        ) in refusal.content.decode()
+        page = session.get(url)
+        assert page.status_code == 200
+        assert holder not in page.content.decode()
+        assert b'value="epias_connect"' not in page.content
+        for action in ("epias_connect", "epias_connect_proposal", "epias_reconnect"):
+            response = session.post(
+                url,
+                {
+                    "action": action,
+                    "epias-expected_version": plant_code_state(plant).version,
+                    "epias-proposal_id": proposal.pk,
+                    "epias-provider_plant_id": 7,
+                },
+            )
+            assert response.status_code == 400
+            assert (
+                "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonland\u0131r\u0131n."
+                if tr
+                else "End the active support visit before connecting a market code."
+            ) in response.content.decode()
+    assert plant_code_state(plant).proposal.state == "not_found"
+
+    proposal.outcome = "failed"
+    proposal.save(update_fields=("outcome",))
+    retry_page = client.get(url)
+    assert retry_page.status_code == 200
+    assert retry_page.content.count(b'value="epias_retry"') == 1
+    assert holder not in retry_page.content.decode()

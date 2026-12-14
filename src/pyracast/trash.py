@@ -43,6 +43,7 @@ from pyracast.incidents.models import (
     OutageCandidateEvidence,
     PlantIncident,
 )
+from pyracast.metering.code_state import is_bin_reservation
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -271,15 +272,16 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
     if not held:
         return
     PlantCodeProposal.lock_codes(held)
-    # Consume BIN once under the plant lock; only the restore that clears it proposes the code.
-    if not EpiasConnection.objects.filter(plant=plant, disconnect_cause=DisconnectCause.BIN).update(
-        disconnect_cause=""
+    connection = EpiasConnection.objects.select_for_update().get(plant=plant)
+    if (
+        not is_bin_reservation(connection)
+        or PlantCodeProposal.objects.open().filter(plant=plant).exists()
     ):
         return
-    connection = EpiasConnection.objects.get(plant=plant)
     source = (
         PlantCodeProposal.objects.filter(
             plant=plant,
+            eic=connection.eic,
             resolution=ProposalResolution.CONNECTED,
             connected_revision=connection.revision,
             accepted_by__isnull=False,
@@ -298,7 +300,8 @@ def _disable_plant_meter(plant: Plant, by: ActedBy) -> None:
     PlantCodeProposal.lock_codes(held or "", open_eic or "")
     if held is not None:
         meter = EpiasConnection.objects.select_for_update().get(plant=plant)
-        meter.release_declaration(by=by, cause=DisconnectCause.BIN)
+        if not meter.disable(by=by, cause=DisconnectCause.BIN, require_reconnect=True):
+            meter.supersede_open_jobs()
     if open_eic is not None:
         PlantCodeProposal.cancel_plant_work(plant.pk)
         PlantCodeProposal.objects.open().filter(plant=plant).update(

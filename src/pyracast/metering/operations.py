@@ -20,11 +20,11 @@ from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.metering.code_runs import code_run_start, next_code_run_start
 from pyracast.metering.code_state import (
     AcceptedProposal,
-    EicOwnership,
     FoundProposal,
     StalePlantCodeError,
     allows_manual_selection,
-    eic_ownership,
+    is_operator_hold,
+    other_code_holder,
     plant_code_state,
 )
 from pyracast.metering.meter_periods import next_meter_period_start
@@ -47,7 +47,6 @@ from pyracast.regions.models import Region
 __all__ = [
     "RECHECK_BLOCKED_BY_PROPOSAL",
     "ConnectionWrite",
-    "EicOwnership",
     "NewRevisionWrite",
     "NoConnectionWrite",
     "SettlementEnrichmentWrite",
@@ -57,13 +56,13 @@ __all__ = [
     "code_held_continuously",
     "connect_epias",
     "disconnect_epias",
-    "eic_ownership",
     "lock_metering_codes",
     "locked_connection",
     "locked_metering_plant",
     "metering_configuration_is_current",
     "plan_connection_write",
     "planned_run",
+    "proposed_settlement_id",
     "reconnect_epias",
     "retry_eic_lookup",
     "verification_is_current",
@@ -279,7 +278,7 @@ def _queue_verification(
     identity: VerifiedMeter,
     connection_revision: int | None,
 ) -> bool:
-    if eic_ownership(plant, identity.eic).owner is not None:
+    if other_code_holder(plant, identity.eic) is not None:
         raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
     values = _verification_values(operator, action, identity, connection_revision)
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
@@ -349,7 +348,7 @@ def connect_epias(
                 raise StalePlantCodeError(state)
             if (
                 connection is not None
-                and connection.reconnect_required
+                and is_operator_hold(connection)
                 and connection.eic == eic
                 and not _reviewed_realtime_replacement(proposal, connection, provider_plant_id)
             ):
@@ -398,7 +397,7 @@ def reconnect_epias(
         state = plant_code_state(plant)
         if version != state.version:
             raise StalePlantCodeError(state)
-        if connection is None or not (connection.enabled or connection.reconnect_required):
+        if connection is None or not (connection.enabled or is_operator_hold(connection)):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         now = timezone.now()
         if proposal is not None:
@@ -456,7 +455,7 @@ def retry_eic_lookup(
         if proposal.manual_only:
             if (
                 connection is None
-                or not (connection.enabled or connection.reconnect_required)
+                or not (connection.enabled or is_operator_hold(connection))
                 or connection.eic != proposal.eic
                 or not metering_configuration_is_current(plant)
             ):
@@ -502,10 +501,18 @@ def verification_is_current(
         return True
     return (
         connection is not None
-        and (connection.enabled or connection.reconnect_required)
+        and (connection.enabled or is_operator_hold(connection))
         and (connection.eic, connection.provider_plant_id)
         == (intent.expected_eic, intent.provider_plant_id)
     )
+
+
+def proposed_settlement_id(
+    connection: EpiasConnection | None, eic: str, settlement_id: int | None
+) -> int | None:
+    if connection is not None and connection.eic == eic and settlement_id is None:
+        return connection.settlement_plant_id
+    return settlement_id
 
 
 def plan_connection_write(
@@ -515,9 +522,7 @@ def plan_connection_write(
     replace: bool,
 ) -> ConnectionWrite:
     """Decides what a connection write will do without writing; read under the code lock."""
-    settlement_id = meter.settlement_plant_id
-    if connection is not None and connection.eic == meter.eic:
-        settlement_id = settlement_id or connection.settlement_plant_id
+    settlement_id = proposed_settlement_id(connection, meter.eic, meter.settlement_plant_id)
     if connection is not None and connection.enabled:
         same_meter = (connection.eic, connection.provider_plant_id) == (
             meter.eic,
@@ -628,6 +633,9 @@ def disconnect_epias(
                 _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
             else:
                 EicVerification.objects.filter(lookup=proposal).delete()
-        return connection.disable(
+        changed = connection.disable(
             by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
         )
+        if changed and proposal is not None and proposal.retired_at is None:
+            proposal.clear_acceptance()
+        return changed
