@@ -2129,124 +2129,30 @@ def test_p9_database_holds_one_live_plant_per_code_and_canonical_format(
     )
 
 
-def test_p9_concurrent_platform_connects_competing_workspaces_and_previous_workspace_order(
+def test_a_released_code_is_available_to_both_workspaces_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    stub = MarketStub()
-    sys1, p1 = make_plant(monkeypatch, label="p9c-1")
-    sys2, p2 = _make_other_workspace("p9c-2")
-    c1, c2 = _login(sys1.member), _login(sys2.member)
-
-    pr1 = _post_code(
-        c1,
-        sys1,
-        p1,
-        {
-            "operation": "propose",
-            "code": CODE_A,
-            "expected_version": _get_code(c1, sys1, p1)["version"],
-        },
+    a, b = _applicant("first"), _applicant("second")
+    a.match()
+    b.match()
+    left, right = a.state(), b.state()
+    assert left["proposal"]["state"] == "found"
+    assert right["proposal"]["state"] == "found"
+    first, second = behind_open_transaction(
+        lambda: a.post("connect", left),
+        lambda: b.post("connect", right),
+        expect_waiter="blocks",
     )
-    pr2 = _post_code(
-        c2,
-        sys2,
-        p2,
-        {
-            "operation": "propose",
-            "code": CODE_A,
-            "expected_version": _get_code(c2, sys2, p2)["version"],
-        },
-    )
-    _run_lookup(pr1.json()["proposal"]["id"], stub)
-    _run_lookup(pr2.json()["proposal"]["id"], stub)
-    s1, s2 = _get_code(c1, sys1, p1), _get_code(c2, sys2, p2)
-    assert s1["proposal"]["state"] == "needs_review"
-    assert s2["proposal"]["state"] == "needs_review"
-    assert (
-        _post_code(
-            c1,
-            sys1,
-            p1,
-            {
-                "operation": "connect",
-                "proposal_id": s1["proposal"]["id"],
-                "expected_version": s1["version"],
-            },
-        ).status_code
-        == 409
-    )
-    assert (
-        _post_code(
-            c2,
-            sys2,
-            p2,
-            {
-                "operation": "connect",
-                "proposal_id": s2["proposal"]["id"],
-                "expected_version": s2["version"],
-            },
-        ).status_code
-        == 409
-    )
-
-    pa1, _ = verified_admin()
-    pa2, _ = verified_admin()
-    f1 = form_fields(pa1.get(_console_url(p1)).content, "epias_connect_proposal")
-    f2 = form_fields(pa2.get(_console_url(p2)).content, "epias_connect_proposal")
-    first_res, second_res = behind_open_transaction(
-        lambda: pa1.post(_console_url(p1), f1).status_code,
-        lambda: pa2.post(_console_url(p2), f2).status_code,
-    )
-    assert sorted((first_res, second_res)) == [302, 400]
-    assert EpiasConnection.objects.filter(eic=CODE_A, enabled=True).count() == 1
-
-    winner = EpiasConnection.objects.get(eic=CODE_A, enabled=True)
-    winner_is_first = winner.plant_id == p1.pk
-    w_sys, w_plant, w_client = (sys1, p1, c1) if winner_is_first else (sys2, p2, c2)
-    l_sys, l_plant = (sys2, p2) if winner_is_first else (sys1, p1)
-    assert (
-        _post_code(
-            w_client,
-            w_sys,
-            w_plant,
-            {
-                "operation": "remove",
-                "code": CODE_A,
-                "expected_version": _get_code(w_client, w_sys, w_plant)["version"],
-            },
-        ).status_code
-        == 200
-    )
-    l_conn = EpiasConnection.objects.create(
-        plant=l_plant,
-        provider_plant_id=PLANT_A.id,
-        eic=CODE_A,
-        name=PLANT_A.name,
-        enabled=False,
-        connected_by=l_sys.admin,
-    )
-    _create_revision(
-        connection=l_conn,
-        revision=1,
-        provider_plant_id=PLANT_A.id,
-        eic=CODE_A,
-        connected_at=NOW - timedelta(days=30),
-        meter_period_start=1,
-        code_run_start=1,
-    )
-    p_again = _post_code(
-        w_client,
-        w_sys,
-        w_plant,
-        {
-            "operation": "propose",
-            "code": CODE_A,
-            "expected_version": _get_code(w_client, w_sys, w_plant)["version"],
-        },
-    )
-    _run_lookup(p_again.json()["proposal"]["id"], stub)
-    assert _get_code(w_client, w_sys, w_plant)["proposal"]["state"] == "needs_review"
+    assert (first.status_code, second.status_code) == (200, 409)
+    assert EpiasConnection.objects.get(eic=CODE_A, enabled=True).plant_id == a.plant.pk
+    assert b.state() == second.json()["current"]
+    assert a.post("remove", a.state()).status_code == 200
+    assert b.state() == right
+    assert b.post("connect", right).status_code == 200
+    assert b.post("remove", b.state()).status_code == 200
+    assert EpiasConnectionRevision.objects.filter(eic=CODE_A).count() == 2
+    assert a.match()["proposal"]["state"] == "found"
 
 
 def test_p10_put_blank_eic_refused_and_makes_no_configuration(

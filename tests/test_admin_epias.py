@@ -810,7 +810,7 @@ def _archive_day(
 
 
 @pytest.mark.parametrize("owner_connected", [True, False], ids=["owned", "also-declared"])
-def test_console_links_the_other_eic_claimant_and_limits_recovery(
+def test_console_links_only_the_plant_holding_the_code(
     monkeypatch: pytest.MonkeyPatch, owner_connected: bool
 ) -> None:
     system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
@@ -854,13 +854,15 @@ def test_console_links_the_other_eic_claimant_and_limits_recovery(
         )
     html = unescape(client.get(url).content.decode())
     other_url = reverse("admin:workspace_plant", args=(other_region.pk,))
-    assert f'href="{other_url}">Other array</a>' in html
     if owner_connected:
+        assert f'href="{other_url}">Other array</a>' in html
         assert "EIC connected to another plant:" in html
         assert not _production_controls(html)
     else:
-        assert "EIC also declared for:" in html
-        assert _production_controls(html) == ["epias_connect_proposal"]
+        assert f"EIC matched: {PROVIDER_PLANT.name}" in html
+        assert "EIC also declared for:" not in html
+        assert other_url not in html
+        assert not _production_controls(html)
 
 
 def test_console_reviews_conflicting_verified_identity_without_changing_the_feed(

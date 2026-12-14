@@ -350,20 +350,6 @@ def _needs_review(
             error=_manual_error_text(proposal.manual_error),
         )
     option = _connect_proposal_option(code_state, proposal, connection)
-    if reason == "competing":
-        related = ownership.competing if ownership is not None else ()
-        return ProductionReview(
-            _("EIC also declared for:"),
-            eic=proposal.code,
-            related=related,
-            recovery=(option,),
-        )
-    if reason == "previous_workspace":
-        return ProductionReview(
-            _("Review previous connection"),
-            eic=proposal.code,
-            recovery=(option,),
-        )
     if reason == "identity_differs":
         return ProductionReview(
             _("Connected · Review EIC match"),

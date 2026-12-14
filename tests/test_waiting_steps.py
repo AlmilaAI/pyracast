@@ -680,7 +680,6 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         epias_name="Alpha Solar",
     )
 
-    # 1. Owner-blocked matched proposal counts across check, plant list and console item.
     assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(waiting.region_id, ())
     assert waiting_count() == 1
     assert listed_regions() == [waiting.region_id]
@@ -688,7 +687,6 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         ("Check the plant code", plant_page(waiting.region_id, "production-data-title"))
     ]
 
-    # 2. Competing matched proposal on another plant counts both.
     EpiasConnection.objects.filter(pk=other_conn.pk).update(enabled=False, reconnect_required=False)
     other_prop = PlantCodeProposal.objects.create(
         plant=other,
@@ -698,17 +696,15 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         provider_plant_id=71,
         epias_name="Alpha Solar",
     )
-    assert set(listed_regions()) == {waiting.region_id, other.region_id}
-    assert waiting_count() == 2
+    assert listed_regions() == []
+    assert waiting_count() == 0
 
-    # 3. Previous workspace (historical revision on other workspace) still counts waiting.
     PlantCodeProposal.objects.filter(pk=other_prop.pk).update(
         retired_at=NOW, resolution="withdrawn"
     )
-    assert listed_regions() == [waiting.region_id]
-    assert waiting_count() == 1
+    assert listed_regions() == []
+    assert waiting_count() == 0
 
-    # 4. Unnamed matched result counts; queued verification turns it into checking (not counted).
     PlantCodeProposal.objects.filter(pk=prop.pk).update(retired_at=NOW, resolution="withdrawn")
     unnamed = PlantCodeProposal.objects.create(
         plant=waiting,
@@ -732,7 +728,6 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     ver.delete()
     PlantCodeProposal.objects.filter(pk=unnamed.pk).update(retired_at=NOW, resolution="withdrawn")
 
-    # 5. Identity differs on an enabled connection counts; resolution clears all three.
     w_conn = EpiasConnection.objects.create(
         plant=waiting,
         provider_plant_id=82,
@@ -759,7 +754,6 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     assert waiting_count() == 0
     assert listed_regions() == []
 
-    # 6. Owner appearing while an accepted proposal waits makes it counted.
     EpiasConnection.objects.filter(pk=w_conn.pk).update(enabled=False, reconnect_required=False)
     acc_prop = PlantCodeProposal.objects.create(
         plant=waiting,

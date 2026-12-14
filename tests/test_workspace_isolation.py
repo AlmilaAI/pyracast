@@ -1,22 +1,27 @@
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
+import httpx
 import pytest
-from django.conf import settings
+from django.conf import LazySettings, settings
+from django.contrib.auth.models import User
+from django.core import mail
 from django.core.cache import caches
 from django.core.handlers.wsgi import WSGIRequest
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.db import connection
 from django.http import QueryDict
 from django.test import Client
-from django.urls import get_resolver
+from django.urls import get_resolver, reverse
 from django.urls.resolvers import RoutePattern
 from django.utils import timezone
 from django.utils.functional import cached_property
@@ -25,35 +30,70 @@ from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import WorkspaceInvitation
+from pyracast.accounts.models import UserLanguagePreference, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
+from pyracast.epias import EpiasClient
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.models import PlantCodeProposal
+from pyracast.notifications.mail import message_id
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.orchestration.delivery_health import (
+    DISPATCH_LAG,
+    Window,
+    check,
+    delivery_health,
+    listed,
+)
+from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
+from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
 from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.models import MethodIssue, PlantRegimeEvidence
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.platform_admin import read_models
 from pyracast.trash import purge_expired, trash_region
+from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
-from tests.support.meter_periods import CODE, attach, release
+from tests.support.epias import PASSWORD, USERNAME
+from tests.support.meter_periods import CODE, OTHER_CODE, attach, release
 from tests.support.metering import FixtureClient
+from tests.support.method_email import stable_workbook as stable_workbook
+from tests.support.method_issues import recorded_access
+from tests.support.notifications import LOCAL_MAIL
 from tests.support.openapi import components, document
 from tests.support.route_requests import concrete, walk_routes
+from tests.support.weather_loads import Clock
 from tests.support.workspace_isolation import (
     ACTORS,
     CASES,
+    CONNECTION_TIME,
+    FIRST_DAY,
+    MORNING,
     NOT_REFERENCES,
+    RETRY_TIME,
     SUPPORT_CHANGES,
     SUPPORT_READS,
     Actor,
+    Applicant,
+    Attempt,
     Call,
+    Comparison,
     Form,
+    Market,
     Outcome,
     RowChanges,
     Values,
     WorkspacePair,
+    applicant,
     build_pair,
+    comparison_for,
+    control_run,
     database_fingerprint,
+    drain,
+    held_weather,
+    observation_digests,
     row_changes,
     rows_as_json,
     session_rows,
@@ -817,3 +857,271 @@ def test_pending_code_responses_are_independent_of_another_workspace(
     together = _pending_confirmation(monkeypatch, script, alone=False)
     assert together == alone
     assert [status for status, _ in alone[-2:]] == [409, 200]
+
+
+def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
+    if index == 7:
+        PlantRegimeEvidence.objects.create(
+            plant=b.plant,
+            kind="epdk_licence",
+            reference="South",
+            checked_by=operator,
+            checked_at=timezone.now(),
+        )
+        b.approve(operator)
+    elif index == 8:
+        b.correct()
+        b.schedule()
+    elif index == 9:
+        assert decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+    elif index == 10:
+        b.approve(operator)
+    elif index in (11, 13, 76):
+        b.bin()
+    elif index in (12, 14):
+        b.restore()
+    elif index == 77:
+        assert purge_expired(timezone.now() + timedelta(days=31)) == {"plants": 1, "regions": 1}
+
+
+def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
+    region = a.plant.region_id
+    now = timezone.now()
+    waiting = waiting_steps(now).get(region, ())
+    assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting
+    regions = list(listed(check(CHECK_KEY), Window(now, DISPATCH_LAG)).values_list("pk", flat=True))
+    assert len(regions) == delivery_health(now).counts.get(CHECK_KEY, 0)
+    proposals = PlantCodeProposal.objects.open().filter(plant=a.plant)
+    attention = read_models._production_attention(proposals)
+    assert not attention
+    result: dict[str, Any] = {
+        "waiting": waiting,
+        "count": regions.count(region),
+        "listed": region in regions,
+        "actions": read_models.waiting_step_actions(now).get(region, ()),
+        "attention": attention,
+    }
+    for language in ("en", "tr"):
+        UserLanguagePreference.objects.update_or_create(
+            user=operator, defaults={"language": language}
+        )
+        response = admin.get(reverse("admin:workspace_plant", args=(region,)))
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert f'lang="{language}"' in html
+        assert "South" not in html
+        result[language] = html
+    return result
+
+
+def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
+    reviews = []
+    admin, operator = verified_admin()
+    start = clock.now
+    for index in (*range(15), 35, 55, 65, 75, 76, 77, 2880):
+        clock.advance(start + timedelta(minutes=index) - clock.now)
+        if index in (0, 2, 3, 6):
+            _creation_step(index)
+        if index == 0 and history in ("earlier", "connected", "former"):
+            b = applicant(
+                "South",
+                OTHER_CODE if history == "connected" else CODE,
+                MORNING.date() - timedelta(days=4),
+            )
+        if index == 1 and history == "former":
+            b.approve(operator)
+            matched = b.code()
+            state = b.code(
+                operation="connect",
+                proposal_id=matched["proposal"]["id"],
+                expected_version=matched["version"],
+            )
+            assert state["connection"]["state"] == "connected"
+            b.code(operation="remove", code=CODE, expected_version=state["version"])
+            b.bin()
+        if index == 2:
+            a = applicant("North", CODE, FIRST_DAY)
+        if index == 3:
+            if history == "later":
+                b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
+            if history == "former":
+                assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+        if index == 4:
+            a.confirm()
+            if history == "connected":
+                b.confirm()
+        if index == 5:
+            if history == "connected":
+                assert b.plant.pk < a.plant.pk
+                b.approve(operator)
+            a.approve(operator)
+            a.schedule()
+        if index == 6 and history == "owner":
+            b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
+        if index >= 7 and history in ("owner", "connected"):
+            _neighbor_action(index, b, operator)
+        drain(clock)
+        if index >= 2:
+            current = a.code()
+            if index in (2, 3, 6, 77):
+                reviews.append(_review(a, admin, operator))
+            if index >= 5:
+                assert current["connection"]["state"] == "connected", current
+                if index == 5:
+                    version = a.responses[0][1]["version"]
+                    a.code(409, operation="remove", expected_version=version, code=CODE)
+                    a.code(
+                        409,
+                        operation="withdraw",
+                        expected_version=version,
+                        proposal_id=a.responses[2][1]["proposal"]["id"],
+                    )
+        if index == 3 and history in ("earlier", "later"):
+            assert b.code()["proposal"]["state"] == "found"
+        if index == 6 and history in ("owner", "connected"):
+            neighbor = b.code()
+            if history == "owner":
+                assert neighbor["proposal"]["state"] == "needs_review"
+            else:
+                assert neighbor["connection"]["state"] == "connected"
+    return a, operator, reviews
+
+
+def _twin(history: str) -> dict[str, Any]:
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock)
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
+    ):
+        control_run(patch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather()
+        observations = observation_digests()
+        a, operator, reviews = _run_history(history, clock)
+        assert observations
+        assert observation_digests() == observations
+        canonical = comparison_for(a, operator)
+        rows = canonical.snapshot()
+        for page in reviews:
+            for language in ("en", "tr"):
+                page[language] = canonical.text(page[language])
+        return {
+            "code": a.responses,
+            "calls": _attempts(a, market, history),
+            "xlsx": _comparison_workbook(a),
+            "observations": observations,
+            "mail": _forecast_message(a, canonical),
+            "reviews": reviews,
+            "records": rows,
+        }
+
+
+def _attempts(a: Applicant, market: Market, history: str) -> list[Attempt]:
+    calls = [item for plant, item in market.calls if plant == a.plant.pk]
+    assert market.sign_ins
+    assert calls
+    (failure,) = [item for item in calls if item.status == 503]
+    assert failure.at == CONNECTION_TIME
+    assert not failure.retry
+    assert any(
+        item.period == failure.period
+        and item.retry
+        and item.status == 200
+        and item.at == RETRY_TIME
+        for item in calls
+    )
+    if history == "connected":
+        admissions = [
+            item
+            for _, item in market.calls
+            if item.at == CONNECTION_TIME and item.period == failure.period
+        ]
+        assert admissions[0].identity == 82
+        assert admissions[0].status == 200
+        assert admissions.index(failure) > 0
+    assert [attempt.endpoint for attempt in calls if attempt.at < CONNECTION_TIME] == [
+        "powerplant-list",
+        "injection-quantity-powerplant-list",
+    ]
+    return calls
+
+
+def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
+    issues = MethodIssue.objects.filter(plant=a.plant, status="issued", mode="paid", origin="live")
+    assert issues.exists(), list(MethodIssue.objects.values("status", "diagnostics"))
+    delivery = NotificationDelivery.objects.get(
+        schedule__region_id=a.plant.region_id, scheduled_for=MORNING + timedelta(minutes=20)
+    )
+    assert delivery.status == "sent"
+    assert delivery.prepared_message
+    assert delivery.prepared_message["format"] == "xlsx"
+    (message,) = [item for item in mail.outbox if a.recipient in item.recipients()]
+    assert isinstance(message, EmailMultiAlternatives)
+    assert message.extra_headers["Message-ID"] == message_id(delivery)
+    assert message.body
+    assert message.subject
+    assert message.alternatives[0][0]
+    assert message.attachments[0][1]
+    mime = message.message()
+    assert mime["Message-ID"] == message_id(delivery)
+    return {
+        "attachments": message.attachments,
+        "subject": message.subject,
+        "text": canonical.text(str(message.body)),
+        "html": canonical.text(str(message.alternatives[0][0])),
+        "headers": [
+            [(key, canonical.text(str(value))) for key, value in part.items()]
+            for part in mime.walk()
+        ],
+        "addresses": (message.from_email, message.to, message.cc, message.bcc),
+    }
+
+
+def _comparison_workbook(a: Applicant) -> bytes:
+    day = (MORNING.date() + timedelta(days=1)).isoformat()
+    export = a.client.get(
+        a.url + "performance/export/",
+        {
+            "start_date": day,
+            "end_date": day,
+        },
+    )
+    assert export.status_code == 200, export.content[:200]
+    workbook = load_workbook(BytesIO(export.content), read_only=True)
+    hourly = list(workbook.worksheets[1].values)[1:]
+    assert hourly
+    assert any(
+        isinstance(row[2], (float, int)) and row[2] > 0 and row[3] is not None for row in hourly
+    )
+    return export.content
+
+
+@pytest.fixture(scope="module")
+def solo_run() -> Callable[[], dict[str, Any]]:
+    # Build the reference under the same per-test clock, network guard and workbook fixture.
+    @cache
+    def alone() -> dict[str, Any]:
+        return _twin("alone")
+
+    return alone
+
+
+@pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
+def test_private_results_survive_neighboring_plant_histories(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    solo_run: Callable[[], dict[str, Any]],
+    history: str,
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    baseline = solo_run()
+    together = _twin(history)
+    assert baseline.keys() == together.keys()
+    for key, expected in baseline.items():
+        assert expected == together[key], key

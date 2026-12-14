@@ -1067,9 +1067,6 @@ msgstr "Süre"
 msgid "EIC accepted: %(name)s"
 msgstr "EIC kabul edildi: %(name)s"
 
-msgid "EIC also declared for:"
-msgstr "EIC başka santralde de bildirildi:"
-
 msgid "EIC check failed"
 msgstr "EIC kontrol edilemedi"
 
@@ -3342,9 +3339,6 @@ msgstr "Eşleşmeyi incele"
 
 msgid "Review outbound emails"
 msgstr "Giden e-postaları inceleyin"
-
-msgid "Review previous connection"
-msgstr "Önceki bağlantıyı kontrol edin"
 
 msgid "Review production collection"
 msgstr "EPİAŞ kayıtlarını aç"
