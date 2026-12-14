@@ -9,14 +9,14 @@ import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
+import { dayAfter, plantMidnight } from "@/lib/outage-days";
+import { ProposalReason } from "./proposal-reason";
 import { isPartial } from "@/lib/outages";
 import type { Outage, OutageChange, OutageControls, Workflow } from "./model";
 import {
     OutageDayField,
     OutageTimeField,
     plantInstant,
-    plantMidnight,
-    ProposalReason,
     repeatsWith,
     startOfCurrentMinute,
     useHeldFocus,
@@ -238,13 +238,6 @@ type FormProps = {
     onSubmit: Submit;
     attempt: Repeats | null | undefined;
 };
-
-function dayAfter(day: string): string {
-    const millisecondsPerDay = 86_400_000;
-    return new Date(Date.parse(`${day}T00:00:00Z`) + millisecondsPerDay)
-        .toISOString()
-        .slice(0, 10);
-}
 
 function ResolveOutageForm({
     workflow,

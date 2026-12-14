@@ -37,6 +37,8 @@ import {
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
+import { plantMidnight } from "@/lib/outage-days";
+import { ProposalReason } from "./proposal-reason";
 import { isPartial, type Effect } from "@/lib/outages";
 import {
     type Outage,
@@ -162,20 +164,6 @@ export function OutageDayField({
     );
 }
 
-// The plant midnight that starts a chosen day; the day field's own maximum refuses a day after today.
-export function plantMidnight(
-    data: FormData,
-    name: OutageTimeName,
-    timezone: string,
-    t: Translate,
-): string | null {
-    const day = formText(data, name);
-    if (!day) return null;
-    const start = fromPlantDay(day, timezone);
-    if (!start) throw new DisplayError(t("nonexistentTime"));
-    return start;
-}
-
 export function plantInstant(
     data: FormData,
     name: OutageTimeName,
@@ -208,17 +196,6 @@ export function repeatsWith(
             return false;
         }
     };
-}
-
-export function ProposalReason() {
-    const t = useTranslations("ChangeRequests");
-    return (
-        <TextAreaField
-            label={t("optionalReason")}
-            name="reason"
-            maxLength={500}
-        />
-    );
 }
 
 // A held form is disabled, so a focus inside it, or one lost with a control it disabled, moves to the one control left.
