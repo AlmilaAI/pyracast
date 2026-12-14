@@ -18,10 +18,11 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from rest_framework.exceptions import ValidationError as APIValidationError
 
-from pyracast.accounts.authorization import Platform
+from pyracast.accounts.authorization import Platform, lock_platform_operator
+from pyracast.accounts.support import has_live_support_visit
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
@@ -30,7 +31,14 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenErro
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.code_state import AcceptedProposal, FoundProposal, LiveConnection
+from pyracast.metering.code_state import (
+    AcceptedProposal,
+    FoundProposal,
+    LiveConnection,
+    NoProposal,
+    is_bin_reservation,
+    other_code_holder,
+)
 from pyracast.metering.operations import (
     connect_epias,
     disconnect_epias,
@@ -142,16 +150,18 @@ SETUP_REFUSED = gettext_lazy(
 )
 RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
-QUEUED_PRODUCTION_ACTIONS = (
+CONNECTION_ACTIONS = (
     "epias_connect",
     "epias_connect_proposal",
     "epias_reconnect",
+)
+QUEUED_PRODUCTION_ACTIONS = (
+    *CONNECTION_ACTIONS,
     "epias_retry",
     "epias_propose",
 )
 PRODUCTION_ACTIONS = (
     *QUEUED_PRODUCTION_ACTIONS,
-    "epias_connect_proposal",
     "epias_disconnect",
     "epias_remove_code",
 )
@@ -936,6 +946,15 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         else {}
     )
     production = production_review(primary_plant, now)
+    visiting = has_live_support_visit(_actor(request).pk, now=now)
+    if visiting:
+        production = replace(
+            production,
+            recovery=tuple(
+                option for option in production.recovery if option.action not in CONNECTION_ACTIONS
+            ),
+            can_recheck=False,
+        )
     forecast_altitude_source, forecast_history_source = _forecast_provenance(
         primary_plant, page.region, page.forecast_details
     )
@@ -997,6 +1016,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "epias_version_form": page.epias_version_form,
             "epias_propose_form": page.epias_propose_form,
             "epias_connection": production.connection,
+            "restoring_code": is_bin_reservation(production.connection),
+            "can_check_holder": bool(production.eic) and not visiting,
             "production": production,
             "plant": primary_plant,
             "has_declaration": has_declaration,
@@ -1014,6 +1035,64 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
 
 
+def _outside_visit(request: HttpRequest) -> bool:
+    # Opening a visit locks the same account, including from a different session.
+    actor = lock_platform_operator(_actor(request).pk)
+    return actor is not None and not has_live_support_visit(actor.pk)
+
+
+@require_safe
+@transaction.atomic
+def code_holder(
+    request: HttpRequest, region_id: int, *, site: PlatformAdminSite
+) -> TemplateResponse:
+    title = _("Code holder")
+    if not _outside_visit(request):
+        return site.workspace_response(
+            request,
+            "plants",
+            title,
+            {"refusal": _("End the active support visit before inspecting code holders.")},
+            status=403,
+            template="code_holder",
+        )
+    region = get_object_or_404(Region.objects.active(), pk=region_id)
+    plant = Plant.objects.filter(region=region).first()
+    if plant is None:
+        raise Http404
+    state = plant_code_state(plant)
+    eic = ""
+    if not isinstance(state.proposal, NoProposal):
+        eic = state.proposal.code
+    elif isinstance(state.connection, LiveConnection):
+        eic = state.connection.code
+    holder = other_code_holder(plant, eic) if eic else None
+    return site.workspace_response(
+        request,
+        "plants",
+        title,
+        {
+            "plant": plant,
+            "eic": eic,
+            "holder": holder,
+            "restoring": holder is not None and is_bin_reservation(holder.epiasconnection),
+        },
+        template="code_holder",
+    )
+
+
+def _apply_action(request: HttpRequest, page: PlantPage, action: str) -> Notice | None:
+    operation = ACTIONS.get(action, unknown)
+    if action not in CONNECTION_ACTIONS:
+        return operation(request, page)
+    with transaction.atomic():
+        if not _outside_visit(request):
+            form = page.epias_form if action == "epias_connect" else page.epias_version_form
+            form.add_error(None, _("End the active support visit before connecting a market code."))
+            return None
+        return operation(request, page)
+
+
 @sensitive_variables()
 @sensitive_post_parameters("api_key")
 @require_http_methods(["GET", "POST"])
@@ -1023,7 +1102,7 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
         return _retry_history(request, region_id)
     page = _page(request, region_id, action)
     if request.method == "POST":
-        notice = ACTIONS.get(action or "", unknown)(request, page)
+        notice = _apply_action(request, page, action or "")
         if notice is not None:
             fragment = HISTORY_ANCHOR if action == "approve" else None
             if notice[1]:

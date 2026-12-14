@@ -29,13 +29,15 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 ## Review
 - Only the console decides; the customer can only resubmit a rejected plant, which returns it to review.
 - A changed Solcast site or a moved location returns an approved plant to review; changed technical details
-  take effect at once ([plant-details](plant-details.md)). An open EIC code proposal accepted while the plant is
-  in review connects automatically after approval only if the code state still matches that accepted proposal.
+  take effect at once ([plant-details](plant-details.md)). Settings lets the administrator confirm, correct or
+  withdraw a code while approval is pending. After approval the dispatcher attempts connection while the
+  confirmed local evidence still matches. An existing connection continues until a switch succeeds.
 - Approval activates exactly the technical declaration and licence-and-sales declaration (including consumption
   sites) the operator saw; a change since the page opened refuses it. Approval leaves open EIC proposals
   untouched.
-- A plant with a licence-and-sales declaration needs either a verified live/accepted plant market code (a held
-  code does not count) or at least one recorded documentary evidence item before approval.
+- A licence-and-sales declaration requires documentary evidence or a live market connection. For first
+  approval an unrestricted local match also qualifies, even before confirmation or while another plant
+  holds the code. A reservation alone never qualifies.
 - Approval needs no Solcast site. With one, it needs a validation under the account's current key and queues
   the first forecast collection ([solcast-collection](solcast-collection.md)).
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a

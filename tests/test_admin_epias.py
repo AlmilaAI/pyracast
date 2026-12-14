@@ -136,6 +136,9 @@ def test_a_lowercase_market_code_connects_to_the_verified_epias_plant(
     assert not EpiasConnection.objects.exists()
     assert _confirm_verified(client, url, plant).status_code == 302
     assert EpiasConnection.objects.get(plant=plant).eic == eic
+    holder = client.get(reverse("admin:workspace_plant_code_holder", args=(system.region.pk,)))
+    assert eic.encode() in holder.content
+    assert b"No other plant holds this EIC code." in holder.content
 
 
 def test_admin_connects_without_membership_and_disconnects_after_approval_is_withdrawn(
@@ -431,6 +434,8 @@ def test_pending_or_missing_plant_disables_connection_without_provider_io() -> N
     page = client.get(url)
     assert not _production_controls(page.content.decode())
     assert client.post(url, connection_input()).status_code == 400
+    holder = reverse("admin:workspace_plant_code_holder", args=(system.region.pk,))
+    assert client.get(holder).status_code == 404
     submitted_plant(system)
     page = client.get(url)
     assert not _production_controls(page.content.decode())
@@ -854,15 +859,18 @@ def test_console_links_only_the_plant_holding_the_code(
         )
     html = unescape(client.get(url).content.decode())
     other_url = reverse("admin:workspace_plant", args=(other_region.pk,))
+    assert f"EIC matched: {PROVIDER_PLANT.name}" in html
+    assert "EIC also declared for:" not in html
+    assert "EIC connected to another plant:" not in html
+    assert other_url not in html
+    assert not _production_controls(html)
+    holder = reverse("admin:workspace_plant_code_holder", args=(plant.region_id,))
+    assert holder in html
+    inspection = client.get(holder).content.decode()
     if owner_connected:
-        assert f'href="{other_url}">Other array</a>' in html
-        assert "EIC connected to another plant:" in html
-        assert not _production_controls(html)
+        assert f'href="{other_url}">Other array</a>' in inspection
     else:
-        assert f"EIC matched: {PROVIDER_PLANT.name}" in html
-        assert "EIC also declared for:" not in html
-        assert other_url not in html
-        assert not _production_controls(html)
+        assert "No other plant holds this EIC code." in inspection
 
 
 def test_console_reviews_conflicting_verified_identity_without_changing_the_feed(
@@ -977,6 +985,13 @@ def test_a_plant_without_a_code_proposal_shows_not_connected(
     page = client.get(reverse("admin:workspace_plant", args=(plant.region_id,)))
     assert b"Not connected" in page.content
     assert not PlantCodeProposal.objects.filter(plant=plant).exists()
+    holder = reverse("admin:workspace_plant_code_holder", args=(plant.region_id,))
+    assert holder.encode() not in page.content
+    empty = client.get(holder, {"eic": CONSOLE_EIC})
+    assert b"Not connected" in empty.content
+    assert empty.context["eic"] == ""
+    assert empty.context["holder"] is None
+    assert CONSOLE_EIC not in strip_tags(empty.content.decode())
 
 
 def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operator(

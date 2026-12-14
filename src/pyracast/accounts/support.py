@@ -50,6 +50,12 @@ def session_visit(request: HttpRequest) -> SupportVisit | None:
     ).first()
 
 
+def has_live_support_visit(user_id: int, *, now: datetime | None = None) -> bool:
+    return SupportVisit.objects.filter(
+        user_id=user_id, closed_at__isnull=True, ends_at__gt=now or timezone.now()
+    ).exists()
+
+
 def current_visit(request: HttpRequest) -> SupportVisit | None:
     if not authorization.has_platform_admin_session(request):
         return None

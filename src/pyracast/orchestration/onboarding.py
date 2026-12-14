@@ -1,10 +1,11 @@
 import logging
 
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import BACK_OFF, isolate
+from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import PlantCodeProposal
 from pyracast.metering.plant_codes import connect_accepted_proposal
 from pyracast.plants.models import active_plant
@@ -19,9 +20,13 @@ def reconcile_eic_lookup(lookup_id: int) -> bool:
 
 def reconcile_production() -> list[int]:
     now = timezone.now()
+    other_holder = EpiasConnection.objects.filter(
+        Q(enabled=True) | Q(reconnect_required=True), eic=OuterRef("eic")
+    ).exclude(plant_id=OuterRef("plant_id"))
     identifiers = list(
         PlantCodeProposal.objects.open()
         .filter(
+            ~Exists(other_holder),
             active_plant("plant__"),
             approved_at_current_revision("plant__region__"),
             accepted_at__isnull=False,

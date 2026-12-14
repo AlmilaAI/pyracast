@@ -397,6 +397,9 @@ def test_connect_and_remove_proposal_boundary_states() -> None:
             plant_code_state(plant).version,
         )
     assert unapproved_err.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    with pytest.raises(DomainError) as activation:
+        _connect_proposal(plant, None, prop, ActedBy.system(), accepted_version=pre_accept_version)
+    assert activation.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
     validate_binding(op, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     approve_region(op, system.region.pk, system.binding.pk, NOW, verified_market_code=False)

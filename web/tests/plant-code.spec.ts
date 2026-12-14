@@ -71,7 +71,7 @@ const TEXT = {
         connected: (name: string, code: string) =>
             `Registered plant: ${name} · ${code}`,
         firstFound: (name: string, code: string) =>
-            `Registered plant found: ${name} · ${code}. Connect to start production data.`,
+            `Registered plant found: ${name} · ${code}.`,
         checkingConnected: (code: string) =>
             `Checking the code: ${code}. The current connection stays on.`,
         checkingEmpty: (code: string) => `Checking the code: ${code}`,
@@ -84,9 +84,9 @@ const TEXT = {
         notFoundEmpty: (code: string) =>
             `No registered plant has this code: ${code}.`,
         needsReview: (code: string) =>
-            `Pyracast is checking this code by hand: ${code}. You need not do anything.`,
-        acceptedPending: "Connects once the plant is approved.",
-        acceptedApproved: "Connects shortly.",
+            `Pyracast is reviewing this code: ${code}. Check the code or write to us: ${CONTACT}`,
+        acceptedPending: "You confirmed the code. Waiting for plant approval.",
+        acceptedApproved: `Connection pending. If it takes long, check the code or write to us: ${CONTACT}`,
         held: `Pyracast stopped this code's connection. To connect it again, write to Pyracast: ${CONTACT}`,
         removeConfirm:
             "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
@@ -108,7 +108,7 @@ const TEXT = {
         connected: (name: string, code: string) =>
             `Kayıtlı santral: ${name} · ${code}`,
         firstFound: (name: string, code: string) =>
-            `Kayıtlı santral bulundu: ${name} · ${code}. Üretim verisi için bağlayın.`,
+            `Kayıtlı santral bulundu: ${name} · ${code}.`,
         checkingConnected: (code: string) =>
             `Kod kontrol ediliyor: ${code}. Şimdiki bağlantı açık kalır.`,
         checkingEmpty: (code: string) => `Kod kontrol ediliyor: ${code}`,
@@ -121,9 +121,9 @@ const TEXT = {
         notFoundEmpty: (code: string) =>
             `Bu kodla kayıtlı santral bulunamadı: ${code}.`,
         needsReview: (code: string) =>
-            `Pyracast bu kodu elle kontrol ediyor: ${code}. Sizin bir şey yapmanız gerekmiyor.`,
-        acceptedPending: "Santral onaylanınca bağlanır.",
-        acceptedApproved: "Bağlantı birazdan açılır.",
+            `Pyracast bu kodu inceliyor: ${code}. Kodu kontrol edin veya bize yazın: ${CONTACT}`,
+        acceptedPending: "Kodu onayladınız. Santral onayı bekleniyor.",
+        acceptedApproved: `Bağlantı bekliyor. Uzun sürerse kodu kontrol edin veya bize yazın: ${CONTACT}`,
         held: `Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için Pyracast'e yazın: ${CONTACT}`,
         removeConfirm:
             "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
@@ -545,8 +545,11 @@ for (const language of ["en", "tr"] as const) {
             panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
         ).toBeVisible();
         await expect(
-            panel.getByText(t.needsReview(CODE_A), { exact: true }),
+            panel.locator("p").filter({ hasText: t.needsReview(CODE_A) }),
         ).toBeVisible();
+        await expect(
+            panel.locator("p").filter({ hasText: t.needsReview(CODE_A) }),
+        ).toHaveText(t.needsReview(CODE_A));
         await expect(
             panel.getByRole("button", { name: t.cancel, exact: true }),
         ).toBeVisible();
@@ -602,8 +605,11 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.reload();
         await expect(
-            panel.getByText(t.needsReview(CODE_A), { exact: true }),
+            panel.locator("p").filter({ hasText: t.needsReview(CODE_A) }),
         ).toBeVisible();
+        await expect(
+            panel.locator("p").filter({ hasText: t.needsReview(CODE_A) }),
+        ).toHaveText(t.needsReview(CODE_A));
         expect(t.needsReview(CODE_A)).not.toBe(t.checkingEmpty(CODE_A));
         await expect(
             panel.getByRole("button", { name: t.cancel, exact: true }),
@@ -646,9 +652,8 @@ for (const language of ["en", "tr"] as const) {
             ),
         );
         await page.reload();
-        await expect(
-            panel.getByText(t.acceptedApproved, { exact: true }),
-        ).toBeVisible();
+        await expect(panel.getByRole("status")).toBeVisible();
+        await expect(panel.getByRole("status")).toHaveText(t.acceptedApproved);
         mock.setState(connectedA);
         await page.clock.fastForward(cadence.live);
         await expect(
@@ -665,7 +670,12 @@ for (const language of ["en", "tr"] as const) {
             }),
         );
         await page.reload();
-        await expect(panel.getByText(t.held, { exact: true })).toBeVisible();
+        await expect(
+            panel.locator("p").filter({ hasText: t.held }),
+        ).toBeVisible();
+        await expect(panel.locator("p").filter({ hasText: t.held })).toHaveText(
+            t.held,
+        );
         await expect(
             panel.getByRole("button", { name: t.removeCode }),
         ).toHaveCount(0);
@@ -781,7 +791,10 @@ test("remove confirmation returns focus, 409 shows fresh state, failed write kee
         .getByRole("button", { name: t.switchConnection, exact: true })
         .click();
     await expect(panel.getByText(t.conflict, { exact: true })).toBeVisible();
-    await expect(panel.getByText(t.held, { exact: true })).toBeVisible();
+    await expect(panel.locator("p").filter({ hasText: t.held })).toBeVisible();
+    await expect(panel.locator("p").filter({ hasText: t.held })).toHaveText(
+        t.held,
+    );
 });
 
 for (const width of [320, 390, 1280] as const) {

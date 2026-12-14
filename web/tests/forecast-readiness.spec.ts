@@ -182,8 +182,8 @@ for (const language of ["en", "tr"] as const)
             for (const [remedy, en, turkish] of [
                 [
                     "market_code_connect",
-                    "Market (EIC) code found. Connect it in Settings → Technical details to receive production data.",
-                    "Piyasa (EIC) kodu bulundu. Üretim verisi almak için Ayarlar → Teknik bilgiler bölümünden bağlayın.",
+                    "Market (EIC) code found. Confirm it in Settings → Technical details.",
+                    "Piyasa (EIC) kodu bulundu. Ayarlar → Teknik bilgiler bölümünden onaylayın.",
                 ],
                 [
                     "market_code_correct",

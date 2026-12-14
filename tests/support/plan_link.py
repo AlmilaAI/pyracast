@@ -286,6 +286,7 @@ class PlanLinkWorld:
                 proposal_id=state.proposal.id,
                 expected_version=state.version,
             )
+            reconcile_production()
             self.plant.refresh_from_db()
 
     def connect(self) -> EpiasConnection:

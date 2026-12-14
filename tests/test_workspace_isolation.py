@@ -916,6 +916,8 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
 
 
 def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
+    from pyracast.orchestration.onboarding import reconcile_production
+
     reviews = []
     admin, operator = verified_admin()
     start = clock.now
@@ -937,6 +939,9 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 proposal_id=matched["proposal"]["id"],
                 expected_version=matched["version"],
             )
+            assert state["proposal"]["state"] == "accepted"
+            assert reconcile_production() == [matched["proposal"]["id"]]
+            state = b.code()
             assert state["connection"]["state"] == "connected"
             b.code(operation="remove", code=CODE, expected_version=state["version"])
             b.bin()
@@ -982,7 +987,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
         if index == 6 and history in ("owner", "connected"):
             neighbor = b.code()
             if history == "owner":
-                assert neighbor["proposal"]["state"] == "needs_review"
+                assert neighbor["proposal"]["state"] == "found"
             else:
                 assert neighbor["connection"]["state"] == "connected"
     return a, operator, reviews

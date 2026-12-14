@@ -622,7 +622,7 @@ def test_the_recycle_bin_disconnects_the_meter_in_the_name_of_the_person_who_tra
         meter.disconnected_by_id,
     ) == (
         False,
-        False,
+        True,
         "bin",
         None,
     )

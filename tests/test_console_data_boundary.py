@@ -122,6 +122,7 @@ PAGES = (
     ("workspace_operations", (), 200),
     ("workspace_settings", (), 200),
     ("workspace_plant", ("region_id",), 200),
+    ("workspace_plant_code_holder", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
     ("workspace_plant_layout", ("region_id", "entry"), 200),
     ("workspace_historical_import", ("region_id",), 200),

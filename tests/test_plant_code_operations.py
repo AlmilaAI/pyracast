@@ -283,7 +283,13 @@ def _connect_via_api(
         },
     )
     assert done.status_code == 200, done.content
-    return dict(done.json())
+    accepted = done.json()
+    assert accepted["proposal"]["state"] == "accepted"
+    assert not accepted["proposal"]["awaits_approval"]
+    assert proposal_id in reconcile_production()
+    live = _get_code(client, system, plant)
+    assert live["connection"]["state"] == "connected"
+    return live
 
 
 def _put_details(
@@ -832,6 +838,8 @@ def test_p3_first_code_connects_only_after_explicit_connect_of_shown_result(
         {"operation": "connect", "proposal_id": pid_a, "expected_version": ready["version"]},
     )
     assert connected_resp.status_code == 200, connected_resp.content
+    assert connected_resp.json()["proposal"]["state"] == "accepted"
+    assert reconcile_production() == [pid_a]
     plant.refresh_from_db()
     conn = EpiasConnection.objects.get(plant=plant)
     assert (conn.enabled, conn.revision, conn.eic, conn.name) == (True, 1, CODE_A, PLANT_A.name)
@@ -840,12 +848,12 @@ def test_p3_first_code_connects_only_after_explicit_connect_of_shown_result(
     cfg = PlantConfiguration.objects.get(pk=cfg_before)
     assert (cfg.eic, _attr(cfg, "code_run")) == (CODE_A, 1)
     epias_ev = PlantEvent.objects.get(plant=plant, action="epias_connected")
-    assert epias_ev.details["origin"] == "workspace"
+    assert epias_ev.details["origin"] == "system"
     code_ev = PlantEvent.objects.get(plant=plant, action="plant_code_changed")
     assert code_ev.details["previous_code"] == ""
     assert code_ev.details["configuration_id"] is None
-    assert code_ev.details["accepted_by"] is None
-    assert code_ev.details["accepted_origin"] == ""
+    assert code_ev.details["accepted_by"] == system.member.pk
+    assert code_ev.details["accepted_origin"] == "workspace"
 
 
 def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
@@ -1000,6 +1008,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
         {"operation": "connect", "proposal_id": pid_c, "expected_version": after_r6["version"]},
     )
     assert fresh_switch.status_code == 200
+    assert reconcile_production() == [pid_c]
     assert EpiasConnection.objects.get(plant=p1).eic == CODE_C
 
 
@@ -1425,6 +1434,7 @@ def test_p5_stale_versions_races_replays_and_missing_bindings(
         {"operation": "connect", "proposal_id": pid_a, "expected_version": found_a["version"]},
     )
     assert c1.status_code == 200
+    assert reconcile_production() == [pid_a]
     c1_replay = _post_code(
         admin_client,
         system,
@@ -1463,6 +1473,7 @@ def test_p5_stale_versions_races_replays_and_missing_bindings(
         {"operation": "connect", "proposal_id": pid_b, "expected_version": found_b["version"]},
     )
     assert sw.status_code == 200
+    assert reconcile_production() == [pid_b]
     late_withdraw = _post_code(
         visit_client,
         system,
@@ -1859,7 +1870,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     assert b'value="epias_connect_proposal"' not in u_page.content
 
 
-def test_p7_workspace_needs_review_confidentiality(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_shared_code_shows_only_the_locally_matched_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     sentinel_plant = "Sentinel Workspace Two Plant"
     sentinel_registered = "Sentinel Registered Solar"
@@ -1882,36 +1893,43 @@ def test_p7_workspace_needs_review_confidentiality(monkeypatch: pytest.MonkeyPat
         {"operation": "propose", "code": CODE_A, "expected_version": st["version"]},
     )
     pid = prop.json()["proposal"]["id"]
-    _run_lookup(pid, stub)
+    _run_lookup(pid, MarketStub())
 
     get_resp = c1.get(_code_url(sys1, plant1))
     assert get_resp.status_code == 200
     body = get_resp.json()
-    assert body["proposal"] == {"id": pid, "code": CODE_A, "state": "needs_review"}
+    assert body["proposal"] == {
+        "id": pid,
+        "code": CODE_A,
+        "state": "found",
+        "registered_name": PLANT_A.name,
+    }
     sites = c1.get(f"/api/tenants/{sys1.tenant.pk}/sites/").json()["results"]
     assert len(sites) == 1
     reasons = sites[0]["plant"]["parameters"]["forecast_reasons"]
     assert any(
-        r["remedy"] == "market_code_review" and r["actor"] == "platform_admin" for r in reasons
+        r["remedy"] == "market_code_connect" and r["actor"] == "workspace_admin" for r in reasons
     )
     assert not any(value in str(reasons) for value in (CODE_A, sentinel_registered, sentinel_plant))
-    assert sentinel_plant not in get_resp.content.decode()
-    assert sentinel_registered not in get_resp.content.decode()
-
     conflict = _post_code(
+        c1,
+        sys1,
+        plant1,
+        {"operation": "connect", "proposal_id": pid, "expected_version": st["version"]},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["current"] == body
+    confirmed = _post_code(
         c1,
         sys1,
         plant1,
         {"operation": "connect", "proposal_id": pid, "expected_version": body["version"]},
     )
-    assert conflict.status_code == 409
-    assert conflict.json()["current"]["proposal"] == {
-        "id": pid,
-        "code": CODE_A,
-        "state": "needs_review",
-    }
-    assert sentinel_plant not in conflict.content.decode()
-    assert sentinel_registered not in conflict.content.decode()
+    assert confirmed.status_code == 200
+    assert confirmed.json()["proposal"]["state"] == "accepted"
+    for reply in (get_resp, conflict, confirmed):
+        assert sentinel_plant not in reply.content.decode()
+        assert sentinel_registered not in reply.content.decode()
 
 
 def test_p8_put_with_other_code_refused_and_keeps_operator_hold(
@@ -2160,14 +2178,16 @@ def test_a_released_code_is_available_to_both_workspaces_again(
     first, second = behind_open_transaction(
         lambda: a.post("connect", left),
         lambda: b.post("connect", right),
-        expect_waiter="blocks",
+        expect_waiter="returns",
     )
-    assert (first.status_code, second.status_code) == (200, 409)
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert reconcile_production() == [left["proposal"]["id"]]
     assert EpiasConnection.objects.get(eic=CODE_A, enabled=True).plant_id == a.plant.pk
-    assert b.state() == second.json()["current"]
+    assert b.state() == second.json()
     assert a.post("remove", a.state()).status_code == 200
-    assert b.state() == right
-    assert b.post("connect", right).status_code == 200
+    assert b.state() == second.json()
+    assert b.post("connect", right).json() == second.json()
+    assert reconcile_production() == [right["proposal"]["id"]]
     assert b.post("remove", b.state()).status_code == 200
     assert EpiasConnectionRevision.objects.filter(eic=CODE_A).count() == 2
     assert a.match()["proposal"]["state"] == "found"
@@ -2264,6 +2284,7 @@ def test_p10_remove_then_connect_same_or_other_code_including_confirmed_mistyped
         ).status_code
         == 200
     )
+    assert reconcile_production() == [st_m["proposal"]["id"]]
     cfg_m = Plant.objects.get(pk=plant.pk).current_configuration_id
     st_m2 = _get_code(client, system, plant)
     assert (
@@ -2309,7 +2330,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
 
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     conn = EpiasConnection.objects.get(plant=plant)
-    assert (conn.enabled, conn.reconnect_required) == (False, False)
+    assert (conn.enabled, conn.reconnect_required) == (False, True)
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     reconcile_production()
     assert not EpiasConnection.objects.get(plant=plant).enabled
@@ -2331,8 +2352,9 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     assert ev.details["accepted_by"] == system.member.pk
     assert ev.details["restored_from"] == orig_proposal.pk
 
-    # Handover restore (D1).
-    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    # Only a voluntary release allows a handover.
+    original = CodeApplicant(system, plant, client)
+    assert original.post("remove", original.state()).status_code == 200
     region2 = Region.objects.create(
         tenant=system.tenant,
         name="Sibling",
@@ -2365,6 +2387,8 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
         ).status_code
         == 200
     )
+    _connect_via_api(client, system, plant, CODE_A, stub)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     handover_prop_id = _get_code(client, system, plant)["proposal"]["id"]
     _run_lookup(handover_prop_id, stub)
@@ -2462,21 +2486,17 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
         },
     )
 
-    # Taken code at restore -> needs_review, counted by waiting_steps.
     _connect_via_api(client, system, plant, CODE_A, stub)
-    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    _connect_via_api(client, sys_sib, plant2, CODE_A, stub)
-    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
-    _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
-    assert _get_code(client, system, plant)["proposal"]["state"] == "needs_review"
-    assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(system.region.pk, ())
-    st_sib2 = _get_code(client, sys_sib, plant2)
-    _post_code(
-        client,
-        sys_sib,
-        plant2,
-        {"operation": "remove", "code": CODE_A, "expected_version": st_sib2["version"]},
-    )
+    _bin_applicant(original)
+    sibling = CodeApplicant(sys_sib, plant2, client)
+    match = sibling.match()
+    assert sibling.post("connect", match).status_code == 200
+    assert reconcile_production() == []
+    _restore_applicant(original)
+    _run_lookup(original.state()["proposal"]["id"], stub)
+    assert original.state()["proposal"]["state"] == "accepted"
+    assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(NOW).get(system.region.pk, ())
+    assert sibling.post("withdraw", sibling.state()).status_code == 200
 
     # Confirmed MISTYPED restore (D9) and leaf-first purge of restored_from chain.
     console_client, _ = verified_admin()
@@ -2509,6 +2529,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
         ).status_code
         == 200
     )
+    assert reconcile_production() == [st_m["proposal"]["id"]]
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert _get_code(client, system, plant)["proposal"]["code"] == MISTYPED_CODE
@@ -2788,7 +2809,7 @@ def _applicant(label: str, *, pending: bool = False) -> CodeApplicant:
 
 
 @pytest.mark.parametrize("other", ["proposal", "released", "owner"])
-def test_match_version_depends_only_on_a_current_holder(
+def test_match_version_is_independent_of_other_plants(
     monkeypatch: pytest.MonkeyPatch, other: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -2803,15 +2824,11 @@ def test_match_version_depends_only_on_a_current_holder(
             release(monkeypatch, b.plant, b.system.admin, NOW)
     current = a.state()
     reply = a.post("connect", found)
-    if other == "owner":
-        assert reply.status_code == 409
-        assert current == reply.json()["current"]
-        assert current["proposal"]["state"] == "needs_review"
-        assert current["version"] != found["version"]
-    else:
-        assert current == found
-        assert reply.status_code == 200
-        assert reply.json()["connection"]["state"] == "connected"
+    assert current == found
+    assert reply.status_code == 200
+    assert reply.json()["proposal"]["state"] == "accepted"
+    assert reconcile_production() == ([] if other == "owner" else [found["proposal"]["id"]])
+    assert a.state()["connection"]["state"] == ("none" if other == "owner" else "connected")
 
 
 @pytest.mark.parametrize("other", ["earlier", "later", "released", "local-id", "local-name"])
@@ -2909,7 +2926,9 @@ def test_purging_a_former_holder_preserves_the_open_match(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     b = _applicant("south")
-    assert b.post("connect", b.match()).status_code == 200
+    match = b.match()
+    assert b.post("connect", match).json()["proposal"]["state"] == "accepted"
+    assert reconcile_production() == [match["proposal"]["id"]]
     assert b.post("remove", b.state()).status_code == 200
     revisions = EpiasConnectionRevision.objects.filter(eic=CODE_A)
     assert revisions.exists()
@@ -2944,9 +2963,11 @@ def test_concurrent_workspace_confirmations_have_one_holder(
     replies = behind_open_transaction(
         lambda: a.post("connect", left), lambda: b.post("connect", right)
     )
-    assert sorted(response.status_code for response in replies) == [200, 409]
-    (loser,) = (response for response in replies if response.status_code == 409)
-    assert loser.json()["current"]["proposal"]["state"] == "needs_review"
+    for response in replies:
+        assert response.status_code == 200
+        assert response.json()["proposal"]["state"] == "accepted"
+    assert reconcile_production() == [left["proposal"]["id"]]
+    assert b.state() == replies[1].json()
     assert EpiasConnection.objects.filter(eic=CODE_A, enabled=True).count() == 1
 
 
@@ -3490,3 +3511,40 @@ def test_code_wait_preserves_stored_consent_and_leaves_unconfirmed_matches_alone
         assert _decision(applicant.plant)[:4] == (None, "", None, "")
     assert b.state() == live
     assert EpiasConnection.objects.get().plant_id == b.plant.pk
+
+
+def test_activation_propagates_unrelated_database_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    proposal = _stored_confirmation(a.system, a.plant)
+    decision = _decision(a.plant)
+
+    def duplicate_proposal(**kwargs: Any) -> None:
+        proposal.save(force_insert=True)
+
+    monkeypatch.setattr("pyracast.metering.plant_codes.record_plant_event", duplicate_proposal)
+    with pytest.raises(IntegrityError, match="duplicate key"):
+        reconcile_eic_lookup(proposal.pk)
+    assert _decision(a.plant) == decision
+    assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+
+
+def test_identical_directory_retry_preserves_the_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = a.match()
+    proposal_id = found["proposal"]["id"]
+    confirmed = a.post("connect", found).json()
+    decision = _decision(a.plant)
+    assert retry_eic_lookup(
+        a.plant.pk,
+        access=Platform(a.system.admin),
+        proposal_id=proposal_id,
+        expected_version=confirmed["version"],
+    )
+    _run_lookup(proposal_id, MarketStub())
+    assert _decision(a.plant) == decision
+    assert a.state() == confirmed
+    assert reconcile_production() == [proposal_id]

@@ -49,7 +49,10 @@ def operator_in_visit(tenant: Tenant) -> tuple[Client, SupportVisit]:
 def operator_session(operator: User) -> Client:
     client = Client()
     client.force_login(operator)
-    factor = Authenticator.objects.get(user=operator, type=Authenticator.Type.TOTP)
+    factors = Authenticator.objects.filter(user=operator)
+    factor = factors.filter(type=Authenticator.Type.WEBAUTHN).first() or factors.get(
+        type=Authenticator.Type.TOTP
+    )
     with_proof(client, operator, "mfa", age=0, reauthenticated=True, type=factor.type, id=factor.pk)
     return client
 
