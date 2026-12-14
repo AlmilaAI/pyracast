@@ -123,6 +123,7 @@ async function site(
         pending: false,
         limit: false,
         failed: 0,
+        morningUpdate: "08:40",
         block: Promise.resolve(),
         reads: 0,
         forecasts: 0,
@@ -194,7 +195,7 @@ async function site(
                 proposal_unavailable_reason: data.limit
                     ? "pending_request_limit"
                     : null,
-                morning_update: "08:40",
+                morning_update: data.morningUpdate,
             },
         });
     });
@@ -292,7 +293,7 @@ for (const [language, width, role] of [
             await expect(region).toContainText(
                 en
                     ? "Changes recorded by 08:40"
-                    : "08.40'a kadar kaydedilen değişiklikler",
+                    : "Saat 08.40 ve öncesinde kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer.",
             );
             const reads = data.reads;
             await still.click();
@@ -381,6 +382,107 @@ for (const [language, width, role] of [
         await expect(page.getByText(line, { exact: true })).toBeVisible();
         if (admin) await expect(region).toHaveCount(0);
         else await expect(region.getByRole("link")).toBeVisible();
+    });
+}
+
+test("Outages asks about a loss on the next page with the local cutoff in Turkish", async ({
+    page,
+}) => {
+    const data = await site(page, "admin", "tr");
+    data.morningUpdate = "09:50";
+    await page.route("**/plants/21/outages/", (route) =>
+        route.fulfill({
+            json: {
+                ...paged(
+                    Array.from({ length: 50 }, (_, i) => ({
+                        ...panel,
+                        id: i + 1,
+                        status: "resolved",
+                        starts_at: "2026-12-10T21:00:00Z",
+                        ends_at: "2026-12-11T21:00:00Z",
+                    })),
+                ),
+                count: 51,
+                next: route.request().url() + "?page=2",
+                morning_update: data.morningUpdate,
+            },
+        }),
+    );
+    await page.goto(plantPath + "/outages/");
+    const region = group(page, "Devre dışı olarak kayıtlı");
+    await expect(region).toContainText("122 MWp panel gücü devrede");
+    await expect(region).toContainText(
+        "Saat 09.50 ve öncesinde kaydedilen değişiklikler",
+    );
+});
+
+for (const role of ["admin", "viewer"] as const) {
+    test(`the ${role} return shows only its own receipt while the workspace refreshes`, async ({
+        page,
+    }) => {
+        await site(page, role);
+        const admin = role === "admin";
+        await page.goto(plantPath + "/outages/");
+        const region = group(page);
+        await region
+            .getByText(admin ? "Back in service" : "Propose return", {
+                exact: true,
+            })
+            .click();
+        const gate = Promise.withResolvers<void>();
+        await page.route("**/api/tenants/", async (route) => {
+            await gate.promise;
+            await route.fallback();
+        });
+        try {
+            await region
+                .getByText(admin ? "Save return" : "Send proposal")
+                .click();
+            if (admin) await expect(region).toHaveCount(0);
+            else await expect(region.getByRole("link")).toBeVisible();
+            await expect(
+                page.getByText("This record was already updated."),
+            ).toHaveCount(0);
+            await expect(
+                page.getByRole("button", { name: "Report outage" }),
+            ).toBeDisabled();
+        } finally {
+            gate.resolve();
+        }
+        await expect(
+            page.getByText(admin ? "Return recorded." : "Sent for approval."),
+        ).toBeFocused();
+    });
+}
+
+for (const screen of ["forecast", "outages"]) {
+    test(`a failed Still so check on ${screen} offers one error and a retry`, async ({
+        page,
+    }) => {
+        const data = await site(page);
+        await page.goto(plantPath + "/" + screen + "/");
+        const region = group(page);
+        const still = region.getByRole("button", { name: "Still so" });
+        await expect(still).toBeVisible();
+        await page.route("**/plants/21/outages/**", (route) => route.abort(), {
+            times: 1,
+        });
+        await still.click();
+        const error = page.getByText("Pyracast could not be reached.");
+        if (screen === "outages") {
+            const retry = page.getByRole("button", { name: "Try again" });
+            await expect(retry).toBeVisible();
+            await expect(error).toHaveCount(1);
+            await retry.click();
+        } else {
+            await expect(error).toBeFocused();
+            await expect(page.getByText(englishLine)).toBeVisible();
+        }
+        await expect(still).toBeEnabled();
+        await still.click();
+        await expect(region).toContainText("Still recorded as open.");
+        await expect(error).toHaveCount(0);
+        expect(data.writes).toEqual([]);
     });
 }
 

@@ -48,7 +48,7 @@ type ReturnProps = Pick<LossProps, "scope" | "timezone" | "onChanged"> & {
     first: string;
     today: string;
     close: () => void;
-    announce: (message: string) => void;
+    finish: (message: string) => Promise<void>;
 };
 
 function ReturnForm({
@@ -60,7 +60,7 @@ function ReturnForm({
     today,
     close,
     onChanged,
-    announce,
+    finish,
 }: ReturnProps) {
     const t = useTranslations("OpenLosses");
     const receipt = useReceipt();
@@ -87,24 +87,18 @@ function ReturnForm({
                 },
                 { direct, key },
             );
-            return async () => {
-                await onChanged();
-                announce(
+            return () =>
+                finish(
                     proposal ? receipt(proposal.status) : t("returnRecorded"),
                 );
-            };
         } catch (error) {
             if (liftedInPlace(error)) return;
             if (error instanceof UnconfirmedError) {
                 setAttempt({ key, payload: value });
                 void onChanged();
             }
-            const current = staleVersion(error, row.id);
-            if (!current) throw error;
-            return async () => {
-                await onChanged();
-                announce(t("alreadyUpdated"));
-            };
+            if (!staleVersion(error, row.id)) throw error;
+            return () => finish(t("alreadyUpdated"));
         }
     }
     return (
@@ -144,7 +138,7 @@ function ReturnForm({
 }
 
 type Action =
-    | { kind: "checking"; id: number }
+    | { kind: "checking" | "refreshing" }
     | { kind: "return"; row: OutageRow; direct: boolean };
 
 export function OpenLossCheck({
@@ -187,6 +181,11 @@ export function OpenLossCheck({
         select();
         setNotice({ text, error });
     }
+    async function finish(text: string) {
+        select({ kind: "refreshing" });
+        await onChanged();
+        announce(text);
+    }
     if (changed && (!resource.error || resource.denied)) {
         if (resource.denied) select();
         else announce(t("alreadyUpdated"));
@@ -198,7 +197,7 @@ export function OpenLossCheck({
         if (notice) status.current?.focus();
     }, [notice]);
     async function verify(row: OutageRow) {
-        select({ kind: "checking", id: row.id });
+        select({ kind: "checking" });
         try {
             const fresh = await resource.reload();
             const current = fresh.results.find((item) => item.id === row.id);
@@ -215,10 +214,12 @@ export function OpenLossCheck({
             }));
             select();
         } catch (error) {
-            announce(message(error), true);
+            if (onEditing) select();
+            else announce(message(error), true);
         }
     }
-    const visible = items.length > 0 && (!resource.error || !!editing);
+    const visible =
+        items.length > 0 && (!resource.error || editing || notice?.error);
     return (
         <>
             <p
@@ -326,7 +327,7 @@ export function OpenLossCheck({
                                             first,
                                             today,
                                             onChanged,
-                                            announce,
+                                            finish,
                                         }}
                                         close={() => {
                                             const button = toggle.current;

@@ -987,7 +987,7 @@
         "console": "Konsola dön"
     },
     "OutageTiming": {
-        "cutoffHelp": "{time}'a kadar kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer."
+        "cutoffHelp": "Saat {time} ve öncesinde kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer."
     },
     "OpenLosses": {
         "heading": "Devre dışı olarak kayıtlı",
