@@ -125,15 +125,17 @@ def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) 
     )
     context = compose(delivery, when).context
     for language, line in (
-        ("en", "Assumes: whole plant in service (100 MWp of panel capacity), since 30 Nov 2026"),
+        ("en", "Assumes: whole plant in service (100 MWp of panel capacity) since 30 Nov 2026"),
         (
             "tr",
-            "Varsay\u0131m: santralin tamam\u0131 devrede (100 MWp panel gücü), 30 Kas\u0131m "
-            "2026 tarihinden beri",
+            "Varsay\u0131m: 30 Kas\u0131m 2026 tarihinden beri santralin tamam\u0131 devrede "
+            "(100 MWp panel gücü)",
         ),
     ):
         delivery.language = language
         message = render_message(delivery, context, prepared_at=when, stale=False)
         assert line in message.body
-        assert line.replace(" MWp", "\xa0MWp") in str(message.alternatives[0][0])
+        day = "30 Nov 2026" if language == "en" else "30 Kas\u0131m 2026"
+        formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
+        assert formatted in str(message.alternatives[0][0])
         assert "/outages/" not in message.body

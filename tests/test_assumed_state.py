@@ -179,7 +179,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         "stations_in_service": 28,
         "station_count": 28,
         "panels_mwp": 122.0,
-        "since": "2026-12-14",
+        "since": None,
         "whole_plant": False,
     }
     assert read.forecast(offset)["assumed_state"] == expected
@@ -191,7 +191,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         assert state
         assert state.stations_in_service == count
         assert state.panels_mwp == pytest.approx(panels)
-        assert state.since == tomorrow.target_date
+        assert state.since is None
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
     assert context["assumed_state"] == expected
@@ -199,23 +199,80 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
     for language, line, prompt in (
         (
             "en",
-            "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service, "
-            "since 14 Dec 2026",
-            "Less panel capacity in service is recorded.",
+            "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service",
+            "A panel capacity loss is recorded as open. If full capacity is back in service, "
+            "record the return day in Pyracast.",
         ),
         (
             "tr",
-            "Varsay\u0131m: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü "
-            "devrede, 14 Aral\u0131k 2026 tarihinden beri",
-            "Devrede daha az panel gücü kayd\u0131 aç\u0131k.",
+            "Varsay\u0131m: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede",
+            "Aç\u0131k bir panel gücü kayb\u0131 kay\u0131tl\u0131. Tam güç yeniden devredeyse "
+            "dönüş gününü Pyracast'te kaydedin.",
         ),
     ):
         delivery.language = language
         message = render_message(delivery, context, prepared_at=at, stale=False)
-        for body in (message.body, unescape(str(message.alternatives[0][0])).replace("\xa0", " ")):
-            assert line in body
+        html = unescape(str(message.alternatives[0][0]))
+        assert line in message.body.splitlines()
+        assert f">{line}<" in html.replace("\xa0", " ")
+        for body in (message.body, html):
             assert body.count(prompt) == 1
             assert body.count(f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/") == 1
+
+
+def test_one_open_station_loss_dates_the_forecast_and_both_mails(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    at = REFERENCE.replace(year=2027, month=1, day=4)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    read.client.force_login(system.member)
+    enrol_capacity(plant, system.admin, at - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
+    record = loss(system, plant, date(2027, 1, 3), station=4)
+    offset = (at.date() + DAY - NOW.date()).days
+    pinned(read.issue(offset, issued_at=at), record)
+    state = read.forecast(offset)["assumed_state"]
+    assert state["since"] == "2027-01-03"
+    assert state["stations_in_service"] == 27
+    assert state["panels_mwp"] == pytest.approx(125.82)
+    delivery = scheduled(system, at)
+    context = compose(delivery, at).context
+    assert context["assumed_state"] == state
+    for language, line in (
+        (
+            "en",
+            "Assumes: 27 of 28 inverter stations and 125.82 MWp of panel capacity in service "
+            "since 3 Jan 2027",
+        ),
+        (
+            "tr",
+            "Varsay\u0131m: 3 Ocak 2027 tarihinden beri 28 inverter istasyonundan 27 tanesi "
+            "ve 125,82 MWp panel gücü devrede",
+        ),
+    ):
+        delivery.language = language
+        message = render_message(delivery, context, prepared_at=at, stale=False)
+        assert line in message.body.splitlines()
+        html = unescape(str(message.alternatives[0][0]))
+        day = "3 Jan 2027" if language == "en" else "3 Ocak 2027"
+        formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
+        assert f">{formatted}<" in html
+
+
+@pytest.mark.parametrize("second_day", [0, 1])
+def test_every_open_loss_must_share_the_date_even_when_the_lower_limit_hides_one(
+    series_reads: SeriesReads, second_day: int
+) -> None:
+    read = series_reads
+    day = NOW.date() - DAY
+    closed = loss(read.system, read.plant, day - 2 * DAY, panels=85, end=day - DAY)
+    lower = loss(read.system, read.plant, day, panels=70)
+    other = loss(read.system, read.plant, day + second_day * DAY, panels=80)
+    pinned(read.issue(1, issued_at=NOW), closed, lower, other)
+    state = read.forecast(1)["assumed_state"]
+    assert state["panels_mwp"] == 70
+    assert state["since"] == (None if second_day else day.isoformat())
 
 
 def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) -> None:
@@ -284,7 +341,7 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         "stations_in_service": 27,
         "station_count": 28,
         "panels_mwp": 100,
-        "since": NOW.date().isoformat(),
+        "since": None,
         "whole_plant": False,
     }
     finish_incident(

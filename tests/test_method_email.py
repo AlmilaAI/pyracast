@@ -385,7 +385,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     link = f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/"
     for text in (message.body, str(message.alternatives[0][0])):
         assert text.count("Inverter stations are recorded as out.") == 1
-        assert text.count("Less panel capacity in service is recorded.") == 1
+        assert text.count("A panel capacity loss is recorded as open.") == 1
         assert text.count(link) == 1
         assert not any(
             secret in text
@@ -471,7 +471,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             assert "forecast_read_fault" not in caplog.text
         else:
             assert link not in intact.body
-            assert "Less panel capacity" not in intact.body
+            assert "A panel capacity loss" not in intact.body
             assert caplog.text.count("forecast_read_fault") == 1
             assert "step=open_losses" in caplog.text
 
@@ -553,7 +553,7 @@ def test_rendered_mail_matrix_en_and_tr(
             "en",
             "Inverter stations are recorded as out. If they are back in service, record the "
             "return day in Pyracast.",
-            "Less panel capacity in service is recorded. If full capacity is back in service, "
+            "A panel capacity loss is recorded as open. If full capacity is back in service, "
             "record the return day in Pyracast.",
             "Update outages in Pyracast",
         ),
@@ -561,8 +561,8 @@ def test_rendered_mail_matrix_en_and_tr(
             "tr",
             "Devre d\u0131ş\u0131 inverter istasyonlar\u0131 kay\u0131tl\u0131. Yeniden "
             "devreye girdilerse dönüş gününü Pyracast'te kaydedin.",
-            "Devrede daha az panel gücü kayd\u0131 aç\u0131k. Tam kapasite yeniden devreye "
-            "girdiyse dönüş gününü Pyracast'te kaydedin.",
+            "Aç\u0131k bir panel gücü kayb\u0131 kay\u0131tl\u0131. Tam güç yeniden devredeyse "
+            "dönüş gününü Pyracast'te kaydedin.",
             "Kesintileri Pyracast'te güncelle",
         ),
     ):
@@ -597,9 +597,9 @@ def test_rendered_mail_matrix_en_and_tr(
                         "assumed_state": state,
                     }
                     message = render_message(delivery, payload, prepared_at=SLOT, stale=False)
-                    expected = "Assumes: " + en if english else "Varsay\u0131m: " + tr
+                    prefix = "Assumes: " if english else "Varsay\u0131m: "
+                    detail = en if english else tr
                     if stopped:
-                        detail = en if english else tr
                         if whole:
                             detail = {
                                 28: (
@@ -619,25 +619,26 @@ def test_rendered_mail_matrix_en_and_tr(
                                     "500 kWp panel gücü devrede",
                                 ),
                             }[count][0 if english else 1]
-                        expected = (
+                        prefix = (
                             "Apart from the recorded full outage: "
                             if english
                             else "Kay\u0131tl\u0131 tam kesinti d\u0131ş\u0131nda: "
-                        ) + detail
+                        )
                         assert "whole plant in service" not in message.body
                         assert "santralin tamam\u0131 devrede" not in message.body
+                    day = "14 Dec 2026" if english else "14 Aral\u0131k 2026"
                     if since:
-                        expected += (
-                            ", since 14 Dec 2026"
+                        detail = (
+                            f"{detail} since {day}"
                             if english
-                            else ", 14 Aral\u0131k 2026 tarihinden beri"
+                            else f"{day} tarihinden beri {detail}"
                         )
+                    expected = prefix + detail
                     assert expected in message.body.splitlines()
                     html = unescape(str(message.alternatives[0][0]))
-                    assert (
-                        ">" + expected.replace(" MWp", "\xa0MWp").replace(" kWp", "\xa0kWp") + "<"
-                        in html
-                    )
+                    formatted = expected.replace(" MWp", "\xa0MWp").replace(" kWp", "\xa0kWp")
+                    formatted = formatted.replace(day, day.replace(" ", "\xa0"))
+                    assert f">{formatted}<" in html
         for base in (empty, context):
             for effects in (
                 [],

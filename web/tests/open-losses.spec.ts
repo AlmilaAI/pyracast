@@ -23,7 +23,7 @@ const assumed = {
     stations_in_service: 28,
     station_count: 28,
     panels_mwp: 122,
-    since: "2026-12-14",
+    since: null,
     whole_plant: false,
 };
 const panel = {
@@ -44,8 +44,12 @@ const panel = {
     updated_at: "2026-12-14T04:00:00Z",
 };
 const englishLine =
-    "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service, since 14 Dec 2026";
-const question = "Recorded as out of service";
+    "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service";
+const question = "Open loss records";
+const cutoff = {
+    en: "Changes recorded by 08:40 count in that morning's forecast. Later changes count the next morning.",
+    tr: "Saat 08:40 ve öncesinde kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer.",
+};
 const group = (page: Page, name = question) =>
     page.getByRole("region", { name, exact: true });
 type Role = "admin" | "viewer" | "observing" | "editing";
@@ -265,12 +269,12 @@ for (const [language, width, role] of [
         const admin = role === "admin";
         const line = en
             ? englishLine
-            : "Varsayım: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede, 14 Aralık 2026 tarihinden beri";
+            : "Varsayım: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede";
         await page.goto(forecast);
         await expect(page.getByText(line, { exact: true })).toBeVisible();
-        const region = group(page, en ? question : "Devre dışı olarak kayıtlı");
+        const region = group(page, en ? question : "Açık kayıp kayıtları");
         const still = region.getByRole("button", {
-            name: en ? "Still so" : "Hâlâ geçerli",
+            name: en ? "Still so" : "Hâlâ böyle",
         });
         const back = region.getByRole("button", {
             name: admin
@@ -285,16 +289,19 @@ for (const [language, width, role] of [
         for (const screen of ["forecast", "outages"]) {
             if (screen === "outages") await page.goto(plantPath + "/outages/");
             await expect(still).toBeVisible();
-            await expect(region).toContainText(
+            const prompt = region.getByText(
                 en
-                    ? "122 MWp of panel capacity in service since 7 Dec 2026. Still reduced?"
-                    : "7 Aralık 2026 tarihinden beri 122 MWp panel gücü devrede. Hâlâ düşüş sürüyor mu?",
+                    ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?"
+                    : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. Hâlâ böyle mi?",
+                { exact: true },
             );
-            await expect(region).toContainText(
-                en
-                    ? "Changes recorded by 08:40"
-                    : "Saat 08.40 ve öncesinde kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer.",
+            await expect(prompt).toBeVisible();
+            expect(await prompt.textContent()).toContain(
+                en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
             );
+            await expect(
+                region.getByText(cutoff[language], { exact: true }),
+            ).toBeVisible();
             const reads = data.reads;
             await still.click();
             await expect(
@@ -357,9 +364,19 @@ for (const [language, width, role] of [
                 page.getByText(en ? "Return recorded." : "Dönüş kaydedildi."),
             ).toBeFocused();
             await expect(region).toHaveCount(0);
+            await expect(
+                page.getByText(cutoff[language], { exact: true }),
+            ).toBeVisible();
         } else {
             await expect(region.getByRole("link")).toBeVisible();
             await expect(back).toHaveCount(0);
+            await expect(
+                region.getByRole("status").filter({
+                    hasText: en
+                        ? "Still recorded as open."
+                        : "Kayıt açık kalmaya devam ediyor.",
+                }),
+            ).toHaveCount(0);
         }
         expect(data.writes).toHaveLength(1);
         const { path, body } = data.writes[0]!;
@@ -383,6 +400,141 @@ for (const [language, width, role] of [
         if (admin) await expect(region).toHaveCount(0);
         else await expect(region.getByRole("link")).toBeVisible();
     });
+}
+
+for (const language of ["en", "tr"] as const) {
+    const en = language === "en";
+    test(
+        "the forecast keeps the loss or return date together in " + language,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 390, height: 850 });
+            const data = await site(page, "admin", language);
+            data.closed = true;
+            data.state = {
+                ...assumed,
+                panels_mwp: 130.48,
+                whole_plant: true,
+                since: "2026-12-14",
+            };
+            await page.goto(forecast);
+            const whole = page.getByText(
+                en
+                    ? "Assumes: whole plant in service (28 inverter stations, 130.48 MWp of panel capacity) since 14 Dec 2026"
+                    : "Varsayım: 14 Aralık 2026 tarihinden beri santralin tamamı devrede (28 inverter istasyonu, 130,48 MWp panel gücü)",
+                { exact: true },
+            );
+            await expect(whole).toBeVisible();
+            expect(await whole.textContent()).toContain(
+                en ? "14\u00a0Dec\u00a02026" : "14\u00a0Aralık\u00a02026",
+            );
+            await page.clock.setFixedTime(new Date("2027-01-04T12:00:00Z"));
+            data.state = {
+                ...assumed,
+                stations_in_service: 27,
+                panels_mwp: 125.82,
+                since: "2027-01-03",
+            };
+            await page.goto(forecast + "?date=2027-01-05");
+            const partial = page.getByText(
+                en
+                    ? "Assumes: 27 of 28 inverter stations and 125.82 MWp of panel capacity in service since 3 Jan 2027"
+                    : "Varsayım: 3 Ocak 2027 tarihinden beri 28 inverter istasyonundan 27 tanesi ve 125,82 MWp panel gücü devrede",
+                { exact: true },
+            );
+            await expect(partial).toBeVisible();
+            expect(await partial.textContent()).toContain(
+                en ? "3\u00a0Jan\u00a02027" : "3\u00a0Ocak\u00a02027",
+            );
+            data.stopped = true;
+            await page.reload();
+            await expect(
+                page.getByText(
+                    en
+                        ? "Apart from the recorded full outage: 27 of 28 inverter stations and 125.82 MWp of panel capacity in service since 3 Jan 2027"
+                        : "Kayıtlı tam kesinti dışında: 3 Ocak 2027 tarihinden beri 28 inverter istasyonundan 27 tanesi ve 125,82 MWp panel gücü devrede",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+        },
+    );
+
+    test(
+        "a saved return keeps the forecast cutoff in " + language,
+        async ({ page }) => {
+            await site(page, "admin", language);
+            await page.goto(forecast);
+            await page
+                .getByRole("button", {
+                    name: en ? "Back in service" : "Yeniden devrede",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByRole("button", {
+                    name: en ? "Save return" : "Dönüşü kaydet",
+                })
+                .click();
+            const receipt = page.getByText(
+                en ? "Return recorded." : "Dönüş kaydedildi.",
+                { exact: true },
+            );
+            await expect(receipt).toBeFocused();
+            await expect(
+                receipt.locator("xpath=following-sibling::p[1]"),
+            ).toHaveText(cutoff[language]);
+            await expect(
+                page.getByText(cutoff[language], { exact: true }),
+            ).toHaveCount(1);
+        },
+    );
+
+    test(
+        "a pending return offers only its approval link in " + language,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 390, height: 850 });
+            await site(page, "viewer", language);
+            await page.goto(forecast);
+            await page
+                .getByRole("button", {
+                    name: en ? "Propose return" : "Dönüş öner",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByRole("button", {
+                    name: en ? "Send proposal" : "Öneriyi gönder",
+                })
+                .click();
+            const receipt = page.getByText(
+                en ? "Sent for approval." : "Onaya gönderildi.",
+                { exact: true },
+            );
+            await expect(receipt).toBeFocused();
+            for (const view of ["forecast", "outages"]) {
+                if (view === "outages")
+                    await page.goto(plantPath + "/outages/");
+                const pending = page.getByRole("region").filter({
+                    has: page.getByRole("link", { name: /Panel repair/ }),
+                });
+                const link = pending.getByRole("link", {
+                    name: /Panel repair/,
+                });
+                await expect(link).toHaveText(
+                    en
+                        ? "Waiting for approval · View"
+                        : "Onay bekliyor · Görüntüle",
+                );
+                await expect(pending.getByRole("button")).toHaveCount(0);
+                await expect(
+                    pending.getByText(/Still so\?|Hâlâ böyle mi\?/),
+                ).toHaveCount(0);
+                await expect(receipt).toBeVisible();
+                const bounds = await link.boundingBox();
+                expect(bounds!.height).toBeGreaterThanOrEqual(44);
+                expect(bounds!.width).toBeGreaterThanOrEqual(44);
+            }
+        },
+    );
 }
 
 test("Outages asks about a loss on the next page with the local cutoff in Turkish", async ({
@@ -409,10 +561,12 @@ test("Outages asks about a loss on the next page with the local cutoff in Turkis
         }),
     );
     await page.goto(plantPath + "/outages/");
-    const region = group(page, "Devre dışı olarak kayıtlı");
-    await expect(region).toContainText("122 MWp panel gücü devrede");
+    const region = group(page, "Açık kayıp kayıtları");
     await expect(region).toContainText(
-        "Saat 09.50 ve öncesinde kaydedilen değişiklikler",
+        "devredeki panel gücü 122 MWp olarak kayıtlı",
+    );
+    await expect(region).toContainText(
+        "Saat 09:50 ve öncesinde kaydedilen değişiklikler",
     );
 });
 
@@ -521,14 +675,14 @@ test("forecast state follows the displayed figure, date and plant units", async 
     await page.reload();
     await expect(
         page.getByText(
-            "Assumes: whole plant in service (1 inverter station, 500 kWp of panel capacity), since 14 Dec 2026",
+            "Assumes: whole plant in service (1 inverter station, 500 kWp of panel capacity) since 14 Dec 2026",
         ),
     ).toBeVisible();
     data.stopped = true;
     await page.reload();
     await expect(
         page.getByText(
-            "Apart from the recorded full outage: 1 of 1 inverter station and 500 kWp of panel capacity in service, since 14 Dec 2026",
+            "Apart from the recorded full outage: 1 of 1 inverter station and 500 kWp of panel capacity in service since 14 Dec 2026",
         ),
     ).toBeVisible();
     await expect(page.getByText(/whole plant in service/)).toHaveCount(0);
@@ -611,6 +765,10 @@ test("stale answers and uncertain proposals reconcile with live records", async 
     expect(data.writes[1]!.body.idempotency_key).toBe(
         data.writes[0]!.body.idempotency_key,
     );
+    await expect(group(page).getByText("Still so")).toHaveCount(0);
+    data.pending = false;
+    await page.reload();
+    await expect(group(page).getByText("Still so")).toBeVisible();
     data.closed = true;
     await group(page).getByText("Still so").click();
     await expect(
