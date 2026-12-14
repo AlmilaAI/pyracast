@@ -3,6 +3,7 @@ import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -11,18 +12,31 @@ import pytest
 from django.conf import settings
 from django.core.cache import caches
 from django.core.handlers.wsgi import WSGIRequest
+from django.core.management import call_command
+from django.db import connection
 from django.http import QueryDict
 from django.test import Client
 from django.urls import get_resolver
 from django.urls.resolvers import RoutePattern
+from django.utils import timezone
 from django.utils.functional import cached_property
 from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
+from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.market_admission import reserve
+from pyracast.plants.capacity import Values as CapacityValues
 from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.trash import purge_expired, trash_region
+from tests.support.domain import NOW, make_system
+from tests.support.meter_periods import CODE, attach, release
+from tests.support.metering import FixtureClient
 from tests.support.openapi import components, document
 from tests.support.route_requests import concrete, walk_routes
 from tests.support.workspace_isolation import (
@@ -698,3 +712,108 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
     layout_b_url = reverse("admin:workspace_plant_layout", args=(pair.b.region_id, 1))
     assert admin_b.get(layout_b_url).status_code in (302, 403)
     assert admin_b.post(layout_b_url, {}).status_code in (302, 403)
+
+
+def _creation_step(index: int) -> None:
+    assert connection.get_autocommit()
+    assert not connection.in_atomic_block
+    base = 100_000 + index * 10_000
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT sequencename, coalesce(last_value, 0) FROM pg_sequences "
+            "WHERE schemaname = 'public' AND sequencename NOT IN "
+            "('django_migrations_id_seq', 'django_content_type_id_seq', 'auth_permission_id_seq')"
+        )
+        for sequence, value in cursor.fetchall():
+            assert value < base, (sequence, value, base)
+            cursor.execute("SELECT setval(%s::regclass, %s, false)", [sequence, base])
+
+
+PENDING_HISTORIES = {
+    "earlier": ("b", "a"),
+    "later": ("a", "b"),
+    "former": ("former", "a", "purge"),
+}
+
+
+def _pending_confirmation(
+    monkeypatch: pytest.MonkeyPatch, history: tuple[str, ...], *, alone: bool
+) -> list[Answer]:
+    call_command("flush", verbosity=0, interactive=False)
+    answers: list[Answer] = []
+    provider = FixtureClient()
+    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    start = NOW.date() - timedelta(days=90)
+    for index, step in enumerate(history):
+        moment = NOW + timedelta(minutes=index)
+        monkeypatch.setattr(timezone, "now", lambda at=moment: at)
+        if step == "a" or not alone:
+            if step == "purge":
+                assert purge_expired(moment + timedelta(days=31))["plants"] == 1
+            else:
+                _creation_step(index)
+                system = make_system(label=step, approved=step == "former")
+                plant = create_plant(
+                    Member(system.member),
+                    system.tenant.pk,
+                    system.region.pk,
+                    PlantParameters(production_start=start, name=step.upper()),
+                    CapacityValues(100, 130, start),
+                )
+                if step == "former":
+                    attach(monkeypatch, plant, system.admin, moment)
+                    release(monkeypatch, plant, system.admin, moment)
+                    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+                else:
+                    client = Client()
+                    client.force_login(system.member)
+                    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+                    url = f"{base}/plants/{plant.pk}/code/"
+                    initial = client.get(url).json()
+                    response = client.post(
+                        url,
+                        {
+                            "operation": "propose",
+                            "code": CODE,
+                            "expected_version": initial["version"],
+                        },
+                        content_type="application/json",
+                    )
+                    assert response.status_code == 200
+                    if step == "a":
+                        admin, path, stale = client, url, initial["version"]
+                        answers.append(_answer(response))
+        for _ in range(3):
+            work = reserve(moment)
+            if work is None:
+                break
+            assert work[0] == "look_up_eic"
+            run_eic_lookup(work[1])
+        else:
+            pytest.fail("Lookup admission did not drain")
+        if "a" in history[: index + 1]:
+            answers.append(_answer(admin.get(path)))
+    state = admin.get(path).json()
+    for version in (stale, state["version"]):
+        response = admin.post(
+            path,
+            {
+                "operation": "connect",
+                "proposal_id": state["proposal"]["id"],
+                "expected_version": version,
+            },
+            content_type="application/json",
+        )
+        answers.append(_answer(response))
+    return answers
+
+
+@pytest.mark.parametrize("history", PENDING_HISTORIES)
+def test_pending_code_responses_are_independent_of_another_workspace(
+    monkeypatch: pytest.MonkeyPatch, history: str
+) -> None:
+    script = PENDING_HISTORIES[history]
+    alone = _pending_confirmation(monkeypatch, script, alone=True)
+    together = _pending_confirmation(monkeypatch, script, alone=False)
+    assert together == alone
+    assert [status for status, _ in alone[-2:]] == [409, 200]

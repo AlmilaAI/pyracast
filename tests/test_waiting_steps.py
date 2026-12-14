@@ -18,6 +18,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.metering import official_schedules
+from pyracast.metering.code_state import batched_workspace_code_readiness, plant_code_state
 from pyracast.metering.models import (
     EicVerification,
     EpiasConnection,
@@ -41,6 +42,7 @@ from pyracast.orchestration.delivery_health import (
     listed,
 )
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -810,3 +812,135 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         retired_at=NOW, resolution="withdrawn"
     )
     assert waiting_count() == 0
+
+
+def _matched_code(plant: Plant) -> PlantCodeProposal:
+    return PlantCodeProposal.objects.create(
+        plant=plant,
+        eic="40W0000000000014",
+        available_at=NOW,
+        outcome=LookupOutcome.MATCHED,
+        provider_plant_id=71,
+        epias_name="Alpha Solar",
+    )
+
+
+def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
+    proposal = _matched_code(plant)
+    if case == "proposal":
+        _matched_code(other_workspace_plant(system))
+    elif case in ("former", "owner", "held", "identity", "settlement", "stopped"):
+        local = case in ("identity", "settlement", "stopped")
+        link = EpiasConnection.objects.create(
+            plant=plant if local else other_workspace_plant(system),
+            eic=proposal.eic,
+            name=proposal.epias_name,
+            provider_plant_id=72 if case == "identity" else 71,
+            settlement_plant_id=42,
+            enabled=case in ("owner", "identity", "settlement"),
+            reconnect_required=case in ("held", "stopped"),
+            disconnect_cause=DisconnectCause.OPERATOR if case in ("held", "stopped") else "",
+            connected_by=system.admin,
+        )
+        _p15_make_revision(link)
+        if case == "settlement":
+            proposal.settlement_plant_id = 43
+    elif case in ("empty", "spaces", "tabs", "controls"):
+        proposal.epias_name = {"empty": "", "spaces": "   ", "tabs": "\t\n", "controls": "\r\v\f"}[
+            case
+        ]
+    elif case in ("not_found", "manual_missing", "ambiguous", "failed", "pending"):
+        proposal.outcome = "not_found" if case == "manual_missing" else case
+        proposal.manual_only = case == "manual_missing"
+        proposal.epias_name = ""
+        proposal.provider_plant_id = None
+    elif case == "manual":
+        proposal.manual_only = True
+    elif case == "verified":
+        proposal.operator_verified = True
+    elif case == "error":
+        proposal.manual_error = "identity_mismatch"
+    elif case == "verification":
+        EicVerification.objects.create(
+            lookup=proposal,
+            action="connect",
+            expected_eic=proposal.eic,
+            provider_plant_id=71,
+            operator=system.admin,
+            available_at=NOW,
+        )
+    else:
+        assert case == "clean"
+    proposal.save()
+    return proposal
+
+
+@pytest.mark.parametrize(
+    ("case", "state"),
+    [
+        ("clean", "found"),
+        ("proposal", "found"),
+        ("former", "found"),
+        ("owner", "needs_review"),
+        ("held", "needs_review"),
+        ("empty", "needs_review"),
+        ("spaces", "needs_review"),
+        ("tabs", "needs_review"),
+        ("controls", "needs_review"),
+        ("identity", "needs_review"),
+        ("settlement", "needs_review"),
+        ("stopped", "needs_review"),
+        ("verified", "needs_review"),
+        ("manual", "needs_review"),
+        ("error", "needs_review"),
+        ("not_found", "not_found"),
+        ("manual_missing", "needs_review"),
+        ("ambiguous", "needs_review"),
+        ("failed", "needs_review"),
+        ("pending", "checking"),
+        ("verification", "checking"),
+    ],
+)
+def test_unresolved_code_consumers_follow_the_same_decision(
+    plant: tuple[System, Plant], case: str, state: str
+) -> None:
+    system, target = plant
+    proposal = _review_case(system, target, case)
+    target.refresh_from_db()
+    assert target.region.status == RegionStatus.APPROVED
+    assert target.region.deleted_at is None
+    assert plant_code_state(target).proposal.state == state
+    ready = batched_workspace_code_readiness([target], [target.pk])
+    assert ready[target.pk].proposal_state == state
+    alarm = state in ("needs_review", "not_found")
+    proposals = PlantCodeProposal.objects.open()
+    assert list(proposals.needs_review()) == ([proposal] if alarm else [])
+    attention = read_models._production_attention(proposals)
+    expected = plant_page(target.region_id, "production-data-title")
+    assert [item.review_url for item in attention] == ([expected] if alarm else [])
+    if case == "not_found":
+        assert attention[0].reason == "EIC not found"
+    assert waiting_steps(NOW) == (
+        {target.region_id: (WaitingStep.PLANT_CODE_UNRESOLVED,)} if alarm else {}
+    )
+    assert waiting_count() == int(alarm)
+    assert listed_regions() == ([target.region_id] if alarm else [])
+    links = read_models.waiting_step_actions(NOW).get(target.region_id, ())
+    assert [(link.label, link.url) for link in links] == (
+        [("Check the plant code", expected)] if alarm else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "count"), [("proposal", 0), ("former", 0), ("owner", 1), ("spaces", 1)]
+)
+def test_only_an_unresolved_code_adds_a_waiting_plant(
+    plant: tuple[System, Plant], case: str, count: int
+) -> None:
+    system, target = plant
+    _review_case(system, target, case)
+    assert waiting_count() == count
+    assert listed_regions() == [target.region_id] * count
+    assert (
+        WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(target.region_id, ())
+    ) == bool(count)

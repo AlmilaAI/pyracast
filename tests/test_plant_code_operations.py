@@ -38,6 +38,7 @@ from pyracast.incidents.models import (
     OutageReviewStatus,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
@@ -52,6 +53,7 @@ from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
     OfficialScheduleSource,
+    PlantCodeProposal,
 )
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
@@ -61,7 +63,7 @@ from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.activation import activate_calibration
-from pyracast.plants.approval import approve_region
+from pyracast.plants.approval import approve_region, decide_review, resubmit_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.measurements import (
     production_identity_at,
@@ -81,6 +83,7 @@ from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ProductionChange, change_production
+from pyracast.platform_admin.plant_review import _has_verified_market_code
 from pyracast.regions.models import Region
 from pyracast.regions.operations import approve_location_change, request_location_change
 from pyracast.trash import purge_expired, restore_region, trash_region
@@ -89,6 +92,7 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_periods import Meter, attach, release
 from tests.support.metering import connect, connected
 from tests.support.official_schedule import stored_snapshot
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
@@ -2818,3 +2822,211 @@ def test_forecast_distinguishes_acceptance_connection_and_collection(
         ]["code"]
         == CODE_A
     )
+
+
+@dataclass(frozen=True)
+class CodeApplicant:
+    system: System
+    plant: Plant
+    client: Client
+
+    def state(self) -> dict[str, Any]:
+        return _get_code(self.client, self.system, self.plant)
+
+    def post(self, operation: str, state: dict[str, Any]) -> Any:
+        target = (
+            {"code": CODE_A}
+            if operation in ("propose", "remove")
+            else {"proposal_id": state["proposal"]["id"]}
+        )
+        return _post_code(
+            self.client,
+            self.system,
+            self.plant,
+            {"operation": operation, "expected_version": state["version"], **target},
+        )
+
+    def match(self) -> dict[str, Any]:
+        response = self.post("propose", self.state())
+        assert response.status_code == 200
+        _run_lookup(response.json()["proposal"]["id"], MarketStub())
+        return self.state()
+
+
+def _applicant(label: str, *, pending: bool = False) -> CodeApplicant:
+    if pending:
+        system = make_system(label=label)
+        system.binding.delete()
+        plant = create_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(production_start=START, name=label),
+            Values(100, 130, START),
+        )
+    else:
+        system, plant = _make_other_workspace(label)
+    return CodeApplicant(system, plant, _login(system.member))
+
+
+@pytest.mark.parametrize("other", ["proposal", "released", "owner"])
+def test_match_version_depends_only_on_a_current_holder(
+    monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north"), _applicant("south")
+    found = a.match()
+    assert found["proposal"]["state"] == "found"
+    if other == "proposal":
+        b.match()
+    else:
+        attach(monkeypatch, b.plant, b.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
+        if other == "released":
+            release(monkeypatch, b.plant, b.system.admin, NOW)
+    current = a.state()
+    reply = a.post("connect", found)
+    if other == "owner":
+        assert reply.status_code == 409
+        assert current == reply.json()["current"]
+        assert current["proposal"]["state"] == "needs_review"
+        assert current["version"] != found["version"]
+    else:
+        assert current == found
+        assert reply.status_code == 200
+        assert reply.json()["connection"]["state"] == "connected"
+
+
+@pytest.mark.parametrize("other", ["earlier", "later", "released", "local-id", "local-name"])
+def test_deferred_confirmation_follows_local_match_evidence(
+    monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north", pending=True)
+    b = _applicant("south", pending=other != "released")
+    if other == "earlier":
+        assert b.match()["proposal"]["state"] == "found"
+    found = a.match()
+    assert found["proposal"]["state"] == "found"
+    accepted = a.post("connect", found).json()
+    assert accepted["proposal"]["state"] == "accepted"
+    proposal = PlantCodeProposal.objects.get(pk=found["proposal"]["id"])
+
+    def check_acceptance() -> None:
+        assert a.state() == accepted
+        assert workspace_code_state(a.plant, as_unaccepted=True).version == found["version"]
+        assert _has_verified_market_code(a.plant)
+        proposal.refresh_from_db()
+        assert (
+            proposal.accepted_by_id,
+            proposal.accepted_origin,
+            proposal.accepted_at,
+            proposal.accepted_version,
+        ) == (a.system.member.pk, "workspace", NOW, found["version"])
+
+    if other == "later":
+        b.match()
+    elif other == "released":
+        attach(monkeypatch, b.plant, b.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
+        release(monkeypatch, b.plant, b.system.admin, NOW)
+    check_acceptance()
+    if other in ("earlier", "later"):
+        system = b.system
+        assert b.state()["proposal"]["state"] == "found"
+        assert b.post("withdraw", b.state()).status_code == 200
+        check_acceptance()
+        assert b.match()["proposal"]["state"] == "found"
+        region = system.region
+        assert decide_review(system.admin, region.pk, "reject", reason="Location")
+        check_acceptance()
+        assert resubmit_region(
+            Member(system.member), system.tenant.pk, region.pk, expected_revision=region.revision
+        )
+        change = request_location_change(
+            Member(system.member),
+            region.pk,
+            system.tenant.pk,
+            latitude=41,
+            longitude=29,
+            expected_revision=region.revision,
+        )
+        approve_location_change(system.admin, change.pk, expected_revision=region.revision)
+        check_acceptance()
+        approve_region(system.admin, region.pk, None, NOW, verified_market_code=True)
+        check_acceptance()
+        assert decide_review(system.admin, region.pk, "suspend", reason="Recheck")
+        check_acceptance()
+        approve_region(system.admin, region.pk, None, NOW, verified_market_code=False)
+        assert b.state()["proposal"]["state"] == "found"
+        check_acceptance()
+    approve_region(a.system.admin, a.system.region.pk, None, NOW, verified_market_code=True)
+    if other.startswith("local-"):
+        if other == "local-id":
+            proposal.provider_plant_id = PLANT_A.id + 1
+        else:
+            proposal.epias_name = "Corrected plant"
+        proposal.save()
+        assert reconcile_production() == []
+        proposal.refresh_from_db()
+        assert (
+            proposal.accepted_by_id,
+            proposal.accepted_origin,
+            proposal.accepted_at,
+            proposal.accepted_version,
+        ) == (None, "", None, "")
+        assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+    else:
+        assert reconcile_production() == [proposal.pk]
+        assert EpiasConnection.objects.get(plant=a.plant, enabled=True).eic == CODE_A
+        proposal.refresh_from_db()
+        assert (
+            proposal.accepted_by_id,
+            proposal.accepted_origin,
+            proposal.accepted_at,
+            proposal.accepted_version,
+        ) == (a.system.member.pk, "workspace", NOW, found["version"])
+
+
+def test_purging_a_former_holder_preserves_the_open_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    b = _applicant("south")
+    assert b.post("connect", b.match()).status_code == 200
+    assert b.post("remove", b.state()).status_code == 200
+    revisions = EpiasConnectionRevision.objects.filter(eic=CODE_A)
+    assert revisions.exists()
+    a = _applicant("north", pending=True)
+    before = a.match()
+    verified = _has_verified_market_code(a.plant)
+    trash_region(Member(b.system.member), b.system.tenant.pk, b.system.region.pk)
+    assert purge_expired(NOW + timedelta(days=31)) == {"regions": 1, "plants": 1}
+    assert not revisions.exists()
+    assert a.state() == before
+    assert before["proposal"]["state"] == "found"
+    assert verified
+    assert _has_verified_market_code(a.plant)
+    assert a.post("connect", before).json()["proposal"]["state"] == "accepted"
+    approve_region(a.system.admin, a.system.region.pk, None, NOW, verified_market_code=True)
+    assert reconcile_production() == [before["proposal"]["id"]]
+
+
+def test_concurrent_workspace_confirmations_have_one_holder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north"), _applicant("south")
+    initial_a, initial_b = a.state(), b.state()
+    first, second = behind_open_transaction(
+        lambda: a.post("propose", initial_a), lambda: b.post("propose", initial_b)
+    )
+    for response in (first, second):
+        assert response.status_code == 200
+        _run_lookup(response.json()["proposal"]["id"], MarketStub())
+    left, right = a.state(), b.state()
+    replies = behind_open_transaction(
+        lambda: a.post("connect", left), lambda: b.post("connect", right)
+    )
+    assert sorted(response.status_code for response in replies) == [200, 409]
+    (loser,) = (response for response in replies if response.status_code == 409)
+    assert loser.json()["current"]["proposal"]["state"] == "needs_review"
+    assert EpiasConnection.objects.filter(eic=CODE_A, enabled=True).count() == 1
