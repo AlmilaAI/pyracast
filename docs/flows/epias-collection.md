@@ -7,9 +7,8 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - A code connects only after a person accepts the shown registered plant name with Connect or Switch; no lookup,
   approval, verification, restore or technical-details save connects on its own. One code belongs to at most one
   live or held plant in PostgreSQL.
-- Only one real-time match, at most one settlement match, a non-empty registered name, no competing plant and no
-  prior connection in another workspace let a workspace administrator connect directly; otherwise a platform
-  administrator decides.
+- A workspace administrator can confirm a named, unrestricted match with one real-time and at most one
+  settlement result if no other plant holds the code. Platform administrators review conflicts and restrictions.
 - A platform disconnect holds the code until platform resolution or another code connects. Console "Check again"
   verifies a held connection, or an enabled connection while no other code's proposal is open — without stopping
   collection or appearing in the workspace panel.

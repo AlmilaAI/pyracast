@@ -467,21 +467,8 @@ def test_a_code_held_by_another_workspace_in_between_asks_again(
     world.clock.at(market_time(RECONNECT_DAY, 14))
     world.remove_code(other)
     world.save_code(PLANT_CODE)
-    world.run("look_up_eic")
-    from pyracast.accounts.authorization import Platform
-    from pyracast.metering.code_state import plant_code_state
-    from pyracast.metering.models import PlantCodeProposal
-    from pyracast.metering.plant_codes import connect_proposal
-
-    returned_proposal = PlantCodeProposal.objects.open().get(plant=world.plant)
-    connect_proposal(
-        Platform(world.operator),
-        world.system.tenant.pk,
-        world.system.region.pk,
-        world.plant.pk,
-        proposal_id=returned_proposal.pk,
-        expected_version=plant_code_state(world.plant).version,
-    )
+    world.look_up()
+    assert world.connection().enabled
     world.discover()
 
     own = list(OfficialScheduleMapping.objects.filter(plant=world.plant).order_by("pk"))

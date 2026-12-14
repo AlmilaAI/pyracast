@@ -1,28 +1,43 @@
 import ast
 import inspect
+import json
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.db import connection, models
 from django.db.models import QuerySet
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast import trash
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.event_mail import enqueue_review_mail
+from pyracast.accounts.models import OutboundMail
+from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
+from pyracast.incidents.operations import create_incident
+from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
-from pyracast.notifications.models import RecipientRole
+from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.openmeteo.series import Model
+from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
-from pyracast.regions.models import Region
+from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.domain import NOW
+from tests.support.meter_periods import CODE
 from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
+from tests.support.weather_loads import WeatherKey, midnight, seed_held
+from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
 ROOTS = frozenset(
     {
@@ -252,7 +267,6 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.notifications.models import NotificationDelivery
     from pyracast.plants.models import PublishedSeries
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
@@ -449,3 +463,156 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert not PlantRegimeEvidence.objects.filter(pk=evidence.pk).exists()
     assert MarketParticipant.objects.filter(pk=participant.pk).exists()
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
+
+
+OBSERVATIONS = (HostedRun, HostedRunRecheck)
+
+
+def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
+    private = _dependants() | PURGED | DETACHED
+    for model in OBSERVATIONS:
+        assert model._meta.label not in private
+        for field in model._meta.concrete_fields:
+            assert not field.is_relation
+            assert not set(field.name.split("_")) & {
+                "tenant",
+                "workspace",
+                "plant",
+                "region",
+                "proposal",
+                "member",
+                "user",
+                "owner",
+                "email",
+                "eic",
+                "recipient",
+                "account",
+                "customer",
+                "actor",
+            }
+            assert not field.name.endswith("_id")
+
+
+def _retained_data() -> str:
+    # Django's administration log is operational audit metadata with independent retention.
+    keys = frozenset(key for key in database_fingerprint() if key[0] != "django_admin_log")
+    return json.dumps(rows_as_json(keys), ensure_ascii=False)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("keep_neighbor", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_purge_erases_plant_details_and_preserves_shared_weather(
+    monkeypatch: pytest.MonkeyPatch, keep_neighbor: bool, interrupted: bool
+) -> None:
+    if keep_neighbor:
+        neighbor, remaining = make_plant(monkeypatch, label="retained")
+        revised_observation(neighbor, remaining, 2)
+    preserved = database_fingerprint()
+    system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE)
+    seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
+    run = HostedRun.objects.get()
+    HostedRunRecheck.objects.create(
+        latitude=run.latitude,
+        longitude=run.longitude,
+        mode=run.mode,
+        model=run.model,
+        kind=run.kind,
+        first_hour=run.first_hour,
+        recorded_at=NOW,
+    )
+    PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        altitude_m=run.elevation_m,
+        history_from=NOW.date(),
+        recorded_at=NOW,
+        source_run=run,
+        origin="system",
+    )
+    markers = (
+        "removed-site-347",
+        "removed-array-241",
+        CODE,
+        "removed-inbox@example.com",
+        "removed-identity-502",
+        "removed-incident-935",
+        "removed-note-489",
+        "removed-message-123",
+    )
+    Region.objects.filter(pk=plant.region_id).update(name=markers[0])
+    Plant.objects.filter(pk=plant.pk).update(name=markers[1])
+    PlantCodeProposal.objects.filter(plant=plant).update(
+        candidates=[{"directory": "realtime", "id": 7, "name": markers[4]}], outcome="ambiguous"
+    )
+    access = Member(system.member)
+    create_incident(
+        access,
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        idempotency_key=uuid4(),
+        kind="inverter",
+        title=markers[5],
+        notes=markers[6],
+        starts_at=NOW - timedelta(hours=2),
+        ends_at=None,
+        effect="unknown",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    system.member.email = "south@example.com"
+    system.member.save(update_fields=["email"])
+    EmailAddress.objects.create(
+        user=system.member, email=system.member.email, primary=True, verified=True
+    )
+    event = AuditEvent.objects.filter(region=system.region).latest("pk")
+    enqueue_review_mail(system.tenant.pk, event.pk, "approved", NOW)
+    assert OutboundMail.objects.get(recipient=system.member.email).context == {
+        "subject_id": str(event.pk)
+    }
+    group(system, [markers[3]])
+    (delivery_id,) = enqueue_due(SLOT)
+    NotificationDelivery.objects.filter(pk=delivery_id).update(
+        prepared_message={"format": "plain", "body": markers[7], "subject": markers[1]}
+    )
+    broker = StubBroker()
+    actor = register_actors(broker)[REMINDER.actor]
+    actor.send(delivery_id)
+    queued = broker.queues[REMINDER.queue]
+    assert queued.qsize() == 1
+    before = _retained_data()
+    for marker in markers:
+        assert marker in before
+    trash_region(access, system.tenant.pk, plant.region_id)
+    due = NOW + RETENTION
+    observations = {model._meta.db_table for model in OBSERVATIONS}
+    baseline = database_fingerprint()
+    protected = {
+        key: value for key, value in baseline.items() if key in preserved or key[0] in observations
+    }
+    assert {table for table, _ in protected} >= observations
+    if interrupted:
+        with monkeypatch.context() as limit:
+            limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+        assert Region.objects.get(pk=plant.region_id).purge_started_at == due
+        assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
+        assert protected.items() <= database_fingerprint().items()
+    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    assert Plant.objects.count() == int(keep_neighbor)
+    assert Region.objects.count() == int(keep_neighbor)
+    after = database_fingerprint()
+    assert protected.items() <= after.items()
+    assert after.keys() <= baseline.keys()
+    stored = _retained_data()
+    for data in queued.queue:
+        message = Message.decode(data)
+        assert message.args == (delivery_id,)
+        assert message.kwargs == {}
+        for marker in markers:
+            assert marker.encode() not in data
+    for marker in markers:
+        assert marker not in stored

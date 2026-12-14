@@ -38,6 +38,7 @@ from pyracast.epias import AUTH_URL, EpiasCall, EpiasClient, EpiasError, EpiasPl
 from pyracast.metering import lookup as meter_lookup
 from pyracast.metering import market_admission, official_schedules, scheduler
 from pyracast.metering.code_state import (
+    FoundProposal,
     LiveConnection,
     NeedsReviewProposal,
     StalePlantCodeError,
@@ -1041,28 +1042,28 @@ def test_automatic_calibration_has_no_requester_even_with_human_recorded_reading
     assert (manual.requested_by_id, requested.actor_id) == (system.admin.pk, system.admin.pk)
 
 
-def test_platform_selects_one_owner_when_two_workspaces_declare_the_same_match(
+def test_the_first_workspace_to_confirm_the_match_holds_the_code(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    first = submit(workspace("first"), start=NOW.date() - timedelta(days=40))
+    applicant = workspace("first")
+    first = submit(applicant, start=NOW.date() - timedelta(days=40))
     cycle = MeteringCycle()
     first_lookup = current_lookup(first)
     cycle.check(first_lookup.pk)
     second = submit(workspace("second"))
     second_lookup = current_lookup(second)
     cycle.check(second_lookup.pk)
-    admin, operator = verified_admin()
+    admin, _ = verified_admin()
     approve(first, admin)
     approve(second, admin)
     before = approval_artifacts()
 
     first_state = plant_code_state(first).proposal
     second_state = plant_code_state(second).proposal
-    assert isinstance(first_state, NeedsReviewProposal)
-    assert first_state.review_reason == "competing"
-    assert isinstance(second_state, NeedsReviewProposal)
-    assert second_state.review_reason == "competing"
+    assert isinstance(first_state, FoundProposal)
+    assert isinstance(second_state, FoundProposal)
+    assert first_state.registered_name == second_state.registered_name == REALTIME.name
 
     reconcile(first_lookup.pk)
     reconcile(second_lookup.pk)
@@ -1070,10 +1071,14 @@ def test_platform_selects_one_owner_when_two_workspaces_declare_the_same_match(
     assert directories.calls == ["realtime", "settlement"] * 2
 
     review_html = admin.get(plant_review(first)).content.decode()
-    assert "EIC also declared for:" in review_html
-    assert 'name="action" value="epias_connect_proposal"' in review_html
+    assert "EIC also declared for:" not in review_html
+    assert f"EIC matched: {REALTIME.name}" in review_html
+    assert 'name="action" value="epias_connect_proposal"' not in review_html
 
-    confirm_console_connect(admin, first, first_lookup.pk)
+    connect_workspace(applicant, first, first_lookup.pk)
+    blocked = plant_code_state(second).proposal
+    assert isinstance(blocked, NeedsReviewProposal)
+    assert blocked.review_reason == "owner"
     before_refusal = list(directories.calls)
     linked = EpiasConnection.objects.get(enabled=True, eic=EIC)
     assert linked.plant_id == first.pk
@@ -1081,9 +1086,9 @@ def test_platform_selects_one_owner_when_two_workspaces_declare_the_same_match(
         REALTIME.id,
         SETTLEMENT.id,
     )
-    assert linked.connected_by_id == operator.pk
+    assert linked.connected_by_id == applicant.member.pk
     event = PlantEvent.objects.get(plant=first, action="epias_connected")
-    assert (event.actor_id, event.details["origin"]) == (operator.pk, "platform")
+    assert (event.actor_id, event.details["origin"]) == (applicant.member.pk, "workspace")
     assert EpiasConnectionRevision.objects.filter(connection=linked).count() == 1
     jobs = EpiasCollectionJob.objects.filter(connection=linked, connection_revision=1)
     assert set(
@@ -1447,7 +1452,7 @@ def test_platform_verification_waits_for_the_provider_without_another_confirmati
     assert directories.calls == ["realtime", "realtime", "realtime", "settlement"]
 
 
-def test_a_released_feed_requires_verified_handover_to_the_next_workspace(
+def test_a_workspace_can_confirm_a_released_feed_without_losing_history(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
     moment = NOW
@@ -1456,7 +1461,7 @@ def test_a_released_feed_requires_verified_handover_to_the_next_workspace(
     later = workspace("new-owner")
     first = submit(original)
     first_lookup = current_lookup(first)
-    admin, operator = verified_admin()
+    admin, _ = verified_admin()
     approve(first, admin)
     cycle = MeteringCycle()
     cycle.check(first_lookup.pk)
@@ -1484,17 +1489,21 @@ def test_a_released_feed_requires_verified_handover_to_the_next_workspace(
     reconcile(second_lookup.pk)
     assert not EpiasConnection.objects.filter(eic=EIC, enabled=True).exists()
 
-    assert b"Review previous connection" in admin.get(plant_review(second)).content
-    confirm_console_connect(admin, second, second_lookup.pk)
+    assert isinstance(plant_code_state(second).proposal, FoundProposal)
+    assert b"Review previous connection" not in admin.get(plant_review(second)).content
+    connect_workspace(later, second, second_lookup.pk)
     moment += timedelta(minutes=1)
     restore_region(Member(original.member), original.tenant.pk, first.region_id)
     restored = current_lookup(first)
     assert market_admission.reserve(moment, LOOKUP_ACTOR) == (LOOKUP_ACTOR, restored.pk)
     meter_lookup.run_eic_lookup(restored.pk)
     reconcile(restored.pk)
+    blocked = plant_code_state(first).proposal
+    assert isinstance(blocked, NeedsReviewProposal)
+    assert blocked.review_reason == "owner"
 
     winner = EpiasConnection.objects.get(eic=EIC, enabled=True)
-    assert (winner.plant_id, winner.connected_by_id) == (second.pk, operator.pk)
+    assert (winner.plant_id, winner.connected_by_id) == (second.pk, later.member.pk)
     assert list(
         EpiasConnectionRevision.objects.filter(eic=EIC)
         .order_by("connected_at", "pk")

@@ -7,7 +7,7 @@ from typing import Literal
 from django.db.models import Q
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
+from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -28,15 +28,11 @@ type ReviewReason = Literal[
     "identity_differs",
     "verified_choice",
     "owner",
-    "competing",
-    "previous_workspace",
     "stopped_by_pyracast",
 ]
 
 CONSOLE_CONNECTABLE_REASONS: frozenset[ReviewReason] = frozenset(
     {
-        "competing",
-        "previous_workspace",
         "stopped_by_pyracast",
         "identity_differs",
         "verified_choice",
@@ -47,8 +43,6 @@ CONSOLE_CONNECTABLE_REASONS: frozenset[ReviewReason] = frozenset(
 @dataclass(frozen=True)
 class EicOwnership:
     owner: Plant | None
-    competing: tuple[Plant, ...]
-    previous_workspace: bool
 
 
 @dataclass(frozen=True)
@@ -164,13 +158,6 @@ class MarketCodeReadiness:
 
 
 @dataclass(frozen=True)
-class _OwnershipFlags:
-    other_owner: bool
-    competing: bool
-    previous_workspace: bool
-
-
-@dataclass(frozen=True)
 class PlantCodeState:
     connection: ConnectionState
     proposal: ProposalState
@@ -216,21 +203,7 @@ def eic_ownership(plant: Plant, eic: str) -> EicOwnership:
         .order_by("name", "pk")
         .first()
     )
-    claimants = (
-        PlantCodeProposal.objects.open()
-        .filter(eic=eic, outcome=LookupOutcome.MATCHED, manual_only=False)
-        .values("plant_id")
-    )
-    competing = tuple(
-        Plant.objects.active().filter(pk__in=claimants).exclude(pk=plant.pk).order_by("name", "pk")
-    )
-    last_workspace = (
-        EpiasConnectionRevision.objects.filter(eic=eic)
-        .order_by("-pk")
-        .values_list("connection__plant__region__tenant_id", flat=True)
-        .first()
-    )
-    return EicOwnership(owner, competing, last_workspace not in (None, plant.region.tenant_id))
+    return EicOwnership(owner)
 
 
 def _canonical_candidates(
@@ -287,8 +260,8 @@ def _proposal_state(
     plant: Plant,
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal | None,
-    ownership: EicOwnership | _OwnershipFlags | None,
     *,
+    other_owner: bool | None = None,
     as_unaccepted: bool,
 ) -> ProposalState:
     if proposal is None:
@@ -358,8 +331,9 @@ def _proposal_state(
             review_reason="manual_error",
             manual_only=proposal.manual_only,
         )
-    resolved_ownership = ownership if ownership is not None else eic_ownership(plant, proposal.eic)
-    reason = _matched_review_reason(connection, proposal, resolved_ownership)
+    if other_owner is None:
+        other_owner = eic_ownership(plant, proposal.eic).owner is not None
+    reason = _matched_review_reason(connection, proposal, other_owner=other_owner)
     if reason is not None:
         return NeedsReviewProposal(
             id=proposal.pk,
@@ -392,13 +366,10 @@ def _proposal_state(
 def _matched_review_reason(
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal,
-    ownership: EicOwnership | _OwnershipFlags,
+    *,
+    other_owner: bool,
 ) -> ReviewReason | None:
-    if isinstance(ownership, EicOwnership):
-        ownership = _OwnershipFlags(
-            ownership.owner is not None, bool(ownership.competing), ownership.previous_workspace
-        )
-    if ownership.other_owner:
+    if other_owner:
         return "owner"
     if not proposal.epias_name.strip():
         return "unnamed"
@@ -406,13 +377,7 @@ def _matched_review_reason(
         return "identity_differs"
     if stopped_by_pyracast(connection, proposal.eic):
         return "stopped_by_pyracast"
-    if proposal.operator_verified:
-        return "verified_choice"
-    if ownership.competing:
-        return "competing"
-    if ownership.previous_workspace:
-        return "previous_workspace"
-    if proposal.manual_only:
+    if proposal.operator_verified or proposal.manual_only:
         return "verified_choice"
     return None
 
@@ -528,22 +493,13 @@ def _load_connection_and_proposal(
 
 def code_review(plant: Plant) -> CodeReview:
     connection, proposal = _load_connection_and_proposal(plant)
-    code_for_ownership = (
-        proposal.eic
-        if proposal is not None
-        else (
-            connection.eic
-            if connection is not None and (connection.enabled or connection.reconnect_required)
-            else ""
-        )
-    )
-    ownership = eic_ownership(plant, code_for_ownership) if code_for_ownership else None
+    ownership = eic_ownership(plant, proposal.eic) if proposal is not None else None
     conn_state = _connection_state(connection)
     prop_state = _proposal_state(
         plant,
         connection,
         proposal,
-        ownership if proposal is not None else None,
+        other_owner=ownership is not None and ownership.owner is not None,
         as_unaccepted=False,
     )
     return CodeReview(
@@ -555,22 +511,16 @@ def code_review(plant: Plant) -> CodeReview:
 
 def plant_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
     connection, proposal = _load_connection_and_proposal(plant)
-    ownership = eic_ownership(plant, proposal.eic) if proposal is not None else None
     conn_state = _connection_state(connection)
-    prop_state = _proposal_state(
-        plant, connection, proposal, ownership, as_unaccepted=as_unaccepted
-    )
+    prop_state = _proposal_state(plant, connection, proposal, as_unaccepted=as_unaccepted)
     return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
 
 
 def workspace_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
     connection, proposal = _load_connection_and_proposal(plant)
     visible_proposal = None if is_hidden_operator_check(connection, proposal) else proposal
-    ownership = eic_ownership(plant, visible_proposal.eic) if visible_proposal is not None else None
     conn_state = _connection_state(connection)
-    prop_state = _proposal_state(
-        plant, connection, visible_proposal, ownership, as_unaccepted=as_unaccepted
-    )
+    prop_state = _proposal_state(plant, connection, visible_proposal, as_unaccepted=as_unaccepted)
     return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
 
 
@@ -579,16 +529,11 @@ def batched_workspace_code_readiness(
 ) -> dict[int, MarketCodeReadiness]:
     by_id = {plant.pk: plant for plant in plants}
     links = {pk: getattr(plant, "epiasconnection", None) for pk, plant in by_id.items()}
-    annotations = PlantCodeProposalQuerySet.ownership_annotations()
     proposals = (
         PlantCodeProposal.objects.open()
         .filter(plant_id__in=proposal_plants)
         .select_related("verification")
-        .annotate(
-            other_owner=annotations["_other_owner"],
-            competing=annotations["_competing"],
-            last_tenant=annotations["_last_code_tenant"],
-        )
+        .annotate(other_owner=PlantCodeProposalQuerySet.other_owner())
     )
     result = {pk: MarketCodeReadiness(_connection_state(links.get(pk)).state) for pk in by_id}
     for proposal in proposals:
@@ -597,13 +542,10 @@ def batched_workspace_code_readiness(
         link = links.get(pk)
         if is_hidden_operator_check(link, proposal):
             continue
-        flags = _OwnershipFlags(
-            proposal.other_owner,
-            proposal.competing,
-            proposal.last_tenant not in (None, plant.region.tenant_id),
-        )
         # The batch already knows approval. Avoid a query per accepted code.
-        state = _proposal_state(plant, link, proposal, flags, as_unaccepted=True)
+        state = _proposal_state(
+            plant, link, proposal, other_owner=proposal.other_owner, as_unaccepted=True
+        )
         result[pk] = MarketCodeReadiness(
             result[pk].connection_state,
             "accepted"
