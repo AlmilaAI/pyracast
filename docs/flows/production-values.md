@@ -42,6 +42,8 @@ The plants application owns entered values and file imports.
   entered-value precision. Review resolves uncertain columns, timestamp edges and units,
   keeping plausible named units available even at low output. A conflicting meter point stops import.
   English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
+- Support can review imports and download refused rows during a visit. Choosing a file and changing
+  an import require editing to be on.
 - Each local day uses dated capacity. Zero permitted export throughout stops export imports. On
   well-covered solar days a baseline-adjusted check refuses a median shift of at least an hour in
   raw readings. For panels alone, valid night readings become zero before plausibility checks.

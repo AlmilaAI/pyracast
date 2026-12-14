@@ -2233,7 +2233,7 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
 
     await openProduction(page);
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
-    await expect(page.getByText("22 intervals without a value")).toBeVisible();
+    await expect(page.getByText(/intervals? without a value/)).toHaveCount(0);
     await expect(row(page, "00:00–01:00")).toHaveCount(0);
     await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
@@ -2242,6 +2242,7 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
     );
     await expect(row(page, "09:00–10:00")).toContainText("0.95 Entered");
     await page.getByLabel("Show full day", { exact: true }).check();
+    await expect(page.getByText("22 intervals without a value")).toBeVisible();
     await expect(row(page, "00:00–01:00")).toContainText("—");
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
 
@@ -2270,6 +2271,8 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(page.getByText("Günlük toplam: 2,15\u00a0MWh")).toBeVisible();
+    await expect(page.getByText(/aralıkta değer yok/)).toHaveCount(0);
+    await page.getByLabel("Tüm günü göster", { exact: true }).check();
     await expect(page.getByText("22 aralıkta değer yok")).toBeVisible();
 });
 

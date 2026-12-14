@@ -593,11 +593,20 @@ for (const language of ["en", "tr"] as const) {
             page,
             context,
         }) => {
+            const { choose, hint } = (
+                language === "en" ? enForecast : trForecast
+            ).ProductionImport;
+            const picker = (view: Page) =>
+                view.getByRole("button", { name: choose, exact: true });
             const owned = await administratorView(
                 context,
                 language,
                 async (administrator) => {
                     await openScreen(administrator, screen, language);
+                    if (screen.name === "Production")
+                        await expect(
+                            picker(administrator),
+                        ).toHaveAccessibleDescription(hint);
                     return administrator.locator("main").ariaSnapshot();
                 },
             );
@@ -610,6 +619,33 @@ for (const language of ["en", "tr"] as const) {
                 .join("\n");
             const session = await visitedWorkspace(page, language);
             await openScreen(page, screen, language);
+            if (screen.name === "Production") {
+                await expect(page.locator("#production-import")).toBeEmpty();
+                await expect(picker(page)).toHaveCount(0);
+                await expect(page.getByText(hint, { exact: true })).toHaveCount(
+                    0,
+                );
+                const readOnly = shared
+                    .split("\n")
+                    .filter(
+                        (line) =>
+                            ![
+                                `- button "${choose}"`,
+                                `- text: ${hint}`,
+                            ].includes(line.trim()),
+                    )
+                    .join("\n");
+                await expect(page.locator("main")).toMatchAriaSnapshot(
+                    readOnly,
+                );
+                await expectAccessibleScreen(page, screen.name);
+                const { Support } =
+                    language === "en" ? enWorkspace : trWorkspace;
+                await page
+                    .getByRole("switch", { name: Support.editing })
+                    .click();
+                await expect(picker(page)).toHaveAccessibleDescription(hint);
+            }
             await expect(page.locator("main")).toMatchAriaSnapshot(shared);
             await expectAccessibleScreen(page, screen.name);
             for (const request of session.requests) {
