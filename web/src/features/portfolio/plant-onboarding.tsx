@@ -38,7 +38,7 @@ import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
 import { checkEic, normalizeEic } from "./eic";
 import {
-    kwThousandsDotDigits,
+    kwThousandsDotHint,
     onboardingSteps,
     otherUnitPower,
     powerToMw,
@@ -860,9 +860,11 @@ function Wizard({
     function powerFieldError(text: string): string | undefined {
         const mw = powerToMw(text, powerUnit);
         if (mw !== undefined && !Number.isNaN(mw)) return undefined;
-        const withoutDot = kwThousandsDotDigits(text, powerUnit);
-        return withoutDot
-            ? t("kwThousandsDot", { value: withoutDot })
+        const hint = kwThousandsDotHint(text, powerUnit);
+        return hint
+            ? t(hint.multipleDots ? "kwThousandsDots" : "kwThousandsDot", {
+                  value: hint.digits,
+              })
             : t("positiveNumberRequired");
     }
 

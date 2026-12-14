@@ -85,11 +85,12 @@ function calendarDate(
     )
         ? "long"
         : "short",
+    year = true,
 ): string {
     const parts = calendarFormat(locale, timeZone, month).formatToParts(at);
     const part = (type: Intl.DateTimeFormatPartTypes) =>
         parts.find((item) => item.type === type)?.value;
-    return `${part("day")} ${part("month")} ${part("year")}`;
+    return `${part("day")} ${part("month")}${year ? ` ${part("year")}` : ""}`;
 }
 
 function clockOf(at: Date, timeZone: string): string {
@@ -99,6 +100,11 @@ function clockOf(at: Date, timeZone: string): string {
 
 function zoned(text: string, at: Date, timeZone: string): string {
     return `${text} (${zoneLabel(timeZone, at)})`;
+}
+
+export function formatDayMonth(locale: string, day: string): string {
+    const date = instant(`${day}T00:00:00Z`);
+    return date ? calendarDate(locale, date, "UTC", "long", false) : MISSING;
 }
 
 export function formatDay(

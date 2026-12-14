@@ -368,6 +368,9 @@ def test_weather_history_eligibility_isolates_epias_and_observations_by_basis(
     obs_day = DAY - timedelta(days=1)
     start, _ = local_day_bounds(obs_day, c1.timezone)
     write(system, plant, [edit(start + 10 * HOUR, 1.5)])
+    from pyracast.method_forecasts.readiness import plant_forecast_reasons
+
+    assert all(r.code != "no_production_data" for r in plant_forecast_reasons(plant, now=NOW))
 
     submission = PlantSubmission.objects.create(
         plant=plant,
@@ -403,6 +406,10 @@ def test_weather_history_eligibility_isolates_epias_and_observations_by_basis(
     assert live_evidence.expected == frozenset()
     assert live_evidence.observation_id is None
     assert manual_days(plant, live_site, live_evidence, NOW) == frozenset()
+    missing = next(
+        r for r in plant_forecast_reasons(plant, now=NOW) if r.code == "no_production_data"
+    )
+    assert missing.remedy == "production_file"
 
 
 def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v3(
@@ -1253,6 +1260,11 @@ def test_history_refusal_respects_explicit_site_measurement_basis(
         )
         is None
     )
-    assert history_refusal(
+    refusals = history_refusal(
         site_ac, (_GUARD_TOMORROW,), forecast_issue.HISTORY_THRESHOLDS, as_of=_GUARD_REFERENCE
-    ) == {_GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY}
+    )
+    assert refusals is not None
+    assert {day: r.status for day, r in refusals.items()} == {
+        _GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY
+    }
+    assert set(refusals[_GUARD_TOMORROW].member_meter_counts) == {(0, 0)}

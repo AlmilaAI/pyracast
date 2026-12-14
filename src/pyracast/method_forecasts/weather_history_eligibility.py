@@ -1,5 +1,6 @@
 from collections import OrderedDict
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial, reduce
 from operator import or_
@@ -8,24 +9,24 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Max, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.jobs import job_collects_current_meter
-from pyracast.metering.meter_periods import meter_period_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
 )
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import check_rows, plant_capacity
-from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.layout import method_serves_plant, method_serves_rows
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -35,10 +36,10 @@ from pyracast.plants.models import (
     PlantSubmission,
 )
 from pyracast.plants.observations import manual_observation_scope, observation_heads
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import qualified_zone
 
 from .inputs import latest_facts_in_cell
-from .operator import method_served_at_approved_location
 
 DAY = timedelta(days=1)
 ANNUAL_WINDOW = 365 * DAY
@@ -66,11 +67,38 @@ class MeterEvidence:
     source_identity: tuple[int, int | None, str] | None
     observation_id: int | None
     incident_revisions: tuple[int, ...]
+    has_live_observation: bool = False
+
+    @property
+    def has_evidence(self) -> bool:
+        return self.has_live_observation or bool(self.expected)
+
+
+@dataclass(frozen=True, slots=True)
+class MeterEvidenceWindow:
+    configuration_id: int | None
+    measurement_basis: str
+    code_run: int
+    first: date
+    today: date
+    start: datetime
+    end: datetime
 
 
 type ManualWindow = tuple[int, HistorySite, int, tuple[int, ...]]
 _manual_day_cache: OrderedDict[ManualWindow, frozenset[date]] = OrderedDict()
 _manual_day_cache_lock = Lock()
+
+
+def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
+    configuration = plant.current_configuration
+    return bool(
+        configuration
+        and region.status == RegionStatus.APPROVED
+        and region.approved_revision == region.revision
+        and configuration.region_revision == region.revision
+        and method_serves_plant(plant)
+    )
 
 
 def history_site(
@@ -126,68 +154,122 @@ def history_site(
     )
 
 
-def _connection(plant: Plant) -> EpiasConnection | None:
-    result = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
-    if result is not None:
-        result.plant = plant
-    return result
-
-
-def _job_days(link: EpiasConnection, site: HistorySite) -> frozenset[date]:
-    """Days the meter period measured completely, and the days open work of the current
-    activation is collecting."""
-    if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
-        return frozenset()
-    period = EpiasCollectionJob.objects.filter(
-        meter_period_jobs(link), configuration_id=site.configuration_id
-    )
+def _snapshot_filter(link: EpiasConnection, window: MeterEvidenceWindow, period_start: int) -> Q:
     provider_ids = {EpiasSourceKind.REALTIME_GENERATION: link.provider_plant_id}
     if link.settlement_plant_id is not None:
         provider_ids[EpiasSourceKind.SETTLEMENT_INJECTION] = link.settlement_plant_id
-    measured = EpiasSnapshot.objects.filter(
-        reduce(
-            or_,
-            (
-                Q(
-                    source_kind=kind,
-                    provider_plant__id=provider_id,
-                    job__provider_plant__id=provider_id,
-                )
-                for kind, provider_id in provider_ids.items()
-            ),
+    return reduce(
+        or_,
+        (
+            Q(source_kind=kind, provider_plant__id=provider_id, job__provider_plant__id=provider_id)
+            for kind, provider_id in provider_ids.items()
         ),
-        job__in=period.values("pk"),
-        complete=True,
+    ) & Q(
+        job__connection=link,
+        job__connection_revision__range=(period_start, link.revision),
+        job__configuration_id=window.configuration_id,
         provider_plant__eic=link.eic,
         job__provider_plant__eic=link.eic,
-        target_date__gte=site.first,
-        target_date__lte=site.today,
-    ).values_list("target_date", flat=True)
-    jobs = period.filter(
-        Q(target_date__gte=site.first) | Q(period_end_day__gte=site.first),
-        connection_revision=link.revision,
-        target_date__lte=site.today,
-        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
-    ).only(
-        "source_kind",
-        "provider_plant",
-        "target_date",
-        "period_end_day",
-        "connection_revision",
-        "configuration_id",
+        target_date__range=(window.first, window.today),
     )
-    days: set[date] = set(measured)
+
+
+def _job_days(
+    windows: Mapping[int, MeterEvidenceWindow], links: Mapping[int, tuple[EpiasConnection, int]]
+) -> dict[int, set[date]]:
+    measured = Q()
+    collecting = Q()
+    days: dict[int, set[date]] = {}
+    for plant_id, (link, period_start) in links.items():
+        site = windows[plant_id]
+        if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
+            continue
+        days[link.pk] = set()
+        measured |= _snapshot_filter(link, site, period_start)
+        collecting |= Q(
+            Q(target_date__gte=site.first) | Q(period_end_day__gte=site.first),
+            connection=link,
+            connection_revision=link.revision,
+            configuration_id=site.configuration_id,
+            target_date__lte=site.today,
+        )
+    if not days:
+        return days
+    for connection_id, day in (
+        EpiasSnapshot.objects.filter(measured, complete=True)
+        .values_list("job__connection_id", "target_date")
+        .distinct()
+    ):
+        days[connection_id].add(day)
+    jobs = EpiasCollectionJob.objects.filter(
+        collecting, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
+    )
+    by_connection = {link.pk: link for link, _ in links.values()}
     for job in jobs:
+        link = by_connection[job.connection_id]
+        site = windows[link.plant_id]
         if job_collects_current_meter(job, link):
             first = max(site.first, job.target_date)
-            period_end = (
+            end = (
                 job.period_end_day
                 if job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
                 else None
             )
-            last = min(site.today, period_end or job.target_date)
-            days.update(first + offset * DAY for offset in range((last - first).days + 1))
-    return frozenset(days)
+            last = min(site.today, end or job.target_date)
+            days[link.pk].update(first + offset * DAY for offset in range((last - first).days + 1))
+    return days
+
+
+def with_meter_period(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+    revision = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("epiasconnection__pk"),
+        revision=OuterRef("epiasconnection__revision"),
+    )
+    return plants.select_related("epiasconnection").annotate(
+        period_start=Subquery(revision.values("meter_period_start")[:1])
+    )
+
+
+def batched_meter_evidence(
+    windows: Mapping[int, MeterEvidenceWindow], now: datetime, plants: Mapping[int, Plant]
+) -> dict[int, MeterEvidence]:
+    if not windows:
+        return {}
+    scope = reduce(
+        or_,
+        (
+            manual_observation_scope(pk, w.measurement_basis, w.code_run)
+            & Q(starts_at__lt=w.end, ends_at__gt=w.start)
+            for pk, w in windows.items()
+        ),
+    )
+    heads = (
+        observation_heads(cutoff=now)
+        .filter(scope, ends_at__lte=now)
+        .values("plant_id")
+        .annotate(latest=Max("pk"), live=Max("pk", filter=Q(is_reverted=False)))
+    )
+    observations = {row["plant_id"]: (row["latest"], row["live"] is not None) for row in heads}
+    links: dict[int, tuple[EpiasConnection, int]] = {}
+    for pk in windows:
+        plant = plants[pk]
+        link = getattr(plant, "epiasconnection", None)
+        if link is not None and link.enabled:
+            links[pk] = link, getattr(plant, "period_start", None) or link.revision
+    days = _job_days(windows, links)
+    result = {}
+    for pk in windows:
+        observation, live = observations.get(pk, (None, False))
+        link = links[pk][0] if pk in links else None
+        result[pk] = MeterEvidence(
+            frozenset(days.get(link.pk, ())) if link else frozenset(),
+            link.revision if link else None,
+            (link.provider_plant_id, link.settlement_plant_id, link.eic) if link else None,
+            observation,
+            (),
+            live,
+        )
+    return result
 
 
 def _meter_bounds(site: HistorySite) -> tuple[datetime, datetime]:
@@ -198,35 +280,21 @@ def _meter_bounds(site: HistorySite) -> tuple[datetime, datetime]:
 
 def meter_evidence(plant: Plant, site: HistorySite, now: datetime) -> MeterEvidence:
     start, end = _meter_bounds(site)
-    observation = (
-        observation_heads(cutoff=now)
-        .filter(
-            manual_observation_scope(plant.pk, site.measurement_basis, site.code_run),
-            starts_at__lt=end,
-            ends_at__gt=start,
-            ends_at__lte=now,
-        )
-        .order_by("-pk")
-        .values_list("pk", flat=True)
-        .first()
+    window = MeterEvidenceWindow(
+        site.configuration_id,
+        site.measurement_basis,
+        site.code_run,
+        site.first,
+        site.today,
+        start,
+        end,
     )
-    incidents = (
-        tuple(
-            sorted(revision.revision_id for revision in select_incidents(plant.pk, start, end, now))
-        )
-        if observation is not None
-        else ()
-    )
-    link = _connection(plant)
-    if link is None:
-        return MeterEvidence(frozenset(), None, None, observation, incidents)
-    return MeterEvidence(
-        _job_days(link, site),
-        link.revision,
-        (link.provider_plant_id, link.settlement_plant_id, link.eic),
-        observation,
-        incidents,
-    )
+    source = with_meter_period(Plant.objects.all()).get(pk=plant.pk)
+    evidence = batched_meter_evidence({plant.pk: window}, now, {plant.pk: source})[plant.pk]
+    if evidence.observation_id is None:
+        return evidence
+    incidents = select_incidents(plant.pk, start, end, now)
+    return replace(evidence, incident_revisions=tuple(sorted(row.revision_id for row in incidents)))
 
 
 def manual_days(

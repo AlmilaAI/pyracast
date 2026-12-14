@@ -266,10 +266,14 @@ def test_site_list_prepares_plants_without_per_row_queries(django_assert_num_que
     system = make_system()
     for index in range(4):
         submitted(system.member, system.tenant.pk, latitude=39.9 + index / 100)
+    from pyracast.method_forecasts.readiness import with_readiness
     from pyracast.plants.site_api import SiteOutput
 
     with django_assert_num_queries(2):
-        page = sites(list(site_queryset(system.tenant.pk)))
+        page = sites(
+            list(site_queryset(system.tenant.pk)),
+            with_readiness(Plant.objects.all(), timezone.now()),
+        )
         rows = ListSerializer(page, child=SiteOutput()).data
     assert len(rows) == 5
 

@@ -1,8 +1,9 @@
 from typing import TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 
-from .contract import FloatArray
+from .contract import BoolArray, FloatArray
 
 if TYPE_CHECKING:
     from .open_blend import World
@@ -35,8 +36,9 @@ def _grid_minima(totals: FloatArray, grid: FloatArray) -> FloatArray:
     return grid[best] + np.where(best == inner, np.clip(offset, -0.5, 0.5) * GRID_STEP, 0.0)
 
 
-def fit_levels(world: World, power: FloatArray, meter: FloatArray) -> FloatArray:
-    grid = np.round(np.arange(0.30, 1.6001, GRID_STEP), 4)
+def _eligible_day_counts(
+    world: World, power: FloatArray, meter: FloatArray
+) -> tuple[BoolArray, npt.NDArray[np.intp], BoolArray]:
     eligible = (
         world.daylight
         & np.isfinite(meter)
@@ -45,6 +47,21 @@ def fit_levels(world: World, power: FloatArray, meter: FloatArray) -> FloatArray
     )
     counts = np.bincount(world.day_index[eligible], minlength=len(world.days))
     counted = counts >= MIN_DAY_HOURS
+    return eligible, counts, counted
+
+
+def level_gate_counts(
+    world: World, power: FloatArray, meter: FloatArray, cutoff_day_index: int
+) -> tuple[int, int]:
+    _, counts, counted = _eligible_day_counts(world, power, meter)
+    through = max(0, cutoff_day_index + 1)
+    days = counted[:through]
+    return int(days.sum()), int(counts[:through][days].sum())
+
+
+def fit_levels(world: World, power: FloatArray, meter: FloatArray) -> FloatArray:
+    grid = np.round(np.arange(0.30, 1.6001, GRID_STEP), 4)
+    eligible, counts, counted = _eligible_day_counts(world, power, meter)
     eligible &= counted[world.day_index]
     dates = world.day_index[eligible]
     sub_steps = power[eligible]

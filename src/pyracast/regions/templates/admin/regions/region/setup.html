@@ -12,8 +12,8 @@
       <dt>{% translate "Latest forecast" %}</dt>
       <dd>
         {% if plant_summary.latest_issue_at %}<time datetime="{{ plant_summary.latest_issue_at|date:'c' }}">{{ plant_summary.latest_issue_at|date:"j M Y, H:i T" }}</time>{% else %}<span class="muted">{% translate "No forecast yet." %}</span>{% endif %}
-        {% if layout_forecasts_unavailable %}<p class="callout callout--warn">{{ layout_refusal_reason }}</p>
-        {% elif forecast_waiting_for_weather %}<p class="row-meta">{% translate "Waiting for weather data." %}</p>{% endif %}
+        {% if layout_forecasts_unavailable %}<p class="callout callout--warn">{{ layout_refusal_reason }}</p>{% endif %}
+        {% for notice in readiness_notices %}<p class="row-meta">{{ notice }}</p>{% endfor %}
       </dd>
     </div>
   </dl>

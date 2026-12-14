@@ -186,6 +186,27 @@ export const defaultRowLayout = {
     },
     field_sources: {} as Record<string, "assumed" | "derived">,
 };
+export function reasonFor(
+    code: Schemas["ForecastWaitCodeEnum"],
+    first_day: string | null = null,
+    facts: Partial<Schemas["ForecastReasonOutput"]> = {},
+): Schemas["ForecastReasonOutput"] {
+    return {
+        code,
+        first_day,
+        actor: "none",
+        missing_field: null,
+        mount_kind: null,
+        other_description: null,
+        storage_present: null,
+        other_generation_present: null,
+        remedy: null,
+        after_approval: null,
+        progress: null,
+        ...facts,
+    };
+}
+
 export const plant = {
     id: 21,
     name: "East array",
@@ -202,7 +223,7 @@ export const plant = {
         inverter_capacity_mw: 4,
         measurement_basis: "net_export",
         mounting_type: "tracking",
-        forecast_unavailable_reason: null,
+        forecast_reasons: [],
         production_start: "2026-01-01",
     },
     market_code: null,
@@ -434,10 +455,18 @@ export async function mockApi(
                                 body.mount_card === "tracker"
                                     ? "tracking"
                                     : null,
-                            forecast_unavailable_reason:
-                                body.mount_card === "other"
-                                    ? "unsupported_mounting"
-                                    : null,
+                            forecast_reasons: [
+                                reasonFor("in_review"),
+                                ...(body.mount_card === "other"
+                                    ? [
+                                          reasonFor(
+                                              "unsupported_mounting",
+                                              body.production_start,
+                                              { mount_kind: "other" },
+                                          ),
+                                      ]
+                                    : []),
+                            ],
                             production_start: body.production_start,
                         },
                         capacity: {
@@ -510,8 +539,8 @@ export async function mockApi(
                 seller_source: isLicensed ? "declared" : "assumed",
                 grid_level: isLicensed ? null : "distribution",
                 grid_level_source: isLicensed ? null : "assumed",
-                forecast_unavailable_reason: null,
-                forecast_unavailable_reasons: [],
+                forecast_reasons: [],
+
                 not_known: [],
                 warnings: [],
             });
@@ -583,6 +612,7 @@ export async function mockApi(
                 freshness: "missing",
                 result: null,
                 configuration_id: 31,
+                forecast_reasons: [],
                 unavailable_reason: "forecast_unavailable",
             });
         else if (path.endsWith("/code/"))

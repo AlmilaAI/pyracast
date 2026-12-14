@@ -11,15 +11,15 @@
         "OutageCard": 5424,
         "OutageCandidates": 10645,
         "ProductionSection": 35257,
-        "ProductionImport": 10056,
+        "ProductionImport": 6202,
         "ForecastPerformance": 27017,
         "ReminderEditor": 15373,
         "PlantCode": 7645,
         "RegimeSection": 29303,
         "PlantOnboarding": 43165,
         "copyState": 7747,
-        "english": 77693,
-        "turkish": 84291
+        "english": 79795,
+        "turkish": 85903
     },
-    "otherOnDemand": 34683
+    "otherOnDemand": 36137
 }

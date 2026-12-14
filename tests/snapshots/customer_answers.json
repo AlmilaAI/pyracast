@@ -472,7 +472,21 @@
               },
               "name": "Plant",
               "parameters": {
-                "forecast_unavailable_reason": "undeclared_array_direction",
+                "forecast_reasons": [
+                  {
+                    "actor": "platform_admin",
+                    "after_approval": null,
+                    "code": "undeclared_array_direction",
+                    "first_day": "2025-10-23",
+                    "missing_field": null,
+                    "mount_kind": null,
+                    "other_description": null,
+                    "other_generation_present": null,
+                    "progress": null,
+                    "remedy": null,
+                    "storage_present": null
+                  }
+                ],
                 "inverter_capacity_mw": null,
                 "measurement_basis": "net_export",
                 "mounting_type": "fixed",
@@ -1061,6 +1075,21 @@
           "as_of": "2026-11-09T13:00:00+00:00",
           "configuration_id": 1,
           "date": "2026-11-09",
+          "forecast_reasons": [
+            {
+              "actor": "platform_admin",
+              "after_approval": null,
+              "code": "undeclared_array_direction",
+              "first_day": "2025-10-23",
+              "missing_field": null,
+              "mount_kind": null,
+              "other_description": null,
+              "other_generation_present": null,
+              "progress": null,
+              "remedy": null,
+              "storage_present": null
+            }
+          ],
           "freshness": "missing",
           "issue": null,
           "outage_scenario": null,
@@ -2144,7 +2173,21 @@
                 },
                 "name": "Plant",
                 "parameters": {
-                  "forecast_unavailable_reason": "undeclared_array_direction",
+                  "forecast_reasons": [
+                    {
+                      "actor": "platform_admin",
+                      "after_approval": null,
+                      "code": "undeclared_array_direction",
+                      "first_day": "2025-10-23",
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": null,
+                      "storage_present": null
+                    }
+                  ],
                   "inverter_capacity_mw": null,
                   "measurement_basis": "net_export",
                   "mounting_type": "fixed",
@@ -2252,7 +2295,47 @@
                 "market_code": null,
                 "name": "Second plant",
                 "parameters": {
-                  "forecast_unavailable_reason": "undeclared_array_direction",
+                  "forecast_reasons": [
+                    {
+                      "actor": "workspace_admin",
+                      "after_approval": false,
+                      "code": "no_production_data",
+                      "first_day": null,
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": "production_file_or_market_code",
+                      "storage_present": null
+                    },
+                    {
+                      "actor": "platform_admin",
+                      "after_approval": null,
+                      "code": "undeclared_array_direction",
+                      "first_day": "2026-11-09",
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": null,
+                      "storage_present": null
+                    },
+                    {
+                      "actor": "platform_admin",
+                      "after_approval": null,
+                      "code": "in_review",
+                      "first_day": null,
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": null,
+                      "storage_present": null
+                    }
+                  ],
                   "inverter_capacity_mw": null,
                   "measurement_basis": "net_export",
                   "mounting_type": "fixed",
@@ -2755,7 +2838,21 @@
               },
               "name": "Plant",
               "parameters": {
-                "forecast_unavailable_reason": "undeclared_array_direction",
+                "forecast_reasons": [
+                  {
+                    "actor": "platform_admin",
+                    "after_approval": null,
+                    "code": "undeclared_array_direction",
+                    "first_day": "2025-10-23",
+                    "missing_field": null,
+                    "mount_kind": null,
+                    "other_description": null,
+                    "other_generation_present": null,
+                    "progress": null,
+                    "remedy": null,
+                    "storage_present": null
+                  }
+                ],
                 "inverter_capacity_mw": null,
                 "measurement_basis": "net_export",
                 "mounting_type": "fixed",
@@ -3336,6 +3433,21 @@
           "as_of": "2026-11-09T13:00:00+00:00",
           "configuration_id": 1,
           "date": "2026-11-09",
+          "forecast_reasons": [
+            {
+              "actor": "platform_admin",
+              "after_approval": null,
+              "code": "undeclared_array_direction",
+              "first_day": "2025-10-23",
+              "missing_field": null,
+              "mount_kind": null,
+              "other_description": null,
+              "other_generation_present": null,
+              "progress": null,
+              "remedy": null,
+              "storage_present": null
+            }
+          ],
           "freshness": "missing",
           "issue": null,
           "outage_scenario": null,
@@ -4207,7 +4319,21 @@
                 },
                 "name": "Plant",
                 "parameters": {
-                  "forecast_unavailable_reason": "undeclared_array_direction",
+                  "forecast_reasons": [
+                    {
+                      "actor": "platform_admin",
+                      "after_approval": null,
+                      "code": "undeclared_array_direction",
+                      "first_day": "2025-10-23",
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": null,
+                      "storage_present": null
+                    }
+                  ],
                   "inverter_capacity_mw": null,
                   "measurement_basis": "net_export",
                   "mounting_type": "fixed",
@@ -4315,7 +4441,47 @@
                 "market_code": null,
                 "name": "Second plant",
                 "parameters": {
-                  "forecast_unavailable_reason": "undeclared_array_direction",
+                  "forecast_reasons": [
+                    {
+                      "actor": "workspace_admin",
+                      "after_approval": false,
+                      "code": "no_production_data",
+                      "first_day": null,
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": "production_file_or_market_code",
+                      "storage_present": null
+                    },
+                    {
+                      "actor": "platform_admin",
+                      "after_approval": null,
+                      "code": "undeclared_array_direction",
+                      "first_day": "2026-11-09",
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": null,
+                      "storage_present": null
+                    },
+                    {
+                      "actor": "platform_admin",
+                      "after_approval": null,
+                      "code": "in_review",
+                      "first_day": null,
+                      "missing_field": null,
+                      "mount_kind": null,
+                      "other_description": null,
+                      "other_generation_present": null,
+                      "progress": null,
+                      "remedy": null,
+                      "storage_present": null
+                    }
+                  ],
                   "inverter_capacity_mw": null,
                   "measurement_basis": "net_export",
                   "mounting_type": "fixed",

@@ -38,6 +38,7 @@ from tests.support.hosted_weather import POINT
 from tests.support.method_issues import HISTORY_FROM, fake_version
 from tests.support.morning import AFTER, HOUR, REFERENCE, TICK, TODAY, TOMORROW, Morning
 from tests.support.morning import morning as morning
+from tests.support.plant_api import layout_codes
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -246,7 +247,7 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
     site_body = res.json()
     params = site_body["plant"]["parameters"]
     assert params["measurement_basis"] == "net_export"
-    assert params["forecast_unavailable_reason"] is None
+    assert layout_codes(params) == []
     assert "forecast_available" not in params
 
     region = Region.objects.get(pk=site_body["id"])
@@ -255,7 +256,7 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
         "results"
     ][0]
     assert read_back["parameters"]["measurement_basis"] == "net_export"
-    assert read_back["parameters"]["forecast_unavailable_reason"] is None
+    assert layout_codes(read_back["parameters"]) == []
     assert "forecast_available" not in read_back["parameters"]
 
     rows = capacity_rows(current_capacity(plant.pk))
@@ -512,8 +513,20 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         rows = capacity_rows(current_capacity(plant.pk))
         expected_refusal = layout_refusal(rows, case["basis"])
         expected_reason = expected_refusal.value if expected_refusal is not None else None
-        assert p_body["forecast_unavailable_reason"] == expected_reason
-        assert plant_params["forecast_unavailable_reason"] == expected_reason
+        expected_codes = []
+        if case["basis"] == "ac_generation" and case["ac"] is None:
+            expected_codes.append("missing_inverter_capacity")
+        if case["basis"] == "net_export" and case["limit"] is None:
+            expected_codes.append("export_limit_not_known")
+        if case["limit"] == 0:
+            expected_codes.append("export_limit_zero")
+        primary = expected_codes[0] if expected_codes else None
+        assert expected_reason == (
+            "unsupported_export_limit"
+            if primary and primary.startswith("export_limit")
+            else primary
+        )
+        assert layout_codes(p_body) == layout_codes(plant_params) == expected_codes
 
         row = rows[0]
         assert row.inverter_capacity_mw == case["ac"]
@@ -610,10 +623,10 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         assert net_rows[0].storage.present is exp_storage
         assert net_rows[0].other_generation.present is exp_other
         net_expected = layout_refusal(net_rows, "net_export")
-        assert net_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == (
-            net_expected.value if net_expected is not None else None
+        assert (net_expected.value if net_expected is not None else None) == net_reason
+        assert layout_codes(net_res.json()["plant"]["parameters"]) == (
+            [net_reason] if net_reason else []
         )
-        assert net_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == net_reason
 
         ac_res = client.post(
             sites_url,
@@ -639,10 +652,10 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         assert ac_rows[0].storage.present is exp_storage
         assert ac_rows[0].other_generation.present is exp_other
         ac_expected = layout_refusal(ac_rows, "ac_generation")
-        assert ac_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == (
-            ac_expected.value if ac_expected is not None else None
+        assert (ac_expected.value if ac_expected is not None else None) == ac_reason
+        assert layout_codes(ac_res.json()["plant"]["parameters"]) == (
+            [ac_reason] if ac_reason else []
         )
-        assert ac_res.json()["plant"]["parameters"]["forecast_unavailable_reason"] == ac_reason
 
     # (h) Licensed seller = "other" stores seller_other.
     other_seller = client.post(
@@ -684,7 +697,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
     om_plant = Plant.objects.get(region_id=om_body["id"])
     om_rows = capacity_rows(current_capacity(om_plant.pk))
     assert om_rows[0].arrays[0].other_description == "Floating bifacial pontoons"
-    assert om_body["plant"]["parameters"]["forecast_unavailable_reason"] == "unsupported_mounting"
+    assert layout_codes(om_body["plant"]["parameters"]) == ["unsupported_mounting"]
 
     admin_client, operator = verified_admin()
     PlantRegimeEvidence.objects.create(
@@ -764,13 +777,13 @@ def test_preview_policy_isolation_and_no_submission_throttle() -> None:
         r = admin_a.post(preview_url, json.dumps(payload), content_type="application/json")
         assert r.status_code == 200
 
-    # (e) Preview JSON contains field_sources, measurement_basis, forecast_unavailable_reason
+    # (e) Preview JSON contains field_sources, measurement_basis, forecast_reasons
     #     and zero "provenance" or internal weather/method names.
     text = viewer_preview.content.decode()
     body = viewer_preview.json()
     assert "field_sources" in body["arrays"][0]
     assert "measurement_basis" in body
-    assert "forecast_unavailable_reason" in body
+    assert "forecast_reasons" in body
     assert "forecast_available" not in body
     assert "provenance" not in text
     for forbidden in ("open_blend", "open-blend", "solcast", "ecmwf", "icon_global", "gfs"):
@@ -800,10 +813,7 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     site_body = created.json()
     plant_id = site_body["plant"]["id"]
     region_id = site_body["id"]
-    assert (
-        site_body["plant"]["parameters"]["forecast_unavailable_reason"]
-        == "unsupported_export_limit"
-    )
+    assert layout_codes(site_body["plant"]["parameters"]) == ["export_limit_not_known"]
     assert "forecast_available" not in site_body["plant"]["parameters"]
 
     cap_url = f"/api/tenants/{tenant.pk}/regions/{region_id}/plants/{plant_id}/capacity/"
@@ -824,7 +834,7 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     )
     assert corrected.status_code == 200, corrected.content
     c_body = corrected.json()
-    assert c_body["parameters"]["forecast_unavailable_reason"] is None
+    assert layout_codes(c_body["parameters"]) == []
     assert "forecast_available" not in c_body["parameters"]
     assert c_body["capacity"]["rows"][0]["export_limit_mw"] == 2.0
     assert "export_limit_mw" not in c_body["capacity"]["rows"][0]["field_sources"]
@@ -872,7 +882,7 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     os_body = own_site.json()
     os_plant_id = os_body["plant"]["id"]
     os_region_id = os_body["id"]
-    assert os_body["plant"]["parameters"]["forecast_unavailable_reason"] is None
+    assert layout_codes(os_body["plant"]["parameters"]) == []
     row0 = os_body["plant"]["capacity"]["rows"][0]
     assert row0["export_limit_mw"] == 1.2
     assert row0["inverter_capacity_mw"] == 1.2
@@ -897,7 +907,7 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     )
     assert lowered.status_code == 200, lowered.content
     l_body = lowered.json()
-    assert l_body["parameters"]["forecast_unavailable_reason"] == "unsupported_export_limit"
+    assert layout_codes(l_body["parameters"]) == ["export_limit_below_inverter_capacity"]
     assert "export_limit_mw" not in l_body["capacity"]["rows"][0]["field_sources"]
     assert l_body["capacity"]["rows"][0]["field_sources"]["inverter_capacity_mw"] == "assumed"
 

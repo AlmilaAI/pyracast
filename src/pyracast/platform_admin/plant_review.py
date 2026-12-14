@@ -48,11 +48,12 @@ from pyracast.method_forecasts.operator import (
     ProposedFacts,
     ValueOrigin,
     facts_provenance,
-    method_served_at_approved_location,
     proposed_facts,
     store_facts,
 )
+from pyracast.method_forecasts.readiness import ForecastWaitCode, plant_forecast_reasons
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
+from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
 from pyracast.method_forecasts.weather_history_operations import retry_weather_history
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
@@ -68,7 +69,7 @@ from pyracast.plants.approval import (
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.layout import layout_refusal, layout_refusal_reasons
+from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
@@ -109,7 +110,11 @@ from pyracast.platform_admin.forms import (
 )
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.production_review import production_review
-from pyracast.platform_admin.read_models import production_review_url, review_context
+from pyracast.platform_admin.read_models import (
+    console_reason_texts,
+    production_review_url,
+    review_context,
+)
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     approval_estimate,
@@ -125,7 +130,6 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import approve_location_change, reject_location_change
 from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
-from pyracast.update_clock import qualified_zone
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -860,7 +864,16 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     refusal = layout_refusal(rows, basis) if rows else None
     served = configuration is not None and bool(rows) and refusal is None
-    layout_refusal_reason = " ".join(layout_refusal_reasons(rows, basis)) if rows else ""
+    reasons = plant_forecast_reasons(shown[0][0], now=now) if shown else ()
+    layout_refusal_reason = " ".join(
+        text for reason in reasons if reason.first_day for text in console_reason_texts(reason)
+    )
+    notices = tuple(
+        text
+        for reason in reasons
+        if reason.first_day is None and reason.code != ForecastWaitCode.IN_REVIEW
+        for text in console_reason_texts(reason)
+    )
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     has_declaration = any(record is not None for _plant, record in shown)
     verified_code = _has_verified_market_code(primary_plant)
@@ -958,15 +971,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "layout_forecasts_unavailable": (
                 approved and configuration is not None and bool(layout_refusal_reason)
             ),
-            "forecast_waiting_for_weather": (
-                approved
-                and served
-                and qualified_zone(page.region.timezone)
-                and (
-                    page.forecast_details is None
-                    or not page.forecast_details.altitude_recorded_here
-                )
-            ),
+            "readiness_notices": notices if approved else (),
             "forecast_details": page.forecast_details,
             "forecast_altitude": format_plain_decimal_value(page.forecast_details.altitude_m)
             if page.forecast_details is not None and page.forecast_details.altitude_recorded_here

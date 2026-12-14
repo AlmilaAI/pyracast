@@ -72,7 +72,7 @@ class _PlanIssueIds(TypedDict):
     current_measurement_basis: str | None
 
 
-def _at_current_basis() -> Q:
+def issue_at_current_basis() -> Q:
     return Q(
         plant__current_configuration__isnull=False,
         configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
@@ -89,7 +89,7 @@ def _eligible_issues(
         mode="paid",
         issued_at__lte=known_by,
     )
-    return issues.filter(_at_current_basis()) if current_basis_only else issues
+    return issues.filter(issue_at_current_basis()) if current_basis_only else issues
 
 
 def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
@@ -369,7 +369,7 @@ def _retrospective_issues(
     plant_id: int, first: date, last: date, today: date, *, known_by: datetime | None = None
 ) -> QuerySet[MethodIssue]:
     paid_issues = MethodIssue.objects.filter(
-        _at_current_basis(),
+        issue_at_current_basis(),
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
         mode="paid",

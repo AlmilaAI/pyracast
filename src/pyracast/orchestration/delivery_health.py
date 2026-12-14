@@ -34,9 +34,9 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
-    not_forecast_yet_region_ids,
     regions_missing_tomorrow,
     unreadable_weather,
 )

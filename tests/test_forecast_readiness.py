@@ -1,0 +1,740 @@
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import numpy as np
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+from pytest_django.fixtures import DjangoAssertNumQueries
+
+from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
+from pyracast.forecast_method import analog, blend, levels
+from pyracast.forecast_method.contract import ChainMatrices, Member
+from pyracast.forecast_method.open_blend import build_world, issue_day, world_hours
+from pyracast.method_forecasts.payloads import day_diagnostics
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import CapacityArray, Row
+from pyracast.plants.models import (
+    ArrayPlacement,
+    MethodIssue,
+    MountKind,
+    Plant,
+    PlantRegimeEvidence,
+    ProductionObservation,
+)
+from tests.support.api import verified_admin
+from tests.support.delivery_health import answering_broker
+from tests.support.domain import NOW
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    TRACKING_ARRAYS,
+    capacity_of,
+    enroll,
+    neutral_plant,
+)
+from tests.support.open_blend import sub_steps, synthetic_day_inputs
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _sites(plant: Plant) -> str:
+    return f"/api/tenants/{plant.region.tenant_id}/sites/"
+
+
+def _parameters(client: Client, plant: Plant) -> dict[str, Any]:
+    response = client.get(_sites(plant))
+    assert response.status_code == 200, response.content
+    return next(
+        s["plant"]["parameters"] for s in response.json()["results"] if s["id"] == plant.region_id
+    )
+
+
+def _forecast(client: Client, plant: Plant, day: date | None = None) -> list[dict[str, Any]]:
+    base = f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}"
+    url = f"{base}/plants/{plant.pk}/forecast/"
+    response = client.get(url, {"date": (day or NOW.date()).isoformat()})
+    assert response.status_code == 200, response.content
+    assert "forecast_reasons" in response.json()
+    return list(response.json()["forecast_reasons"])
+
+
+@pytest.mark.parametrize(
+    ("answers", "codes"),
+    [
+        (
+            {"mount_card": "other", "mount_other": "Facade", "permitted_power_mw": None},
+            ["export_limit_not_known", "no_production_data", "unsupported_mounting"],
+        ),
+        ({"permitted_power_mw": None}, ["export_limit_not_known", "no_production_data"]),
+        (
+            {"licence_choice": "unlicensed_all_grid", "seller": None, "permitted_power_mw": None},
+            ["export_limit_not_known", "no_production_data"],
+        ),
+        *[
+            (
+                {
+                    "licence_choice": "unlicensed_own_site",
+                    "seller": None,
+                    "permitted_power_mw": None,
+                    "surplus_to_grid": answer,
+                },
+                ["missing_inverter_capacity", "no_production_data"]
+                + (["export_limit_zero"] if answer == "no" else []),
+            )
+            for answer in ("yes", "no", "not_sure")
+        ],
+        (
+            {"licence_choice": "unlicensed_own_site", "seller": None, "surplus_to_grid": "no"},
+            ["no_production_data", "export_limit_zero"],
+        ),
+        *[
+            (
+                {"mount_card": mount, "direction": direction},
+                ["undeclared_array_direction", "no_production_data"],
+            )
+            for mount in ("roof", "ground_fixed")
+            for direction in ("not_sure", "several_directions")
+        ],
+        *[
+            ({"site_equipment": equipment}, ["no_production_data", "unsupported_site_equipment"])
+            for equipment in ("storage", "other_generation", "both")
+        ],
+    ],
+)
+def test_registration_and_approved_forecast_share_dated_layout_facts(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any], codes: list[str]
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    answering_broker(monkeypatch)
+    tenant = Tenant.objects.create(name="Sun")
+    member = User.objects.create(username="owner")
+    Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
+    client = Client()
+    client.force_login(member)
+    url = f"/api/tenants/{tenant.pk}/sites/"
+    payload = {
+        "name": "Solar",
+        "latitude": 38.5,
+        "longitude": 32.5,
+        "mount_card": "tracker",
+        "licence_choice": "licensed",
+        "seller": "self",
+        "dc_capacity_mw": 12,
+        "permitted_power_mw": 10,
+        "production_start": "2025-10-01",
+        "site_equipment": "none",
+        **answers,
+    }
+    preview = client.post(url + "preview/", payload, content_type="application/json")
+    assert preview.status_code == 200, preview.content
+    reasons = preview.json().get("forecast_reasons", [])
+    assert [r["code"] for r in reasons] == codes
+    production = next(r for r in reasons if r["code"] == "no_production_data")
+    licensed = payload["licence_choice"] == "licensed"
+    assert (production["remedy"], production["after_approval"]) == (
+        ("market_code", False) if licensed else ("production_file", True)
+    )
+    if licensed:
+        with_code = client.post(
+            url + "preview/", payload | {"eic": "40X000000000001R"}, content_type="application/json"
+        )
+        assert with_code.status_code == 200
+        assert with_code.json()["forecast_reasons"] == [r for r in reasons if r["first_day"]]
+    layout = [r for r in reasons if r["first_day"]]
+    assert [r["first_day"] for r in layout] == ["2025-10-01"] * (len(codes) - 1)
+    for reason in layout:
+        if reason["code"] == "undeclared_array_direction":
+            assert reason["actor"] == "workspace_admin"
+            reason["actor"] = "platform_admin"
+    sent = client.post(url, payload, content_type="application/json")
+    assert sent.status_code == 201, sent.content
+    plant = Plant.objects.get(region_id=sent.json()["id"])
+    pending = _parameters(client, plant)["forecast_reasons"]
+    assert [r for r in pending if r["first_day"]] == layout
+    assert "in_review" in [r["code"] for r in pending]
+    console, operator = verified_admin()
+    PlantRegimeEvidence.objects.create(
+        plant=plant, kind="epdk_licence", reference="DOC", checked_by=operator, checked_at=NOW
+    )
+    approve_region(operator, plant.region_id, None, NOW, verified_market_code=False)
+    approved = _forecast(client, plant)
+    assert approved == _parameters(client, plant)["forecast_reasons"]
+    assert [r for r in approved if r["first_day"]] == layout
+    assert delivery_health(NOW).counts["plants_not_forecast_yet"] == 1
+    for lang, prefix in (
+        ("en", "From 1 October 2025:"),
+        ("tr", "1 Ekim 2025 tarihinden itibaren:"),
+    ):
+        UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": lang})
+        for path in (
+            "/admin/plants/?issue=plants_not_forecast_yet",
+            f"/admin/plants/{plant.region_id}/",
+        ):
+            html = console.get(path).content.decode()
+            assert prefix in html
+
+
+@pytest.mark.parametrize("mount", [None, MountKind.DUAL_AXIS, MountKind.OTHER])
+def test_past_row_owns_its_refusal_facts(
+    monkeypatch: pytest.MonkeyPatch, mount: str | None
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+    def arrays(kind: str) -> tuple[CapacityArray, ...]:
+        return (
+            CapacityArray(
+                dc_share=Decimal("1"),
+                placement=ArrayPlacement.GROUND,
+                mount=kind,
+                other_description="Facade" if kind == "other" else "",
+            ),
+        )
+
+    enroll(
+        system,
+        plant,
+        monkeypatch,
+        at=NOW,
+        rows=(
+            Row(1, HISTORY_FROM, None, 90, arrays=arrays(mount) if mount else TRACKING_ARRAYS),
+            Row(2, date(2026, 1, 1), 70, 90, arrays=arrays("other") if mount else TRACKING_ARRAYS),
+        ),
+    )
+    client = Client()
+    client.force_login(system.member)
+    reasons = _parameters(client, plant).get("forecast_reasons", [])
+    assert [r["code"] for r in reasons] == ["export_limit_not_known", "no_production_data"] + (
+        ["unsupported_mounting"] if mount else []
+    )
+    assert reasons[0]["missing_field"] == "export_limit"
+    assert {r["first_day"] for r in reasons if r["first_day"]} == {HISTORY_FROM.isoformat()}
+    if mount:
+        assert (reasons[-1]["mount_kind"], reasons[-1]["other_description"]) == (
+            mount,
+            "Facade" if mount == "other" else None,
+        )
+    assert _forecast(client, plant) == reasons
+
+
+def test_first_live_forecast_and_alarm_follow_the_current_meter_basis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Member as WorkspaceMember
+    from pyracast.plants.models import MethodIssueOrigin
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.domain import declared_start
+    from tests.support.retrospective import held_issue
+
+    system, plant = neutral_plant(monkeypatch)
+    now = NOW + timedelta(days=5)
+    yesterday = now - timedelta(days=1)
+    tomorrow = now.date() + timedelta(days=1)
+    facts = enroll(
+        system,
+        plant,
+        monkeypatch,
+        at=NOW,
+        rows=(Row(1, HISTORY_FROM, 70, 92, inverter_capacity_mw=70, arrays=TRACKING_ARRAYS),),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    client = Client()
+    client.force_login(system.member)
+    held_issue(
+        facts, day=now.date(), slot=yesterday, issued_at=yesterday, origin=MethodIssueOrigin.LIVE
+    )
+    assert _forecast(client, plant, tomorrow) == []
+    counts = delivery_health(now).counts
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 1)
+
+    plant = revise_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        PlantParameters(
+            name=plant.name,
+            production_start=declared_start(plant),
+            measurement_basis="ac_generation",
+        ),
+    )
+    reasons = _forecast(client, plant, tomorrow)
+    assert [(r["code"], r["remedy"]) for r in reasons] == [
+        ("no_production_data", "production_file")
+    ]
+    assert _parameters(client, plant)["forecast_reasons"] == reasons
+    counts = delivery_health(now).counts
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (1, 0)
+
+    facts.plant = plant
+    held_issue(facts, day=tomorrow, slot=now, issued_at=now, origin=MethodIssueOrigin.LIVE)
+    assert _parameters(client, plant)["forecast_reasons"] == []
+    counts = delivery_health(now).counts
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 0)
+
+
+def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
+    monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    from pyracast.method_forecasts.readiness import (
+        ForecastReason,
+        ForecastWaitCode,
+        plants_forecast_reasons,
+        with_readiness,
+    )
+    from pyracast.plants.models import MethodIssueOrigin
+    from tests.support.metering import connect
+    from tests.support.retrospective import held_issue
+
+    system, issuing = neutral_plant(monkeypatch, label="issuing")
+    connect(issuing, system.admin)
+    issuing.refresh_from_db()
+    facts = enroll(system, issuing, monkeypatch, at=NOW)
+    held_issue(facts, day=NOW.date(), slot=NOW, issued_at=NOW, origin=MethodIssueOrigin.LIVE)
+    other, warming = neutral_plant(monkeypatch, label="warming")
+    enroll(other, warming, monkeypatch, at=NOW)
+    assert warming.current_configuration is not None
+    ProductionObservation.objects.create(
+        plant=warming,
+        configuration=warming.current_configuration,
+        measurement_basis="net_export",
+        starts_at=NOW - timedelta(hours=1),
+        ends_at=NOW,
+        energy_mwh=2,
+        quality="valid",
+        source="manual",
+        recorded_by=other.member,
+    )
+    plants = with_readiness(Plant.objects.all(), NOW).in_bulk([issuing.pk, warming.pk])
+    with django_assert_num_queries(2):
+        assert plants_forecast_reasons(list(plants.values()), now=NOW) == {
+            issuing.pk: (),
+            warming.pk: (ForecastReason(ForecastWaitCode.GATHERING_HISTORY),),
+        }
+    with django_assert_num_queries(0):
+        assert plants_forecast_reasons([plants[issuing.pk]], now=NOW) == {issuing.pk: ()}
+
+
+def test_missing_readings_and_weather_are_independent(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    client = Client()
+    client.force_login(system.member)
+    reasons = _parameters(client, plant).get("forecast_reasons", [])
+    assert [r["code"] for r in reasons] == ["no_production_data", "waiting_for_weather_data"]
+    assert reasons[0]["remedy"] == "production_file_or_market_code"
+    assert _forecast(client, plant) == reasons
+    from pyracast.hosted_weather.models import WeatherHistoryLoad
+    from pyracast.regions.models import Region
+
+    enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
+    WeatherHistoryLoad.objects.create(
+        plant=plant,
+        region_revision=system.region.revision,
+        latitude=39,
+        longitude=35,
+        mode="paid",
+        first_day=HISTORY_FROM,
+        until=NOW,
+        planned=1,
+        created_at=NOW,
+    )
+    downloading = _forecast(client, plant)
+    assert [r["code"] for r in downloading] == ["no_production_data", "downloading_weather_history"]
+    assert downloading == _parameters(client, plant)["forecast_reasons"]
+    for status in ("suspended", "rejected"):
+        Region.objects.filter(pk=system.region.pk).update(status=status)
+        assert _forecast(client, plant) == []
+
+
+@pytest.mark.parametrize("sparse", [True, False])
+def test_method_counts_only_eligible_hours_on_each_member(sparse: bool) -> None:
+    days = 7 if sparse else 40
+    meter = np.full((days, 24), np.nan)
+    if sparse:
+        meter[:, :3] = 8
+        meter[0, 3:6] = 8
+    else:
+        meter[:, :12] = 8
+    inputs = synthetic_day_inputs(days, meter)
+    hours = len(world_hours(inputs))
+    daylight = np.arange(hours) % 24 < 12
+    world = build_world(inputs, daylight, np.full(hours, 30.0))
+    power = sub_steps(np.where(daylight, 10.0, 0.0))
+    clear = sub_steps(np.where(np.arange(hours) % 24 < 10, 10.0, 0.0))
+    chains = {member: ChainMatrices(power, clear) for member in Member}
+    result = issue_day(world, chains, inputs.target_days[0])
+    assert result.status == ("short_meter_history" if sparse else "short_analog_history")
+    assert day_diagnostics(result).get("history_progress") == {
+        "stage": result.status,
+        "member_meter_counts": [[days, 24 if sparse else 480]] * 2,
+        "daylight_hours": None if sparse else 320,
+    }
+
+
+@pytest.mark.parametrize("change", ["facts", "capacity", "configuration", "failure", "revert"])
+def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=3))
+    client = Client()
+    client.force_login(system.member)
+
+    def reading(at: datetime) -> ProductionObservation:
+        assert plant.current_configuration is not None
+        return ProductionObservation.objects.create(
+            plant=plant,
+            configuration=plant.current_configuration,
+            measurement_basis="net_export",
+            starts_at=at,
+            ends_at=at + timedelta(hours=1),
+            energy_mwh=2,
+            quality="valid",
+            source="manual",
+            recorded_by=system.member,
+            is_current=True,
+        )
+
+    reading(NOW - timedelta(days=400))
+    assert _forecast(client, plant)[0]["code"] == "no_production_data"
+    head = reading(NOW - timedelta(days=2))
+    reasons = _parameters(client, plant).get("forecast_reasons", [])
+    assert [r["code"] for r in reasons] == ["gathering_history"]
+    assert reasons[0]["progress"] is None
+    issued = NOW - timedelta(hours=15)
+
+    def check(minutes: int, status: str, block: dict[str, object] | None = None) -> MethodIssue:
+        at = issued + timedelta(minutes=minutes)
+        return MethodIssue.objects.create(
+            plant=plant,
+            capacity=capacity_of(plant),
+            facts=facts,
+            configuration=plant.current_configuration,
+            version="open-blend-v4",
+            slot_at=at,
+            issued_at=at,
+            reference_at=at,
+            target_date=NOW.date(),
+            cutoff_at=NOW,
+            mode="paid",
+            status=status,
+            diagnostics={} if block is None else {"history_progress": {"stage": status, **block}},
+        )
+
+    sparse: dict[str, object] = {
+        "member_meter_counts": [[8, 48], [7, 21], [6, 42]],
+        "daylight_hours": None,
+    }
+    row = check(0, "short_meter_history", sparse)
+    expected = {
+        "basis": "measured",
+        "as_of": "2026-11-09",
+        "meter_days": 6,
+        "required_meter_days": 7,
+        "meter_hours": 42,
+        "required_meter_hours": 40,
+        "daylight_hours": None,
+        "required_daylight_hours": 400,
+    }
+    assert _forecast(client, plant)[0]["progress"] == expected
+    assert _forecast(client, plant, NOW.date() - timedelta(days=1)) == []
+    if change == "revert":
+        head.is_current = False
+        head.save(update_fields=["is_current"])
+        old = head.pk
+        head.pk = None
+        head.is_current = True
+        head.is_reverted = True
+        head.supersedes_id = old
+        head.save()
+        assert _forecast(client, plant)[0]["code"] == "no_production_data"
+        return
+    if change == "facts":
+        from pyracast.method_forecasts.operator import store_facts
+
+        store_facts(
+            system.admin,
+            plant,
+            1000,
+            NOW.date() - timedelta(days=5),
+            "Narrow history",
+            expected_revision=facts.revision,
+            region_revision=system.region.revision,
+        )
+    elif change == "capacity":
+        from tests.support.method_issues import count_stations
+
+        count_stations(plant, system.admin, NOW)
+    elif change == "configuration":
+        from pyracast.accounts.authorization import Member as WorkspaceMember
+        from pyracast.plants.operations import revise_plant
+        from pyracast.plants.parameters import PlantParameters
+
+        assert plant.current_configuration is not None
+        plant = revise_plant(
+            WorkspaceMember(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(
+                name=plant.name,
+                production_start=plant.current_configuration.production_start - timedelta(days=1),
+            ),
+        )
+        assert plant.current_configuration_id != row.configuration_id
+    if change != "failure":
+        (current,) = _forecast(client, plant)
+        assert current["code"] == "gathering_history"
+        assert current["progress"] is None
+        return
+
+    reading(NOW - timedelta(hours=2))
+    assert _parameters(client, plant)["forecast_reasons"][0]["progress"] == expected
+    check(
+        10,
+        "short_analog_history",
+        {"member_meter_counts": [[25, 250], [26, 260]], "daylight_hours": 212},
+    )
+    assert _forecast(client, plant)[0]["progress"] == expected | {
+        "meter_days": 25,
+        "meter_hours": 250,
+        "daylight_hours": 212,
+    }
+    console, operator = verified_admin()
+    listing = "/admin/plants/?issue=plants_not_forecast_yet"
+    assert (
+        b"7 of 7 days, 212 of 400 daylight hours, as of 9 November." in console.get(listing).content
+    )
+    UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "tr"})
+    assert "212 / 400 gündüz saati." in console.get(listing).content.decode()
+    UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "en"})
+    check(20, "short_meter_history", sparse)
+    monkeypatch.setattr(blend, "MIN_MEMBERS", 1)
+    assert _forecast(client, plant)[0]["progress"] == expected | {
+        "meter_days": 8,
+        "meter_hours": 48,
+    }
+    assert b"Gathering history: 7 of 7 days, as of 9 November." in console.get(listing).content
+    monkeypatch.setattr(levels, "MIN_METER_DAYS", 9)
+    monkeypatch.setattr(levels, "MIN_METER_HOURS", 50)
+    monkeypatch.setattr(analog, "MIN_HISTORY_HOURS", 500)
+    assert _forecast(client, plant)[0]["progress"] == expected | {
+        "required_meter_days": 9,
+        "required_meter_hours": 50,
+        "required_daylight_hours": 500,
+        "meter_days": 8,
+        "meter_hours": 48,
+    }
+    assert (
+        b"Gathering history: 8 of 9 days, 48 of 50 hours, as of 9 November."
+        in console.get(listing).content
+    )
+    check(30, "too_few_members")
+    assert _forecast(client, plant)[0]["progress"] is None
+    invalid_counts: list[tuple[str, dict[str, object]]] = [
+        ("short_meter_history", {}),
+        ("short_meter_history", {"member_meter_counts": []}),
+        ("short_meter_history", {"member_meter_counts": [[1, True]]}),
+        ("short_meter_history", {"member_meter_counts": [[7, 24]], "daylight_hours": 24}),
+        ("short_analog_history", {"member_meter_counts": [[40, 480]], "daylight_hours": None}),
+        ("short_analog_history", {"member_meter_counts": [[40, 480]], "daylight_hours": -1}),
+    ]
+    check(40, "short_meter_history")
+    assert _forecast(client, plant)[0]["progress"] is None
+    for minutes, (stage, block) in enumerate(invalid_counts, 50):
+        check(minutes, stage, block)
+        assert _forecast(client, plant)[0]["progress"] is None
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+@pytest.mark.parametrize("surface", ["sites", "health"])
+def test_open_market_jobs_do_not_add_queries_per_plant(
+    monkeypatch: pytest.MonkeyPatch, surface: str
+) -> None:
+    from pyracast.accounts.authorization import Member as WorkspaceMember
+    from pyracast.epias import EpiasPlant
+    from pyracast.incidents.operations import save_incident
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.plants.capacity import Values
+    from pyracast.plants.operations import create_plant
+    from pyracast.plants.parameters import PlantParameters
+    from pyracast.regions.operations import submit_region
+    from tests.support.budgets import assert_scale_invariant
+    from tests.support.metering import FixtureClient, connect
+    from tests.support.provisional_measurements import acquisition
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    answering_broker(monkeypatch)
+    tenant = Tenant.objects.create(name="Connected")
+    member = User.objects.create(username="manager")
+    operator = User.objects.create(username="operator", is_staff=True, is_superuser=True)
+    Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
+    client = Client()
+    client.force_login(member)
+    first = NOW.date() - timedelta(days=2)
+    actor = WorkspaceMember(member)
+    plants: list[Plant] = []
+
+    class Directory(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return tuple(
+                EpiasPlant(i, f"40X{i:012d}R", f"Array {i}", "Solar") for i in range(1, 21)
+            )
+
+    directory = Directory()
+
+    def seed(size: int) -> None:
+        for identity in directory.list_plants()[len(plants) : len(plants) + size]:
+            index = len(plants)
+            region = submit_region(
+                actor, tenant.pk, name=f"Location {index}", latitude=38 + index * 0.01, longitude=32
+            )
+            plant = create_plant(
+                actor,
+                tenant.pk,
+                region.pk,
+                PlantParameters(production_start=first, name=f"Array {index}"),
+                Values(80, 100, first, mounting_type="tracking"),
+            )
+            approve_region(operator, region.pk, None, NOW, verified_market_code=False)
+            plant.refresh_from_db()
+            link = connect(plant, operator, directory, identity=identity)
+            assert EpiasCollectionJob.objects.filter(connection=link).exists()
+            plant.refresh_from_db()
+            configuration = plant.current_configuration
+            assert configuration is not None
+            if index == 1:
+                acquisition((configuration, link), day=first, complete=True)
+            if index % 2 == 0:
+                start = NOW - timedelta(days=1)
+                end = start + timedelta(hours=1)
+                ProductionObservation.objects.create(
+                    plant=plant,
+                    configuration=configuration,
+                    measurement_basis="net_export",
+                    code_run=configuration.code_run,
+                    starts_at=start,
+                    ends_at=end,
+                    quality="valid",
+                    energy_mwh=2,
+                    source="manual",
+                    recorded_by=member,
+                )
+                save_incident(
+                    actor,
+                    tenant.pk,
+                    region.pk,
+                    plant.pk,
+                    kind="grid",
+                    title="Stopped",
+                    notes="",
+                    starts_at=start,
+                    ends_at=end,
+                    effect="plant_stopped",
+                    stations_out=[],
+                    available_dc_mw=None,
+                )
+            plants.append(plant)
+        action()
+
+    def action() -> None:
+        if surface == "health":
+            assert delivery_health(NOW).counts["plants_not_forecast_yet"] == len(plants)
+        else:
+            response = client.get(_sites(plants[0]))
+            assert response.status_code == 200
+            sites = response.json()["results"]
+            assert len(sites) == len(plants)
+            for site in sites:
+                assert [
+                    reason["code"] for reason in site["plant"]["parameters"]["forecast_reasons"]
+                ] == ["waiting_for_weather_data"]
+
+    assert_scale_invariant(seed, action, small=2, large=20)
+
+
+def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> None:
+    from dataclasses import replace
+
+    from pyracast.metering.code_state import MarketCodeReadiness
+    from pyracast.method_forecasts.readiness import PlantReadinessInput, forecast_reasons_for_state
+    from pyracast.platform_admin.read_models import console_reason_texts
+
+    row = Row(1, HISTORY_FROM, 70, 90, arrays=TRACKING_ARRAYS)
+    state = PlantReadinessInput(
+        timezone_name="Europe/Istanbul",
+        region_status="approved",
+        has_configuration=True,
+        measurement_basis="net_export",
+        rows=(row,),
+    )
+    for change in [
+        replace(state, measurement_basis=None),
+        replace(state, has_configuration=False),
+        replace(state, has_ever_issued=True),
+        replace(state, timezone_name="Europe/Berlin"),
+        replace(state, region_status="suspended"),
+        replace(state, region_status="rejected"),
+    ]:
+        assert forecast_reasons_for_state(change) == ()
+    for array in [
+        replace(TRACKING_ARRAYS[0], gamma_pdc=None),
+        replace(TRACKING_ARRAYS[0], thermal_class=None),
+    ]:
+        assert (
+            forecast_reasons_for_state(replace(state, rows=(replace(row, arrays=(array,)),))) == ()
+        )
+    for kind, expected in [
+        ("fixed", "undeclared_array_direction"),
+        ("other", "unsupported_mounting"),
+        ("dual_axis", "unsupported_mounting"),
+    ]:
+        array = CapacityArray(dc_share=Decimal("1"), placement=ArrayPlacement.GROUND, mount=kind)
+        reasons = forecast_reasons_for_state(
+            replace(state, has_meter_evidence=True, rows=(replace(row, arrays=(array,)),))
+        )
+        assert len(reasons) == 1
+        reason = reasons[0]
+        assert (reason.code, reason.first_day, reason.other_description) == (
+            expected,
+            HISTORY_FROM,
+            None,
+        )
+    for connection, remedy in [
+        (MarketCodeReadiness("held"), "market_code_held"),
+        (MarketCodeReadiness(proposal_state="needs_review"), "market_code_review"),
+        (MarketCodeReadiness(proposal_state="not_found"), "market_code_correct"),
+    ]:
+        reasons = forecast_reasons_for_state(replace(state, market_code=connection))
+        assert len(reasons) == 2
+        reason, weather = reasons[0], reasons[1]
+        assert (reason.remedy, weather.code) == (remedy, "waiting_for_weather_data")
+        assert console_reason_texts(reason)[0].startswith("No production data yet")
+    reasons = forecast_reasons_for_state(
+        replace(
+            state, has_facts_in_cell=True, has_open_weather_history=True, has_meter_evidence=True
+        )
+    )
+    assert len(reasons) == 1
+    downloading = reasons[0]
+    assert downloading.code == "downloading_weather_history"
+    assert console_reason_texts(downloading) == ("Downloading weather history.",)
+
+
+def test_joint_progress_needs_enough_members_and_respects_zero_gates() -> None:
+    from pyracast.method_forecasts.readiness import select_joint_member_progress
+
+    for minimum in (0, 2):
+        assert select_joint_member_progress(
+            [(7, 40)], required_days=7, required_hours=40, min_members=minimum
+        ) == (0, 0)
+    assert select_joint_member_progress(
+        [(4, 34)], required_days=0, required_hours=0, min_members=1
+    ) == (4, 34)

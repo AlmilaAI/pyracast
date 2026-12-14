@@ -356,6 +356,7 @@ for (const language of ["en", "tr"] as const) {
                     date: methodDate,
                     timezone: region.timezone,
                     freshness: "missing",
+                    forecast_reasons: [],
                     result: null,
                     unavailable_reason: "forecast_unavailable",
                 },

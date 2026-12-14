@@ -49,6 +49,7 @@ from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import configure_binding
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.plant_api import layout_codes
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -979,7 +980,7 @@ def test_customer_onboarding_and_put_write_assumed_layout_and_propagate_ac() -> 
     body = updated.json()
     assert body["parameters"]["mounting_type"] == "fixed"
     assert body["parameters"]["inverter_capacity_mw"] == 110.0
-    assert body["parameters"]["forecast_unavailable_reason"] == "undeclared_array_direction"
+    assert layout_codes(body["parameters"]) == ["undeclared_array_direction"]
     # Both past/current and planned rows received propagated mount and AC.
     rows = body["capacity"]["rows"]
     assert len(rows) == 2
@@ -1051,7 +1052,7 @@ def test_customer_put_and_capacity_never_clobber_declared_layout(
     assert put_ok.status_code == 200, put_ok.content
     body = put_ok.json()
     assert body["parameters"]["mounting_type"] is None
-    assert body["parameters"]["forecast_unavailable_reason"] == "unsupported_export_limit"
+    assert layout_codes(body["parameters"]) == ["export_limit_zero"]
     row = body["capacity"]["rows"][0]
     assert len(row["arrays"]) == 2
     assert row["export_limit_mw"] == 0.0

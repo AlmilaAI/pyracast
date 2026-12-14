@@ -1115,3 +1115,70 @@ test("background refresh restores panel focus only when dismissed remove confirm
     await expect(confirmText).toHaveCount(0);
     await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
 });
+
+test("accepting a pending code refreshes Forecast before polling", async ({
+    page,
+}) => {
+    let accepted = false;
+    let refreshed = false;
+    const proposal = { id: 44, code: CODE_A, registered_name: NAME_A };
+    await setupAdminSettings(page, {
+        initialState: codeState(
+            "found",
+            { state: "none" },
+            { ...proposal, state: "found" },
+        ),
+        onPost: () => {
+            accepted = true;
+            return {
+                status: 200,
+                json: codeState(
+                    "accepted",
+                    { state: "none" },
+                    { ...proposal, state: "accepted", awaits_approval: true },
+                ),
+            };
+        },
+    });
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (accepted) refreshed = true;
+        const review = { code: "in_review", actor: "platform_admin" };
+        const reasons = accepted
+            ? [review]
+            : [
+                  {
+                      code: "no_production_data",
+                      actor: "workspace_admin",
+                      remedy: "market_code_connect",
+                  },
+                  review,
+              ];
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    status: "pending",
+                    plant: {
+                        ...plant,
+                        current_configuration: null,
+                        parameters: {
+                            ...plant.parameters,
+                            forecast_reasons: reasons,
+                        },
+                    },
+                },
+            ]),
+        });
+    });
+    await page.goto(SETTINGS_URL);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByText(TEXT.en.acceptedPending)).toBeVisible();
+    await expect.poll(() => refreshed).toBe(true);
+    await page.getByRole("button", { name: "Forecast", exact: true }).click();
+    await expect(
+        page.getByText(
+            "After approval, forecasts wait for enough production and weather history.",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/Connect it in Settings/)).toHaveCount(0);
+});
