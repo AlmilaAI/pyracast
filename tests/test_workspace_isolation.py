@@ -1137,3 +1137,121 @@ def test_private_results_survive_neighboring_plant_histories(
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
+
+
+def _switch_twin(together: bool) -> dict[str, Any]:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.plant_codes import remove_code
+    from pyracast.orchestration.onboarding import reconcile_production
+    from tests.support.meter_periods import Meter, detach
+
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock)
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
+    ):
+        control_run(patch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather()
+        a, operator, reviews = _run_history("alone", clock)
+        before = comparison_for(a, operator)
+        message = _forecast_message(a, before)
+        workbook = _comparison_workbook(a)
+        issues = list(MethodIssue.objects.filter(plant=a.plant).values())
+        _creation_step(100)
+        state = a.code()
+        checking = a.code(operation="propose", code=OTHER_CODE, expected_version=state["version"])
+        drain(clock)
+        matched = a.code()
+        assert matched["proposal"]["state"] == "found"
+        proposal_id = checking["proposal"]["id"]
+        from tests.support.support_visits import operator_session
+
+        admin = operator_session(operator)
+        if together:
+            b = applicant("South", OTHER_CODE, FIRST_DAY)
+            drain(clock)
+            b.approve(operator)
+            attach(patch, b.plant, operator, clock.now, Meter(82, code=OTHER_CODE))
+        attempts = [attempt for plant, attempt in market.calls if plant == a.plant.pk]
+        assert a.code() == matched
+        a.code(
+            409, operation="connect", proposal_id=proposal_id, expected_version=checking["version"]
+        )
+        accepted = a.code(
+            operation="connect", proposal_id=proposal_id, expected_version=matched["version"]
+        )
+        assert accepted["proposal"]["state"] == "accepted"
+        snapshots = []
+        for step in ("enabled", "suspended", "held", "bin", "restored", "released", "purged"):
+            if together:
+                if step == "suspended":
+                    assert decide_review(
+                        operator, b.plant.region_id, "suspend", reason="Check readings"
+                    )
+                elif step == "held":
+                    b.approve(operator)
+                    detach(patch, b.plant, operator, clock.now)
+                elif step == "bin":
+                    b.bin()
+                elif step == "restored":
+                    b.restore()
+                elif step == "released":
+                    remove_code(
+                        Platform(operator),
+                        b.tenant.pk,
+                        b.plant.region_id,
+                        b.plant.pk,
+                        OTHER_CODE,
+                        plant_code_state(b.plant).version,
+                    )
+                elif step == "purged":
+                    b.bin()
+                    assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                if step not in ("released", "purged"):
+                    assert reconcile_production() == []
+            assert a.code() == accepted
+            assert (
+                a.code(
+                    operation="connect",
+                    proposal_id=proposal_id,
+                    expected_version=matched["version"],
+                )
+                == accepted
+            )
+            a.code(
+                409,
+                operation="withdraw",
+                proposal_id=proposal_id,
+                expected_version=checking["version"],
+            )
+            reviews.append(_review(a, admin, operator))
+            snapshots.append(comparison_for(a, operator).snapshot())
+        assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
+        assert list(MethodIssue.objects.filter(plant=a.plant).values()) == issues
+        assert _comparison_workbook(a) == workbook
+        assert _forecast_message(a, comparison_for(a, operator)) == message
+        return {
+            "records": snapshots,
+            "code": a.responses,
+            "reviews": reviews,
+            "calls": attempts,
+            "mail": message,
+            "xlsx": workbook,
+        }
+
+
+def test_code_wait_keeps_live_service_and_local_answers_identical(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    baseline = _switch_twin(False)
+    together = _switch_twin(True)
+    for key, expected in baseline.items():
+        assert together[key] == expected, key

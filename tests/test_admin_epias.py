@@ -1209,3 +1209,72 @@ def test_only_local_ambiguity_needs_a_console_decision(
         (link,) = waiting_step_actions(NOW)[third.region_id]
         assert link.label == ("Santral kodunu kontrol edin" if turkish else "Check the plant code")
         assert link.url == f"{third_url}#production-data-title"
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_code_wait_keeps_the_holder_on_a_separate_operator_page(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from pyracast.trash import restore_region, trash_region
+    from tests.support.meter_periods import detach
+
+    system, a = make_plant(monkeypatch, label="north", eic=CONSOLE_EIC)
+    other, b = make_plant(monkeypatch, label="south")
+    proposal = _lookup_for(a)
+    proposal.outcome = "matched"
+    proposal.provider_plant_id = PROVIDER_PLANT.id
+    proposal.epias_name = PROVIDER_PLANT.name
+    proposal.looked_up_at = NOW
+    proposal.save()
+    version = plant_code_state(a).version
+    attach(monkeypatch, b, other.admin, NOW)
+    client, operator = verified_admin()
+    UserLanguagePreference.objects.create(user=operator, language=language)
+    tr = language == "tr"
+    url = reverse("admin:workspace_plant", args=(a.region_id,))
+    south = reverse("admin:workspace_plant", args=(b.region_id,))
+    html = unescape(client.get(url).content.decode())
+    assert b.name not in html
+    assert south not in html
+    assert other.tenant.name not in html
+    assert ("EIC eşleşti" if tr else "EIC matched") in html
+    holder = reverse("admin:workspace_plant_code_holder", args=(a.region_id,))
+    assert html.count(holder) == 1
+    assert html.index('id="production-data-title"') < html.index(holder)
+    assert ("Kod tutucusunu kontrol et" if tr else "Check code holder") in html
+    proposal.accepted_by = system.member
+    proposal.accepted_at = NOW
+    proposal.accepted_origin = "workspace"
+    proposal.accepted_version = version
+    proposal.save()
+    accepted = unescape(client.get(url).content.decode())
+    assert ("EIC kabul edildi" if tr else "EIC accepted") in accepted
+    assert b.name not in accepted
+    assert south not in accepted
+    assert client.post(holder).status_code == 405
+
+    def inspect(label: str, *, active: bool = True) -> None:
+        response = client.get(holder, {"eic": "40W0000000000014"})
+        assert response.status_code == 200
+        page = unescape(response.content.decode())
+        assert a.name in page
+        assert CONSOLE_EIC in page
+        assert b.name in page
+        assert other.tenant.name in page
+        assert label in page
+        assert (south in page) == active
+
+    inspect("Bağl\u0131" if tr else "Connected")
+    access = Member(other.member)
+    trash_region(access, other.tenant.pk, b.region_id)
+    inspect(
+        "Ayr\u0131lm\u0131ş (geri dönüşüm kutusunda)" if tr else "Reserved (in recycle bin)",
+        active=False,
+    )
+    restore_region(access, other.tenant.pk, b.region_id)
+    restoring = "Ayr\u0131lm\u0131ş (geri yükleniyor)" if tr else "Reserved (restoring)"
+    inspect(restoring)
+    assert restoring in client.get(south).content.decode()
+    attach(monkeypatch, b, other.admin, NOW)
+    detach(monkeypatch, b, other.admin, NOW)
+    inspect("Pyracast taraf\u0131ndan durduruldu" if tr else "Held by Pyracast")

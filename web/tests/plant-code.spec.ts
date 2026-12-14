@@ -1182,3 +1182,229 @@ test("accepting a pending code refreshes Forecast before polling", async ({
     ).toBeVisible();
     await expect(page.getByText(/Connect it in Settings/)).toHaveCount(0);
 });
+
+for (const language of ["en", "tr"] as const) {
+    for (const width of [390, 1280]) {
+        test(`confirmation progress and code correction in Settings (${language}, ${width}px)`, async ({
+            page,
+        }) => {
+            const t = TEXT[language];
+            const tr = language === "tr";
+            const pending = tr
+                ? "Kodu onayladınız. Santral onayı bekleniyor."
+                : "You confirmed the code. Waiting for plant approval.";
+            const waiting = tr
+                ? "Bağlantı bekliyor. Uzun sürerse kodu kontrol edin veya bize yazın"
+                : "Connection pending. If it takes long, check the code or write to us";
+            const found = {
+                id: 12,
+                state: "found",
+                code: CODE_B,
+                registered_name: NAME_B,
+            } as const;
+            const accepted = {
+                ...found,
+                state: "accepted",
+                awaits_approval: true,
+            } as const;
+            const current = {
+                state: "connected",
+                code: CODE_A,
+                registered_name: NAME_A,
+                revision: 1,
+            } as const;
+            await page.setViewportSize({ width, height: 844 });
+            const mock = await setupAdminSettings(page, {
+                language,
+                initialState: codeState("match", undefined, found),
+                onPost: (body) => ({
+                    status: 200,
+                    json:
+                        body.operation === "connect"
+                            ? codeState("confirmed", undefined, accepted)
+                            : codeState("corrected", undefined, {
+                                  state: "checking",
+                                  code: CODE_A,
+                                  id: 13,
+                              }),
+                }),
+            });
+            await page.goto(SETTINGS_URL);
+            const panel = page.locator("section").filter({
+                has: page.getByRole("heading", {
+                    name: t.panelHeading,
+                    exact: true,
+                }),
+            });
+            const button = (name: string) =>
+                panel.getByRole("button", { name, exact: true });
+            const contact = panel.getByRole("link", { name: CONTACT });
+            const correct = button(t.correctCode);
+            const input = panel.getByLabel(t.eicLabel);
+            const fits = async () =>
+                expect(
+                    await page.evaluate(
+                        () =>
+                            document.documentElement.scrollWidth <=
+                            window.innerWidth,
+                    ),
+                ).toBe(true);
+            await expect(button(t.connect)).toBeVisible();
+            expect(await panel.innerText()).toContain(
+                `${tr ? "Kayıtlı santral bulundu" : "Registered plant found"}: ${NAME_B} · ${CODE_B}.`,
+            );
+            expect(await panel.innerText()).not.toMatch(
+                /Connect to start|Üretim verisi için/,
+            );
+            await fits();
+            await button(t.connect).click();
+            await expect(panel.getByRole("status")).toContainText(pending);
+            await correct.click();
+            await expect(input).toHaveValue(CODE_B);
+            await expect(input).toBeFocused();
+            await button(t.cancel).click();
+            await expect(correct).toBeFocused();
+            await fits();
+            mock.setState(
+                codeState("confirmed", undefined, {
+                    ...accepted,
+                    awaits_approval: false,
+                }),
+            );
+            await page.clock.fastForward(cadence.live);
+            await expect(panel.getByRole("status")).toContainText(waiting);
+            await expect(contact).toHaveAttribute("href", `mailto:${CONTACT}`);
+            await fits();
+            await correct.click();
+            await expect(input).toHaveValue(CODE_B);
+            mock.setState(
+                codeState("updated", undefined, {
+                    ...accepted,
+                    awaits_approval: false,
+                }),
+            );
+            await page.clock.fastForward(cadence.live);
+            await expect(input).toHaveCount(0);
+            await expect(correct).toBeVisible();
+            mock.setState(
+                codeState("live", {
+                    ...current,
+                    code: CODE_B,
+                    registered_name: NAME_B,
+                }),
+            );
+            await page.clock.fastForward(cadence.live);
+            await expect(panel.getByRole("status")).toContainText(
+                t.connected(NAME_B, CODE_B),
+            );
+            await expect(button(t.changeCode)).toBeFocused();
+            for (const state of ["connected", "held"] as const) {
+                mock.setState(
+                    codeState(
+                        "switch",
+                        { ...current, state },
+                        { ...accepted, awaits_approval: false },
+                    ),
+                );
+                await page.reload();
+                await expect(
+                    panel.getByText(t.currentPlant(NAME_A, CODE_A), {
+                        exact: true,
+                    }),
+                ).toBeVisible();
+                await expect(
+                    panel.getByText(t.newPlant(NAME_B, CODE_B), {
+                        exact: true,
+                    }),
+                ).toBeVisible();
+                await expect(contact.first()).toHaveAttribute(
+                    "href",
+                    `mailto:${CONTACT}`,
+                );
+                await fits();
+            }
+            mock.setState(
+                codeState("review", undefined, {
+                    state: "needs_review",
+                    code: CODE_B,
+                    id: 12,
+                }),
+            );
+            await page.reload();
+            await expect(panel).toContainText(
+                tr
+                    ? "Pyracast bu kodu inceliyor"
+                    : "Pyracast is reviewing this code",
+            );
+            await expect(contact).toHaveAttribute("href", `mailto:${CONTACT}`);
+            await expect(button(t.cancel)).toBeVisible();
+            await fits();
+            await correct.click();
+            await expect(input).toHaveValue(CODE_B);
+            await input.fill(CODE_A);
+            await button(t.checkCode).click();
+            await expect(
+                panel.getByText(t.checkingEmpty(CODE_A), { exact: true }),
+            ).toBeVisible();
+            expect(mock.posts).toEqual([
+                {
+                    operation: "connect",
+                    expected_version: "match",
+                    proposal_id: 12,
+                },
+                {
+                    operation: "propose",
+                    expected_version: "review",
+                    code: CODE_A,
+                },
+            ]);
+        });
+    }
+}
+
+test("a refused switch identifies the new code and keeps the current connection", async ({
+    page,
+}) => {
+    const current = {
+        state: "connected",
+        code: CODE_A,
+        registered_name: NAME_A,
+        revision: 1,
+    } as const;
+    const match = {
+        state: "found",
+        code: CODE_B,
+        registered_name: NAME_B,
+        id: 9,
+    } as const;
+    await setupAdminSettings(page, {
+        initialState: codeState("match", current, match),
+        onPost: () => ({
+            status: 409,
+            json: {
+                code: "plant_code_changed",
+                message: TEXT.en.conflict,
+                current: codeState("review", current, {
+                    state: "needs_review",
+                    code: CODE_B,
+                    id: 9,
+                }),
+            },
+        }),
+    });
+    await page.goto(SETTINGS_URL);
+    await page.getByRole("button", { name: TEXT.en.switchConnection }).click();
+    await expect(
+        page.getByText(TEXT.en.conflict, { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("The new code was not connected.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: TEXT.en.correctCode }).click();
+    await expect(
+        page.getByLabel(TEXT.en.eicLabel, { exact: true }),
+    ).toHaveValue(CODE_B);
+});
