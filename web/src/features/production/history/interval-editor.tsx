@@ -7,6 +7,7 @@ import {
 } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { QUALITIES, qualityOf, revertOutcome } from "@/lib/production";
+import type { Vocabulary } from "@/lib/vocabulary";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -27,6 +28,7 @@ export type DraftChange = Partial<Pick<Draft, "energy" | "quality">>;
 
 export function IntervalEditor({
     row,
+    basis,
     editor,
     intervalLabel,
     canManage,
@@ -39,6 +41,7 @@ export function IntervalEditor({
     onReload,
 }: {
     row: Interval;
+    basis?: Vocabulary["MeasurementBasis"];
     editor: Exclude<Editor, { status: "closed" }>;
     intervalLabel: (bounds: Pick<Interval, "starts_at" | "ends_at">) => string;
     canManage: boolean;
@@ -80,6 +83,14 @@ export function IntervalEditor({
     const blocked =
         saving || (canManage && editor.status === "failed" && !editor.attempt);
     const interval = intervalLabel(row);
+    const energyLabel =
+        row.other_basis_observations.length > 0 && basis
+            ? t("edit_energy_basis", {
+                  interval,
+                  unit: editor.unit,
+                  basis: label("MeasurementBasis", basis),
+              })
+            : t("edit_energy", { interval, unit: editor.unit });
     const outcome = revertOutcome(editor.revertEffective, row);
     const consequenceId = useId();
     return (
@@ -99,7 +110,7 @@ export function IntervalEditor({
                 </Notice>
             )}
             <ControlField
-                label={t("edit_energy", { interval, unit: editor.unit })}
+                label={energyLabel}
                 hint={
                     equivalent
                         ? `= ${format.recordedQuantity(equivalent.value, equivalent.unit)}`

@@ -58,7 +58,7 @@ export function ProductionReading({
                     </>
                 )}
             </div>
-            {effective != null && other.length > 0 && basis && (
+            {other.length > 0 && basis && (
                 <div className="fine">{basisName(basis)}</div>
             )}
             {quality && quality !== "valid" && (

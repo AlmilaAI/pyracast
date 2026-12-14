@@ -147,6 +147,7 @@
         "edit": "Düzenle",
         "edit_interval": "{interval} aralığını düzenle",
         "edit_energy": "{interval} aralığında gerçekleşen üretim ({unit})",
+        "edit_energy_basis": "{interval} aralığında gerçekleşen üretim ({unit}) — {basis}",
         "save": "Kaydet",
         "saving": "Kaydediliyor…",
         "cancel": "Vazgeç",

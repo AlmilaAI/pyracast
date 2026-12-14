@@ -406,12 +406,25 @@ export function ProductionHistory({
                 void reading.reload().catch(() => undefined);
         }
     }
-    const unavailable = (row: Interval | undefined) => {
-        const code = canManage
+    const unavailableCode = (row: Interval | undefined) =>
+        canManage
             ? row?.edit_unavailable_reason
             : row?.proposal_unavailable_reason;
+    const unavailable = (row: Interval | undefined) => {
+        const code = unavailableCode(row);
         return code ? reason(code, t("unavailable")) : t("unavailable");
     };
+    const noneAvailable =
+        propose && rows.length > 0 && !rows.some((row) => row.can_propose);
+    const isUnsupported = (row: Interval) =>
+        Boolean(configuration) &&
+        unavailableCode(row) === "unsupported_interval";
+    const hasUnsupported =
+        access !== "none" &&
+        !noneAvailable &&
+        visibleRows.some((row) => !canAct(access, row) && isUnsupported(row));
+    const rowUnavailable = (row: Interval) =>
+        isUnsupported(row) ? "" : unavailable(row);
     const orphaned = {
         unavailable: t("interval_changed"),
         held: t("interval_held"),
@@ -581,17 +594,18 @@ export function ProductionHistory({
                             </span>
                         )}
                     </div>
-                    {propose &&
-                        rows.length > 0 &&
-                        !rows.some((row) => row.can_propose) && (
-                            <Notice>
-                                {t("none_available", {
-                                    reason: unavailable(
-                                        mostFrequentReason(rows),
-                                    ),
-                                })}
-                            </Notice>
-                        )}
+                    {noneAvailable && (
+                        <Notice>
+                            {t("none_available", {
+                                reason: unavailable(mostFrequentReason(rows)),
+                            })}
+                        </Notice>
+                    )}
+                    {hasUnsupported && (
+                        <p className="fine">
+                            {reason("unsupported_interval", t("unavailable"))}
+                        </p>
+                    )}
                     {!rows.length ? (
                         <p>{t("no_intervals")}</p>
                     ) : (
@@ -608,7 +622,7 @@ export function ProductionHistory({
                             actionsDisabled={!derived.rowActions}
                             editingKey={editing}
                             editButtons={editButtons}
-                            unavailable={unavailable}
+                            unavailable={rowUnavailable}
                             onOpen={(row) =>
                                 request({
                                     type: "open",
@@ -621,6 +635,7 @@ export function ProductionHistory({
                                 editor.status !== "closed" && (
                                     <IntervalEditor
                                         row={row}
+                                        basis={basis}
                                         editor={editor}
                                         intervalLabel={intervalLabel}
                                         canManage={canManage}

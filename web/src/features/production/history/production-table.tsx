@@ -62,6 +62,8 @@ export function ProductionTable({
                         const key = intervalKey(row);
                         const pending = row.pending_request_id;
                         const held = pending != null;
+                        const act = canAct(row) && hasConfiguration;
+                        const notice = act ? "" : unavailable(row);
                         return (
                             <Fragment key={key}>
                                 <tr>
@@ -76,8 +78,7 @@ export function ProductionTable({
                                     {actions && (
                                         <td>
                                             {(canManage || !held) &&
-                                                (canAct(row) &&
-                                                hasConfiguration ? (
+                                                (act ? (
                                                     <button
                                                         ref={(button) => {
                                                             if (button)
@@ -111,9 +112,11 @@ export function ProductionTable({
                                                         {t("edit")}
                                                     </button>
                                                 ) : (
-                                                    <span className="fine">
-                                                        {unavailable(row)}
-                                                    </span>
+                                                    notice && (
+                                                        <span className="fine">
+                                                            {notice}
+                                                        </span>
+                                                    )
                                                 ))}
                                             {held && (
                                                 <PendingApproval

@@ -147,6 +147,7 @@
         "edit": "Edit",
         "edit_interval": "Edit {interval}",
         "edit_energy": "Actual production for {interval} ({unit})",
+        "edit_energy_basis": "Actual production for {interval} ({unit}) — {basis}",
         "save": "Save",
         "saving": "Saving…",
         "cancel": "Cancel",
