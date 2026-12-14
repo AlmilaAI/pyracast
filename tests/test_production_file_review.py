@@ -256,3 +256,80 @@ def test_polar_night_has_no_offset_and_only_zero_solar_production() -> None:
     assert result.review["night_zeroed"] == 1
     assert result.review["warnings"] == ["sun_check_skipped"]
     assert [r.energy_mwh for r in result.rows] == [0]
+
+
+def test_semicolon_rows_refuse_ambiguous_grouping_only() -> None:
+    result = review(
+        b"time;kW\n2026-05-01 11:00;850\n2026-05-01 12:00;12.345\n2026-05-01 13:00;1.234,56\n",
+        timestamp_edge="start",
+    )
+    assert [r.energy_mwh for r in result.rows] == [0.85, 1.23456]
+    assert [(r.record.number, r.reason) for r in result.refused] == [(3, "unreadable_value")]
+
+
+def test_low_output_keeps_the_named_power_unit_available() -> None:
+    data = b"time,Power (kW)\n2026-05-01 11:00,300\n2026-05-01 11:15,200"
+    result = review(data, timestamp_edge="start")
+    assert result.review["questions"] == ["unit"]
+    assert set(result.review["column_options"][0]["unit_choices"]) == {"kW", "kWh"}
+    answered = review(data, timestamp_edge="start", unit="kW")
+    assert [r.energy_mwh for r in answered.rows] == [0.075, 0.05]
+
+
+def test_only_absent_intervals_are_gaps_but_refusals_leave_hours_incomplete() -> None:
+    result = review(
+        b"time,kW\n2026-05-01 11:00,3000\n2026-05-01 11:30,bad\n"
+        b"2026-05-01 12:00,2000\n2026-05-01 12:30,-1000\n"
+        b"2026-05-01 13:00,2000\n2026-05-01 13:30,3000\n",
+        timestamp_edge="start",
+    )
+    assert result.review["gap_intervals"] == 42
+    assert result.review["incomplete_hours"] == 23
+
+
+def test_local_exports_can_identify_either_fold_and_the_zero_offset() -> None:
+    london = ZoneInfo("Europe/London")
+    assert timestamp("2026-01-01T12:00+00:00", london) == datetime(2026, 1, 1, 12, tzinfo=UTC)
+    for suffix in ("Z", "z"):
+        with pytest.raises(RowRefusedError, match="timezone_mismatch"):
+            timestamp("2026-01-01T12:00" + suffix, london)
+    berlin = ZoneInfo("Europe/Berlin")
+    for offset, hour in (("+02:00", 0), ("+01:00", 1)):
+        assert timestamp("2026-10-25T02:30" + offset, berlin) == datetime(
+            2026, 10, 25, hour, 30, tzinfo=UTC
+        )
+        with pytest.raises(RowRefusedError):
+            timestamp("2026-03-29T02:30" + offset, berlin)
+
+
+def test_workbook_formatting_does_not_define_the_data_range() -> None:
+    from zipfile import ZipFile
+
+    book = Workbook()
+    sheet = book.create_sheet("Meter")
+    sheet.append(["Time", "MW", " "])
+    sheet.append(["2026-05-01 11:00", 2])
+    sheet["D2"].number_format = "0.00"
+    sheet.append(["2026-05-01 12:00", 3])
+    output = BytesIO()
+    book.save(output)
+    inflated = BytesIO()
+    with ZipFile(output) as source, ZipFile(inflated, "w") as target:
+        for name in source.namelist():
+            target.writestr(name, source.read(name).replace(b"A1:D3", b"A1:E1048576"))
+    result = review(inflated.getvalue(), "xlsx", timestamp_edge="start")
+    assert [r.energy_mwh for r in result.rows] == [2, 3]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_download_reasons_match_the_review(language: str) -> None:
+    import json
+    from pathlib import Path
+
+    from django.utils import translation
+
+    from pyracast.plants.production_import_api import refusal_reasons
+
+    messages = Path(__file__).parents[1] / "web" / "messages" / language / "forecast.json"
+    with translation.override(language):
+        assert refusal_reasons() == json.loads(messages.read_text())["ProductionImport"]["reasons"]

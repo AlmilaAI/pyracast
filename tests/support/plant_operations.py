@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -51,10 +50,6 @@ def make_plant(
     mounting_type: str = "fixed",
 ) -> tuple[System, ConfiguredPlant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    # Authentication markers and database expiry must follow the same plant clock.
-    session_clock = SimpleNamespace(time=lambda: timezone.now().timestamp())
-    monkeypatch.setattr("pyracast.accounts.sessions.time", session_clock)
-    monkeypatch.setattr("pyracast.accounts.middleware.time", session_clock)
     system = make_system(approved=True, label=label)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))

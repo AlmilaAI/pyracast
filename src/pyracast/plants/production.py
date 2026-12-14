@@ -1,6 +1,6 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
@@ -58,11 +58,17 @@ def _value(row: Measurement) -> dict[str, Any]:
     }
 
 
+def _complete_slot(rows: list[Measurement], start: datetime, end: datetime) -> bool:
+    return tile_exact(rows, start, end) is not None and all(
+        row.quality != "invalid" for row in rows
+    )
+
+
 def slot_value(rows: list[Measurement], start: datetime, end: datetime) -> dict[str, Any] | None:
     contained = [row for row in rows if row.starts_at >= start and row.ends_at <= end]
     if len(contained) == 1 and contained[0].starts_at == start and contained[0].ends_at == end:
         return _value(contained[0])
-    if tile_exact(contained, start, end) is None or any(r.quality == "invalid" for r in contained):
+    if not _complete_slot(contained, start, end):
         return None
     energy = sum_tiled_energy(row.energy_mwh for row in contained)
     if energy is None:
@@ -98,27 +104,22 @@ def _quarter_hours(rows: list[Measurement], start: datetime) -> set[datetime]:
 def _day_values(
     rows: list[Measurement], start: datetime, end: datetime, windows: TimeWindows
 ) -> tuple[float | None, bool]:
-    hours = _quarter_hours(rows, start)
-    if hours:
-        hour = timedelta(hours=1)
-        hourly = [
-            row for row in rows if start + ((row.starts_at - start) // hour) * hour not in hours
-        ]
-        for begin in hours:
-            finish = begin + hour
-            effective = slot_value(rows, begin, finish)
-            if effective:
-                hourly.append(
-                    replace(
-                        rows[0],
-                        starts_at=begin,
-                        ends_at=finish,
-                        energy_mwh=effective["energy_mwh"],
-                        quality=effective["quality"],
-                    )
-                )
-        rows = sorted(hourly, key=lambda row: row.starts_at)
-    return _total(rows, windows or ((start, end),)), _coverage(rows, start, end)
+    hour = timedelta(hours=1)
+    groups: defaultdict[datetime, list[Measurement]] = defaultdict(list)
+    shifted: set[datetime] = set()
+    for row in rows:
+        begin = start + ((row.starts_at - start) // hour) * hour
+        groups[begin].append(row)
+        if row.ends_at > begin + hour:
+            # Keep native bounds on both sides of a shifted hour.
+            shifted.update((begin, begin + hour))
+
+    # Coverage is independent of whether the energy sum fits in a float.
+    covered = []
+    for begin, group in groups.items():
+        if begin in shifted or _complete_slot(group, begin, begin + hour):
+            covered.extend(group)
+    return _total(covered, windows or ((start, end),)), _coverage(covered, start, end)
 
 
 def _provider(row: Measurement) -> dict[str, Any]:

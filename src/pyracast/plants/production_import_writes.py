@@ -65,10 +65,7 @@ class Changes:
 def _equal(row: Reading, group: list[Measurement]) -> bool:
     return (
         tile_exact(group, row.starts_at, row.ends_at) is not None
-        and (
-            all(m.quality == row.quality for m in group)
-            or (not row.quality_supplied and row.quality == "valid" and len(group) == 1)
-        )
+        and all(m.quality == row.quality for m in group)
         and sum_tiled_energy(m.energy_mwh for m in group) == row.energy_mwh
     )
 

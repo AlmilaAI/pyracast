@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
 from time import perf_counter
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -127,6 +128,10 @@ def test_full_history_is_one_import(
 ) -> None:
     screen = Screen(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=730))
+    # Authentication markers and database expiry must follow the same plant clock.
+    session_clock = SimpleNamespace(time=lambda: timezone.now().timestamp())
+    monkeypatch.setattr("pyracast.accounts.sessions.time", session_clock)
+    monkeypatch.setattr("pyracast.accounts.middleware.time", session_clock)
     screen.client.force_login(screen.system.member)
     data = year_file(size, excel)
     started = perf_counter()
@@ -169,7 +174,7 @@ def test_later_files_change_only_differences_and_finished_hash_is_final(
 ) -> None:
     screen = Screen(monkeypatch)
     hours = [STAMP + timedelta(hours=i) for i in range(5)]
-    original = history([(h, 10) for h in hours])
+    original = history(list(zip(hours, [10, 10, 9, 10, 10], strict=True)))
     screen.upload(original)
     screen.deliver()
     job = screen.finish()
@@ -402,3 +407,35 @@ def test_incomplete_quarters_leave_earlier_entries_visible(monkeypatch: pytest.M
     assert screen.finish().progress["written"] == 4
     rows = production_history(screen.plant, start_date=DAY, end_date=DAY)["intervals"]
     assert [row["effective"]["energy_mwh"] for row in rows[12:14]] == [12, 20]
+
+
+def test_equal_energy_can_correct_a_status_without_a_status_column(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screen = Screen(monkeypatch)
+    times = [STAMP + timedelta(hours=i) for i in range(4)]
+    write(
+        screen.system,
+        screen.plant,
+        [
+            edit(t, t.hour, quality=q)
+            for t, q in zip(times, ("invalid", "outage", "curtailed", "valid"), strict=True)
+        ],
+    )
+    screen.upload(history([(t, t.hour) for t in times]))
+    review = screen.deliver().review
+    assert (review["unchanged"], review["displaced_typed"]) == (1, 3)
+    assert screen.finish().progress["written"] == 3
+    assert ProductionObservation.objects.filter(is_current=True, quality="valid").count() == 4
+
+
+@pytest.mark.parametrize(
+    ("name", "saved"),
+    [("m" * 300 + ".csv", "m" * 251 + ".csv"), ("me\0ter.csv", "meter.csv")],
+)
+def test_multipart_bounds_and_cleans_the_saved_filename(
+    monkeypatch: pytest.MonkeyPatch, name: str, saved: str
+) -> None:
+    screen = Screen(monkeypatch)
+    body = screen.upload(history([(STAMP, 10)]), name)
+    assert body["file_name"] == saved

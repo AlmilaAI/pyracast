@@ -615,15 +615,14 @@ for (const width of [320, 390, 768, 1440]) {
                 await editor
                     .getByRole("button", { name: "Cancel", exact: true })
                     .click();
-                await page
-                    .getByRole("button", {
-                        name: "Import a file",
-                        exact: true,
-                    })
-                    .click();
-                await expect(
-                    page.locator("#production-import input"),
-                ).toBeVisible();
+                const choose = page.getByRole("button", {
+                    name: "Import a file",
+                    exact: true,
+                });
+                await expect(choose).toBeVisible();
+                const chooser = page.waitForEvent("filechooser");
+                await choose.click();
+                expect((await chooser).isMultiple()).toBe(false);
                 await page.locator("#production-import input").setInputFiles({
                     name: "production.csv",
                     mimeType: "text/csv",

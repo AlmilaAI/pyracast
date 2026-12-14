@@ -112,3 +112,27 @@ def test_new_forecasts_record_complete_hours(
     replay.register()
     replay.morning()
     assert replay.issue_on(FIRST).inputs["meter_policy"] == "complete_utc_hours_v3"
+
+
+@pytest.mark.parametrize("missing", [0, 14])
+def test_a_lone_half_hour_never_contributes_to_the_day(
+    monkeypatch: pytest.MonkeyPatch, missing: int
+) -> None:
+    from tests.support.production_changes import write
+
+    system, plant = make_plant(monkeypatch)
+    start, _ = local_day_bounds(DAY, plant.region.timezone)
+    write(
+        system,
+        plant,
+        [edit(start + i * 2 * QUARTER, 1, minutes=30) for i in range(48) if i != missing],
+    )
+    day = native_production_days(plant, DAY, DAY, NOW).days[0]
+    if missing:
+        assert start + 15 * 2 * QUARTER < day.daylight_windows[0][0] < start + 16 * 2 * QUARTER
+    expected = None if missing else 46
+    assert not day.complete
+    assert day.total_mwh == expected
+    assert (
+        production_history(plant, start_date=DAY, end_date=DAY)["days"][0]["total_mwh"] == expected
+    )

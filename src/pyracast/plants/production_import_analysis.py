@@ -54,7 +54,6 @@ class Reading:
     energy_mwh: float
     quality: str
     source: str
-    quality_supplied: bool
 
     def refusal(self, reason: str) -> Refusal:
         return Refusal(self.record, self.stamp, self.value, reason)
@@ -65,8 +64,19 @@ class Analysis:
     review: dict[str, Any] = field(default_factory=dict)
     rows: list[Reading] = field(default_factory=list)
     refused: list[Refusal] = field(default_factory=list)
+    hours: int = 0
 
     def count_refusals(self) -> None:
+        if self.hours:
+            refused = {r.record for r in self.refused}
+            valid = Counter(
+                row.starts_at.replace(minute=0)
+                for row in self.rows
+                if row.quality == "valid" and row.record not in refused
+            )
+            self.review["incomplete_hours"] = self.hours - sum(
+                n * self.review["interval_minutes"] == 60 for n in valid.values()
+            )
         self.review["refused_by_reason"] = dict(Counter(r.reason for r in self.refused))
         self.review["refused"] = len(self.refused)
 
@@ -204,7 +214,7 @@ def _option(
     elif not header and len(fits) == 1:
         result["inferred_unit"] = fits[0]
     else:
-        result["unit_choices"] = fits or possible
+        result["unit_choices"] = [u for u in possible if not fits or u in fits or u == header]
     return result
 
 
@@ -271,7 +281,6 @@ def _readings(
                     float(value),
                     quality,
                     source,
-                    "quality" in keys,
                 )
             )
         except RowRefusedError as exc:
@@ -293,10 +302,7 @@ def _readings(
             max(supplied).astimezone(zone).date() + timedelta(days=1), datetime.min.time(), zone
         ).astimezone(UTC)
         result.review["gap_intervals"] = (end - begin) // (minutes * MINUTE) - len(supplied)
-        hours = Counter(t.replace(minute=0) for t in supplied)
-        result.review["incomplete_hours"] = (end - begin) // HOUR - sum(
-            n * minutes == 60 for n in hours.values()
-        )
+        result.hours = (end - begin) // HOUR
     return days
 
 

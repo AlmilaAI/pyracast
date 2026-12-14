@@ -489,3 +489,16 @@ def test_cancel_wins_over_a_late_read_failure(
     assert row.file_bytes is None
     assert row.fenced_token
     assert not ProductionObservation.objects.exists()
+
+
+def test_refused_download_uses_the_readers_language(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, root = open_files(monkeypatch)
+    job = send(client, root, HISTORY.replace(b",10\n", b",=1+1\n"))
+    deliver(job["id"])
+    for language, header, reason in (
+        ("tr", "Sayfa,Sat\u0131r,Zaman,Ham değer,Gerekçe kodu,Gerekçe", "Formül hücresi"),
+        ("en", "Sheet,Row,Time,Raw value,Reason code,Reason", "Formula cell"),
+    ):
+        response: Any = client.get(f"{root}{job['id']}/refused.csv", HTTP_ACCEPT_LANGUAGE=language)
+        lines = b"".join(response.streaming_content).decode("utf-8-sig").splitlines()
+        assert lines == [header, f"CSV,2,2026-11-01 11:00,'=1+1,formula_cell,{reason}"]

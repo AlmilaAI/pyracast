@@ -108,7 +108,9 @@ for (const language of ["en", "tr"] as const) {
                 page.getByRole("button", { name, exact: true });
             const choose = button(tr ? "Dosya içe aktar" : "Import a file");
             await expect(choose).toBeVisible();
+            const picker = page.waitForEvent("filechooser");
             await choose.click();
+            expect((await picker).isMultiple()).toBe(false);
             const input = page.locator("input[type=file]");
             await expect(input).toHaveAttribute("accept", /\.xlsx/);
             await input.setInputFiles({
@@ -163,6 +165,12 @@ for (const language of ["en", "tr"] as const) {
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),
             ).toBeLessThanOrEqual(width);
+            if (width === 1280) {
+                const cancel = button(tr ? "İptal" : "Cancel");
+                expect((await confirm.boundingBox())?.y).toBe(
+                    (await cancel.boundingBox())?.y,
+                );
+            }
             await confirm.click();
             await expect(
                 page.getByText(
@@ -199,3 +207,29 @@ for (const language of ["en", "tr"] as const) {
         });
     }
 }
+
+test("a partial stop after worker retries keeps the saved count without blaming edits", async ({
+    page,
+}) => {
+    await signIn(page, { language: "en" });
+    await serveProduction(page, [{ can_edit: true }]);
+    await page.route("**/production/imports/", (route) =>
+        route.fulfill({
+            json: {
+                active: null,
+                latest: {
+                    id: 42,
+                    status: "stopped",
+                    stop_reason: "attempts_exhausted",
+                    review: {},
+                    progress: { written: 96 },
+                    has_refused_csv: false,
+                },
+            },
+        }),
+    );
+    await openPlant(page, "Production");
+    await expect(page.locator("#production-import")).toContainText(
+        "Import stopped after 96 values. Saved days remain. Upload the same file again to finish.",
+    );
+});

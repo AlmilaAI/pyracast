@@ -281,6 +281,7 @@
             "download": "Reddedilen satırları indir (CSV)",
             "dismiss": "Kapat"
         },
+        "failed_partial": "İçe aktarma {written, number} değerden sonra durdu. Kaydedilen günler korundu. Tamamlamak için aynı dosyayı yeniden yükleyin.",
         "stopped_partial": "Santral ayarları veya son kayıtlar değiştiği için içe aktarma {written, number} değerden sonra durdu. Kaydedilen günler korundu; tamamlamak için aynı dosyayı yeniden yükleyin.",
         "cancelled_partial": "İçe aktarma {written, number} değerden sonra iptal edildi. Kaydedilen günler korundu; tamamlamak için aynı dosyayı yeniden yükleyin.",
         "expired_partial": "İçe aktarma {written, number} değerden sonra sona erdi. Kaydedilen günler korundu; tamamlamak için aynı dosyayı yeniden yükleyin.",

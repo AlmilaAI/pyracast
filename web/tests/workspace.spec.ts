@@ -195,7 +195,10 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(1);
     await page.getByRole("button", { name: "Production", exact: true }).click();
-    await expect(page.locator("#production-import input")).toHaveCount(0);
+    await expect(page.locator("#production-import input")).toHaveValue("");
+    await expect(page.locator("#production-import .import-review")).toHaveCount(
+        0,
+    );
     expect(bodies[0]).toMatchObject({
         mounting_type: "fixed",
         inverter_capacity_mw: 4.25,
@@ -511,7 +514,10 @@ test("the outgoing production view's disclosures stay closed while the compariso
     const comparison = await holdNavigation(page, "production");
     await button("Comparison").click();
     await comparison.requested;
-    await expect(page.locator("#production-import input")).toHaveCount(0);
+    await expect(page.locator("#production-import input")).toHaveValue("");
+    await expect(page.locator("#production-import .import-review")).toHaveCount(
+        0,
+    );
     await comparison.release();
     await expect(page).toHaveURL(/\/production\/\?view=comparison$/);
     await expect(button("Comparison")).toHaveAttribute("aria-current", "page");

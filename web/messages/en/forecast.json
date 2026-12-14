@@ -281,6 +281,7 @@
             "download": "Download refused rows (CSV)",
             "dismiss": "Dismiss"
         },
+        "failed_partial": "Import stopped after {written, number} values. Saved days remain. Upload the same file again to finish.",
         "stopped_partial": "Import stopped after {written, number} values because plant settings or recent entries changed. Saved days remain; upload the same file again to finish.",
         "cancelled_partial": "Import cancelled after {written, number} values. Saved days remain; upload the same file again to finish.",
         "expired_partial": "Import expired after {written, number} values. Saved days remain; upload the same file again to finish.",

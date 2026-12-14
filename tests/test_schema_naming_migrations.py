@@ -663,6 +663,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "plants_plantregimeevidence",
         "plants_plantregimerow",
         "plants_productionimport",
+        "plants_productionimportjob",
     ):
         rows = after.pop(table)
         assert rows == [], table

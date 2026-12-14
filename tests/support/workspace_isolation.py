@@ -253,7 +253,9 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         expires_at=NOW + timedelta(days=1),
         available_at=NOW,
         review={"questions": [], "column_options": []},
-        refused_csv_gz=gzip.compress(f"row,reason\n2,{canary}value".encode()),
+        refused_csv_gz=gzip.compress(
+            f",2,2026-11-09 11:00,{canary}value,unreadable_value\n".encode()
+        ),
     )
     series = SeriesReads(system, plant, facts, Client())
     issue = series.issue(1)

@@ -107,6 +107,8 @@ def number(value: str, decimal_comma: bool) -> Decimal:
     value = value.strip()
     if value.startswith("="):
         raise RowRefusedError("formula_cell")
+    if decimal_comma and re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", value):
+        raise RowRefusedError("unreadable_value")
     if decimal_comma and "," in value:
         if not re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+", value):
             raise RowRefusedError("unreadable_value")
@@ -123,6 +125,8 @@ def timestamp(value: str, zone: ZoneInfo) -> datetime:
     value = value.strip()
     if value.startswith("="):
         raise RowRefusedError("formula_cell")
+    if value.endswith(("Z", "z")):
+        raise RowRefusedError("timezone_mismatch")
     try:
         if re.match(r"\d{2}\.\d{2}\.\d{4} ", value):
             value = f"{value[6:10]}-{value[3:5]}-{value[:2]}{value[10:]}"
@@ -133,11 +137,13 @@ def timestamp(value: str, zone: ZoneInfo) -> datetime:
             raise ValueError
     except ValueError as exc:
         raise RowRefusedError("unreadable_timestamp") from exc
+    if stamp.tzinfo is not None:
+        if stamp.astimezone(zone).utcoffset() != stamp.utcoffset():
+            raise RowRefusedError("timezone_mismatch")
+        return stamp.astimezone(UTC)
     local = stamp.replace(tzinfo=zone)
     if local.utcoffset() != local.replace(fold=1).utcoffset():
         raise RowRefusedError("ambiguous_local_time")
-    if stamp.tzinfo and (not stamp.utcoffset() or stamp.utcoffset() != local.utcoffset()):
-        raise RowRefusedError("timezone_mismatch")
     return local.astimezone(UTC)
 
 
@@ -155,7 +161,9 @@ def _checked_rows(rows: Iterable[tuple[int, Iterable[Any]]], sheet: str) -> Iter
             if len(cells) >= MAX_IMPORT_COLUMNS or len(value) > MAX_CELL_CHARS or "\0" in value:
                 raise FileRefused("file_limits")
             cells.append(value)
-        if any(c.strip() for c in cells):
+        while cells and not cells[-1].strip():
+            cells.pop()
+        if cells:
             yield Record(sheet, n, tuple(cells))
 
 
@@ -189,11 +197,7 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
         load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
     ) as book:
         for sheet in book.worksheets:
-            if (sheet.max_column or 0) > MAX_IMPORT_COLUMNS or (
-                sheet.max_row or 0
-            ) > MAX_IMPORT_ROWS + 1:
-                raise FileRefused("file_limits")
-            # The declared range may omit populated cells and rows.
+            # Formatting can inflate the declared range, and some writers understate it.
             sheet.reset_dimensions()
             yield _checked_rows(enumerate(sheet.values, 1), sheet.title)
 

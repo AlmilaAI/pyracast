@@ -82,7 +82,6 @@ def _refused_csv(rows: list[Refusal]) -> bytes | None:
         return None
     output = StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(("sheet", "row", "timestamp", "raw_value", "reason_code", "reason"))
     for r in rows:
         writer.writerow(
             (
@@ -91,10 +90,9 @@ def _refused_csv(rows: list[Refusal]) -> bytes | None:
                 _guarded(r.stamp),
                 _guarded(r.value),
                 r.reason,
-                r.reason.replace("_", " "),
             )
         )
-    data = gzip.compress(output.getvalue().encode("utf-8-sig"))
+    data = gzip.compress(output.getvalue().encode("utf-8"))
     if len(data) > 2 * 1024 * 1024:
         raise FileRefused("file_limits")
     return data

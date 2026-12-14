@@ -1708,22 +1708,6 @@ details details {
     min-height: 44px;
     padding-block: var(--space-2);
 }
-.import-picker {
-    position: relative;
-    justify-self: start;
-}
-.import-picker input[type="file"] {
-    cursor: pointer;
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-}
-.import-picker:focus-within {
-    outline: 2px solid currentColor;
-    outline-offset: 3px;
-}
 .import-facts,
 .import-controls {
     display: grid;
@@ -1752,15 +1736,13 @@ details details {
     flex-wrap: wrap;
 }
 .production-import .button,
-.production-import input[type="file"],
 .production-import select {
     min-width: 0;
     max-width: 100%;
     white-space: normal;
 }
 @media (min-width: 640px) {
-    .production-import > .button,
-    .import-review form .button {
+    .production-import > .button {
         justify-self: start;
     }
     .import-controls {

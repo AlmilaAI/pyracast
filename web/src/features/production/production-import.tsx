@@ -1,6 +1,12 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+    type ReactNode,
+    useEffect,
+    useEffectEvent,
+    useRef,
+    useState,
+} from "react";
 import type { PlantScope } from "@/lib/api";
 import { api, apiUrl } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
@@ -88,7 +94,7 @@ type Review = Partial<Record<(typeof counts)[number], number>> & {
     refusal_code?: string;
 };
 type Action =
-    | { kind: "idle" | "choosing" | "uploading" | "posting" | "downloading" }
+    | { kind: "idle" | "uploading" | "posting" | "downloading" }
     | { kind: "error"; text: string }
     | { kind: "stale" };
 
@@ -174,8 +180,8 @@ function ImportStatus({ job }: { job: Job }) {
             }
         }
         case "stopped":
-            if (job.stop_reason === "attempts_exhausted" && !written)
-                return t("failed");
+            if (job.stop_reason === "attempts_exhausted")
+                return written ? t("failed_partial", { written }) : t("failed");
             if (job.stop_reason === "revisions_changed" && !written)
                 return t("entries_changed");
             return written ? t("stopped_partial", { written }) : t("stopped");
@@ -192,7 +198,9 @@ function ReviewImport({
     disabled,
     write,
     submit,
+    children,
 }: {
+    children: ReactNode;
     job: Job;
     disabled: boolean;
     write: boolean;
@@ -383,20 +391,25 @@ function ReviewImport({
                             ))}
                         </fieldset>
                     )}
-                {write && !impossible && (
-                    <button
-                        type="submit"
-                        className="button"
-                        disabled={
-                            disabled ||
-                            !column ||
-                            (edge && !answers.timestamp_edge) ||
-                            (!unit && !answers.unit)
-                        }
-                    >
-                        {asking ? t("actions.update") : t("actions.confirm")}
-                    </button>
-                )}
+                <div className="import-controls">
+                    {write && !impossible && (
+                        <button
+                            type="submit"
+                            className="button"
+                            disabled={
+                                disabled ||
+                                !column ||
+                                (edge && !answers.timestamp_edge) ||
+                                (!unit && !answers.unit)
+                            }
+                        >
+                            {asking
+                                ? t("actions.update")
+                                : t("actions.confirm")}
+                        </button>
+                    )}
+                    {children}
+                </div>
             </form>
         </section>
     );
@@ -424,6 +437,7 @@ export function ProductionImport({
     const { write } = useWorkspaceCapabilities();
     const storageKey = `pyracast.dismissedImport.${scope.plant_id}`;
     const [hidden, setHidden] = useState(() => dismissed(storageKey));
+    const picker = useRef<HTMLInputElement>(null);
     const [action, setAction] = useState<Action>({ kind: "idle" });
     const reading = useApiQuery(importsPath, { path: scope });
     const { active, latest } = reading.data ?? {};
@@ -523,6 +537,53 @@ export function ProductionImport({
         }
     }
     const path = job?.id ? { ...scope, job_id: job.id } : null;
+    const controls = job && (
+        <>
+            {job.has_refused_csv && path && (
+                <button
+                    type="button"
+                    className="button secondary"
+                    disabled={working}
+                    onClick={() => void download(path.job_id)}
+                >
+                    {t("actions.download")}
+                </button>
+            )}
+            {active && write && path && (
+                <button
+                    type="button"
+                    className="button secondary"
+                    disabled={working}
+                    onClick={() =>
+                        void apply(
+                            api.post(`${jobPath}cancel/`, {
+                                path,
+                            }),
+                        )
+                    }
+                >
+                    {t("actions.cancel")}
+                </button>
+            )}
+            {!active && (
+                <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => {
+                        const id = String(job.id);
+                        setHidden(id);
+                        try {
+                            localStorage.setItem(storageKey, id);
+                        } catch {
+                            return;
+                        }
+                    }}
+                >
+                    {t("actions.dismiss")}
+                </button>
+            )}
+        </>
+    );
     return (
         <div className="production-import" id="production-import">
             {reading.loading && <p role="status">{t("loading")}</p>}
@@ -552,7 +613,7 @@ export function ProductionImport({
                         <div role="status">
                             <ImportStatus job={job} />
                         </div>
-                        {job.status === "review" && path && (
+                        {job.status === "review" && path ? (
                             <ReviewImport
                                 key={`${job.id}-${job.review_version}`}
                                 job={job}
@@ -574,89 +635,41 @@ export function ProductionImport({
                                               }),
                                     )
                                 }
-                            />
+                            >
+                                {controls}
+                            </ReviewImport>
+                        ) : (
+                            <div className="import-controls">{controls}</div>
                         )}
-                        <div className="import-controls">
-                            {job.has_refused_csv && path && (
-                                <button
-                                    type="button"
-                                    className="button secondary"
-                                    disabled={working}
-                                    onClick={() => void download(path.job_id)}
-                                >
-                                    {t("actions.download")}
-                                </button>
-                            )}
-                            {active && write && path && (
-                                <button
-                                    type="button"
-                                    className="button secondary"
-                                    disabled={working}
-                                    onClick={() =>
-                                        void apply(
-                                            api.post(`${jobPath}cancel/`, {
-                                                path,
-                                            }),
-                                        )
-                                    }
-                                >
-                                    {t("actions.cancel")}
-                                </button>
-                            )}
-                            {!active && (
-                                <button
-                                    type="button"
-                                    className="button secondary"
-                                    onClick={() => {
-                                        const id = String(job.id);
-                                        setHidden(id);
-                                        try {
-                                            localStorage.setItem(
-                                                storageKey,
-                                                id,
-                                            );
-                                        } catch {
-                                            return;
-                                        }
-                                    }}
-                                >
-                                    {t("actions.dismiss")}
-                                </button>
-                            )}
-                        </div>
                     </div>
                 )
             )}
-            {write &&
-                current &&
-                !active &&
-                reading.data &&
-                !working &&
-                (action.kind === "choosing" || action.kind === "error" ? (
-                    <label className="field">
-                        {t("hint")}
-                        <span className="button secondary import-picker">
-                            {t("choose")}
-                            <input
-                                type="file"
-                                accept=".csv,.xlsx"
-                                onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) upload(file);
-                                    e.target.value = "";
-                                }}
-                            />
-                        </span>
-                    </label>
-                ) : (
+            {write && current && !active && reading.data && !working && (
+                <>
                     <button
                         type="button"
                         className="button"
-                        onClick={() => setAction({ kind: "choosing" })}
+                        aria-describedby="import-hint"
+                        onClick={() => picker.current?.click()}
                     >
                         {t("choose")}
                     </button>
-                ))}
+                    <span id="import-hint" className="fine">
+                        {t("hint")}
+                    </span>
+                    <input
+                        ref={picker}
+                        hidden
+                        type="file"
+                        accept=".csv,.xlsx"
+                        onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) upload(file);
+                            e.target.value = "";
+                        }}
+                    />
+                </>
+            )}
         </div>
     );
 }

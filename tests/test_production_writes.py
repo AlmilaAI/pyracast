@@ -849,4 +849,5 @@ def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_af
         system, revised, [edit(hour_start, 1.5, minutes=30, revision_id=live_half["ids"][0])]
     )
     assert corrected["created"] == 1
-    assert write(system, revised, [edit(hour_start + half, 0.9, minutes=30)])["created"] == 1
+    second = write(system, revised, [edit(hour_start + half, 0.9, minutes=30)])
+    assert second["created"] == 1

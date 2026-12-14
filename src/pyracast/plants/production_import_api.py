@@ -1,9 +1,13 @@
-from gzip import GzipFile
-from io import BytesIO
+import csv
+import gzip
+from collections.abc import Iterator
+from io import BytesIO, StringIO
+from itertools import batched
 from typing import Any
 
 from django.db.models import BooleanField, Case, QuerySet, Value, When
-from django.http import FileResponse, Http404
+from django.http import Http404, StreamingHttpResponse
+from django.utils.translation import gettext
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -218,21 +222,62 @@ class CsvNegotiation(DefaultContentNegotiation):
         ]
 
 
+def refusal_reasons() -> dict[str, str]:
+    return {
+        "unreadable_timestamp": gettext("Unreadable time"),
+        "unreadable_value": gettext("Unreadable value"),
+        "formula_cell": gettext("Formula cell"),
+        "mixed_status": gettext("Mixed statuses in one hour"),
+        "invalid_status_or_source": gettext("Unreadable status or source"),
+        "off_grid_timestamp": gettext("Not on interval grid"),
+        "timezone_mismatch": gettext("Wrong time zone"),
+        "ambiguous_local_time": gettext("Ambiguous daylight-saving time"),
+        "conflicting_duplicate": gettext("Conflicting duplicate time"),
+        "interval_not_ended": gettext("Interval not ended yet"),
+        "uncovered_capacity_date": gettext("Date before plant capacity"),
+        "below_zero": gettext("Below zero"),
+        "exceeds_capacity": gettext("Above plant capacity"),
+        "partial_interval_overlap": gettext("Partially overlaps saved hour"),
+    }
+
+
+def _download(data: bytes, header: list[str], reasons: dict[str, str]) -> Iterator[str]:
+    output = StringIO(newline="")
+    output.write("\ufeff")
+    writer = csv.writer(output)
+    writer.writerow(header)
+    with gzip.open(BytesIO(data), "rt", encoding="utf-8", newline="") as rows:
+        for batch in batched(csv.reader(rows), 256, strict=False):
+            writer.writerows([*row, reasons[row[-1]]] for row in batch)
+            yield output.getvalue()
+            output.seek(0)
+            output.truncate()
+
+
 class RefusedRowsView(ImportView):
     content_negotiation_class = CsvNegotiation
 
     @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
-    def get(self, request: Request, **_kwargs: Any) -> FileResponse:
+    def get(self, request: Request, **_kwargs: Any) -> StreamingHttpResponse:
         plant = self.authorized_plant()
         job = ProductionImportJob.objects.only("refused_csv_gz").get(
             pk=self.kwargs["job_id"], plant=plant
         )
         if not job.refused_csv_gz:
             raise Http404
-        return FileResponse(
-            GzipFile(fileobj=BytesIO(bytes(job.refused_csv_gz)), mode="rb"),
-            as_attachment=True,
-            filename="refused.csv",
+        header = [
+            gettext("Sheet"),
+            gettext("Row"),
+            gettext("Time"),
+            gettext("Raw value"),
+            gettext("Reason code"),
+            gettext("Reason"),
+        ]
+        return StreamingHttpResponse(
+            _download(bytes(job.refused_csv_gz), header, refusal_reasons()),
             content_type="text/csv; charset=utf-8",
-            headers={"Cache-Control": "private, no-store"},
+            headers={
+                "Cache-Control": "private, no-store",
+                "Content-Disposition": 'attachment; filename="refused.csv"',
+            },
         )
