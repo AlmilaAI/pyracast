@@ -764,7 +764,10 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
             if tr
             else "End the active support visit before inspecting code holders."
         ) in refusal.content.decode()
-        assert holder not in session.get(url).content.decode()
+        page = session.get(url)
+        assert page.status_code == 200
+        assert holder not in page.content.decode()
+        assert b'value="epias_connect"' not in page.content
         for action in ("epias_connect", "epias_connect_proposal", "epias_reconnect"):
             response = session.post(
                 url,
@@ -782,3 +785,10 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
                 else "End the active support visit before connecting a market code."
             ) in response.content.decode()
     assert plant_code_state(plant).proposal.state == "not_found"
+
+    proposal.outcome = "failed"
+    proposal.save(update_fields=("outcome",))
+    retry_page = client.get(url)
+    assert retry_page.status_code == 200
+    assert retry_page.content.count(b'value="epias_retry"') == 1
+    assert holder not in retry_page.content.decode()
