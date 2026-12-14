@@ -38,6 +38,7 @@ import {
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { plantMidnight } from "@/lib/outage-days";
+import { Cutoff } from "./cutoff";
 import { ProposalReason } from "./proposal-reason";
 import { isPartial, type Effect } from "@/lib/outages";
 import {
@@ -326,6 +327,7 @@ function StationChoice({
 }
 
 export function OutageFields({
+    morningUpdate,
     outage,
     candidate,
     timezone,
@@ -337,6 +339,7 @@ export function OutageFields({
     onConfirmDecimal,
 }: {
     outage?: Outage;
+    morningUpdate?: string;
     candidate?: { starts_at: string; ends_at: string | null; title: string };
     timezone: string;
     ceilings?: Ceilings;
@@ -452,7 +455,9 @@ export function OutageFields({
                             onEdit={edit("ends")}
                         />
                     </div>
-                    {!candidate && <p className="fine">{t("backdateHelp")}</p>}
+                    {!candidate && (
+                        <Cutoff lead={t("backdateHelp")} time={morningUpdate} />
+                    )}
                 </>
             ) : (
                 <div className="form-grid">
@@ -548,6 +553,7 @@ export function OutageFields({
 }
 
 export function OutageEditor({
+    morningUpdate,
     outage,
     stale,
     timezone,
@@ -560,6 +566,7 @@ export function OutageEditor({
     onClose,
 }: {
     outage?: Outage;
+    morningUpdate?: string;
     stale: Stale | null;
     timezone: string;
     ceilings?: Ceilings;
@@ -659,6 +666,7 @@ export function OutageEditor({
             >
                 {!direct && <ProposalReason />}
                 <OutageFields
+                    morningUpdate={morningUpdate}
                     outage={outage}
                     timezone={timezone}
                     ceilings={ceilings}

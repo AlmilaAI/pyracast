@@ -221,6 +221,7 @@ export function PlantWorkspace({
                                 />
                             ) : (
                                 <ForecastSection
+                                    onChanged={changed}
                                     scope={scope}
                                     timezone={timezone}
                                     configurationId={configuration?.id}

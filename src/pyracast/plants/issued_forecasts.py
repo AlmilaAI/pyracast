@@ -93,7 +93,7 @@ def _eligible_issues(
 
 
 def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    return issues.select_related("capacity").annotate(
+    return issues.select_related("capacity", "facts").annotate(
         pinned_rows=capacity_rows_subquery(OuterRef("capacity_id"))
     )
 

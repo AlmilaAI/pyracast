@@ -5,7 +5,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.notifications.event_messages import plant_name
 from pyracast.notifications.formats import utc_offset
-from pyracast.notifications.links import plant_url
+from pyracast.notifications.links import outages_url, plant_url
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.reminder_slot import edition
 from pyracast.notifications.rendering import (
@@ -46,6 +46,7 @@ def forecast_mail(delivery: NotificationDelivery) -> ForecastMail:
     return ForecastMail(
         footer=reminder_footer(delivery),
         plant_url=plant_url(delivery.schedule.region),
+        outages_url=outages_url(delivery.schedule.region),
         edition=edition(delivery),
         due_line=due_line(delivery),
     )

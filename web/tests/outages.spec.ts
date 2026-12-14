@@ -62,6 +62,7 @@ async function workspace(
     let createdUnder: string | undefined;
     let creations = 0;
     let outageReads = 0;
+    let partialReads = 0;
     let conflict = false;
     let dropAnswer: (() => void) | null = null;
     const proposals: unknown[] = [];
@@ -149,11 +150,20 @@ async function workspace(
                 processed_through: null,
             });
         else if (path.endsWith("/outages/") && method === "GET") {
-            outageReads++;
-            const results = incident
-                ? [{ ...incident, pending_request_id: null }]
-                : [];
+            const openOnly =
+                new URL(route.request().url()).searchParams.get("scope") ===
+                "open_partial";
+            if (openOnly) partialReads++;
+            else outageReads++;
+            const results =
+                incident &&
+                (!openOnly ||
+                    (incident.status === "active" &&
+                        isPartialEffect(incident.effect)))
+                    ? [{ ...incident, pending_request_id: null }]
+                    : [];
             data = answer("IncidentPage", {
+                morning_update: "08:40",
                 results,
                 count: results.length,
                 next: null,
@@ -314,6 +324,7 @@ async function workspace(
     await page.getByRole("button", { name: /Outage plant/ }).click();
     return {
         reads: () => outageReads,
+        partialReads: () => partialReads,
         proposals: () => proposals,
         incident: () => incident,
         creations: () => creations,
@@ -355,6 +366,7 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     page,
 }) => {
     const state = await workspace(page);
+    await expect.poll(state.partialReads).toBe(1);
     expect(state.reads()).toBe(0);
     await create(page);
     expect(state.incident()).toMatchObject({
@@ -1025,7 +1037,7 @@ test("the outage form says how to record faults, stations coming back and the pa
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const backdate =
-        "Enter the day the fault began, even if it was weeks ago. From the next forecast update, the loss is counted from that day.";
+        "Enter the day the fault began, even if it was weeks ago. Changes recorded by 08:40 count in that morning's forecast. Later changes count the next morning.";
     await expect(page.getByText(backdate, { exact: true })).toHaveCount(0);
     await page.getByLabel("Effect").selectOption("stations_out");
     await expect(

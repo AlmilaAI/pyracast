@@ -297,13 +297,11 @@ for (const [language, width, role] of [
             const reads = data.reads;
             await still.click();
             await expect(
-                region
-                    .getByRole("status")
-                    .filter({
-                        hasText: en
-                            ? "Still recorded as open. We keep asking until it is back in service."
-                            : "Kayıt açık kalmaya devam ediyor. Yeniden devreye girene kadar sormaya devam edeceğiz.",
-                    }),
+                region.getByRole("status").filter({
+                    hasText: en
+                        ? "Still recorded as open. We keep asking until it is back in service."
+                        : "Kayıt açık kalmaya devam ediyor. Yeniden devreye girene kadar sormaya devam edeceğiz.",
+                }),
             ).toBeFocused();
             expect(data.reads).toBeGreaterThan(reads);
             expect(data.writes).toEqual([]);

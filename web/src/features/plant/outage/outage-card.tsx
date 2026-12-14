@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
 import { DisplayError } from "@/lib/api/errors";
-import { toPlantInput } from "@/lib/format/time";
+import { plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -165,19 +165,24 @@ export function OutageCard({
                     >
                         {direct ? t("editReport") : proposals("proposeUpdate")}
                     </button>
-                    {outage.status === "active" && (
-                        <button
-                            className="button secondary"
-                            data-opens="resolve"
-                            data-outage={outage.id}
-                            disabled={!controls.acts}
-                            onClick={() => onOpen("resolve")}
-                        >
-                            {direct
-                                ? t("resolveOutage")
-                                : proposals("proposeResolution")}
-                        </button>
-                    )}
+                    {outage.status === "active" &&
+                        (!isPartial(outage.effect) ||
+                            toPlantInput(outage.starts_at, timezone).slice(
+                                0,
+                                10,
+                            ) < plantDay(timezone)) && (
+                            <button
+                                className="button secondary"
+                                data-opens="resolve"
+                                data-outage={outage.id}
+                                disabled={!controls.acts}
+                                onClick={() => onOpen("resolve")}
+                            >
+                                {direct
+                                    ? t("resolveOutage")
+                                    : proposals("proposeResolution")}
+                            </button>
+                        )}
                 </div>
             )}
             {resolving && (

@@ -3,10 +3,10 @@ from datetime import datetime
 from math import isfinite
 from typing import Any
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.forecasts.faults import decoding
-from pyracast.incidents.models import IncidentRevision, OutageEffect
+from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision, OutageEffect
 
 
 @dataclass(frozen=True)
@@ -147,11 +147,29 @@ def select_incidents(
     """The newest revision of each outage recorded by `known_at` that overlaps [start, end);
     cancelled outages are dropped."""
     _require_aware_range(start, end, known_at)
+    # A damaged, retired snapshot cannot affect this range. Only its own revision
+    # can prove that, never a later correction or cancellation.
+    retired = Q(revision=F("incident__revision")) & (
+        Q(incident__cancelled_at__isnull=False) | Q(incident__ends_at__lte=start)
+    )
     return tuple(
         _evidence(revision)
-        for revision in _newest_revisions(plant_id, known_at)
+        for revision in _newest_revisions(plant_id, known_at).exclude(retired)
         if _active_within(revision, start, end)
     )
+
+
+def open_partial_effects_known_at(plant_id: int, known_at: datetime) -> tuple[str, ...]:
+    if known_at.utcoffset() is None:
+        raise ValueError("An aware instant is required.")
+    effects: set[OutageEffect] = set()
+    for revision in _newest_revisions(plant_id, known_at):
+        with decoding("incident_revision", revision.pk):
+            data = _recorded(revision)
+            if _moment(data["cancelled_at"]) is not None or _moment(data["ends_at"]) is not None:
+                continue
+            effects.add(_effect(data["effect"]))
+    return tuple(effect.value for effect in PARTIAL_EFFECTS if effect in effects)
 
 
 def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:

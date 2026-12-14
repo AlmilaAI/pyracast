@@ -16,6 +16,10 @@ def day_text(day: date) -> str:
     return date_format(day, pgettext("forecast mail day", "D j M Y"))
 
 
+def assumed_day(day: date) -> str:
+    return date_format(day, pgettext("forecast mail assumed day", "j M Y"))
+
+
 def subject_day(day: date) -> str:
     return date_format(day, pgettext("forecast mail subject day", "D j M"))
 
@@ -47,6 +51,12 @@ def _rounded_number(value: float, scale: int, decimals: int) -> Decimal:
     quantum = Decimal(1).scaleb(-decimals)
     with localcontext(prec=max(28, stored.adjusted() + decimals + 2)):
         return stored.quantize(quantum, ROUND_HALF_UP) + 0
+
+
+def panel_power_number(value_mw: float, *, scale: int = 1, decimals: int = 2) -> str:
+    rounded = _rounded_number(value_mw, scale, max(decimals, 2))
+    fraction = format(rounded, "f").partition(".")[2].rstrip("0")
+    return number_format(rounded, decimal_pos=len(fraction), force_grouping=True)
 
 
 def with_edition(subject: str, edition: str | None) -> str:

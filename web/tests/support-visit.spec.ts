@@ -377,6 +377,20 @@ async function serveWorkspaceScreens(page: Page) {
                               : last === "outages"
                                 ? {
                                       ...snapshot.outages,
+                                      ...(url.searchParams.get("scope") ===
+                                      "open_partial"
+                                          ? paged(
+                                                snapshot.outages.results.filter(
+                                                    (row) =>
+                                                        row.status ===
+                                                            "active" &&
+                                                        (row.effect ===
+                                                            "stations_out" ||
+                                                            row.effect ===
+                                                                "reduced_capacity"),
+                                                ),
+                                            )
+                                          : {}),
                                       proposal_unavailable_reason:
                                           "pending_request_limit",
                                   }

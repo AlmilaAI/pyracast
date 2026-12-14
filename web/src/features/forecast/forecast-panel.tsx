@@ -4,7 +4,7 @@ import { formatForecastReason } from "@/features/plant/forecast-notice";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { useLocale, useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { CheckboxField } from "@/ui/form";
 import {
@@ -21,7 +21,13 @@ import {
     type ScenarioNames,
 } from "./panel/model";
 
-export function ForecastPanel({ forecast }: { forecast: Forecast }) {
+export function ForecastPanel({
+    forecast,
+    afterSummary,
+}: {
+    forecast: Forecast;
+    afterSummary?: ReactNode;
+}) {
     const t = useTranslations("Forecast");
     const locale = useLocale();
     const config = useTranslations("PlantConfiguration");
@@ -33,28 +39,31 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
     const day = shownDay(forecast);
     if (day.kind === "none")
         return (
-            <ForecastHeading date={forecast.date}>
-                {forecast.forecast_reasons.length ? (
-                    forecast.forecast_reasons.map((reason) => (
-                        <ForecastNoticeLine
-                            key={reason.code}
-                            reason={reason}
-                            text={formatForecastReason(
-                                config,
-                                onboarding,
-                                reason,
-                                {
-                                    locale,
-                                    canWrite,
-                                    surface: "forecast",
-                                },
-                            )}
-                        />
-                    ))
-                ) : (
-                    <p>{t("no_forecast_for_this_day_yet")}</p>
-                )}
-            </ForecastHeading>
+            <>
+                <ForecastHeading date={forecast.date}>
+                    {forecast.forecast_reasons.length ? (
+                        forecast.forecast_reasons.map((reason) => (
+                            <ForecastNoticeLine
+                                key={reason.code}
+                                reason={reason}
+                                text={formatForecastReason(
+                                    config,
+                                    onboarding,
+                                    reason,
+                                    {
+                                        locale,
+                                        canWrite,
+                                        surface: "forecast",
+                                    },
+                                )}
+                            />
+                        ))
+                    ) : (
+                        <p>{t("no_forecast_for_this_day_yet")}</p>
+                    )}
+                </ForecastHeading>
+                {afterSummary}
+            </>
         );
     const figure = day.kind === "issued" ? day.result : day.value;
     const scenario =
@@ -90,6 +99,7 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
                     rows={day.value.intervals ?? []}
                 />
             )}
+            {afterSummary}
             <CheckboxField
                 label={t("show_full_day")}
                 checked={showFullDay}

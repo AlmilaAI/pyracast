@@ -455,7 +455,7 @@
         "firstDayOut": "First day out",
         "backInServiceOptional": "Back in service on (optional)",
         "backInService": "Back in service on",
-        "backdateHelp": "Enter the day the fault began, even if it was weeks ago. From the next forecast update, the loss is counted from that day.",
+        "backdateHelp": "Enter the day the fault began, even if it was weeks ago.",
         "stationCountMissing": "Enter the number of inverter stations under Capacity first.",
         "stationCountMissingViewer": "Ask the workspace administrator to enter the station count.",
         "panelsHelp": "Enter the total panel capacity still in service, counting every fault on those days. If it changes, end this outage and record the new total from that day.",
@@ -985,5 +985,26 @@
         "ended": "Support visit ended.",
         "leaveFailed": "Could not leave the visit",
         "console": "Back to console"
+    },
+    "OutageTiming": {
+        "cutoffHelp": "Changes recorded by {time} count in that morning's forecast. Later changes count the next morning."
+    },
+    "OpenLosses": {
+        "heading": "Recorded as out of service",
+        "stationsQuestion": "{count, plural, one {Inverter station {numbers} out since {day}. Still out?} other {Inverter stations {numbers} out since {day}. Still out?}}",
+        "panelsQuestion": "{panels} of panel capacity in service since {day}. Still reduced?",
+        "stillSo": "Still so",
+        "stillOpenConfirmed": "Still recorded as open. We keep asking until it is back in service.",
+        "alreadyUpdated": "This record was already updated.",
+        "backInService": "Back in service",
+        "proposeReturn": "Propose return",
+        "backInServiceOn": "Back in service on",
+        "saveReturn": "Save return",
+        "sendProposal": "Send proposal",
+        "returnRecorded": "Return recorded.",
+        "close": "Close",
+        "returnFromTomorrow": "Recorded from today. You can report its return from tomorrow.",
+        "viewerApprovalHelp": "Proposals count once a workspace administrator approves them.",
+        "invalidReturn": "Choose a valid return day."
     }
 }

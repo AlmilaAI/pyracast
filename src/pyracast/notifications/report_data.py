@@ -4,6 +4,9 @@ from datetime import date, datetime, timedelta
 from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
+from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
+from pyracast.incidents.evidence import open_partial_effects_known_at
+from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import (
@@ -35,6 +38,8 @@ class ReportContext(TypedDict):
     timezone: str
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
+    assumed_state: dict[str, object] | None
+    open_losses: list[str]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
@@ -122,7 +127,16 @@ def report_context(
         if plant is not None
         else display_units_for(None, None)
     )
+    issued = days.get(tomorrow)
+    losses: list[str] = []
+    if plant is not None:
+        try:
+            losses = list(open_partial_effects_known_at(plant.pk, known_at))
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant.pk, tomorrow, "open_losses", damage)
     context = ReportContext(
+        assumed_state=assumed_state_payload(issued.issue) if issued else None,
+        open_losses=losses,
         plant_id=plant.pk if plant is not None else None,
         plant_name=plant.name if plant is not None else delivery.schedule.region.name,
         timezone=timezone,

@@ -13,6 +13,13 @@ is in [outage-detection.md](outage-detection.md).
   [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the second figure:
   [forecast-and-comparison.md](forecast-and-comparison.md).
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
+- Forecast (today and later) and Outages ask about each active, open partial outage. The list filters
+  before paging. “Still so” reads the record again and acknowledges that revision only on this visit.
+  It writes nothing. The question returns on the next visit.
+- Administrators record a return and viewers can propose one for approval. The question remains until
+  the record closes. The form defaults to today in plant time. A loss beginning today can first be
+  reported back tomorrow because partial outages cover whole days. The morning cutoff comes from the
+  forecast clock (05:40 UTC, 08:40 in Istanbul). Later changes wait for the next morning update.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.
   Reviewed candidates never change.
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on the days that

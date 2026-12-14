@@ -25,7 +25,14 @@
         "collected_at": "Tahmin verisi: {time}",
         "stale_reason": {
             "collection_overdue": "Daha yeni tahmin verisi alınamadı."
-        }
+        },
+        "assumes": "Varsayım: {state}",
+        "apartFromOutage": "Kayıtlı tam kesinti dışında: {state}",
+        "stateSince": "{state}, {day} tarihinden beri",
+        "wholeWithStations": "santralin tamamı devrede ({count} inverter istasyonu, {panels} panel gücü)",
+        "wholePanels": "santralin tamamı devrede ({panels} panel gücü)",
+        "inServiceWithStations": "{count} inverter istasyonundan {working} tanesi ve {panels} panel gücü devrede",
+        "panelsInService": "{panels} panel gücü devrede"
     },
     "ForecastIntervals": {
         "model_forecast": "Model tahmini",

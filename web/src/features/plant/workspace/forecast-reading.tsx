@@ -1,4 +1,5 @@
 "use client";
+import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { Forecast, PlantScope } from "@/lib/api";
 import { useApiQuery, type Loaded } from "@/lib/api/query";
@@ -32,14 +33,25 @@ export function useForecastRead(
     );
 }
 
-export function PlantForecast({ resource }: { resource?: Loaded<Forecast> }) {
+export function PlantForecast({
+    resource,
+    afterSummary,
+}: {
+    resource?: Loaded<Forecast>;
+    afterSummary?: ReactNode;
+}) {
     const t = useTranslations("PlantWorkspace");
     const loading = t("loadingGeneration");
     return (
         <section className="panel">
             {resource ? (
                 <Resource resource={resource} loading={loading}>
-                    {(forecast) => <ForecastPanel forecast={forecast} />}
+                    {(forecast) => (
+                        <ForecastPanel
+                            forecast={forecast}
+                            afterSummary={afterSummary}
+                        />
+                    )}
                 </Resource>
             ) : (
                 <p role="status">{loading}</p>

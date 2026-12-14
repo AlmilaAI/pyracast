@@ -5,13 +5,18 @@ from zoneinfo import ZoneInfo
 
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
+from pyracast.incidents.models import OutageEffect
+from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.formats import (
+    assumed_day,
     day_text,
     energy_number,
     file_name,
     long_day,
     moment_text,
+    panel_power_number,
     subject_day,
     utc_offset,
     with_edition,
@@ -37,6 +42,7 @@ class ForecastMail:
     plant_url: str
     edition: str | None = None
     due_line: str = ""
+    outages_url: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -91,8 +97,73 @@ def _gap(shown: Figure) -> str:
     return _("No forecast data for this day.")
 
 
-def _day(day: ReportDay, word: str, units: DisplayUnits) -> dict[str, object]:
+def _assumption(state: AssumedState, units: DisplayUnits, stopped: bool) -> str:
+    number = panel_power_number(
+        state.panels_mwp, scale=units.scale, decimals=units.summary_decimals
+    )
+    panels = f"{number}{NBSP}{units.dc_power}"
+    count = state.station_count
+    if state.whole_plant and not stopped:
+        if count is None:
+            detail = _("whole plant in service (%(panels)s of panel capacity)")
+        else:
+            detail = ngettext(
+                "whole plant in service (%(count)d inverter station, %(panels)s of panel capacity)",
+                "whole plant in service (%(count)d inverter stations, "
+                "%(panels)s of panel capacity)",
+                count,
+            )
+    elif count is None:
+        detail = _("%(panels)s of panel capacity in service")
+    else:
+        detail = ngettext(
+            "%(working)d of %(count)d inverter station and %(panels)s of panel capacity in service",
+            "%(working)d of %(count)d inverter stations and "
+            "%(panels)s of panel capacity in service",
+            count,
+        )
+    text = detail % {"count": count, "working": state.stations_in_service, "panels": panels}
+    if state.since:
+        text = _("%(state)s, since %(day)s") % {"state": text, "day": assumed_day(state.since)}
+    prefix = (
+        _("Apart from the recorded full outage: %(state)s") if stopped else _("Assumes: %(state)s")
+    )
+    return prefix % {"state": text}
+
+
+def _loss_prompt(effects: tuple[str, ...], mail: ForecastMail) -> dict[str, object]:
+    lines = []
+    if OutageEffect.STATIONS_OUT in effects:
+        lines.append(
+            _(
+                "Inverter stations are recorded as out. If they are back in service, "
+                "record the return day in Pyracast."
+            )
+        )
+    if OutageEffect.REDUCED_CAPACITY in effects:
+        lines.append(
+            _(
+                "Less panel capacity in service is recorded. If full capacity is back in service, "
+                "record the return day in Pyracast."
+            )
+        )
+    return {
+        "loss_lines": lines,
+        "outages_label": _("Update outages in Pyracast"),
+        "outages_url": mail.outages_url,
+    }
+
+
+def _day(
+    day: ReportDay, word: str, units: DisplayUnits, state: AssumedState | None
+) -> dict[str, object]:
     shown = figure(day)
+    notes = _notes(shown, units, NBSP)
+    text_notes = _notes(shown, units, " ")
+    if state:
+        line = _assumption(state, units, shown.outage == "included")
+        notes.append(line)
+        text_notes.append(line.replace(NBSP, " "))
     return {
         "word": word,
         "date": day_text(day.day),
@@ -100,8 +171,8 @@ def _day(day: ReportDay, word: str, units: DisplayUnits) -> dict[str, object]:
         if shown.value is None
         else energy_number(shown.value, scale=units.scale, decimals=units.summary_decimals),
         "gap": "" if shown.value is not None else _gap(shown),
-        "notes": _notes(shown, units, NBSP),
-        "text_notes": _notes(shown, units, " "),
+        "notes": notes,
+        "text_notes": text_notes,
     }
 
 
@@ -115,8 +186,11 @@ def _data_line(slot_at: datetime | None, timezone: str) -> str:
     }
 
 
-def render_no_forecast(plant: str, tomorrow: date, mail: ForecastMail) -> dict[str, str]:
+def render_no_forecast(
+    plant: str, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
+) -> dict[str, str]:
     context = {
+        **_loss_prompt(open_losses, mail),
         "subject": no_forecast_subject(plant, tomorrow, mail.edition),
         "heading": text_heading(plant),
         "kind": _("Generation forecast"),
@@ -144,18 +218,21 @@ def render_forecast(
     report = present_report(report_context, prepared_at=prepared_at, stale=stale)
     today, tomorrow = report.days
     if all(figure(day).gap == "missing" for day in report.days):
-        rendered = render_no_forecast(report.plant_name, tomorrow.day, mail)
+        rendered = render_no_forecast(report.plant_name, tomorrow.day, mail, report.open_losses)
         return {"format": PreparedMessageFormat.XLSX, **rendered}
     subject = _subject(report, figure(tomorrow), mail.edition)
     shared_slot = report.shared_slot_at
     days = [
         {
-            **_day(day, label, report.display_units),
+            **_day(
+                day, label, report.display_units, report.assumed_state if day is tomorrow else None
+            ),
             "data_line": _data_line(day.slot_at, report.timezone) if shared_slot is None else "",
         }
         for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))
     ]
     template_context = {
+        **_loss_prompt(report.open_losses, mail),
         "subject": subject,
         "heading": text_heading(report.plant_name),
         "kind": _("Generation forecast"),

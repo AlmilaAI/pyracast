@@ -8,6 +8,8 @@
     "onDemand": {
         "PendingPlantSummary": 8189,
         "Outages": 20482,
+        "OpenLossCheck": 6104,
+        "submitOutageChange": 1212,
         "OutageCard": 5424,
         "OutageCandidates": 10645,
         "ProductionSection": 35257,
@@ -18,8 +20,8 @@
         "RegimeSection": 29303,
         "PlantOnboarding": 43165,
         "copyState": 7747,
-        "english": 81697,
-        "turkish": 88385
+        "english": 83212,
+        "turkish": 90030
     },
     "otherOnDemand": 36137
 }

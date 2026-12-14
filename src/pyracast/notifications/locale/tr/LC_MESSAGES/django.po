@@ -20,6 +20,10 @@ msgstr "%(date)s: tahmin verisi yok."
 msgid "%(date)s: the recorded outage is not included."
 msgstr "%(date)s: kayıtlı kesinti dahil değildir."
 
+#, python-format
+msgid "%(panels)s of panel capacity in service"
+msgstr "%(panels)s panel gücü devrede"
+
 msgid "%(plant)s is approved"
 msgstr "%(plant)s onaylandı"
 
@@ -49,14 +53,40 @@ msgid "%(plant)s: no forecast for %(date)s"
 msgstr "%(plant)s: %(date)s tahmini hazırlanamadı"
 
 #, python-format
+msgid "%(state)s, since %(day)s"
+msgstr "%(state)s, %(day)s tarihinden beri"
+
+#, python-format
 msgid "%(subject)s (%(clock)s edition)"
 msgstr "%(subject)s (%(clock)s gönderimi)"
+
+#, python-format
+msgid ""
+"%(working)d of %(count)d inverter station and %(panels)s of panel capacity "
+"in service"
+msgid_plural ""
+"%(working)d of %(count)d inverter stations and %(panels)s of panel capacity "
+"in service"
+msgstr[0] ""
+"%(count)d inverter istasyonundan %(working)d tanesi ve %(panels)s panel gücü"
+" devrede"
+msgstr[1] ""
+"%(count)d inverter istasyonundan %(working)d tanesi ve %(panels)s panel gücü"
+" devrede"
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
 
+#, python-format
+msgid "Apart from the recorded full outage: %(state)s"
+msgstr "Kayıtlı tam kesinti dışında: %(state)s"
+
 msgid "Approved at"
 msgstr "Onay zamanı"
+
+#, python-format
+msgid "Assumes: %(state)s"
+msgstr "Varsayım: %(state)s"
 
 msgid "Correct the details and send the plant for approval again."
 msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
@@ -137,6 +167,20 @@ msgstr "Saatlik değerler ekteki Excel dosyasındadır."
 #, python-format
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+
+msgid ""
+"Inverter stations are recorded as out. If they are back in service, record "
+"the return day in Pyracast."
+msgstr ""
+"Devre dışı inverter istasyonları kayıtlı. Yeniden devreye girdilerse dönüş "
+"gününü Pyracast'te kaydedin."
+
+msgid ""
+"Less panel capacity in service is recorded. If full capacity is back in "
+"service, record the return day in Pyracast."
+msgstr ""
+"Devrede daha az panel gücü kaydı açık. Tam kapasite yeniden devreye girdiyse"
+" dönüş gününü Pyracast'te kaydedin."
 
 msgid "Newer forecast data was not available."
 msgstr "Daha yeni tahmin verisi alınamadı."
@@ -236,6 +280,9 @@ msgstr "Yarın"
 msgid "Unit"
 msgstr "Birim"
 
+msgid "Update outages in Pyracast"
+msgstr "Kesintileri Pyracast'te güncelle"
+
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"
 
@@ -252,6 +299,10 @@ msgstr "dd.mm.yyyy"
 msgid "forecast email settings"
 msgstr "tahmin e-postası ayarları"
 
+msgctxt "forecast mail assumed day"
+msgid "j M Y"
+msgstr "j F Y"
+
 msgctxt "forecast mail time"
 msgid "j M Y, H:i"
 msgstr "j F Y, H:i"
@@ -259,3 +310,21 @@ msgstr "j F Y, H:i"
 msgctxt "forecast mail sentence day"
 msgid "l j F Y"
 msgstr "j F Y l"
+
+#, python-format
+msgid ""
+"whole plant in service (%(count)d inverter station, %(panels)s of panel "
+"capacity)"
+msgid_plural ""
+"whole plant in service (%(count)d inverter stations, %(panels)s of panel "
+"capacity)"
+msgstr[0] ""
+"santralin tamamı devrede (%(count)d inverter istasyonu, %(panels)s panel "
+"gücü)"
+msgstr[1] ""
+"santralin tamamı devrede (%(count)d inverter istasyonu, %(panels)s panel "
+"gücü)"
+
+#, python-format
+msgid "whole plant in service (%(panels)s of panel capacity)"
+msgstr "santralin tamamı devrede (%(panels)s panel gücü)"

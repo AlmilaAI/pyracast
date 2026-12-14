@@ -401,3 +401,80 @@ def test_return_and_concurrent_morning_claim_pin_assumed_state(morning: Morning)
     assert after.since == TODAY
     assert after.panels_mwp == 100
     assert assumed_state_for_issue(previous) == before
+
+
+def test_invalid_loss_period_effect_or_coverage_cannot_describe_a_forecast(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.forecasts.faults import DamagedStoredDataError
+    from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+
+    record = loss(series_reads.system, series_reads.plant, NOW.date(), panels=70)
+    issue = pinned(series_reads.issue(1), record)
+    revision = record.revisions.get()
+    snapshot = revision.snapshot
+    for damage in (
+        {"cancelled_at": NOW.isoformat()},
+        {"ends_at": snapshot["starts_at"]},
+        {"available_dc_mw": None},
+        {"stations_out": [3]},
+    ):
+        stored_again(revision, snapshot={**snapshot, **damage})
+        with pytest.raises(DamagedStoredDataError):
+            assumed_state_for_issue(issue)
+    stored_again(revision, snapshot=snapshot)
+    issue.target_date = NOW.date()
+    state = assumed_state_for_issue(issue)
+    assert state
+    assert state.since == NOW.date()
+    issue.facts.history_from = NOW.date() + DAY
+    with pytest.raises(DamagedStoredDataError):
+        assumed_state_for_issue(issue)
+
+
+def test_open_losses_need_an_unambiguous_composition_time() -> None:
+    from pyracast.incidents.evidence import open_partial_effects_known_at
+
+    with pytest.raises(ValueError, match="aware"):
+        open_partial_effects_known_at(1, NOW.replace(tzinfo=None))
+
+
+def test_region_without_a_plant_has_no_assumption_or_outage_question(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.notifications.report_data import report_context
+
+    delivery = scheduled(series_reads.system, NOW)
+    context = report_context(delivery, {}, plant=None, known_at=NOW)
+    assert context["assumed_state"] is None
+    assert context["open_losses"] == []
+    message = render_message(delivery, context, prepared_at=NOW, stale=False)
+    for body in (message.body, str(message.alternatives[0][0])):
+        assert "Assumes:" not in body
+        assert "/outages/" not in body
+
+
+def test_current_and_historical_outages_disagree_only_after_the_return_is_known(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.incidents.evidence import current_incident_revision_ids, select_incidents
+
+    system, plant = series_reads.system, series_reads.plant
+    start = midnight(NOW.date())
+    records = [loss(system, plant, NOW.date() - DAY, panels=p) for p in (70, 75)]
+    monkeypatch.setattr(timezone, "now", lambda: NOW + MINUTE)
+    for record, cancel in zip(records, (True, False), strict=True):
+        finish_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=record.pk,
+            expected_revision=1,
+            cancel=cancel,
+            ends_at=None if cancel else start,
+        )
+    assert current_incident_revision_ids(plant.pk, start, start + DAY) == ()
+    assert select_incidents(plant.pk, start, start + DAY, NOW + MINUTE) == ()
+    before = select_incidents(plant.pk, start, start + DAY, NOW)
+    assert [row.incident_id for row in before] == [record.pk for record in records]

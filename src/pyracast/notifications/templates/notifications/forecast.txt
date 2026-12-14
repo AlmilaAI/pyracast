@@ -11,7 +11,11 @@
 {% endif %}{{ attachment_line }}
 {% endif %}{% if due_line %}{{ due_line }}
 {% endif %}
-{{ action_label }}:
+{% if loss_lines %}{% for line in loss_lines %}{{ line }}
+{% endfor %}{{ outages_label }}:
+{{ outages_url }}
+
+{% endif %}{{ action_label }}:
 {{ url }}
 
 --
