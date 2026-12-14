@@ -144,6 +144,9 @@ for (const language of ["en", "tr"] as const) {
             await expect(column).toHaveValue("");
             await column.selectOption({ label: "Generation" });
             await expect(
+                page.getByText(tr ? /arasını kapsıyor/ : /The file covers/),
+            ).toHaveCount(0);
+            await expect(
                 page.getByRole("radio", { checked: true }),
             ).toHaveCount(0);
             await page.getByRole("radio", { name: /12:00.*12:15/ }).check();
@@ -286,6 +289,112 @@ for (const language of ["en", "tr"] as const) {
             await signIn(page, { language });
             await serveProduction(page, [{ can_edit: true }]);
         });
+        test("a column without a numeric example still accepts the time answer", async ({
+            page,
+        }) => {
+            const active = {
+                id: 17,
+                status: "review",
+                review_version: 1,
+                file_name: "formulas.xlsx",
+                timezone: "Europe/Istanbul",
+                measurement_basis: "net_export",
+                interval_minutes: 15,
+                file_unit: "kW",
+                display_units: unlicensed800KwUnits,
+                progress: {},
+                review: {
+                    questions: ["timestamp_edge"],
+                    column: "Production kW",
+                    column_options: [
+                        {
+                            column: "Production kW",
+                            non_empty: 0,
+                            fits_capacity: false,
+                            inferred_unit: "kW",
+                            unit_choices: [],
+                            example_producing_row: {},
+                        },
+                    ],
+                    warnings: [],
+                },
+            };
+            await page.route("**/production/imports/", (route) =>
+                route.fulfill({ json: { active, latest: null } }),
+            );
+            await page.route("**/production/imports/17/answers/", (route) => {
+                expect(route.request().postDataJSON()).toEqual({
+                    review_version: 1,
+                    timestamp_edge: "end",
+                });
+                return route.fulfill({
+                    json: {
+                        ...active,
+                        review_version: 2,
+                        status: "uploaded",
+                        review: {},
+                    },
+                });
+            });
+            await openPlant(page, tr ? "Üretim" : "Production");
+            const update = page.getByRole("button", {
+                name: tr ? "İncelemeyi güncelle" : "Update review",
+            });
+            await expect(update).toBeDisabled();
+            await expect(
+                page.getByRole("radio", { checked: true }),
+            ).toHaveCount(0);
+            await expect(page.getByRole("radio")).toHaveCount(2);
+            await page
+                .getByRole("radio", {
+                    name: tr ? "Aralığın sonunu" : "The end of the interval",
+                    exact: true,
+                })
+                .check();
+            await update.click();
+            await expect(
+                page.getByText(
+                    tr ? "İnceleme güncelleniyor…" : "Updating the review…",
+                ),
+            ).toBeVisible();
+        });
+
+        for (const days of [0, 7]) {
+            test(`a queued import reports ${days} days of progress`, async ({
+                page,
+            }) => {
+                await page.route("**/production/imports/", (route) =>
+                    route.fulfill({
+                        json: {
+                            active: {
+                                id: 17,
+                                status: "queued",
+                                progress: {
+                                    days_done: days,
+                                    days_total: 21,
+                                    written: days * 96,
+                                },
+                                review: {},
+                            },
+                            latest: null,
+                        },
+                    }),
+                );
+                await openPlant(page, tr ? "Üretim" : "Production");
+                const progress = page.getByRole("progressbar");
+                await expect(progress).toHaveAttribute("value", String(days));
+                await expect(progress).toHaveAccessibleName(
+                    days
+                        ? tr
+                            ? "Geçmiş içe aktarılıyor (7 / 21 gün)…"
+                            : "Importing history (7 of 21 days)…"
+                        : tr
+                          ? "İçe aktarma onaylandı. Başlamak için bekleniyor…"
+                          : "Import confirmed. Waiting to start…",
+                );
+            });
+        }
+
         for (const fits of [true, false]) {
             test(`the time needs an answer with ${fits ? "one fitting column" : "no fitting columns"}`, async ({
                 page,

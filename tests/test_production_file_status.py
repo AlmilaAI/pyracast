@@ -117,6 +117,30 @@ def test_all_refused_rows_still_have_a_download(monkeypatch: pytest.MonkeyPatch)
     assert not ProductionObservation.objects.exists()
 
 
+def test_single_time_column_without_numeric_samples_can_reach_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, root = open_files(monkeypatch)
+    job = send(client, root, b"Time,Production kW\n2026-11-01 11:00,=1+1\n2026-11-01 11:15,?\n")
+    path = f"{root}{job['id']}/"
+    deliver(job["id"])
+    review = client.get(path).json()["review"]
+    assert review["questions"] == ["timestamp_edge"]
+    assert review["column_options"][0]["example_producing_row"] == {}
+    response = client.post(
+        path + "answers/",
+        {"review_version": 1, "timestamp_edge": "end"},
+        content_type="application/json",
+    )
+    assert response.status_code == 200
+    deliver(job["id"])
+    refused = client.get(path).json()
+    assert refused["stop_reason"] == "no_valid_rows"
+    assert refused["review"]["refused_by_reason"] == {"formula_cell": 1, "unreadable_value": 1}
+    assert refused["has_refused_csv"] is True
+    assert not ProductionObservation.objects.exists()
+
+
 def test_capacity_changes_stop_a_waiting_file(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     client = Client()

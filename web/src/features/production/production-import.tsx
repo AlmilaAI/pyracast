@@ -14,7 +14,7 @@ import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
-import { useLabel } from "@/ui/vocabulary";
+import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 const importsPath =
@@ -30,12 +30,12 @@ type Column = {
     samples?: string[];
     inferred_unit?: Unit;
     unit_choices: Unit[];
-    example_producing_row: {
+    example_producing_row: Partial<{
         raw: string;
         start: string;
         end: string;
         value: string;
-    };
+    }>;
 };
 const counts = [
     "writable",
@@ -86,13 +86,18 @@ type Action =
 
 function useReasons() {
     const locale = useLocale();
-    const t = useTranslations("ProductionImport.reasons");
+    const reason = useCodeLabel("ProductionImport.reasons");
     return (totals: Refusals = {}) =>
         Object.entries(totals)
-            .filter(([key, count]) => count > 0 && t.has(key))
-            .map(
-                ([key, count]) => `${t(key)} (${count.toLocaleString(locale)})`,
-            )
+            .map(([key, count]) => {
+                const label = reason(key, "");
+                return (
+                    count > 0 &&
+                    label &&
+                    `${label} (${count.toLocaleString(locale)})`
+                );
+            })
+            .filter(Boolean)
             .join(", ");
 }
 
@@ -113,8 +118,9 @@ function ImportStatus({ job }: { job: Job }) {
         case "analysing":
             return job.review_version > 1 ? t("updating") : t("reading");
         case "queued":
-            return t("queued");
         case "writing":
+            if (job.status === "queued" && !progress.days_done)
+                return t("queued");
             return t("writing", {
                 done: progress.days_done,
                 total: progress.days_total,
@@ -230,7 +236,7 @@ function ReviewImport({
         <section aria-label={t("heading")} className="import-review">
             <h3>{t("heading")}</h3>
             <div className="fine">{job.file_name}</div>
-            {period && (
+            {period && !edge && (
                 <div>
                     {t("period", {
                         first: format.longDay(period.first_day),
@@ -333,14 +339,14 @@ function ReviewImport({
                         </select>
                     </label>
                 )}
-                {asking && column?.non_empty && (
+                {asking && !!column?.non_empty && (
                     <p className="fine">
                         {t("rows", { count: column.non_empty })} ·{" "}
                         {column.samples?.join(" · ")}
                     </p>
                 )}
                 {impossible && <p role="alert">{t("no_unit_fits")}</p>}
-                {edge && example?.raw && (
+                {edge && column && (
                     <fieldset disabled={disabled || !write}>
                         <legend>{t("edge")}</legend>
                         {(["start", "end"] as const).map((key) => (
@@ -359,9 +365,11 @@ function ReviewImport({
                                 />
                                 <span>
                                     <span>{t(key)}</span>{" "}
-                                    <span className="fine">
-                                        {example.raw} → {example[key]}
-                                    </span>
+                                    {example?.raw && (
+                                        <span className="fine">
+                                            {example.raw} → {example[key]}
+                                        </span>
+                                    )}
                                 </span>
                             </label>
                         ))}
