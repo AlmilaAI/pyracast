@@ -579,8 +579,7 @@ for (const language of ["en", "tr"] as const) {
                 plantData: makePlant({
                     rows: [zeroExportRow],
                     mountingType: null,
-                    forecastUnavailableReason:
-                        "export_limit_below_inverter_capacity",
+                    forecastUnavailableReason: "export_limit_zero",
                     inverterCapacityMw: 2.5,
                 }),
                 role,
@@ -615,8 +614,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 capacity.getByText(
                     tr
-                        ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
-                        : "Forecasts are not yet available while the grid export limit is below the inverter capacity.",
+                        ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
+                        : "Forecasts are not yet available when the grid export limit is zero.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -692,7 +691,7 @@ for (const language of ["en", "tr"] as const) {
         const plantData = makePlant({
             rows: [unknownLimitRow],
             mountingType: null,
-            forecastUnavailableReason: "export_limit_below_inverter_capacity",
+            forecastUnavailableReason: "export_limit_not_known",
             inverterCapacityMw: 2.5,
         });
         await mockLayoutSettings(page, { plantData, role: "admin", language });
@@ -842,7 +841,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     const zeroPlant = makePlant({
         rows: [zeroRow],
         mountingType: null,
-        forecastUnavailableReason: "export_limit_below_inverter_capacity",
+        forecastUnavailableReason: "export_limit_zero",
         inverterCapacityMw: 2.5,
     });
     await mockLayoutSettings(page, { plantData: zeroPlant, role: "admin" });
@@ -1121,17 +1120,19 @@ for (const language of ["en", "tr"] as const) {
             "unsupported_site_equipment",
         ];
         for (const reason of reasons) {
+            const limited = reason === "export_limit_below_inverter_capacity";
             await mockForecastNoticeSettings(page, {
                 reason,
                 rows: [
                     {
                         ...declaredRoofRow,
+                        export_limit_mw: limited ? 10 : 12,
                         inverter_capacity_mw:
                             reason === "missing_inverter_capacity" ? null : 12,
                     },
                 ],
                 measurementBasis:
-                    reason === "missing_inverter_capacity"
+                    limited || reason === "missing_inverter_capacity"
                         ? "ac_generation"
                         : "net_export",
                 role: "admin",

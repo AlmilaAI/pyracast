@@ -18,6 +18,7 @@ import {
     type RegistrationSummaryRowKey,
 } from "@/features/portfolio/registration-summary-rows";
 import { ContactText } from "./contact-text";
+import { ForecastNoticeLine } from "./forecast-notice-line";
 import { formatForecastReason } from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
@@ -33,6 +34,7 @@ export function PendingPlantSummary({
     const t = useTranslations("PendingPlant");
     const onboarding = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
+    const plantCode = useTranslations("PlantCode");
     const layout = useTranslations("PlantLayout");
     const locale = useLocale();
     const format = useFormat();
@@ -329,15 +331,13 @@ export function PendingPlantSummary({
             {labelText}
         </button>
     );
-    const settingsButton = (subject: string, add?: boolean) => {
-        const action = onboarding(add ? "add" : "change");
-        return btn(
+    const settingsButton = (subject: string, action: string) =>
+        btn(
             action,
             openTech,
             undefined,
             onboarding("actionSubject", { action, subject }),
         );
-    };
 
     return (
         <div className="pending-plant-summary">
@@ -373,15 +373,19 @@ export function PendingPlantSummary({
                                     power
                                         ? powerQuestionSubject
                                         : onboarding("marketCodeLabel"),
-                                    power ||
-                                        item.remedy === "market_code" ||
-                                        item.remedy ===
-                                            "production_file_or_market_code",
+                                    item.remedy === "market_code_connect"
+                                        ? plantCode("connect")
+                                        : onboarding(
+                                              item.remedy ===
+                                                  "market_code_correct"
+                                                  ? "change"
+                                                  : "add",
+                                          ),
                                 )}
                             </p>
                         ) : (
                             <Fragment key={item.code}>
-                                <p>{text}</p>
+                                <ForecastNoticeLine reason={item} text={text} />
                                 {item.code === "undeclared_array_direction" &&
                                     canWrite && (
                                         <p>
@@ -431,7 +435,10 @@ export function PendingPlantSummary({
                             <li>
                                 <span className="review-value-row">
                                     <span>{t("missingExportLimit")}</span>
-                                    {settingsButton(exportLimitLabel, true)}
+                                    {settingsButton(
+                                        exportLimitLabel,
+                                        onboarding("add"),
+                                    )}
                                 </span>
                             </li>
                         </ul>

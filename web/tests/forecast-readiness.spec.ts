@@ -17,6 +17,10 @@ const production = (remedy: string, after_approval = false) => ({
     after_approval,
     actor: "workspace_admin",
 });
+const heldNotice = (tr: boolean) =>
+    tr
+        ? "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Yeniden bağlamak için Pyracast'e yazın."
+        : "Pyracast stopped the market (EIC) code connection. Write to Pyracast to connect it again.";
 const review = { code: "in_review", actor: "platform_admin" };
 const progress = {
     basis: "measured",
@@ -179,11 +183,7 @@ for (const language of ["en", "tr"] as const)
                     "Pyracast is reviewing the market (EIC) code.",
                     "Pyracast piyasa (EIC) kodunu inceliyor.",
                 ],
-                [
-                    "market_code_held",
-                    "Pyracast stopped the market (EIC) code connection. Write to Pyracast to connect it again.",
-                    "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Yeniden bağlamak için Pyracast'e yazın.",
-                ],
+                ["market_code_held", heldNotice(false), heldNotice(true)],
                 [
                     "market_code_checking",
                     "Checking the market (EIC) code.",
@@ -206,6 +206,36 @@ for (const language of ["en", "tr"] as const)
                         ? 1
                         : 0,
                 );
+                if (
+                    remedy === "market_code_connect" ||
+                    remedy === "market_code_correct"
+                ) {
+                    const action =
+                        remedy === "market_code_connect"
+                            ? tr
+                                ? "Bağla"
+                                : "Connect"
+                            : tr
+                              ? "Değiştir"
+                              : "Change";
+                    await expect(notices.getByRole("button")).toHaveText(
+                        action,
+                    );
+                    await expect(
+                        notices.getByRole("button"),
+                    ).toHaveAccessibleName(
+                        action +
+                            (tr
+                                ? ": Piyasa (EIC) kodu"
+                                : ": Market (EIC) code"),
+                    );
+                }
+                if (remedy === "market_code_held")
+                    await expect(
+                        notices.getByRole("link", {
+                            name: "info@pyracast.app",
+                        }),
+                    ).toHaveAttribute("href", "mailto:info@pyracast.app");
                 await expect(
                     page.locator(".pending-plant-summary .review-footer"),
                 ).toHaveCount(0);
@@ -305,6 +335,12 @@ for (const language of ["en", "tr"] as const)
                         : "Waiting for weather data at the plant's location.",
                 ),
             ).toBeVisible();
+            await show([production("market_code_held")], heldNotice(tr));
+            await expect(
+                page
+                    .locator("section.panel")
+                    .getByRole("link", { name: "info@pyracast.app" }),
+            ).toHaveAttribute("href", "mailto:info@pyracast.app");
             await show(
                 [production("market_code_connecting")],
                 tr

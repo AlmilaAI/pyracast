@@ -323,8 +323,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [multiRow],
                 mountingType: null,
-                forecastUnavailableReason:
-                    "export_limit_below_inverter_capacity",
+                forecastUnavailableReason: "export_limit_zero",
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -339,8 +338,8 @@ for (const language of ["en", "tr"] as const) {
         const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         const layout = capacity.locator(".capacity-layout");
         const noticeText = tr
-            ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
-            : "Forecasts are not yet available while the grid export limit is below the inverter capacity.";
+            ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
+            : "Forecasts are not yet available when the grid export limit is zero.";
 
         await expect(layout).toBeVisible();
         await expect(
@@ -396,8 +395,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [zeroExportRow],
                 mountingType: null,
-                forecastUnavailableReason:
-                    "export_limit_below_inverter_capacity",
+                forecastUnavailableReason: "export_limit_zero",
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",

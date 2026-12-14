@@ -1,4 +1,5 @@
 "use client";
+import { ForecastNoticeLine } from "@/features/plant/forecast-notice-line";
 import { formatForecastReason } from "@/features/plant/forecast-notice";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { useLocale, useTranslations } from "next-intl";
@@ -35,13 +36,20 @@ export function ForecastPanel({ forecast }: { forecast: Forecast }) {
             <ForecastHeading date={forecast.date}>
                 {forecast.forecast_reasons.length ? (
                     forecast.forecast_reasons.map((reason) => (
-                        <p key={reason.code}>
-                            {formatForecastReason(config, onboarding, reason, {
-                                locale,
-                                canWrite,
-                                surface: "forecast",
-                            })}
-                        </p>
+                        <ForecastNoticeLine
+                            key={reason.code}
+                            reason={reason}
+                            text={formatForecastReason(
+                                config,
+                                onboarding,
+                                reason,
+                                {
+                                    locale,
+                                    canWrite,
+                                    surface: "forecast",
+                                },
+                            )}
+                        />
                     ))
                 ) : (
                     <p>{t("no_forecast_for_this_day_yet")}</p>

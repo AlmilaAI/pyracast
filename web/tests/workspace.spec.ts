@@ -435,6 +435,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
                 date: "2026-11-11",
                 timezone: region.timezone,
                 freshness: available ? "fresh" : "missing",
+                forecast_reasons: [],
                 result: available
                     ? { complete: true, energy_mwh: 7, intervals: [] }
                     : null,
