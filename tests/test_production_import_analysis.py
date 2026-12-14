@@ -1,0 +1,115 @@
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from pyracast.plants.capacity import OtherGenerationSpec, Row, StorageSpec
+
+
+def analyse(text: str, capacity: Row | None = None, **answers: str) -> Any:
+    from pyracast.plants.production_import_analysis import analyse_file
+    from pyracast.plants.production_import_reader import read_file
+
+    return analyse_file(
+        read_file(text.encode(), "csv"),
+        answers,
+        zone="Europe/Istanbul",
+        latitude=40,
+        longitude=29,
+        basis="net_export",
+        capacities=(capacity or Row(1, date(2025, 1, 1), 14, 16),),
+        cutoff=datetime(2026, 11, 9, tzinfo=UTC),
+    )
+
+
+def test_power_is_converted_exactly_and_ambiguous_units_are_reviewed() -> None:
+    from pyracast.plants.production_import_analysis import interval_energy
+
+    assert interval_energy(Decimal(4000), "kW", 15) == Decimal(1)
+    assert interval_energy(Decimal("1.23456"), "MW", 30) == Decimal("0.61728")
+    assert interval_energy(Decimal("1234.56"), "kWh", 60) == Decimal("1.23456")
+    text = "time,power\n2026-05-01 11:00,12000\n2026-05-01 12:00,11000\n"
+    result = analyse(text)
+    option = result.review["column_options"][0]
+    assert set(option["unit_choices"]) == {"kW", "kWh"}
+    assert option["example_producing_row"]["start"] != option["example_producing_row"]["end"]
+    assert analyse(text.replace("power", "MW")).review["questions"]
+    assert (
+        analyse(text, Row(1, date(2025, 1, 1), 0, 14)).review["refusal_code"]
+        == "zero_power_ceiling"
+    )
+    assert analyse(text.replace("12000", "9999999")).review["refusal_code"] == "no_unit_fits"
+
+
+def test_local_end_stamps_and_decimal_comma_give_the_same_intervals() -> None:
+    start = analyse(
+        "time;kW\n01.05.2026 23:30;1.234,56\n01.05.2026 23:45;12000\n", timestamp_edge="start"
+    )
+    end = analyse(
+        "time,kW\n2026-05-01 23:45,1234.56\n2026-05-02 00:00,12000\n", timestamp_edge="end"
+    )
+    assert len(start.rows) == len(end.rows) == 2
+    assert [(r.starts_at, r.energy_mwh) for r in start.rows] == [
+        (r.starts_at, r.energy_mwh) for r in end.rows
+    ]
+    assert end.rows[-1].ends_at == datetime(2026, 5, 1, 21, tzinfo=UTC)
+    assert start.review["night_zeroed"] == 2
+
+
+def test_sun_alignment_precedes_cleaning_and_removes_a_positive_baseline() -> None:
+    def days(shift: int) -> str:
+        rows = ["time,kW"]
+        for i in range(96 * 4):
+            stamp = datetime(2026, 5, 1) + timedelta(minutes=15 * i)
+            power = 200 if 9 <= (stamp.hour - shift) % 24 < 17 else 19
+            rows.append(f"{stamp},{power}")
+        return "\n".join(rows)
+
+    capacity = Row(1, date(2025, 1, 1), 0.3, 0.4)
+    assert analyse(days(0), capacity, timestamp_edge="start").review["night_zeroed"] > 0
+    assert analyse(days(-3), capacity, timestamp_edge="start").review["refusal_code"] == (
+        "sun_offset_exceeded"
+    )
+
+
+def test_only_solar_nights_are_zero_and_only_daylight_can_freeze() -> None:
+    rows = ["time,kW"]
+    for i in range(96):
+        power = (
+            -100
+            if i == 0
+            else 15
+            if i < 26
+            else 3000
+            if 36 <= i < 48
+            else 0
+            if i < 36
+            else 13440
+            if i < 60
+            else -56
+            if i == 60
+            else -84
+            if i == 61
+            else 0
+        )
+        rows.append(f"2026-05-01 {i // 4:02d}:{15 * (i % 4):02d},{power}")
+    text = "\n".join(rows)
+    result = analyse(text, timestamp_edge="start")
+    assert result.review["night_zeroed"] > 1
+    assert result.review["daylight_rest_zeroed"] == 1
+    assert result.review["frozen_invalid"] == 12
+    assert result.review["refused_by_reason"] == {"below_zero": 1}
+    assert result.rows[0].energy_mwh == 0
+    assert result.rows[50].quality == "valid"
+    for storage, other in ((True, False), (False, True)):
+        row = Row(
+            1,
+            date(2025, 1, 1),
+            14,
+            16,
+            storage=StorageSpec(storage),
+            other_generation=OtherGenerationSpec(other),
+        )
+        result = analyse(text, row, timestamp_edge="start")
+        assert result.review["night_zeroed"] == 0
+        assert result.review["refused_by_reason"] == {"below_zero": 2}
+        assert result.rows[0].energy_mwh > 0
