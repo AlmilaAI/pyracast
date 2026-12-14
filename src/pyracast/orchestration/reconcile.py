@@ -2,10 +2,14 @@ from datetime import datetime
 
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.method_forecasts.operator import reconcile_method_facts
-from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_history
+from pyracast.method_forecasts.weather_history_reconcile import (
+    reconcile_weather_availability,
+    reconcile_weather_history,
+)
 
 
 def reconcile(now: datetime) -> PhaseOutcome:
+    reconcile_weather_availability()
     failures = 0
     for step in (reconcile_method_facts, reconcile_weather_history):
         try:

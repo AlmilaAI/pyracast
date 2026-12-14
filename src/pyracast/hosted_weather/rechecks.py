@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+from .contracts import contract_sha256
 from .models import HostedRunRecheck, WeatherHistoryLoad
 from .plan import HistoryItem
 from .selection import history_item_key, marker_time
@@ -15,6 +16,7 @@ def record_named_recheck(
         longitude=load.longitude,
         mode=load.mode,
         model=item.model,
+        contract_sha256=contract_sha256(load.mode, item.model, item.kind),
         kind=item.kind,
         first_hour=item.window.start,
         defaults={"recorded_at": observed_at},

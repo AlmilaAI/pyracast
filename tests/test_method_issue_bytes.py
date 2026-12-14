@@ -86,6 +86,12 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
     job_id = morning.job().pk
     with CaptureQueriesContext(connection) as queries:
         deliver_method_issue(job_id)
+    sql = [query["sql"] for query in queries]
+    assert sum('INSERT INTO "hosted_weather_hostedrunevidence"' in q for q in sql) == 4
+    assert sum('FROM "hosted_weather_hostedrunevidence"' in q for q in sql) == 4
+    assert sum('INSERT INTO "hosted_weather_hostedrunavailability"' in q for q in sql) == 4
+    assert sum('MAX("hosted_weather_hostedrun"."version")' in q for q in sql) == 4
+    assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 2
     rows = list(morning.rows())
     assert len(rows) == 3
     assert all(row.status == "issued" for row in rows)

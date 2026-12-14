@@ -9,10 +9,10 @@ from pyracast.db import choices_check, lease_check
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Model
 
+from .contracts import VALUE_ARRAYS
 from .plan import KINDS, LEAD_DAYS
 
 RUN_UNIQUE = "hostedrun_point_model_kind_hour_mode_version_uniq"
-VALUE_ARRAYS = ("ghi", "dni", "dhi", "temperature_2m", "wind_speed_10m")
 
 
 def _cycle(seconds: int) -> models.Q:
@@ -108,6 +108,12 @@ class HostedRun(models.Model):
     )
 
     class Meta:
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=("latitude", "longitude", "mode", "first_hour"),
+                name="hostedrun_point_mode_hour_idx",
+            )
+        ]
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(
                 fields=("latitude", "longitude", "model", "kind", "first_hour", "mode", "version"),
@@ -157,6 +163,66 @@ class HostedRun(models.Model):
                 condition=models.Q(sha256__regex=r"^[0-9a-f]{64}$"), name="%(class)s_sha256_chk"
             ),
         ]
+
+
+def _digest_check(field: str) -> models.CheckConstraint:
+    return models.CheckConstraint(
+        condition=models.Q(**{f"{field}__regex": r"^[0-9a-f]{64}$"}),
+        name=f"%(class)s_{field}_chk",
+    )
+
+
+class HostedRunEvidence(models.Model):
+    run = models.OneToOneField(
+        HostedRun, primary_key=True, on_delete=models.DO_NOTHING, related_name="evidence"
+    )
+    contract_version = models.PositiveSmallIntegerField()
+    contract_sha256 = models.CharField(max_length=64, db_index=True)
+    contract = models.JSONField()
+    domain_evidence = models.JSONField()
+    provenance_sha256 = models.CharField(max_length=64)
+    received_at = models.DateTimeField(null=True)
+    legacy = models.BooleanField(default=False)
+    ghi_mask = models.CharField(max_length=18)
+    dni_mask = models.CharField(max_length=18)
+    dhi_mask = models.CharField(max_length=18)
+    temperature_2m_mask = models.CharField(max_length=18)
+    wind_speed_10m_mask = models.CharField(max_length=18)
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            _digest_check("contract_sha256"),
+            _digest_check("provenance_sha256"),
+            models.CheckConstraint(
+                condition=models.Q(contract_version__gte=1), name="%(class)s_version_chk"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(legacy=True, received_at__isnull=True)
+                | models.Q(legacy=False, received_at__isnull=False),
+                name="%(class)s_receipt_chk",
+            ),
+            *(
+                models.CheckConstraint(
+                    condition=~models.Q(IContains(Cast(field, models.TextField()), "apikey")),
+                    name=f"%(class)s_{field}_chk",
+                )
+                for field in ("contract", "domain_evidence")
+            ),
+            *(
+                models.CheckConstraint(
+                    condition=models.Q(**{f"{field}_mask__regex": r"^([0-9a-f]{6}|[0-9a-f]{18})$"}),
+                    name=f"%(class)s_{field}_mask_chk",
+                )
+                for field in VALUE_ARRAYS
+            ),
+        ]
+
+
+class HostedRunAvailability(models.Model):
+    run = models.OneToOneField(
+        HostedRun, primary_key=True, on_delete=models.DO_NOTHING, related_name="availability"
+    )
+    available_at = models.DateTimeField(db_index=True)
 
 
 SUBSCRIPTION_MONTHLY_CALLS = 5_000_000
@@ -272,6 +338,7 @@ class WeatherHistoryLoad(models.Model):
 
 
 class HostedRunRecheck(models.Model):
+    contract_sha256 = models.CharField(max_length=64)
     latitude = models.DecimalField(max_digits=5, decimal_places=2)
     longitude = models.DecimalField(max_digits=5, decimal_places=2)
     mode = models.CharField(max_length=4, choices=[(mode.value, mode.value) for mode in Mode])
@@ -282,8 +349,17 @@ class HostedRunRecheck(models.Model):
 
     class Meta:
         constraints = (
+            _digest_check("contract_sha256"),
             models.UniqueConstraint(
-                fields=("latitude", "longitude", "mode", "model", "kind", "first_hour"),
+                fields=(
+                    "latitude",
+                    "longitude",
+                    "mode",
+                    "model",
+                    "kind",
+                    "first_hour",
+                    "contract_sha256",
+                ),
                 name="%(class)s_key_uniq",
             ),
             models.CheckConstraint(

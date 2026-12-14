@@ -45,6 +45,7 @@ def weather(
         initialised_at=first if kind == "single_run" else None,
         hours=hours,
         fetched_at=fetched,
+        available_at=fetched,
         sha256=f"{pk:064x}",
         elevation_m=1000,
     )
@@ -277,9 +278,9 @@ def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_row
             transport=httpx.MockTransport(recorded_history),
         )
         if version == 1:
-            assert store_series(item, series, POINT) == "stored"
+            assert store_series(item, series, POINT, clock=acquired_at) == "stored"
         else:
-            assert store_series(item, series, POINT, version=version) == "stored"
+            assert store_series(item, series, POINT, version=version, clock=acquired_at) == "stored"
     first, second = HostedRun.objects.order_by("version")
 
     def selected(as_of: datetime, ids: list[int] | None = None) -> int:

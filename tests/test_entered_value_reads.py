@@ -76,6 +76,7 @@ from pyracast.plants.production_changes import (
 )
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, declared_start
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
 from tests.support.plant_operations import make_plant, saved_actuals
@@ -1147,7 +1148,7 @@ def _seed_guard_tracker_with_net_export_history(
                 )
             )
         utc_day += _GUARD_DAY
-    HostedRun.objects.bulk_create(weather_rows, ignore_conflicts=True, batch_size=500)
+    seed_hosted_runs(weather_rows, ignore_conflicts=True, batch_size=500)
     return member, tenant, plant, facts
 
 
