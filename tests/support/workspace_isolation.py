@@ -2004,6 +2004,9 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
                 patch.setitem(column.__dict__, "_get_default", now)
                 patch.setattr(column, "default", now)
     patch.setattr(timezone, "now", now)
+    session_clock = SimpleNamespace(time=lambda: clock.now.timestamp())
+    patch.setattr("pyracast.accounts.sessions.time", session_clock)
+    patch.setattr("pyracast.accounts.middleware.time", session_clock)
     patch.setattr("django.core.mail.message.datetime", RunTime)
     for module in (
         "epias",

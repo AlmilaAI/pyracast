@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 import httpx
 import pytest
+from allauth.usersessions.models import UserSession
 from django.conf import LazySettings, settings
 from django.contrib.auth.models import User
 from django.core import mail
@@ -985,6 +986,17 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             else:
                 assert neighbor["connection"]["state"] == "connected"
     return a, operator, reviews
+
+
+def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(CONNECTION_TIME)
+    control_run(monkeypatch, clock)
+    a = applicant("North", CODE, FIRST_DAY)
+    assert UserSession.objects.get(user=a.member).last_seen_at == CONNECTION_TIME
+
+    clock.advance(timedelta(minutes=1))
+    a.code()
+    assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
 def _twin(history: str) -> dict[str, Any]:
