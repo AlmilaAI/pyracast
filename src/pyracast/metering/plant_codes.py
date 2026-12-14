@@ -9,7 +9,6 @@ from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import (
     ActedBy,
-    Authority,
     Platform,
     WorkspaceAccess,
     authorize_under_lock,
@@ -197,12 +196,10 @@ def _require_expected_version(expected_version: str) -> str:
     return expected_version
 
 
-def _state_for(
-    access: WorkspaceAccess, plant: Plant, *, as_unaccepted: bool = False
-) -> PlantCodeState:
+def _state_for(access: WorkspaceAccess, plant: Plant) -> PlantCodeState:
     if isinstance(access, Platform):
-        return plant_code_state(plant, as_unaccepted=as_unaccepted)
-    return workspace_code_state(plant, as_unaccepted=as_unaccepted)
+        return plant_code_state(plant)
+    return workspace_code_state(plant)
 
 
 def _lock_plant_target(
@@ -210,12 +207,12 @@ def _lock_plant_target(
     tenant_id: int,
     region_id: int,
     plant_id: int,
-) -> tuple[Authority, Plant]:
+) -> Plant:
     if isinstance(access, Platform):
         operator = lock_platform_operator(access.user.pk)
         if operator is None:
             raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
-    authority = authorize_under_lock(access, tenant_id, role=WorkspaceRole.ADMIN)
+    authorize_under_lock(access, tenant_id, role=WorkspaceRole.ADMIN)
     region = (
         Region.objects.active()
         .select_for_update()
@@ -234,7 +231,7 @@ def _lock_plant_target(
         raise Plant.DoesNotExist
     if (block := plant_edit_block(region)) is not None:
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
-    return authority, plant
+    return plant
 
 
 def _lock_code_target(
@@ -243,10 +240,10 @@ def _lock_code_target(
     region_id: int,
     plant_id: int,
     *extra_codes: str,
-) -> tuple[Authority, Plant, EpiasConnection | None, PlantCodeProposal | None]:
-    authority, plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
+) -> tuple[Plant, EpiasConnection | None, PlantCodeProposal | None]:
+    plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
     lock_metering_codes(plant, *extra_codes)
-    return authority, plant, locked_connection(plant), locked_open_proposal(plant)
+    return plant, locked_connection(plant), locked_open_proposal(plant)
 
 
 def propose_code(
@@ -269,7 +266,7 @@ def propose_code(
     if confirmed_as_registered and not is_platform:
         raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
     with transaction.atomic():
-        _, plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
+        plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
         # Under the plant lock, read the current connection code before taking code locks so
         # the global lock order (plant -> code locks -> connection -> proposal) holds.
         existing_connection = EpiasConnection.objects.filter(plant=plant).first()
@@ -392,9 +389,7 @@ def withdraw_proposal(
     if isinstance(access, Platform):
         raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
     with transaction.atomic():
-        _, plant, connection, open_proposal = _lock_code_target(
-            access, tenant_id, region_id, plant_id
-        )
+        plant, connection, open_proposal = _lock_code_target(access, tenant_id, region_id, plant_id)
         target = (
             PlantCodeProposal.objects.select_for_update(of=("self",))
             .filter(pk=proposal_id, plant=plant)
@@ -442,9 +437,7 @@ def connect_proposal(
             .first()
             or ""
         )
-        _, plant, connection, _ = _lock_code_target(
-            access, tenant_id, region_id, plant_id, target_eic
-        )
+        plant, connection, _ = _lock_code_target(access, tenant_id, region_id, plant_id, target_eic)
         target = (
             PlantCodeProposal.objects.select_for_update(of=("self",))
             .select_related("verification")
@@ -507,7 +500,7 @@ def remove_code(
         _refuse("code", EIC_REFUSALS[EicRefusal.LENGTH])
     is_platform = isinstance(access, Platform)
     with transaction.atomic():
-        _, plant, connection, open_proposal = _lock_code_target(
+        plant, connection, open_proposal = _lock_code_target(
             access, tenant_id, region_id, plant_id, canonical
         )
         state = _state_for(access, plant)
@@ -543,6 +536,15 @@ def remove_code(
         return _state_for(access, plant)
 
 
+def _record_acceptance(
+    proposal: PlantCodeProposal, by: ActedBy, now: datetime, accepted_version: str
+) -> None:
+    proposal.accepted_by = by.person
+    proposal.accepted_at = now
+    proposal.accepted_origin = by.role
+    proposal.accepted_version = accepted_version
+
+
 def _connect_proposal(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -554,10 +556,7 @@ def _connect_proposal(
     now = timezone.now()
     config = plant.current_configuration
     if config is None or not configuration_is_current(config):
-        proposal.accepted_by = by.person
-        proposal.accepted_at = now
-        proposal.accepted_origin = by.role
-        proposal.accepted_version = accepted_version
+        _record_acceptance(proposal, by, now, accepted_version)
         proposal.save(
             update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
         )
@@ -609,10 +608,7 @@ def _connect_proposal(
     changed = _apply_connection_write(plant, connection, meter, plan, by)
     EicVerification.objects.filter(lookup=proposal).delete()
     if proposal.accepted_at is None:
-        proposal.accepted_by = by.person
-        proposal.accepted_at = now
-        proposal.accepted_origin = by.role
-        proposal.accepted_version = accepted_version
+        _record_acceptance(proposal, by, now, accepted_version)
     proposal.retired_at = now
     proposal.resolution = ProposalResolution.CONNECTED
     proposal.connected_revision = plan.revision
@@ -682,7 +678,7 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         return False
     unaccepted = workspace_code_state(plant, as_unaccepted=True)
     if unaccepted.proposal.state != "found" or unaccepted.version != proposal.accepted_version:
-        _clear_acceptance(proposal)
+        proposal.clear_acceptance()
         return False
     _connect_proposal(
         plant,
@@ -692,18 +688,6 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         accepted_version=proposal.accepted_version,
     )
     return True
-
-
-def _clear_acceptance(proposal: PlantCodeProposal) -> None:
-    if proposal.accepted_at is None:
-        return
-    proposal.accepted_by = None
-    proposal.accepted_at = None
-    proposal.accepted_origin = ""
-    proposal.accepted_version = ""
-    proposal.save(
-        update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
-    )
 
 
 def _carry_restored_acceptance(
@@ -828,7 +812,7 @@ def _record_automatic_result(
     )
     current = workspace_code_state(plant, as_unaccepted=True)
     if proposal.accepted_at is not None and current.version != proposal.accepted_version:
-        _clear_acceptance(proposal)
+        proposal.clear_acceptance()
     _carry_restored_acceptance(plant, connection, proposal, current)
 
 
@@ -877,7 +861,7 @@ def _record_reconnect_verification(
                 "manual_last_call_status",
             )
         )
-        _clear_acceptance(proposal)
+        proposal.clear_acceptance()
         verification.delete()
         return
     (realtime,) = matches.realtime
@@ -924,7 +908,7 @@ def _record_reconnect_verification(
         )
     )
     verification.delete()
-    _clear_acceptance(proposal)
+    proposal.clear_acceptance()
 
 
 def _record_connect_verification(
@@ -987,4 +971,4 @@ def _record_connect_verification(
             )
         )
     verification.delete()
-    _clear_acceptance(proposal)
+    proposal.clear_acceptance()

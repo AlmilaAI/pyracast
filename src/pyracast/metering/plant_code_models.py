@@ -174,6 +174,17 @@ class PlantCodeProposal(models.Model):
 
     objects = PlantCodeProposalQuerySet.as_manager()
 
+    def clear_acceptance(self) -> None:
+        if self.accepted_at is None:
+            return
+        self.accepted_by = None
+        self.accepted_at = None
+        self.accepted_origin = ""
+        self.accepted_version = ""
+        self.save(
+            update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
+        )
+
     @staticmethod
     def lock_codes(*codes: str) -> None:
         nonempty = sorted(set(codes) - {""})
