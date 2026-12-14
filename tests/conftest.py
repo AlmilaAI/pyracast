@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -232,10 +233,36 @@ MODULE_MARKERS = {
 }
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+MIGRATION_TIMEOUT_SECONDS = 900
+
+
+def _should_apply_migration_timeout(config: pytest.Config) -> bool:
+    if not (
+        config.pluginmanager.hasplugin("timeout")
+        or config.pluginmanager.hasplugin("pytest_timeout")
+    ):
+        return False
+    # An item marker takes precedence over even an explicit command-line timeout.
+    if config.getoption("timeout", default=None) is not None or "PYTEST_TIMEOUT" in os.environ:
+        return False
+    overrides = config.getoption("override_ini", default=None) or ()
+    if any(entry.partition("=")[0].strip() == "timeout" for entry in overrides):
+        return False
+    configured = float(config.getini("timeout") or 0)
+    return math.isfinite(configured) and 0 < configured < MIGRATION_TIMEOUT_SECONDS
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    apply_migration_timeout = _should_apply_migration_timeout(config)
     for item in items:
         for marker in MODULE_MARKERS.get(item.path.stem, ()):
             item.add_marker(marker)
+        if (
+            apply_migration_timeout
+            and item.get_closest_marker("migration") is not None
+            and item.get_closest_marker("timeout") is None
+        ):
+            item.add_marker(pytest.mark.timeout(MIGRATION_TIMEOUT_SECONDS))
 
 
 @pytest.hookimpl(wrapper=True)
