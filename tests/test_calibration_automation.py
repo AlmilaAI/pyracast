@@ -282,6 +282,7 @@ def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
 def test_activation_enables_updates_disable_keeps_factor_and_reset_stops_updates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    plant: Plant
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
     scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)

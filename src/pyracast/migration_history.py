@@ -132,6 +132,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0031_open_blend_v4"),
     ("plants", "0032_method_facts_origin"),
     ("plants", "0033_production_observation_basis_and_import"),
+    ("plants", "0034_production_import_job"),
     ("regions", "0001_initial"),
     ("regions", "0002_audit_event_details"),
     ("regions", "0003_schema_naming_convention"),

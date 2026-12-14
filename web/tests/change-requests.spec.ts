@@ -292,7 +292,7 @@ test("member submits a native production correction, sent again after a refusal 
     });
     expect(direct).toEqual([]);
     await expect(
-        page.getByRole("button", { name: "Import CSV", exact: true }),
+        page.getByRole("button", { name: "Import a file", exact: true }),
     ).toHaveCount(0);
     canRevert = true;
     await openPlant(page, "Production");

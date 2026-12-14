@@ -216,6 +216,8 @@ too_large() {
   head -c "$1" /dev/zero | "${tls_curl[@]}" --data-binary @- --output "$temporary/too-large" \
     --write-out '%{http_code}' "https://localhost:18443$2"
 }
+[[ $(too_large 8388609 /api/tenants/1/regions/1/plants/1/production/imports/) == 413 ]]
+[[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
 [[ $(too_large 2621441 /api/session/) == 413 ]]
 [[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
 [[ $(too_large 2621441 /api/auth/browser/v1/config) == 413 ]]
@@ -295,6 +297,7 @@ context.minimum_version = ssl.TLSVersion.TLSv1_2
 ROUTERS = {
     'backend': '/health/live/',
     'api': '/api/session/',
+    'api_production_import': '/api/tenants/1/regions/1/plants/1/production/imports/',
     'authentication': '/api/auth/browser/v1/config',
     'admin': '/admin',
     'frontend': '/robots.txt',

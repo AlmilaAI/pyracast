@@ -141,7 +141,21 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "production/": {"GET": MEMBER},
     PLANT + "production/changes/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
     PLANT + "production/changes/preview/": {"POST": MEMBER},
-    PLANT + "production/preview/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
+    PLANT + "production/imports/": {
+        "GET": ADMIN,
+        "POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT),
+    },
+    PLANT + "production/imports/<int:job_id>/": {"GET": ADMIN},
+    PLANT + "production/imports/<int:job_id>/answers/": {
+        "POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
+    },
+    PLANT + "production/imports/<int:job_id>/confirm/": {
+        "POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
+    },
+    PLANT + "production/imports/<int:job_id>/cancel/": {
+        "POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
+    },
+    PLANT + "production/imports/<int:job_id>/refused.csv": {"GET": ADMIN},
     PLANT + "regime/": {"POST": ADMIN},
 }
 

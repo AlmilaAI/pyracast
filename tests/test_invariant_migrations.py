@@ -2,7 +2,7 @@ import json
 import math
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -46,7 +46,6 @@ from tests.support.invariants import (
 from tests.support.metering import connected
 from tests.support.migrations import (
     checks,
-    clear_migration_rows,
     constraints,
     forward,
     historical_create,
@@ -72,6 +71,13 @@ PREVIOUS = {
     "notifications": ("notifications", "0002_delivery_vocabulary_checks"),
     "plants": ("plants", "0002_plant_event_action_and_calibration_error_checks"),
 }
+INVARIANTS = {
+    "connections": ("connections", "0003_provider_account_and_binding_checks"),
+    "forecasts": ("forecasts", "0003_lease_import_and_archive_checks"),
+    "metering": ("metering", "0003_lease_check_and_snapshot_trigger"),
+    "notifications": ("notifications", "0003_delivery_lease_check"),
+    "plants": ("plants", "0003_lease_check_and_observation_trigger"),
+}
 NEW_CHECKS = {
     "connections_provideraccount": {
         "provideraccount_daily_quota_chk",
@@ -96,11 +102,15 @@ NEW_CHECKS = {
     "plants_plant": {"plant_automation_chk"},
     "notifications_notificationdelivery": {"notificationdelivery_lease_chk"},
 }
+HISTORICAL_CHECKS = {
+    **NEW_CHECKS,
+    "forecasts_referencecapacitynormalization": {"referencecapacitynormalization_factor_chk"},
+}
 LEASE_MIGRATIONS = {
-    "forecasts_collectionjob": ("forecasts", "0003_lease_import_and_archive_checks"),
-    "metering_epiascollectionjob": ("metering", "0003_lease_check_and_snapshot_trigger"),
-    "plants_calibrationrun": ("plants", "0003_lease_check_and_observation_trigger"),
-    "notifications_notificationdelivery": ("notifications", "0003_delivery_lease_check"),
+    "forecasts_collectionjob": INVARIANTS["forecasts"],
+    "metering_epiascollectionjob": INVARIANTS["metering"],
+    "plants_calibrationrun": INVARIANTS["plants"],
+    "notifications_notificationdelivery": INVARIANTS["notifications"],
 }
 PLANT_TABLES = ("plants_calibrationrun", "plants_plant")
 REVISIONS = "metering_epiasconnectionrevision"
@@ -109,8 +119,10 @@ METER_PERIODS = ("metering", "0015_meter_periods")
 METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
 CODE_RUNS = ("metering", "0018_plant_code_proposal")
 OBSERVATION_CODE_RUNS = ("plants", "0029_plant_code_run")
-# A stored rule over a column a later migration adds holds from that migration on.
+IMPORT_JOBS = "plants_productionimportjob"
+# A stored rule holds from the migration that adds its table or column.
 RULE_MIGRATIONS = {
+    (IMPORT_JOBS, LEASE_RULES[IMPORT_JOBS]): ("plants", "0034_production_import_job"),
     (REVISIONS, METER_PERIOD_RULE): METER_PERIODS,
     (REVISIONS, CODE_RUN_RULE): CODE_RUNS,
     ("plants_productionobservation", OBSERVATION_CODE_RUN_LINEAGE_RULE): OBSERVATION_CODE_RUNS,
@@ -140,8 +152,10 @@ UNAVAILABLE = {
 }
 
 
-def _installed() -> tuple[set[str], set[str]]:
-    found = {name for table in NEW_CHECKS for name in checks(table) if name in NEW_CHECKS[table]}
+def _installed(
+    expected_checks: Mapping[str, set[str]] = NEW_CHECKS,
+) -> tuple[set[str], set[str]]:
+    found = {name for table, names in expected_checks.items() for name in checks(table) & names}
     unique = {
         name
         for name, details in constraints("connections_sitebinding").items()
@@ -150,9 +164,11 @@ def _installed() -> tuple[set[str], set[str]]:
     return found | unique, triggers() & NEW_TRIGGERS
 
 
-def _all_new() -> tuple[set[str], set[str]]:
+def _all_new(
+    expected_checks: Mapping[str, set[str]] = NEW_CHECKS,
+) -> tuple[set[str], set[str]]:
     return (
-        set().union(*NEW_CHECKS.values()) | {"sitebinding_region_region_revision_uniq"},
+        set().union(*expected_checks.values()) | {"sitebinding_region_region_revision_uniq"},
         NEW_TRIGGERS,
     )
 
@@ -208,7 +224,15 @@ def _tuples() -> dict[tuple[str, int], str]:
 
 @pytest.mark.usefixtures("leaf")
 def test_invariant_migrations_repair_the_named_rows_and_reverse() -> None:
+    migrate(*PREVIOUS.values())
+    assert _installed(HISTORICAL_CHECKS) == (set(), set())
+    assert _installed() == (set(), set())
+    migrate(*INVARIANTS.values())
+    assert _installed(HISTORICAL_CHECKS) == _all_new(HISTORICAL_CHECKS)
     schema = migrate_schema(*PREVIOUS.values())
+    assert _installed(HISTORICAL_CHECKS) == (set(), set())
+    assert _installed() == (set(), set())
+
     system = legacy_system(schema)
     plant_id, configuration_id = legacy_configuration(schema, system)
     jobs = historical_rows(schema, CollectionJob)
@@ -249,7 +273,6 @@ def test_invariant_migrations_repair_the_named_rows_and_reverse() -> None:
         next_calibration_check_at=NOW,
     )
     stored_plant = automated.values().get()
-    assert _installed() == (set(), set())
     token = uuid.uuid4()
     # Main's claim marked an expired running job stale and kept its lease.
     jobs.filter(pk=released.pk).update(status="stale", lease_token=token, lease_expires_at=NOW)
@@ -315,10 +338,6 @@ def test_invariant_migrations_repair_the_named_rows_and_reverse() -> None:
     }
     assert violations("plants_calibrationrun", CALIBRATION_RUN_RULE) == 0
     assert violations("plants_plant", PLANT_AUTOMATION_RULE) == 0
-
-    clear_migration_rows()
-    migrate(*PREVIOUS.values())
-    assert _installed() == (set(), set())
 
 
 def _run(
@@ -481,7 +500,7 @@ def test_provider_migration_refuses_accounts_and_bindings_no_writer_produces(
 ) -> None:
     system = make_system(approved=True)
     migrate(PREVIOUS["connections"])
-    target = ("connections", "0003_provider_account_and_binding_checks")
+    target = INVARIANTS["connections"]
     cases: tuple[tuple[models.Model, str, object, str], ...] = (
         (system.account, "daily_quota", 0, "daily quota"),
         (system.account, "daily_quota", 11, "daily quota"),

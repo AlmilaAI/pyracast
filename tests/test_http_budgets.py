@@ -40,6 +40,7 @@ POLLED = {
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
     f"{PLANT}outage-candidates/": ("", 22),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
+    f"{PLANT}production/imports/": ("", 19),
 }
 NOT_POLLED = frozenset(
     {
@@ -53,6 +54,8 @@ NOT_POLLED = frozenset(
         f"{PLANT}days/",
         f"{PLANT}outages/",
         f"{PLANT}production-source/",
+        f"{PLANT}production/imports/<int:job_id>/",
+        f"{PLANT}production/imports/<int:job_id>/refused.csv",
         f"{PLANT}performance/",
         f"{PLANT}performance/export/",
     }

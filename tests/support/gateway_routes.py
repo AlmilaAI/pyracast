@@ -10,10 +10,11 @@ SITE = "pyracast.example"
 
 Route = Callable[[str, str], bool]
 Token = str | tuple[str, str]
-RULE_TOKEN = re.compile(r"\s*(?:(\|\||&&|!|\(|\))|(Host|Path|PathPrefix)\(`([^`]*)`\))")
+RULE_TOKEN = re.compile(r"\s*(?:(\|\||&&|!|\(|\))|(Host|Path|PathPrefix|PathRegexp)\(`([^`]*)`\))")
 MATCHERS: dict[str, Callable[[str], Route]] = {
     "Host": lambda value: lambda host, _path: host == value,
     "Path": lambda value: lambda _host, path: path == value,
+    "PathRegexp": lambda value: lambda _host, path: re.search(value, path) is not None,
     "PathPrefix": lambda value: lambda _host, path: path.startswith(value),
 }
 

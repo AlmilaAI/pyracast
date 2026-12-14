@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 import math
@@ -15,8 +16,10 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, models
 from django.test import Client
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
@@ -64,7 +67,7 @@ from pyracast.notifications.models import (
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
-from pyracast.plants.capacity import Row, capacity_rows
+from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
     BalanceGroupMembership,
     MarketParticipant,
@@ -75,6 +78,7 @@ from pyracast.plants.models import (
     PlantRegime,
     PlantRegimeRow,
     ProductionImport,
+    ProductionImportJob,
     ProductionObservation,
 )
 from pyracast.plants.production_changes import change_production
@@ -118,6 +122,7 @@ class WorkspaceObjects:
     issue: MethodIssue
     observation: ProductionObservation
     production_import: ProductionImport
+    import_job: ProductionImportJob
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
     participant: MarketParticipant
@@ -272,6 +277,30 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         measurement_basis=observation.measurement_basis,
         imported_by=screens.admin,
     )
+    config = plant.current_configuration
+    assert config
+    payload = production_import_bytes()
+    import_job = ProductionImportJob.objects.create(
+        plant=plant,
+        actor=screens.admin,
+        configuration=config,
+        code_run=config.code_run,
+        measurement_basis=config.measurement_basis,
+        capacity_revision=current_capacity(plant.pk).revision,
+        status="review",
+        file_format="csv",
+        file_bytes=payload,
+        file_name=production_import.file_name,
+        file_size=len(payload),
+        file_sha256=hashlib.sha256(payload).hexdigest(),
+        cutoff_at=NOW,
+        expires_at=NOW + timedelta(days=1),
+        available_at=NOW,
+        review={"questions": [], "column_options": []},
+        refused_csv_gz=gzip.compress(
+            f",2,2026-11-09 11:00,{canary}value,unreadable_value\n".encode()
+        ),
+    )
     series = SeriesReads(system, plant, facts, Client())
     issue = series.issue(1)
     # Each workspace meters its own amount, so a report can only show the figures of one.
@@ -370,6 +399,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         issue,
         observation,
         production_import,
+        import_job,
         hourly_meter_mwh,
         code_proposal,
         participant,
@@ -900,6 +930,22 @@ PLANT_SLOTS: Mapping[str, Source] = {
     "path:region_id": region,
     "path:plant_id": plant,
 }
+
+
+IMPORT_SLOTS = {**PLANT_SLOTS, "path:job_id": lambda objects: objects.import_job.pk}
+
+
+def production_import_bytes() -> bytes:
+    return b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,30\n"
+
+
+def _production_file(_pair: WorkspacePair, _values: Values) -> Call:
+    return Call(
+        body=encode_multipart(
+            BOUNDARY, {"file": SimpleUploadedFile("file.csv", production_import_bytes())}
+        ),
+        content_type=MULTIPART_CONTENT,
+    )
 
 
 def region_slots(source: Source) -> Mapping[str, Source]:
@@ -1592,10 +1638,6 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             lambda pair, values: {
                 "configuration_id": values["body:/configuration_id"],
                 "unit": "MWh",
-                "origin": "csv_import",
-                "file_name": "b-meter.csv",
-                "file_sha256": "b" * 64,
-                "import_key": str(pair.a.production_import.import_key),
                 "changes": _production_changes(pair, values),
             }
         ),
@@ -1622,18 +1664,17 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             "body:/changes/*/expected_revision_id": REVISION_CHANGED,
         },
     ),
-    (PLANT + "production/preview/", "POST"): write(
-        {**PLANT_SLOTS, "body:/configuration_id": lambda objects: objects.configuration_id},
-        body(
-            lambda _pair, values: {
-                "configuration_id": values["body:/configuration_id"],
-                "unit": "MWh",
-                "observations": [
-                    _hour(NOW - timedelta(hours=10)) | {"energy": 4, "source": "meter"}
-                ],
-            }
-        ),
+    (PLANT + "production/imports/", "GET"): read(PLANT_SLOTS),
+    (PLANT + "production/imports/", "POST"): write(PLANT_SLOTS, _production_file),
+    (PLANT + "production/imports/<int:job_id>/", "GET"): read(IMPORT_SLOTS),
+    (PLANT + "production/imports/<int:job_id>/refused.csv", "GET"): read(IMPORT_SLOTS),
+    (PLANT + "production/imports/<int:job_id>/answers/", "POST"): write(
+        IMPORT_SLOTS, body(lambda _pair, _values: {"review_version": 1, "unit": "MW"})
     ),
+    (PLANT + "production/imports/<int:job_id>/confirm/", "POST"): write(
+        IMPORT_SLOTS, body(lambda _pair, _values: {"review_version": 1})
+    ),
+    (PLANT + "production/imports/<int:job_id>/cancel/", "POST"): write(IMPORT_SLOTS, empty_body),
     (PLANT + "regime/", "POST"): IsolationCase(
         (
             form(
@@ -1858,9 +1899,6 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
             }
             | {
                 "/changes/*/source": TEXT,
-                "/file_name": FILE,
-                "/file_sha256": FILE,
-                "/import_key": KEY,
             }
         ),
     ),
@@ -1917,13 +1955,16 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
             {"/changes/*/starts_at": TIME, "/changes/*/ends_at": TIME} | {"/changes/*/source": TEXT}
         ),
     ),
+    **_noted(PLANT + "production/imports/", "POST", _body({"/file": FILE})),
     **_noted(
-        PLANT + "production/preview/",
+        PLANT + "production/imports/<int:job_id>/answers/",
         "POST",
-        _body(
-            {"/observations/*/starts_at": TIME, "/observations/*/ends_at": TIME}
-            | {"/observations/*/source": TEXT}
-        ),
+        _body({"/column": TEXT, "/review_version": VERSION}),
+    ),
+    **_noted(
+        PLANT + "production/imports/<int:job_id>/confirm/",
+        "POST",
+        _body({"/review_version": VERSION}),
     ),
 }
 

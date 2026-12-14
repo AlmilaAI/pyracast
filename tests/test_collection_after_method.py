@@ -230,6 +230,7 @@ def test_dispatcher_orders_the_forecast_and_email_phases_before_provider_collect
 def test_only_an_eligible_method_job_of_the_same_region_and_morning_holds_collection(
     monkeypatch: pytest.MonkeyPatch, guard: str
 ) -> None:
+    plant: Plant
     system, plant = make_plant(monkeypatch)
     enqueue_due(AFTER_MORNING)
     provider_jobs = set(

@@ -73,7 +73,6 @@ from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
     ObservationInput,
     change_production,
-    import_observations,
 )
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, declared_start
@@ -81,6 +80,7 @@ from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
 from tests.support.plant_operations import make_plant, saved_actuals
 from tests.support.production_changes import edit, revert_token, write
+from tests.support.production_files import enter_observations
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.retrospective import held_issue, held_run
 
@@ -119,7 +119,7 @@ def test_same_scope_reapproval_keeps_entered_values_across_screen_calibration_me
     slot10 = start + 10 * HOUR
     slot11 = start + 11 * HOUR
     obs10_id = write(system, plant, [edit(slot10, 2.5)])["ids"][0]
-    obs11_id = import_observations(
+    obs11_id = enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -223,7 +223,7 @@ def test_same_scope_reapproval_keeps_entered_values_across_screen_calibration_me
     assert ProductionObservation.objects.get(pk=reverted["ids"][0]).is_reverted is True
 
     # Re-importing the identical C1 observation under C2 is idempotent.
-    reimported = import_observations(
+    reimported = enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -680,6 +680,7 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
 def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    plant: Plant
     system, plant = make_plant(monkeypatch)
     c0 = plant.current_configuration
     assert c0 is not None
@@ -783,6 +784,7 @@ def test_ac_generation_configuration_ignores_epias_snapshot_stored_under_it(
     from pyracast.plants.production import native_production_days
     from tests.support.plant_operations import set_plant_inverter
 
+    plant: Plant
     system, plant = make_plant(monkeypatch)
     set_plant_inverter(plant, 100.0)
     connect(plant, system.admin, client=_DualCodeClient(), identity=PROVIDER_PLANT)
@@ -869,6 +871,7 @@ def test_fully_covered_daylight_dual_basis_day_total_excludes_other_basis(
     from pyracast.solar import daylight_window
     from tests.support.plant_operations import set_plant_inverter
 
+    plant: Plant
     system, plant = make_plant(monkeypatch)
     set_plant_inverter(plant, 100.0)
     c1 = plant.current_configuration

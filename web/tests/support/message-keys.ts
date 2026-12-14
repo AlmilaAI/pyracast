@@ -268,6 +268,11 @@ const PRODUCERS: Producers = {
         "web/src/features/plant/outage/model.ts",
     ],
     "ProductionHistory.reasons": ["src/pyracast/plants/production.py"],
+    "ProductionImport.reasons": [
+        "src/pyracast/plants/production_import_reader.py",
+        "src/pyracast/plants/production_import_analysis.py",
+        "src/pyracast/plants/production_import_writes.py",
+    ],
 };
 
 const ENUMERATION_MEMBER = /^[ \t]+([A-Z][A-Z0-9_]*) = (["'])([a-z0-9_]+)\2/gm;

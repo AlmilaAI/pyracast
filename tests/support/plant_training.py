@@ -6,9 +6,10 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import (
     Plant,
 )
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from tests.support.domain import System
 from tests.support.plant_operations import snapshot_for
+from tests.support.production_files import enter_observations
 
 
 def actual_snapshot_for(
@@ -41,7 +42,7 @@ def history(system: System, plant: Plant) -> list[int]:
             ObservationInput(start + timedelta(hours=hour), start + timedelta(hours=hour + 1), 26)
             for hour in range(24)
         )
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,

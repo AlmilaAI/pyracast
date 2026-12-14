@@ -11,8 +11,17 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   that cannot be read publishes nothing.
 - A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
-- Background loads (weather history, initial production, past days) run one at a time and wait around the
+- Background loads (production file imports, weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
+- `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks it at tier −1,
+  reserves a single unit and counts its live lease or dispatch against the same background limit.
+  Reading and writing use separate claims. Review holds no worker. Weather history planning for
+  the plant waits for confirmed writes to finish. Preparation is requested once on completion or
+  interruption after saving values.
+- Cancelling an active claim fences its worker until the lease ends. Retention expires uploads
+  after 24 hours independently of background admission, including jobs waiting for review or a
+  write and jobs whose leases have lapsed. Terminal jobs clear the upload and keep the refused
+  rows separately for download.
 - A new job kind needs its actor in `src/pyracast/orchestration/kinds.py` and its bound in
   `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: a claim that loses a lock ends quietly, any
   other escaped exception dead-letters the message, and the dispatcher sends the row again while it is due.

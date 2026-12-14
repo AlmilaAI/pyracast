@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 import pytest
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.utils import timezone
 from pytest_django.fixtures import DjangoAssertNumQueries
@@ -25,6 +26,7 @@ from pyracast.plants.models import (
     PlantRegimeEvidence,
     ProductionObservation,
 )
+from pyracast.plants.production_import_runtime import deliver_production_import
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import NOW
@@ -317,6 +319,49 @@ def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
         }
     with django_assert_num_queries(0):
         assert plants_forecast_reasons([plants[issuing.pk]], now=NOW) == {issuing.pk: ()}
+
+
+def test_only_committed_import_values_clear_the_production_data_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
+    client = Client()
+    client.force_login(system.member)
+    before = _forecast(client, plant)
+    assert [reason["code"] for reason in before] == ["no_production_data"]
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{plant.region_id}/"
+        f"plants/{plant.pk}/production/imports/"
+    )
+    data = b"Start,End,MW\n2026-11-01 12:00,2026-11-01 13:00,10\n"
+    upload = client.post(url, {"file": SimpleUploadedFile("meter.csv", data)})
+    assert upload.status_code == 201
+    job_id = upload.json()["id"]
+    detail = f"{url}{job_id}/"
+
+    def deliver() -> dict[str, Any]:
+        deliver_production_import(
+            job_id, admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        return dict(client.get(detail).json())
+
+    assert _forecast(client, plant) == before
+    review = deliver()
+    assert review["status"] == "review"
+    assert _forecast(client, plant) == before
+    confirmed = client.post(
+        f"{detail}confirm/",
+        {"review_version": review["review_version"]},
+        content_type="application/json",
+    )
+    assert confirmed.json()["status"] == "queued"
+    assert _forecast(client, plant) == before
+    finished = deliver()
+    assert finished["status"] == "succeeded"
+    assert finished["progress"]["written"] == 1
+    assert [reason["code"] for reason in _forecast(client, plant)] == ["gathering_history"]
 
 
 def test_missing_readings_and_weather_are_independent(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -51,6 +51,8 @@ def workbook(content: bytes) -> list[tuple[str, list[tuple[Any, ...]]]]:
 def answer(client: Client, path: str, headers: dict[str, str] | None = None) -> Any:
     response = client.get(path, headers=headers)
     assert response.status_code == 200, (path, response.status_code, response.json().get("code"))
+    if response["Content-Type"].startswith("text/csv"):
+        return b"".join(response).decode("utf-8-sig")
     if response["Content-Type"] == XLSX_MIME:
         return workbook(response.content)
     return response.json()

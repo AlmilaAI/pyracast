@@ -689,6 +689,32 @@ CASES: dict[str, Case] = {
         domain("DomainError", "production_implausible", field="changes"),
         fields=("changes",),
     ),
+    "production_import_in_progress": Case(
+        409,
+        "Another import is already open on this plant. Finish or cancel it before "
+        "uploading a new file.",
+        "Bu santralde zaten aç\u0131k bir içe aktarma var. Yeni bir dosya yüklemeden "
+        "önce onu tamamlay\u0131n veya iptal edin.",
+        domain("ConflictError", "production_import_in_progress"),
+    ),
+    "production_import_stale_review": Case(
+        409,
+        "The review changed. Check the updated summary before confirming.",
+        "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin.",
+        domain("ConflictError", "production_import_stale_review"),
+    ),
+    "unsupported_import_format": Case(
+        400,
+        "Choose a CSV or Excel (.xlsx) file.",
+        "Bir CSV veya Excel (.xlsx) dosyas\u0131 seçin.",
+        domain("DomainError", "unsupported_import_format"),
+    ),
+    "import_file_too_large": Case(
+        400,
+        "This file is larger than 7 MB. Split it into smaller files and try again.",
+        "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin.",
+        domain("DomainError", "import_file_too_large"),
+    ),
     "production_plan_conflict": Case(
         409,
         "A different plan or cost is already saved for this decision time.",

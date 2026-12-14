@@ -1069,6 +1069,152 @@ def test_the_suite_distributes_by_work_stealing_with_a_per_test_bound() -> None:
     assert "--dist=worksteal" in shlex.split(shard_options)
 
 
+VOCABULARY = "tests/test_vocabulary_migrations.py"
+
+
+def collected_timeouts(
+    tmp_path: Path,
+    *modules: str,
+    options: tuple[str, ...] = (),
+    **variables: str,
+) -> dict[str, object]:
+    project = Path(__file__).resolve().parents[1]
+    environment = isolated_pytest_environment(project)
+    for key in (
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        "PYTEST_ADDOPTS",
+        "PYTEST_PLUGINS",
+        "PYTEST_TIMEOUT",
+    ):
+        environment.pop(key, None)
+    environment["PYTHONPATH"] = os.pathsep.join((str(tmp_path), str(project)))
+    environment.update(variables)
+    probe = tmp_path / "timeout_probe.py"
+    probe.write_text(
+        """import json
+from pathlib import Path
+import pytest
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items):
+    markers = {
+        item.nodeid: [(mark.args, mark.kwargs) for mark in item.iter_markers("timeout")]
+        for item in items
+    }
+    Path(__file__).with_suffix(".json").write_text(json.dumps(markers), encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+    args = [] if "PYTEST_DISABLE_PLUGIN_AUTOLOAD" in environment else ["--no-cov", "-n", "0"]
+    result = run_command(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            *args,
+            "-p",
+            probe.stem,
+            *options,
+            *modules,
+        ],
+        project,
+        environment,
+        capture=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    markers = read_manifest(probe.with_suffix(".json"))
+    assert {node.partition("::")[0] for node in markers} == set(modules)
+    return markers
+
+
+def test_migration_modules_get_their_own_time_limit(tmp_path: Path) -> None:
+    project = Path(__file__).resolve().parents[1]
+    settings = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    config = settings["tool"]["pytest"]
+    assert config["timeout"] == "360"
+    assert config["faulthandler_timeout"] == 300
+    assert config["timeout_method"] == "thread"
+
+    invariants = "tests/test_invariant_migrations.py"
+    ledger = "tests/test_ledgered_migrations.py"
+    ordinary = "tests/test_update_clock.py"
+    markers = collected_timeouts(tmp_path, VOCABULARY, invariants, ledger, ordinary)
+    assert {
+        f"{VOCABULARY}::test_vocabulary_migrations_keep_conforming_rows_and_reverse",
+        f"{invariants}::test_invariant_migrations_repair_the_named_rows_and_reverse",
+        f"{ledger}::test_every_other_migration_is_applied_as_django_applies_it[fake]",
+        f"{ledger}::test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs",
+    } <= markers.keys()
+    for node, timeouts in markers.items():
+        assert timeouts == ([] if node.startswith(f"{ordinary}::") else [[[900], {}]]), node
+
+
+@pytest.mark.parametrize(
+    ("options", "environment", "expected"),
+    [
+        pytest.param((), {}, 900, id="default"),
+        pytest.param(("--timeout=0",), {}, None, id="cli-disabled"),
+        pytest.param(("--timeout=60",), {}, None, id="cli-shorter"),
+        pytest.param((), {"PYTEST_TIMEOUT": "0"}, None, id="env-disabled"),
+        pytest.param((), {"PYTEST_TIMEOUT": "60"}, None, id="env-shorter"),
+        pytest.param(("-o", "timeout=0"), {}, None, id="override-disabled"),
+        pytest.param(("-o", "timeout=60"), {}, None, id="override-shorter"),
+        pytest.param(("-o", "timeout=1200"), {}, None, id="override-longer"),
+        pytest.param(("-p", "explicit_timeout"), {}, 1200, id="existing-marker"),
+        pytest.param(
+            ("-p", "pytest_django.plugin", "-p", "pytest_timeout", "-o", "addopts=-q"),
+            {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+            900,
+            id="explicit-plugin",
+        ),
+    ],
+)
+def test_migration_timeout_respects_explicit_settings(
+    tmp_path: Path, options: tuple[str, ...], environment: dict[str, str], expected: int | None
+) -> None:
+    if "explicit_timeout" in options:
+        (tmp_path / "explicit_timeout.py").write_text(
+            "import pytest\n"
+            "@pytest.hookimpl(tryfirst=True)\n"
+            "def pytest_collection_modifyitems(items):\n"
+            "    for item in items:\n"
+            "        item.add_marker(pytest.mark.timeout(1200))\n",
+            encoding="utf-8",
+        )
+    markers = collected_timeouts(tmp_path, VOCABULARY, options=options, **environment)
+    assert len(markers) == 12
+    for node, timeouts in markers.items():
+        assert timeouts == ([] if expected is None else [[[expected], {}]]), node
+
+
+@pytest.mark.parametrize(
+    ("options", "setting"),
+    [
+        pytest.param(("-p", "no:timeout"), "", id="no-plugin"),
+        pytest.param((), "", id="no-limit"),
+        pytest.param((), "timeout = 0", id="disabled"),
+        pytest.param((), "timeout = 1200", id="longer"),
+    ],
+)
+def test_migration_timeout_leaves_disabled_or_longer_limits_alone(
+    tmp_path: Path, options: tuple[str, ...], setting: str
+) -> None:
+    config = tmp_path / "pytest.ini"
+    config.write_text(
+        "[pytest]\nDJANGO_SETTINGS_MODULE = tests.settings\npythonpath = .\n"
+        f"markers =\n    migration: migration tests\n{setting}\n",
+        encoding="utf-8",
+    )
+    options += ("-c", str(config), "--rootdir", str(Path(__file__).resolve().parents[1]))
+    markers = collected_timeouts(tmp_path, VOCABULARY, options=options)
+    assert len(markers) == 12
+    for node, timeouts in markers.items():
+        assert timeouts == [], node
+
+
 def test_a_part_stopped_at_its_session_limit_still_writes_its_evidence_and_is_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

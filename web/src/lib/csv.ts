@@ -99,14 +99,10 @@ function startsFormula(value: string): boolean {
     return false;
 }
 
-// Looks past apostrophes already in front, so unguarded() removes only the one added.
+// Look past existing apostrophes so an import removes only the one added here.
 function guarded(value: string): boolean {
     const text = value.replace(/^'+/, "");
     return startsFormula(text) && !PLAIN_NUMBER.test(text);
-}
-
-export function unguarded(value: string): string {
-    return value.startsWith("'") && guarded(value) ? value.slice(1) : value;
 }
 
 function cell(value: CsvValue): string {

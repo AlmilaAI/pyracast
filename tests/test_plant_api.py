@@ -207,6 +207,8 @@ def test_tenant_scope_and_production_input_validation() -> None:
     assert rows["count"] == 1
     assert rows["results"][0]["current_configuration"]["revision"] == 1
     observation = {
+        "action": "set",
+        "expected_revision_id": None,
         "starts_at": "2020-01-01T09:00:00Z",
         "ends_at": "2020-01-01T09:30:00Z",
         "energy": 500,
@@ -216,9 +218,9 @@ def test_tenant_scope_and_production_input_validation() -> None:
     payload = {
         "configuration_id": plant["current_configuration"]["id"],
         "unit": "kWh",
-        "observations": [observation],
+        "changes": [observation],
     }
-    preview = detail + "production/preview/"
+    preview = detail + "production/changes/preview/"
     configuration = PlantConfiguration.objects.get(pk=payload["configuration_id"])
     other_region = Region.objects.create(
         tenant_id=configuration.region.tenant_id,
@@ -263,7 +265,7 @@ def test_tenant_scope_and_production_input_validation() -> None:
         {"starts_at": "2020-01-01T09:00:00"},
         {"extra": 1},
     ):
-        invalid = {**payload, "observations": [{**observation, **change}]}
+        invalid = {**payload, "changes": [{**observation, **change}]}
         assert client.post(preview, invalid, content_type="application/json").status_code == 400
     assert (
         client.post(
@@ -289,7 +291,7 @@ def test_tenant_scope_and_production_input_validation() -> None:
     own_scope = f"/api/tenants/{other.pk}/regions/{plant['region_id']}/plants/{plant['id']}/"
     assert (
         client.post(
-            own_scope + "production/preview/", payload, content_type="application/json"
+            own_scope + "production/changes/preview/", payload, content_type="application/json"
         ).status_code
         == 404
     )

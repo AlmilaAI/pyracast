@@ -265,19 +265,6 @@
         "working": "Working…",
         "changedField": "{field}: {before} → {after}"
     },
-    "ProductionCsv": {
-        "size": "Choose a CSV file of at most 2 MB.",
-        "header": "Use the columns of a file downloaded under Actual production: Start, End, Actual (MWh) or Actual (kWh), Status and Source.",
-        "parse": "The file could not be read as CSV. Check its commas and quotation marks.",
-        "count": "Use a file with 1 to 2,000 rows.",
-        "interval": "Row {row, number}: write {start} and {end} with their offset, 30 or 60 minutes apart, as in the example.",
-        "future": "Row {row, number}: the end lies in the future. Remove the row or correct its time.",
-        "energy": "Row {row, number}: write {column} as zero or a positive number.",
-        "quality": "Row {row, number}: write Normal, Outage, Production curtailed or Invalid value in the {status} column and up to 200 characters in the {source} column.",
-        "mixed": "Row {row, number}: the half hours of this hour have different statuses. Correct each half hour separately.",
-        "overlap": "Rows {first, number} and {second, number} cover the same time. Remove one of them or correct its time.",
-        "names": "The names of the other language could not be loaded. Try again."
-    },
     "CsvFile": {
         "columns": {
             "plant": "Plant",
