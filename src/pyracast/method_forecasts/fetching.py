@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.weather_selection import missing_daylight
 from pyracast.hosted_weather.completeness import can_complete
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
@@ -18,7 +19,7 @@ from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.provider_retry import MAX_RETRY_AT
 from pyracast.update_clock import window_checks
 
-from .assemble import StoredWeather, daylight_starts, hours_on, missing_daylight, weather_hours_on
+from .assemble import StoredWeather, daylight_starts, hours_on, weather_hours_on
 from .gate import DAY, gate_run, previous_run, target_candidates
 from .inputs import WeatherSite, held_weather, read_weather
 

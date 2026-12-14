@@ -48,8 +48,12 @@ SITE_ID_REFUSED = _(
 )
 
 
+def canonical_coordinate_decimal(value: float) -> Decimal:
+    return Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+
+
 def canonical_coordinate(value: float) -> float:
-    return float(Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+    return float(canonical_coordinate_decimal(value))
 
 
 def require_available_location(

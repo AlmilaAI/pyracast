@@ -47,16 +47,7 @@ class RowValues(TypedDict):
     fetched_at: datetime
 
 
-def row_values(item: HistoryItem, series: ModelSeries) -> RowValues:
-    if (
-        series.model != item.model
-        or series.window != item.window
-        or series.run != item.run_time
-        or series.lead_days != LEAD_DAYS.get(item.kind)
-        or len(series.requests) != 1
-    ):
-        raise SeriesMismatchError("The hourly series does not match the planned request.")
-
+def _request_point(item: HistoryItem, series: ModelSeries) -> tuple[Decimal, Decimal]:
     (record,) = series.requests
     endpoint = Endpoint.SINGLE_RUNS if item.kind == "single_run" else Endpoint.PREVIOUS_RUNS
     params = dict(record.params)
@@ -77,7 +68,21 @@ def row_values(item: HistoryItem, series: ModelSeries) -> RowValues:
     longitude = coordinate_decimal(requested.longitude)
     if requested != Point(float(latitude), float(longitude)):
         raise SeriesMismatchError("The request point must be rounded to a hundredth of a degree.")
+    return latitude, longitude
 
+
+def row_values(item: HistoryItem, series: ModelSeries) -> RowValues:
+    if (
+        series.model != item.model
+        or series.window != item.window
+        or series.run != item.run_time
+        or series.lead_days != LEAD_DAYS.get(item.kind)
+        or len(series.requests) != 1
+    ):
+        raise SeriesMismatchError("The hourly series does not match the planned request.")
+
+    latitude, longitude = _request_point(item, series)
+    (record,) = series.requests
     hour_count = (item.window.end - item.window.start) // HOUR
     return {
         "model": item.model,

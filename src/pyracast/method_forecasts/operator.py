@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
-from django.db.models import Exists, F, OuterRef, Subquery, Value
+from django.db.models import Exists, F, OuterRef, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -103,6 +103,10 @@ def latest_recorded_facts(plant: Plant) -> PlantMethodFacts | None:
     return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
 
 
+def _facts_sources() -> QuerySet[HostedRun]:
+    return HostedRun.objects.order_by("fetched_at", "pk")
+
+
 def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
     region = plant.region
     last = latest_recorded_facts(plant)
@@ -126,8 +130,8 @@ def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
         )
     latitude, longitude = _cell(region.latitude, region.longitude)
     source = (
-        HostedRun.objects.filter(latitude=latitude, longitude=longitude)
-        .order_by("fetched_at", "pk")
+        _facts_sources()
+        .filter(latitude=latitude, longitude=longitude)
         .values_list("pk", "elevation_m")
         .first()
     )
@@ -288,7 +292,7 @@ class _FactsCandidate:
 
 
 def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
-    held_run = HostedRun.objects.filter(
+    held_run = _facts_sources().filter(
         latitude=OuterRef("cell_latitude"),
         longitude=OuterRef("cell_longitude"),
     )

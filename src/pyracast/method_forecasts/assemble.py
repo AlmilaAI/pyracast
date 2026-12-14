@@ -22,6 +22,7 @@ from pyracast.forecast_method.contract import (
     WeatherHour,
 )
 from pyracast.forecast_method.sun import daylight_hours
+from pyracast.forecast_method.weather_selection import missing_daylight
 from pyracast.method_forecasts.gate import (
     DAY,
     HOUR,
@@ -85,17 +86,6 @@ def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[
         if 0 <= (at := (start - first) // HOUR) < len(row.hours)
         else WeatherHour(start, None, None, None, None, None)
         for start in starts
-    )
-
-
-def missing_daylight(
-    hours: tuple[WeatherHour, ...], is_daylight: Callable[[datetime], bool]
-) -> tuple[datetime, ...]:
-    return tuple(
-        hour.start
-        for hour in hours
-        if None in (hour.ghi_wm2, hour.dni_wm2, hour.dhi_wm2, hour.temperature_c)
-        and is_daylight(hour.start)
     )
 
 
