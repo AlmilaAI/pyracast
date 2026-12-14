@@ -92,6 +92,8 @@ from pyracast.plants.models import (
     PlantRegimeEvidence,
     PlantRegimeRow,
     PlantSubmission,
+    ProductionImport,
+    ProductionImportUnit,
     ProductionObservation,
     ProductionPlanSource,
     PublishedSeries,
@@ -454,11 +456,27 @@ def _production_plan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _production_import(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    return ProductionImport.objects.create(
+        plant=plant,
+        import_key=uuid4(),
+        file_sha256="a" * 64,
+        file_name="meter.csv",
+        unit=ProductionImportUnit.MWH,
+        interval_minutes=60,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        imported_by=system.member,
+    )
+
+
 def _observation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
+    configuration = PlantConfiguration.objects.get(plant=plant)
     return ProductionObservation.objects.create(
         plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
+        configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=NOW - timedelta(hours=1),
         ends_at=NOW,
         energy_mwh=1,
@@ -762,6 +780,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantCapacityArray, "thermal_class", _plant_capacity_array),
     StoredVocabulary(PlantProductionPlan, "measurement_basis", _production_plan),
     StoredVocabulary(PlantProductionPlan, "source", _production_plan),
+    StoredVocabulary(ProductionImport, "unit", _production_import, published=False),
+    StoredVocabulary(ProductionImport, "measurement_basis", _production_import),
+    StoredVocabulary(ProductionObservation, "measurement_basis", _observation),
     StoredVocabulary(ProductionObservation, "quality", _observation),
     StoredVocabulary(CalibrationRun, "status", _calibration_run, published=False),
     StoredVocabulary(
@@ -1235,6 +1256,8 @@ FREE_TEXT = frozenset(
         ("plants.MarketParticipant", "name"),
         ("plants.BalanceGroupMembership", "group_name"),
         ("plants.BalanceGroupMembership", "group_code"),
+        ("plants.ProductionImport", "file_sha256"),
+        ("plants.ProductionImport", "file_name"),
         ("plants.ProductionObservation", "source"),
         ("plants.CalibrationRun", "measurement_selection_policy"),
         ("plants.CalibrationRun", "input_sha256"),

@@ -73,6 +73,7 @@ def test_selection_keeps_quality_override_and_excludes_stale_identity(
     manual = ProductionObservation.objects.create(
         plant=plant,
         configuration=config,
+        measurement_basis=config.measurement_basis,
         starts_at=start + timedelta(hours=12),
         ends_at=start + timedelta(hours=12, minutes=30),
         energy_mwh=3,

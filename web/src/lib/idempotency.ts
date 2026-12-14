@@ -34,11 +34,11 @@ export function useAttempt<T>() {
     return {
         outstanding: outstanding?.value,
         repeats: (value: T) => outstanding?.payload === JSON.stringify(value),
-        next(value: T): Attempt<T> {
+        next(value: T, key?: string): Attempt<T> {
             const payload = JSON.stringify(value);
             return outstanding?.payload === payload
                 ? outstanding
-                : { payload, key: crypto.randomUUID(), value };
+                : { payload, key: key ?? crypto.randomUUID(), value };
         },
         settle(sent: Attempt<T>, error?: unknown) {
             setOutstanding((current) => outstandingAfter(current, sent, error));

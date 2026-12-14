@@ -189,6 +189,7 @@ const interval = (
             ? {
                   id: 5,
                   configuration_id: 31,
+                  measurement_basis: "net_export" as const,
                   starts_at,
                   ends_at,
                   energy_mwh,
@@ -199,7 +200,7 @@ const interval = (
                   is_reverted: false,
               }
             : null,
-        previous_configuration_observations: [],
+        other_basis_observations: [],
         revision_id: entered ? 5 : null,
         effective:
             energy_mwh === null

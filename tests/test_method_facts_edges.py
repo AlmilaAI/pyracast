@@ -352,6 +352,7 @@ def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
     ProductionObservation.objects.create(
         plant=plant,
         configuration=plant.current_configuration,
+        measurement_basis=plant.current_configuration.measurement_basis,
         starts_at=day_start,
         ends_at=day_start + timedelta(hours=1),
         energy_mwh=25.0,

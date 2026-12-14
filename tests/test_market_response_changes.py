@@ -260,6 +260,7 @@ def test_a_changed_reread_keeps_the_stored_day_and_a_manual_entry_for_customers(
     manual = ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=start + timedelta(hours=12),
         ends_at=start + timedelta(hours=13),
         energy_mwh=4,

@@ -313,6 +313,7 @@ def test_outage_scan_refuses_zero_or_unknown_historical_cap(
     ProductionObservation.objects.create(
         plant=plant,
         configuration=cfg,
+        measurement_basis=cfg.measurement_basis,
         starts_at=start + 9 * HOUR,
         ends_at=start + 10 * HOUR,
         energy_mwh=1.0,

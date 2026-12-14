@@ -276,6 +276,7 @@ def test_a_replay_reads_the_outage_revision_its_issue_read_not_one_inserted_late
         ProductionObservation(
             plant=plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=yesterday + index * hour,
             ends_at=yesterday + (index + 1) * hour,
             energy_mwh=5.0,

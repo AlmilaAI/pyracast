@@ -36,6 +36,7 @@ def test_hour_precedence_preserves_zero_fallback_and_manual_quality(
     manual = ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=start + timedelta(hours=4, minutes=30),
         ends_at=start + timedelta(hours=5),
         energy_mwh=1,
@@ -314,6 +315,7 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
     manual = ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=start,
         ends_at=start + timedelta(minutes=30),
         energy_mwh=1,
@@ -392,6 +394,7 @@ def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_
     ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=start + timedelta(hours=10),
         ends_at=start + timedelta(hours=11),
         energy_mwh=99,

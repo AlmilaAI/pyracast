@@ -591,6 +591,16 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
     assert saved.configuration_id == old_id
     assert saved.created_at == NOW
     assert revised.current_configuration_id is not None
+    reimported = import_observations(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=revised.current_configuration_id,
+        unit="MWh",
+        observations=[observation],
+    )
+    assert reimported == {"created": 0, "existing": 1, "count": 1, "ids": [saved.pk]}
     with pytest.raises(ValidationError, match="overlap in time"):
         import_observations(
             Member(system.member),
@@ -599,7 +609,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
             plant.pk,
             configuration_id=revised.current_configuration_id,
             unit="MWh",
-            observations=[observation],
+            observations=[ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), 1)],
         )
 
 

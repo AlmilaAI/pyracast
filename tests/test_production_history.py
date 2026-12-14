@@ -166,22 +166,21 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     saved = ProductionObservation.objects.get().pk
     result = production_history(plant, start_date=DAY, end_date=DAY)
     assert result["intervals"][0]["edit_unavailable_reason"] == "observation_overlap"
-    assert [row["id"] for row in result["intervals"][0]["previous_configuration_observations"]] == [
-        saved
-    ]
+    assert result["intervals"][0]["other_basis_observations"] == []
     half = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
     assert half["intervals"][0]["observation"]["energy_mwh"] == 0
-    [earlier] = half["intervals"][0]["previous_configuration_observations"]
-    assert earlier["configuration_id"] == original_id
-    assert half["intervals"][1]["previous_configuration_observations"] == []
-    assert half["intervals"][0]["edit_unavailable_reason"] == "configuration_mismatch"
+    assert half["intervals"][0]["other_basis_observations"] == []
+    assert half["intervals"][1]["other_basis_observations"] == []
+    assert half["intervals"][0]["edit_unavailable_reason"] is None
     native = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
     first = native["intervals"][0]
-    assert first["ends_at"] - first["starts_at"] == timedelta(hours=1)
-    assert first["edit_unavailable_reason"] == "configuration_mismatch"
-    assert [row["id"] for row in first["previous_configuration_observations"]] == [saved]
+    assert first["ends_at"] - first["starts_at"] == timedelta(minutes=30)
+    assert first["edit_unavailable_reason"] is None
+    assert first["other_basis_observations"] == []
     assert original_id is not None
-    with pytest.raises(ValidationError, match="changed after these values were entered"):
+    # Same-basis re-approval keeps original_id compatible and writes under current configuration.
+    saved_actuals(system, DAY)
+    assert (
         import_observations(
             Member(system.member),
             system.tenant.pk,
@@ -191,6 +190,37 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
             unit="MWh",
             observations=[
                 ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), 1)
+            ],
+        )["created"]
+        == 1
+    )
+    # Switching measurement basis moves earlier-basis rows to other_basis_observations and refuses
+    # writes against the previous-basis configuration.
+    revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            production_start=declared_start(plant),
+            name="New",
+            measurement_basis="ac_generation",
+        ),
+    )
+    plant.refresh_from_db()
+    switched = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert switched["intervals"][0]["edit_unavailable_reason"] is None
+    assert [row["id"] for row in switched["intervals"][0]["other_basis_observations"]] == [saved]
+    with pytest.raises(ValidationError, match="changed after these values were entered"):
+        import_observations(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            configuration_id=original_id,
+            unit="MWh",
+            observations=[
+                ObservationInput(start + timedelta(hours=2), start + timedelta(hours=3), 1)
             ],
         )
 

@@ -633,6 +633,7 @@ for (const { language, width, height } of MATRIX) {
                         observation: {
                             id: 10,
                             configuration_id: 31,
+                            measurement_basis: "ac_generation",
                             starts_at: "2026-11-09T08:00:00Z",
                             ends_at: "2026-11-09T09:00:00Z",
                             energy_mwh: 0.123456,
@@ -906,6 +907,7 @@ test("production editor in Turkish sends 1200 kWh after choosing the whole-numbe
                     observation: {
                         id: 10,
                         configuration_id: 31,
+                        measurement_basis: "ac_generation",
                         starts_at: "2026-11-09T08:00:00Z",
                         ends_at: "2026-11-09T09:00:00Z",
                         energy_mwh: 0.123456,
@@ -1562,6 +1564,7 @@ test("P11b mid-edit regime switch keeps open production editor bound to MWh incl
                     observation: {
                         id: 10,
                         configuration_id: 31,
+                        measurement_basis: "ac_generation",
                         starts_at: "2026-11-09T08:00:00Z",
                         ends_at: "2026-11-09T09:00:00Z",
                         energy_mwh: 0.5,
@@ -2109,6 +2112,7 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
                     observation: {
                         id: 10,
                         configuration_id: 31,
+                        measurement_basis: "ac_generation",
                         starts_at: "2026-11-09T08:00:00Z",
                         ends_at: "2026-11-09T09:00:00Z",
                         energy_mwh: 0.5,
@@ -2214,6 +2218,7 @@ test("N1 production editor hides Reload current values while an unconfirmed retr
                     observation: {
                         id: 10,
                         configuration_id: 31,
+                        measurement_basis: "ac_generation",
                         starts_at: "2026-11-09T08:00:00Z",
                         ends_at: "2026-11-09T09:00:00Z",
                         energy_mwh: 0.2,
@@ -2295,6 +2300,7 @@ test("N1 production editor hides Reload current values while reloading after an 
                     observation: {
                         id: 10,
                         configuration_id: 31,
+                        measurement_basis: "ac_generation",
                         starts_at: "2026-11-09T08:00:00Z",
                         ends_at: "2026-11-09T09:00:00Z",
                         energy_mwh: 0.2,

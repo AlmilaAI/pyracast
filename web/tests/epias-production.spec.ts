@@ -7,6 +7,7 @@ import {
     accountWith,
     mockApi,
     paged,
+    plant,
     region,
     sessionIdentity,
     tenantRow,
@@ -150,8 +151,7 @@ async function productionApi(page: Page, viewer = false) {
                                   provisional: false,
                               },
                           ],
-                previous_configuration_observations:
-                    state.earlier.get(hour) ?? [],
+                other_basis_observations: state.earlier.get(hour) ?? [],
                 can_edit: true,
                 can_revert: Boolean(observation),
                 edit_unavailable_reason: null,
@@ -268,6 +268,7 @@ const row = (page: Page, interval: string) =>
 
 function oneInterval(energy: number) {
     return {
+        configuration_id: 31,
         timezone: region.timezone,
         start_date: "2026-11-09",
         end_date: "2026-11-09",
@@ -287,7 +288,7 @@ function oneInterval(energy: number) {
                     aggregated: false,
                 },
                 provider_originals: [],
-                previous_configuration_observations: [],
+                other_basis_observations: [],
                 can_edit: true,
                 can_revert: false,
             },
@@ -574,11 +575,11 @@ test("an implausible value is saved only after the administrator confirms it", a
     await expect(row(page, "08:00–09:00")).toContainText("2,500");
 });
 
-test("corrections recorded under an earlier configuration stay beside the intervals they overlap", async ({
+test("corrections recorded under another measurement basis stay beside the intervals they overlap", async ({
     page,
 }) => {
     const state = await productionApi(page, true);
-    const earlier = (
+    const otherBasis = (
         id: number,
         start: string,
         end: string,
@@ -586,25 +587,23 @@ test("corrections recorded under an earlier configuration stay beside the interv
     ) => ({
         id,
         configuration_id: 30,
-        configuration_revision: 1,
+        measurement_basis: "ac_generation",
         starts_at: `2026-11-09T${start}:00+03:00`,
         ends_at: `2026-11-09T${end}:00+03:00`,
         energy_mwh: energy,
         quality: "valid",
         source: "meter",
     });
-    state.earlier.set(8, [earlier(5, "08:00", "08:30", 0.25)]);
-    state.earlier.set(9, [earlier(6, "09:00", "10:00", 0.5)]);
+    state.earlier.set(8, [otherBasis(5, "08:00", "08:30", 0.25)]);
+    state.earlier.set(9, [otherBasis(6, "09:00", "10:00", 0.5)]);
     await openProduction(page);
     await expect(row(page, "08:00–09:00")).toContainText(
-        "Saved with earlier technical details, 08:00–08:30: 0.25 MWh",
+        "Inverter output, 08:00–08:30: 0.25 MWh",
     );
     await expect(row(page, "09:00–10:00")).toContainText(
-        "Saved with earlier technical details: 0.5 MWh",
+        "Inverter output: 0.5 MWh",
     );
-    await expect(row(page, "10:00–11:00")).not.toContainText(
-        "Saved with earlier technical details",
-    );
+    await expect(row(page, "10:00–11:00")).not.toContainText("Inverter output");
 });
 
 test("manual-only days distinguish absent production from a measured all-zero day", async ({
@@ -681,6 +680,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
     await page.route("**/api/**/production/?*", (route) =>
         route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
@@ -699,7 +699,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
                             source_kind: "settlement_injection",
                         },
                         provider_originals: [],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: false,
                     },
@@ -1255,7 +1255,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             effective: value(energy),
             revert_effective,
             provider_originals,
-            previous_configuration_observations: [],
+            other_basis_observations: [],
             can_edit: true,
             can_revert: true,
         });
@@ -1267,12 +1267,13 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             effective: null,
             revert_effective: null,
             provider_originals: [],
-            previous_configuration_observations: [],
+            other_basis_observations: [],
             can_edit: true,
             can_revert: false,
         });
         return route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: date,
                 end_date: date,
@@ -1287,7 +1288,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         effective: value(1, "settlement_injection"),
                         revert_effective: null,
                         provider_originals: [provider("07:00", "08:00", 1, 1)],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: false,
                     },
@@ -1794,6 +1795,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     await page.route("**/api/**/production/?*", (route) =>
         route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
@@ -1840,7 +1842,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
                         },
                         can_edit: true,
                         can_revert: true,
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         provider_originals: [
                             {
                                 starts_at: "2026-11-09T13:00:00+03:00",
@@ -2084,6 +2086,7 @@ test("editor shows bounded post-undo intervals and requires reload when the post
         const meterToken = settled ? "v1:settled-3" : "v1:provisional-2";
         return route.fulfill({
             json: {
+                configuration_id: 31,
                 timezone: region.timezone,
                 start_date: date,
                 end_date: date,
@@ -2135,7 +2138,7 @@ test("editor shows bounded post-undo intervals and requires reload when the post
                                 provisional: !settled,
                             },
                         ],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: true,
                         edit_unavailable_reason: null,
@@ -2172,7 +2175,7 @@ test("editor shows bounded post-undo intervals and requires reload when the post
                             token: "v1:partial-earlier",
                         },
                         provider_originals: [],
-                        previous_configuration_observations: [],
+                        other_basis_observations: [],
                         can_edit: true,
                         can_revert: true,
                         edit_unavailable_reason: null,
@@ -2269,4 +2272,1993 @@ test("editor shows bounded post-undo intervals and requires reload when the post
             },
         ],
     });
+});
+
+test("production history shows other-basis observations under their basis name in English and Turkish and mints import_key per preview", async ({
+    page,
+}) => {
+    const uuidPattern =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const acPlant = {
+        ...plant,
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            created_at: "2026-11-01T00:00:00Z",
+            measurement_basis: "ac_generation",
+        },
+        parameters: {
+            ...plant.parameters,
+            measurement_basis: "ac_generation",
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    reminder: null,
+                    plant: acPlant,
+                    pending_location_change: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+        route.fulfill({
+            json: paged([acPlant]),
+        }),
+    );
+    await page.route("**/production-source/", (route) =>
+        route.fulfill({ json: { connected: false, update_failed: false } }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const rowOf = (
+            start: string,
+            end: string,
+            energy: number | null,
+            other: Record<string, unknown>[],
+            obsId: number | null,
+        ) => ({
+            starts_at: at(start),
+            ends_at: at(end),
+            revision_id: obsId,
+            observation:
+                obsId !== null && energy !== null
+                    ? {
+                          id: obsId,
+                          configuration_id: 31,
+                          measurement_basis: "ac_generation",
+                          starts_at: at(start),
+                          ends_at: at(end),
+                          energy_mwh: energy,
+                          quality: "valid",
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      }
+                    : null,
+            other_basis_observations: other,
+            effective:
+                energy !== null
+                    ? {
+                          energy_mwh: energy,
+                          quality: "valid",
+                          source: "operator",
+                          source_kind: "manual",
+                          provisional: false,
+                          aggregated: false,
+                      }
+                    : null,
+            revert_effective: null,
+            provider_originals: [],
+            can_edit: true,
+            can_revert: obsId !== null,
+            edit_unavailable_reason: null,
+            can_propose: false,
+            can_propose_revert: false,
+            proposal_unavailable_reason: null,
+            pending_request_id: null,
+        });
+        return route.fulfill({
+            json: {
+                plant_id: 21,
+                configuration_id: 32,
+                timezone: region.timezone,
+                available_start_date: date,
+                available_end_date: date,
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                native_intervals: true,
+                slot_scope: "full_day",
+                daylight_policy: "solar",
+                days: [
+                    {
+                        date,
+                        available_count: 3,
+                        recorded_count: 2,
+                        missing_count: 1,
+                        sunrise: at("07:00"),
+                        sunset: at("17:00"),
+                        daylight_status: "normal",
+                        daylight_windows: [
+                            { starts_at: at("07:00"), ends_at: at("17:00") },
+                        ],
+                        total_mwh: null,
+                        complete: false,
+                    },
+                ],
+                intervals: [
+                    rowOf(
+                        "08:00",
+                        "09:00",
+                        1.2,
+                        [
+                            {
+                                id: 51,
+                                configuration_id: 30,
+                                measurement_basis: "net_export",
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 1.1,
+                                quality: "valid",
+                                source: "meter",
+                                created_at: "2026-11-09T11:00:00Z",
+                                supersedes_id: null,
+                                is_reverted: false,
+                            },
+                        ],
+                        61,
+                    ),
+                    rowOf(
+                        "09:00",
+                        "10:00",
+                        null,
+                        [
+                            {
+                                id: 52,
+                                configuration_id: 30,
+                                measurement_basis: "net_export",
+                                starts_at: at("09:00"),
+                                ends_at: at("09:30"),
+                                energy_mwh: 0.5,
+                                quality: "valid",
+                                source: "meter",
+                                created_at: "2026-11-09T11:00:00Z",
+                                supersedes_id: null,
+                                is_reverted: false,
+                            },
+                        ],
+                        null,
+                    ),
+                    rowOf("10:00", "11:00", 2.0, [], 62),
+                ],
+            },
+        });
+    });
+    const writes: Record<string, unknown>[] = [];
+    await page.route("**/production/preview/", (route) =>
+        route.fulfill({
+            json: {
+                changes: [
+                    {
+                        starts_at: "2026-11-09T09:00:00+03:00",
+                        ends_at: "2026-11-09T10:00:00+03:00",
+                        expected_revision_id: null,
+                        action: "set",
+                        energy: 250,
+                        quality: "valid",
+                        source: "csv",
+                    },
+                ],
+                preview: [
+                    {
+                        starts_at: "2026-11-09T09:00:00+03:00",
+                        ends_at: "2026-11-09T10:00:00+03:00",
+                        current_energy_mwh: null,
+                        new_energy_mwh: 250,
+                        corrected: false,
+                    },
+                ],
+                warnings: [
+                    {
+                        code: "energy_exceeds_capacity",
+                        starts_at: "2026-11-09T09:00:00+03:00",
+                        ends_at: "2026-11-09T10:00:00+03:00",
+                    },
+                ],
+            },
+        }),
+    );
+    await page.route("**/production/changes/", (route) => {
+        writes.push(route.request().postDataJSON() as Record<string, unknown>);
+        return route.fulfill({
+            json: { created: 1, existing: 0, count: 1, ids: [71] },
+        });
+    });
+
+    await openProduction(page);
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+    await expect(
+        row(page, "08:00–09:00").getByRole("button", {
+            name: "Edit 08:00–09:00",
+        }),
+    ).toBeEnabled();
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Energy delivered to the grid, 09:00–09:30: 0.5\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("Inverter output");
+    await expect(row(page, "10:00–11:00")).not.toContainText("Inverter output");
+    await expect(
+        page.getByText(/Saved with earlier technical details/),
+    ).toHaveCount(0);
+    await expect(page.getByText("Daily total: —")).toBeVisible();
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    const download = await downloadPromise;
+    const exported = await readFile(await download.path(), "utf8");
+    const parsedExport = Papa.parse<string[]>(exported.trim()).data;
+    const flatExport = parsedExport.flat().join(" ");
+    expect(flatExport).toContain("1.2");
+    expect(flatExport).not.toContain("1.1");
+    expect(flatExport).not.toContain("0.5");
+
+    // CSV import mints a fresh UUID import_key per preview and drops it after commit.
+    const csv = Buffer.from(
+        "Start,End,Actual (MWh),Status,Source\n2026-11-09T09:00:00+03:00,2026-11-09T10:00:00+03:00,250,Normal,csv\n",
+    );
+    await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+    await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+        name: "production.csv",
+        mimeType: "text/csv",
+        buffer: csv,
+    });
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page
+        .getByRole("checkbox", {
+            name: "I checked these values and want to save them.",
+        })
+        .check();
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect(
+        page.getByText("Imported. New values: 1 · Already saved: 0"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page
+        .getByRole("checkbox", {
+            name: "I checked these values and want to save them.",
+        })
+        .check();
+    await page
+        .getByRole("button", { name: "Import 1 value", exact: true })
+        .click();
+    await expect.poll(() => writes.length).toBe(2);
+    expect(String(writes[0]?.import_key)).toMatch(uuidPattern);
+    expect(String(writes[1]?.import_key)).toMatch(uuidPattern);
+    expect(writes[0]?.import_key).not.toBe(writes[1]?.import_key);
+
+    // Switch to Turkish and verify Turkish basis labels and absence of retired text.
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    const trTable = page.getByRole("table", {
+        name: /Gerçekleşen üretim değerleri/,
+    });
+    const trRow = (interval: string) =>
+        trTable.getByRole("row").filter({
+            has: page.getByRole("rowheader", { name: interval, exact: true }),
+        });
+    await expect(trRow("08:00–09:00")).toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await expect(trRow("08:00–09:00")).toContainText(
+        "Şebekeye verilen enerji: 1,1\u00a0MWh",
+    );
+    await expect(trRow("09:00–10:00")).toContainText(
+        "Şebekeye verilen enerji, 09:00–09:30: 0,5\u00a0MWh",
+    );
+    await expect(trRow("09:00–10:00")).toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await expect(trRow("10:00–11:00")).not.toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await expect(page.getByText("Günlük toplam: —")).toBeVisible();
+    await expect(
+        page.getByText(/Önceki teknik bilgilerle kaydedildi/),
+    ).toHaveCount(0);
+});
+
+test("fully covered dual-basis daylight day shows and exports only the current-basis daily total", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const switchedPlant = {
+        ...plant,
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            measurement_basis: "ac_generation" as const,
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: switchedPlant, reminder: null }]),
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: basisSwitchHistory(date, 32, { completeDaylight: true }),
+        });
+    });
+
+    await openProduction(page);
+    await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("22 intervals without a value")).toBeVisible();
+    await expect(row(page, "00:00–01:00")).toHaveCount(0);
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("0.95 Entered");
+    await page.getByLabel("Show full day", { exact: true }).check();
+    await expect(row(page, "00:00–01:00")).toContainText("—");
+    await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    const exported = await readFile(
+        await (await downloadPromise).path(),
+        "utf8",
+    );
+    const flatExport = Papa.parse<string[]>(exported.trim())
+        .data.flat()
+        .join(" ");
+    expect(flatExport).toContain("1.2");
+    expect(flatExport).toContain("0.95");
+    expect(flatExport).not.toContain("1.1");
+
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    await expect(page.getByText("Günlük toplam: 2,15\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("22 aralıkta değer yok")).toBeVisible();
+});
+
+function basisSwitchHistory(
+    date: string,
+    configurationId: 31 | 32,
+    { completeDaylight = false }: { completeDaylight?: boolean } = {},
+) {
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const isGrid = configurationId === 31;
+    const measured = isGrid
+        ? [
+              {
+                  starts_at: at("08:00"),
+                  ends_at: at("09:00"),
+                  revision_id: 51,
+                  observation: {
+                      id: 51,
+                      configuration_id: 31,
+                      measurement_basis: "net_export",
+                      starts_at: at("08:00"),
+                      ends_at: at("09:00"),
+                      energy_mwh: 1.1,
+                      quality: "valid",
+                      source: "meter",
+                      created_at: "2026-11-09T11:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+                  other_basis_observations: [
+                      {
+                          id: 61,
+                          configuration_id: 32,
+                          measurement_basis: "ac_generation",
+                          starts_at: at("08:00"),
+                          ends_at: at("09:00"),
+                          energy_mwh: 1.2,
+                          quality: "valid",
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      },
+                  ],
+                  effective: {
+                      energy_mwh: 1.1,
+                      quality: "valid",
+                      source: "meter",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [],
+                  can_edit: true,
+                  can_revert: true,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+              {
+                  starts_at: at("09:00"),
+                  ends_at: at("10:00"),
+                  revision_id: null,
+                  observation: null,
+                  other_basis_observations: [
+                      {
+                          id: 62,
+                          configuration_id: 32,
+                          measurement_basis: "ac_generation",
+                          starts_at: at("09:00"),
+                          ends_at: at("10:00"),
+                          energy_mwh: 0.95,
+                          quality: "valid",
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      },
+                  ],
+                  effective: {
+                      energy_mwh: 0.9,
+                      quality: "valid",
+                      source: "epias",
+                      source_kind: "settlement_injection",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [
+                      {
+                          starts_at: at("09:00"),
+                          ends_at: at("10:00"),
+                          energy_mwh: 0.9,
+                          quality: "valid",
+                          source_kind: "settlement_injection",
+                          snapshot_id: 1,
+                          collected_at: "2026-11-10T00:00:00Z",
+                          provisional: false,
+                      },
+                  ],
+                  can_edit: true,
+                  can_revert: false,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+          ]
+        : [
+              {
+                  starts_at: at("08:00"),
+                  ends_at: at("09:00"),
+                  revision_id: 61,
+                  observation: {
+                      id: 61,
+                      configuration_id: 32,
+                      measurement_basis: "ac_generation",
+                      starts_at: at("08:00"),
+                      ends_at: at("09:00"),
+                      energy_mwh: 1.2,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: "2026-11-09T12:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+                  other_basis_observations: [
+                      {
+                          id: 51,
+                          configuration_id: 31,
+                          measurement_basis: "net_export",
+                          starts_at: at("08:00"),
+                          ends_at: at("09:00"),
+                          energy_mwh: 1.1,
+                          quality: "valid",
+                          source: "meter",
+                          created_at: "2026-11-09T11:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      },
+                  ],
+                  effective: {
+                      energy_mwh: 1.2,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [],
+                  can_edit: true,
+                  can_revert: true,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+              {
+                  starts_at: at("09:00"),
+                  ends_at: at("10:00"),
+                  revision_id: 62,
+                  observation: {
+                      id: 62,
+                      configuration_id: 32,
+                      measurement_basis: "ac_generation",
+                      starts_at: at("09:00"),
+                      ends_at: at("10:00"),
+                      energy_mwh: 0.95,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: "2026-11-09T12:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+                  other_basis_observations: [],
+                  effective: {
+                      energy_mwh: 0.95,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+                  revert_effective: null,
+                  provider_originals: [],
+                  can_edit: true,
+                  can_revert: true,
+                  edit_unavailable_reason: null,
+                  can_propose: true,
+                  can_propose_revert: false,
+                  proposal_unavailable_reason: null,
+                  pending_request_id: null,
+              },
+          ];
+    const measuredByStart = new Map(
+        measured.map((row) => [row.starts_at, row]),
+    );
+    const midnight = Date.parse(`${date}T00:00:00+03:00`);
+    const offsetIso = (ms: number) => {
+        const local = new Date(ms + 3 * 3_600_000);
+        return `${local.toISOString().slice(0, 19)}+03:00`;
+    };
+    const intervals = Array.from({ length: 24 }, (_, hour) => {
+        const starts_at = offsetIso(midnight + hour * 3_600_000);
+        const ends_at = offsetIso(midnight + (hour + 1) * 3_600_000);
+        return (
+            measuredByStart.get(starts_at) ?? {
+                starts_at,
+                ends_at,
+                revision_id: null,
+                observation: null,
+                other_basis_observations: [],
+                effective: null,
+                revert_effective: null,
+                provider_originals: [],
+                can_edit: true,
+                can_revert: false,
+                edit_unavailable_reason: null,
+                can_propose: true,
+                can_propose_revert: false,
+                proposal_unavailable_reason: null,
+                pending_request_id: null,
+            }
+        );
+    });
+    const recorded = intervals.filter((r) => r.observation).length;
+    return {
+        plant_id: 21,
+        configuration_id: configurationId,
+        timezone: region.timezone,
+        available_start_date: date,
+        available_end_date: date,
+        start_date: date,
+        end_date: date,
+        resolution_minutes: 60,
+        native_intervals: true,
+        slot_scope: "full_day",
+        daylight_policy: "solar",
+        days: [
+            {
+                date,
+                available_count: intervals.length,
+                recorded_count: recorded,
+                missing_count: intervals.length - recorded,
+                sunrise: at("08:00"),
+                sunset: completeDaylight ? at("10:00") : at("17:00"),
+                daylight_status: "normal",
+                daylight_windows: [
+                    {
+                        starts_at: at("08:00"),
+                        ends_at: completeDaylight ? at("10:00") : at("17:00"),
+                    },
+                ],
+                total_mwh: completeDaylight ? (isGrid ? 2.0 : 2.15) : null,
+                complete: false,
+            },
+        ],
+        intervals,
+    };
+}
+
+test("workspace basis switch hides cached old-basis rows on failed refresh and recovers on retry", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failHistory = false;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: paged([
+                      {
+                          ...region,
+                          plant: {
+                              ...plant,
+                              current_configuration: siteConfig,
+                          },
+                          reminder: null,
+                      },
+                  ]),
+              })
+            : route.fallback(),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        if (failHistory)
+            return route.fulfill({
+                status: 503,
+                json: errorBody(
+                    "busy",
+                    "Production is temporarily unavailable.",
+                ),
+            });
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Inverter output: 1.2\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("0.9 UEVM");
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Inverter output: 0.95\u00a0MWh",
+    );
+
+    // Workspace switches to configuration 32 (ac_generation) first while history refresh fails.
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    failHistory = true;
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+
+    // Cached configuration-31 rows (both manual and provider-only) must never render under Inverter output.
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Production is temporarily unavailable." }),
+    ).toBeVisible();
+    await expect(table(page)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("0.9 UEVM")).toHaveCount(0);
+
+    // Once history catches up to configuration 32, Try again shows the consistent ac_generation rows.
+    failHistory = false;
+    historyConfig = 32;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+    await expect(row(page, "09:00–10:00")).toContainText("0.95 Entered");
+    await expect(row(page, "09:00–10:00")).not.toContainText("UEVM");
+});
+
+test("switching to another cached old-basis day after a failed resync shows loading instead of a stale error", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failHistory = false;
+    const heldReleases: Array<() => void> = [];
+    let holdDate: string | null = null;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: paged([
+                      {
+                          ...region,
+                          plant: {
+                              ...plant,
+                              current_configuration: siteConfig,
+                          },
+                          reminder: null,
+                      },
+                  ]),
+              })
+            : route.fallback(),
+    );
+    await page.route("**/api/**/production/?*", async (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        if (date === holdDate) {
+            await new Promise<void>((resolve) => {
+                heldReleases.push(resolve);
+            });
+        }
+        if (failHistory)
+            return route.fulfill({
+                status: 503,
+                json: errorBody(
+                    "busy",
+                    "Production is temporarily unavailable.",
+                ),
+            });
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    // Warm the cache for 2026-11-08 under configuration 31, then return to 2026-11-09.
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-08",
+    );
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid",
+    );
+    await page.getByRole("button", { name: "Next day" }).click();
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-09",
+    );
+
+    // Switch to configuration 32 while 2026-11-09 refresh fails.
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    failHistory = true;
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Production is temporarily unavailable." }),
+    ).toBeVisible();
+
+    // Navigating to another cached old-basis day while its refresh is in flight must show loading, not an error.
+    failHistory = false;
+    historyConfig = 32;
+    holdDate = "2026-11-08";
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.getByText("Loading production…")).toBeVisible();
+    await expect(
+        page.locator(".production-workspace").getByRole("alert"),
+    ).toHaveCount(0);
+    await expect(table(page)).toHaveCount(0);
+
+    holdDate = null;
+    while (heldReleases.length) heldReleases.pop()?.();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+});
+
+test("history basis switch arriving before workspace hides mismatched rows, preserves unsent input and recovers", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failSites = false;
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (failSites)
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Sites are temporarily unavailable."),
+            });
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: { ...plant, current_configuration: siteConfig },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    await page
+        .getByLabel("Actual production for 08:00–09:00 (MWh)")
+        .fill("2.5");
+
+    // History refreshes first to configuration 32 while /sites/ refresh fails (still holding 31 net_export).
+    historyConfig = 32;
+    failSites = true;
+    await page.clock.runFor(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+
+    // Must never display configuration-32 rows under net_export, never spin forever, and keep unsent editor guard.
+    await expect(table(page)).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("Loading production…")).toHaveCount(0);
+    const workspaceAlert = page
+        .locator(".production-workspace")
+        .getByRole("alert");
+    await expect(workspaceAlert).toBeVisible();
+    await expect(
+        workspaceAlert.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    const asksLeave = await page.evaluate(() => {
+        const leaving = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(leaving);
+        return leaving.defaultPrevented;
+    });
+    expect(asksLeave).toBe(true);
+
+    // If workspace recovers with configuration 32, unsent entries are reported discarded and consistent rows load.
+    failSites = false;
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    await workspaceAlert.getByRole("button", { name: "Try again" }).click();
+    await expect(
+        page.getByText(
+            "The plant details changed; your unsent entries were discarded.",
+        ),
+    ).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("1.2 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Energy delivered to the grid: 1.1\u00a0MWh",
+    );
+});
+
+test("staged proposal draft stays preserved when history switches basis before workspace refreshes", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await mockApi(page);
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "viewer" }),
+            ]),
+        }),
+    );
+    let siteConfig: Omit<
+        typeof plant.current_configuration,
+        "measurement_basis"
+    > & {
+        measurement_basis: "net_export" | "ac_generation";
+    } = {
+        ...plant.current_configuration,
+        id: 31,
+        revision: 1,
+        measurement_basis: "net_export",
+    };
+    let historyConfig: 31 | 32 = 31;
+    let failSites = false;
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (failSites)
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Sites are temporarily unavailable."),
+            });
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: { ...plant, current_configuration: siteConfig },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: basisSwitchHistory(date, historyConfig) });
+    });
+
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    const editor = page.locator(".production-row-editor");
+    await editor.getByRole("textbox").first().fill("2.5");
+    await editor
+        .getByRole("button", { name: "Add to change request", exact: true })
+        .click();
+    const draftRegion = page.getByRole("region", { name: "Change request" });
+    await expect(draftRegion).toBeVisible();
+
+    // Polling brings configuration 32 while /sites/ fails: rows hide, draft stays preserved, send is disabled.
+    historyConfig = 32;
+    failSites = true;
+    await page.clock.fastForward(30_000);
+
+    await expect(table(page)).toHaveCount(0);
+    await expect(draftRegion).toBeVisible();
+    await expect(
+        draftRegion.getByRole("button", {
+            name: "Send for approval",
+            exact: true,
+        }),
+    ).toBeDisabled();
+
+    // Workspace catches up on retry: draft is discarded with notice and configuration 32 rows display.
+    failSites = false;
+    siteConfig = {
+        ...siteConfig,
+        id: 32,
+        revision: 2,
+        measurement_basis: "ac_generation" as const,
+    };
+    await page
+        .locator(".production-workspace")
+        .getByRole("alert")
+        .getByRole("button", { name: "Try again" })
+        .click();
+    await expect(draftRegion).toHaveCount(0);
+    await expect(
+        page.getByText(
+            "The plant details changed; your unsent entries were discarded.",
+        ),
+    ).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
+});
+
+test("plant with megawatt display units shows a 15-minute import in megawatt figures in English and Turkish", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const megawattPlant = {
+        ...plant,
+        display_units: {
+            regime: "licensed" as const,
+            energy: "MWh" as const,
+            power: "MW" as const,
+            dc_power: "MWp" as const,
+            ac_power: "MW AC" as const,
+            scale: 1 as const,
+            summary_step: 0.001,
+            hourly_step: 0.001,
+            summary_decimals: 3,
+            hourly_decimals: 3,
+        },
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            measurement_basis: "ac_generation" as const,
+        },
+        parameters: {
+            ...plant.parameters,
+            measurement_basis: "ac_generation" as const,
+        },
+        capacity: {
+            revision: 1,
+            rows: [
+                {
+                    ...plant.capacity.rows[0]!,
+                    dc_capacity_mw: 1,
+                    export_limit_mw: 1,
+                },
+            ],
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: megawattPlant, reminder: null }]),
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const quarterSpecs = [
+            {
+                id: 71,
+                start: "08:00",
+                end: "08:15",
+                energy: 0.125,
+                otherBasis: [
+                    {
+                        id: 51,
+                        configuration_id: 31,
+                        measurement_basis: "net_export" as const,
+                        starts_at: at("08:00"),
+                        ends_at: at("08:15"),
+                        energy_mwh: 0.118,
+                        quality: "valid" as const,
+                        source: "meter",
+                        created_at: "2026-11-09T11:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                ],
+            },
+            {
+                id: 72,
+                start: "08:15",
+                end: "08:30",
+                energy: 0.15,
+                otherBasis: [],
+            },
+            {
+                id: 73,
+                start: "08:30",
+                end: "08:45",
+                energy: 0.16,
+                otherBasis: [],
+            },
+            {
+                id: 74,
+                start: "08:45",
+                end: "09:00",
+                energy: 0.13,
+                otherBasis: [],
+            },
+        ];
+        const quarterRows = quarterSpecs.map((spec) => ({
+            starts_at: at(spec.start),
+            ends_at: at(spec.end),
+            revision_id: spec.id,
+            observation: {
+                id: spec.id,
+                configuration_id: 32,
+                measurement_basis: "ac_generation" as const,
+                starts_at: at(spec.start),
+                ends_at: at(spec.end),
+                energy_mwh: spec.energy,
+                quality: "valid" as const,
+                source: "meter",
+                created_at: "2026-11-09T12:00:00Z",
+                supersedes_id: null,
+                is_reverted: false,
+            },
+            other_basis_observations: spec.otherBasis,
+            effective: {
+                energy_mwh: spec.energy,
+                quality: "valid" as const,
+                source: "meter",
+                source_kind: "manual" as const,
+                provisional: false,
+                aggregated: false,
+            },
+            revert_effective: null,
+            provider_originals: [],
+            can_edit: false,
+            can_revert: false,
+            edit_unavailable_reason: "unsupported_interval",
+            can_propose: false,
+            can_propose_revert: false,
+            proposal_unavailable_reason: "unsupported_interval",
+            pending_request_id: null,
+        }));
+        const midnight = Date.parse(`${date}T00:00:00+03:00`);
+        const offsetIso = (ms: number) => {
+            const local = new Date(ms + 3 * 3_600_000);
+            return `${local.toISOString().slice(0, 19)}+03:00`;
+        };
+        const intervals = Array.from({ length: 24 }, (_, hour) => {
+            if (hour === 8) return quarterRows;
+            return [
+                {
+                    starts_at: offsetIso(midnight + hour * 3_600_000),
+                    ends_at: offsetIso(midnight + (hour + 1) * 3_600_000),
+                    revision_id: null,
+                    observation: null,
+                    other_basis_observations: [],
+                    effective: null,
+                    revert_effective: null,
+                    provider_originals: [],
+                    can_edit: true,
+                    can_revert: false,
+                    edit_unavailable_reason: null,
+                    can_propose: true,
+                    can_propose_revert: false,
+                    proposal_unavailable_reason: null,
+                    pending_request_id: null,
+                },
+            ];
+        }).flat();
+        return route.fulfill({
+            json: {
+                plant_id: 21,
+                configuration_id: 32,
+                timezone: region.timezone,
+                available_start_date: date,
+                available_end_date: date,
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                native_intervals: true,
+                slot_scope: "full_day",
+                daylight_policy: "solar",
+                days: [
+                    {
+                        date,
+                        available_count: intervals.length,
+                        recorded_count: 4,
+                        missing_count: intervals.length - 4,
+                        sunrise: at("08:00"),
+                        sunset: at("09:00"),
+                        daylight_status: "normal",
+                        daylight_windows: [
+                            { starts_at: at("08:00"), ends_at: at("09:00") },
+                        ],
+                        total_mwh: 0.565,
+                        complete: false,
+                    },
+                ],
+                intervals,
+            },
+        });
+    });
+
+    await openProduction(page);
+    await expect(
+        page.getByRole("columnheader", { name: "Actual (MWh)" }),
+    ).toBeVisible();
+    await expect(page.getByText("Daily total: 0.565\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("23 intervals without a value")).toBeVisible();
+    await expect(row(page, "08:00–08:15")).toContainText("0.125 Entered");
+    await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
+    await expect(row(page, "08:00–08:15")).toContainText(
+        "Energy delivered to the grid: 0.118\u00a0MWh",
+    );
+    await expect(row(page, "08:15–08:30")).toContainText("0.15 Entered");
+    await expect(row(page, "08:30–08:45")).toContainText("0.16 Entered");
+    await expect(row(page, "08:45–09:00")).toContainText("0.13 Entered");
+    await expect(
+        row(page, "08:00–08:15").getByRole("button", { name: /^Edit/ }),
+    ).toHaveCount(0);
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    const exported = await readFile(
+        await (await downloadPromise).path(),
+        "utf8",
+    );
+    const csv = Papa.parse<string[]>(exported.trim(), {
+        skipEmptyLines: true,
+    }).data;
+    expect(csv[0]).toContain("Actual (MWh)");
+    const flatExport = csv.flat().join(" ");
+    expect(flatExport).toContain("0.125");
+    expect(flatExport).toContain("0.15");
+    expect(flatExport).toContain("0.16");
+    expect(flatExport).toContain("0.13");
+    expect(flatExport).not.toContain("0.118");
+
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    await expect(
+        page.getByRole("columnheader", { name: "Gerçekleşen (MWh)" }),
+    ).toBeVisible();
+    await expect(page.getByText("Günlük toplam: 0,565\u00a0MWh")).toBeVisible();
+    const trRow = (interval: string) =>
+        page
+            .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
+            .getByRole("row")
+            .filter({
+                has: page.getByRole("rowheader", {
+                    name: interval,
+                    exact: true,
+                }),
+            });
+    await expect(trRow("08:00–08:15")).toContainText("0,125 Girilen");
+    await expect(trRow("08:00–08:15")).toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await expect(trRow("08:00–08:15")).toContainText(
+        "Şebekeye verilen enerji: 0,118\u00a0MWh",
+    );
+    await expect(trRow("08:15–08:30")).toContainText("0,15 Girilen");
+});
+
+function quarterHourFixture(
+    date: string,
+    {
+        extraHourly = [],
+        daylightEnd = "09:00",
+        totalMwh = 0.565,
+    }: {
+        extraHourly?: Array<{
+            hour: number;
+            energy?: number | null;
+            otherBasis?: Record<string, unknown>[];
+            canEdit?: boolean;
+            editReason?: string | null;
+            canPropose?: boolean;
+            proposeReason?: string | null;
+        }>;
+        daylightEnd?: string;
+        totalMwh?: number | null;
+    } = {},
+) {
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const quarterSpecs = [
+        {
+            id: 71,
+            start: "08:00",
+            end: "08:15",
+            energy: 0.125,
+            otherBasis: [
+                {
+                    id: 51,
+                    configuration_id: 31,
+                    measurement_basis: "net_export" as const,
+                    starts_at: at("08:00"),
+                    ends_at: at("08:15"),
+                    energy_mwh: 0.118,
+                    quality: "valid" as const,
+                    source: "meter",
+                    created_at: "2026-11-09T11:00:00Z",
+                    supersedes_id: null,
+                    is_reverted: false,
+                },
+            ],
+        },
+        { id: 72, start: "08:15", end: "08:30", energy: 0.15, otherBasis: [] },
+        { id: 73, start: "08:30", end: "08:45", energy: 0.16, otherBasis: [] },
+        { id: 74, start: "08:45", end: "09:00", energy: 0.13, otherBasis: [] },
+    ];
+    const quarterRows = quarterSpecs.map((spec) => ({
+        starts_at: at(spec.start),
+        ends_at: at(spec.end),
+        revision_id: spec.id,
+        observation: {
+            id: spec.id,
+            configuration_id: 32,
+            measurement_basis: "ac_generation" as const,
+            starts_at: at(spec.start),
+            ends_at: at(spec.end),
+            energy_mwh: spec.energy,
+            quality: "valid" as const,
+            source: "meter",
+            created_at: "2026-11-09T12:00:00Z",
+            supersedes_id: null,
+            is_reverted: false,
+        },
+        other_basis_observations: spec.otherBasis,
+        effective: {
+            energy_mwh: spec.energy,
+            quality: "valid" as const,
+            source: "meter",
+            source_kind: "manual" as const,
+            provisional: false,
+            aggregated: false,
+        },
+        revert_effective: null,
+        provider_originals: [],
+        can_edit: false,
+        can_revert: false,
+        edit_unavailable_reason: "unsupported_interval",
+        can_propose: false,
+        can_propose_revert: false,
+        proposal_unavailable_reason: "unsupported_interval",
+        pending_request_id: null,
+    }));
+    const extraByHour = new Map(extraHourly.map((item) => [item.hour, item]));
+    const midnight = Date.parse(`${date}T00:00:00+03:00`);
+    const offsetIso = (ms: number) => {
+        const local = new Date(ms + 3 * 3_600_000);
+        return `${local.toISOString().slice(0, 19)}+03:00`;
+    };
+    const intervals = Array.from({ length: 24 }, (_, hour) => {
+        if (hour === 8) return quarterRows;
+        const extra = extraByHour.get(hour);
+        const starts_at = offsetIso(midnight + hour * 3_600_000);
+        const ends_at = offsetIso(midnight + (hour + 1) * 3_600_000);
+        const hasValue = extra?.energy != null;
+        return [
+            {
+                starts_at,
+                ends_at,
+                revision_id: hasValue ? 80 + hour : null,
+                observation: hasValue
+                    ? {
+                          id: 80 + hour,
+                          configuration_id: 32,
+                          measurement_basis: "ac_generation" as const,
+                          starts_at,
+                          ends_at,
+                          energy_mwh: extra.energy!,
+                          quality: "valid" as const,
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      }
+                    : null,
+                other_basis_observations: extra?.otherBasis ?? [],
+                effective: hasValue
+                    ? {
+                          energy_mwh: extra.energy!,
+                          quality: "valid" as const,
+                          source: "operator",
+                          source_kind: "manual" as const,
+                          provisional: false,
+                          aggregated: false,
+                      }
+                    : null,
+                revert_effective: null,
+                provider_originals: [],
+                can_edit: extra?.canEdit ?? true,
+                can_revert: hasValue && (extra?.canEdit ?? true),
+                edit_unavailable_reason: extra?.editReason ?? null,
+                can_propose: extra?.canPropose ?? true,
+                can_propose_revert: false,
+                proposal_unavailable_reason: extra?.proposeReason ?? null,
+                pending_request_id: null,
+            },
+        ];
+    }).flat();
+    const recorded = intervals.filter((item) => item.observation).length;
+    return {
+        plant_id: 21,
+        configuration_id: 32,
+        timezone: region.timezone,
+        available_start_date: date,
+        available_end_date: date,
+        start_date: date,
+        end_date: date,
+        resolution_minutes: 60,
+        native_intervals: true,
+        slot_scope: "full_day",
+        daylight_policy: "solar",
+        days: [
+            {
+                date,
+                available_count: intervals.length,
+                recorded_count: recorded,
+                missing_count: intervals.length - recorded,
+                sunrise: at("08:00"),
+                sunset: at(daylightEnd),
+                daylight_status: "normal",
+                daylight_windows: [
+                    { starts_at: at("08:00"), ends_at: at(daylightEnd) },
+                ],
+                total_mwh: totalMwh,
+                complete: false,
+            },
+        ],
+        intervals,
+    };
+}
+
+test("plant with kilowatt display units scales a 15-minute import and other-basis values to kWh in English and Turkish", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const kilowattPlant = {
+        ...plant,
+        display_units: {
+            regime: "unlicensed" as const,
+            energy: "kWh" as const,
+            power: "kW" as const,
+            dc_power: "kWp" as const,
+            ac_power: "kW AC" as const,
+            scale: 1000 as const,
+            summary_step: 1,
+            hourly_step: 1,
+            summary_decimals: 0,
+            hourly_decimals: 0,
+        },
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            measurement_basis: "ac_generation" as const,
+        },
+        parameters: {
+            ...plant.parameters,
+            measurement_basis: "ac_generation" as const,
+        },
+        capacity: {
+            revision: 1,
+            rows: [
+                {
+                    ...plant.capacity.rows[0]!,
+                    dc_capacity_mw: 0.8,
+                    export_limit_mw: 0.8,
+                },
+            ],
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: kilowattPlant, reminder: null }]),
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({ json: quarterHourFixture(date) });
+    });
+
+    await openProduction(page);
+    await expect(
+        page.getByRole("columnheader", { name: "Actual (kWh)" }),
+    ).toBeVisible();
+    await expect(page.getByText("Daily total: 565\u00a0kWh")).toBeVisible();
+    await expect(row(page, "08:00–08:15")).toContainText("125 Entered");
+    await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
+    await expect(row(page, "08:00–08:15")).toContainText(
+        "Energy delivered to the grid: 118\u00a0kWh",
+    );
+    await expect(row(page, "08:00–08:15")).not.toContainText("0.125");
+    await expect(row(page, "08:00–08:15")).not.toContainText("0.118");
+    await expect(row(page, "08:15–08:30")).toContainText("150 Entered");
+    await expect(row(page, "08:30–08:45")).toContainText("160 Entered");
+    await expect(row(page, "08:45–09:00")).toContainText("130 Entered");
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download CSV" }).click();
+    const exported = await readFile(
+        await (await downloadPromise).path(),
+        "utf8",
+    );
+    const csv = Papa.parse<string[]>(exported.trim(), {
+        skipEmptyLines: true,
+    }).data;
+    expect(csv[0]).toContain("Actual (kWh)");
+    const flatExport = csv.flat().join(" ");
+    expect(flatExport).toContain("125");
+    expect(flatExport).toContain("150");
+    expect(flatExport).toContain("160");
+    expect(flatExport).toContain("130");
+    expect(flatExport).not.toContain("118");
+    expect(flatExport).not.toContain("0.125");
+
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    await expect(
+        page.getByRole("columnheader", { name: "Gerçekleşen (kWh)" }),
+    ).toBeVisible();
+    await expect(page.getByText("Günlük toplam: 565\u00a0kWh")).toBeVisible();
+    const trRow = (interval: string) =>
+        page
+            .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
+            .getByRole("row")
+            .filter({
+                has: page.getByRole("rowheader", {
+                    name: interval,
+                    exact: true,
+                }),
+            });
+    await expect(trRow("08:00–08:15")).toContainText("125 Girilen");
+    await expect(trRow("08:00–08:15")).toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await expect(trRow("08:00–08:15")).toContainText(
+        "Şebekeye verilen enerji: 118\u00a0kWh",
+    );
+    await expect(trRow("08:15–08:30")).toContainText("150 Girilen");
+});
+
+test("15-minute rows explain the interval restriction once above the table without repeating it per row", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const acPlant = {
+        ...plant,
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            measurement_basis: "ac_generation" as const,
+        },
+        parameters: {
+            ...plant.parameters,
+            measurement_basis: "ac_generation" as const,
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: acPlant, reminder: null }]),
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        return route.fulfill({
+            json: quarterHourFixture(date, {
+                daylightEnd: "11:00",
+                totalMwh: null,
+                extraHourly: [
+                    {
+                        hour: 9,
+                        energy: 0.4,
+                        canEdit: false,
+                        editReason: "observation_overlap",
+                        canPropose: false,
+                        proposeReason: "observation_overlap",
+                    },
+                    { hour: 10, energy: 0.5, canEdit: true, canPropose: true },
+                ],
+            }),
+        });
+    });
+
+    await openProduction(page);
+    await expect(
+        page.getByText(
+            "Only whole half-hour or hourly intervals can be changed.",
+            { exact: true },
+        ),
+    ).toHaveCount(1);
+    for (const slot of [
+        "08:00–08:15",
+        "08:15–08:30",
+        "08:30–08:45",
+        "08:45–09:00",
+    ]) {
+        await expect(row(page, slot).getByRole("cell").nth(1)).toHaveText("");
+    }
+    await expect(row(page, "09:00–10:00").getByRole("cell").nth(1)).toHaveText(
+        "A saved value overlaps this interval.",
+    );
+    await expect(
+        row(page, "10:00–11:00").getByRole("button", {
+            name: "Edit 10:00–11:00",
+            exact: true,
+        }),
+    ).toBeEnabled();
+
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    await expect(
+        page.getByText(
+            "Yalnızca tam yarım saatlik veya saatlik aralıklar değiştirilebilir.",
+            { exact: true },
+        ),
+    ).toHaveCount(1);
+    const trRow = (interval: string) =>
+        page
+            .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
+            .getByRole("row")
+            .filter({
+                has: page.getByRole("rowheader", {
+                    name: interval,
+                    exact: true,
+                }),
+            });
+    await expect(trRow("08:00–08:15").getByRole("cell").nth(1)).toHaveText("");
+    await expect(trRow("09:00–10:00").getByRole("cell").nth(1)).toHaveText(
+        "Kayıtlı bir değer bu aralıkla çakışıyor.",
+    );
+
+    // Member on a mixed day sees the notice once above the table; on an all-15-minute day, none_available is not duplicated.
+    account.current = accountWith({ language_preference: "en" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "en" },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "viewer" }),
+            ]),
+        }),
+    );
+    let allUnsupported = false;
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const body = quarterHourFixture(date, {
+            daylightEnd: "10:00",
+            totalMwh: null,
+            extraHourly: [
+                { hour: 9, energy: 0.5, canEdit: true, canPropose: true },
+            ],
+        });
+        if (allUnsupported) {
+            body.intervals = body.intervals.map((item) => ({
+                ...item,
+                can_edit: false,
+                edit_unavailable_reason: "unsupported_interval",
+                can_propose: false,
+                proposal_unavailable_reason: "unsupported_interval",
+            }));
+        }
+        return route.fulfill({ json: body });
+    });
+    await openProduction(page);
+    await expect(
+        page.getByText(
+            "Only whole half-hour or hourly intervals can be changed.",
+            { exact: true },
+        ),
+    ).toHaveCount(1);
+    await expect(row(page, "08:00–08:15").getByRole("cell").nth(1)).toHaveText(
+        "",
+    );
+    await expect(
+        row(page, "09:00–10:00").getByRole("button", {
+            name: "Edit 09:00–10:00",
+            exact: true,
+        }),
+    ).toBeEnabled();
+
+    allUnsupported = true;
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(
+        page.getByText(
+            "Nothing on this day can be changed. Only whole half-hour or hourly intervals can be changed.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "Only whole half-hour or hourly intervals can be changed.",
+            { exact: true },
+        ),
+    ).toHaveCount(0);
+});
+
+test("row holding another basis labels missing current values and the editor field with the current basis", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    const account = await mockApi(page);
+    const acPlant = {
+        ...plant,
+        current_configuration: {
+            ...plant.current_configuration,
+            id: 32,
+            revision: 2,
+            measurement_basis: "ac_generation" as const,
+        },
+        parameters: {
+            ...plant.parameters,
+            measurement_basis: "ac_generation" as const,
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: acPlant, reminder: null }]),
+        }),
+    );
+    await page.route("**/api/**/production/?*", (route) => {
+        const date = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        const at = (clock: string) => `${date}T${clock}:00+03:00`;
+        const midnight = Date.parse(`${date}T00:00:00+03:00`);
+        const offsetIso = (ms: number) => {
+            const local = new Date(ms + 3 * 3_600_000);
+            return `${local.toISOString().slice(0, 19)}+03:00`;
+        };
+        const intervals = Array.from({ length: 24 }, (_, hour) => {
+            const starts_at = offsetIso(midnight + hour * 3_600_000);
+            const ends_at = offsetIso(midnight + (hour + 1) * 3_600_000);
+            const hasOther = hour === 9;
+            const hasCurrent = hour === 10;
+            return {
+                starts_at,
+                ends_at,
+                revision_id: hasCurrent ? 90 : null,
+                observation: hasCurrent
+                    ? {
+                          id: 90,
+                          configuration_id: 32,
+                          measurement_basis: "ac_generation" as const,
+                          starts_at,
+                          ends_at,
+                          energy_mwh: 0.95,
+                          quality: "valid" as const,
+                          source: "operator",
+                          created_at: "2026-11-09T12:00:00Z",
+                          supersedes_id: null,
+                          is_reverted: false,
+                      }
+                    : null,
+                other_basis_observations: hasOther
+                    ? [
+                          {
+                              id: 55,
+                              configuration_id: 31,
+                              measurement_basis: "net_export" as const,
+                              starts_at,
+                              ends_at,
+                              energy_mwh: 2.05,
+                              quality: "valid" as const,
+                              source: "meter",
+                              created_at: "2026-11-09T11:00:00Z",
+                              supersedes_id: null,
+                              is_reverted: false,
+                          },
+                      ]
+                    : [],
+                effective: hasCurrent
+                    ? {
+                          energy_mwh: 0.95,
+                          quality: "valid" as const,
+                          source: "operator",
+                          source_kind: "manual" as const,
+                          provisional: false,
+                          aggregated: false,
+                      }
+                    : null,
+                revert_effective: null,
+                provider_originals: [],
+                can_edit: true,
+                can_revert: hasCurrent,
+                edit_unavailable_reason: null,
+                can_propose: true,
+                can_propose_revert: false,
+                proposal_unavailable_reason: null,
+                pending_request_id: null,
+            };
+        });
+        return route.fulfill({
+            json: {
+                plant_id: 21,
+                configuration_id: 32,
+                timezone: region.timezone,
+                available_start_date: date,
+                available_end_date: date,
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                native_intervals: true,
+                slot_scope: "full_day",
+                daylight_policy: "solar",
+                days: [
+                    {
+                        date,
+                        available_count: 24,
+                        recorded_count: 1,
+                        missing_count: 23,
+                        sunrise: at("09:00"),
+                        sunset: at("11:00"),
+                        daylight_status: "normal",
+                        daylight_windows: [
+                            { starts_at: at("09:00"), ends_at: at("11:00") },
+                        ],
+                        total_mwh: null,
+                        complete: false,
+                    },
+                ],
+                intervals,
+            },
+        });
+    });
+
+    await openProduction(page);
+    await expect(row(page, "09:00–10:00")).toContainText("—");
+    await expect(row(page, "09:00–10:00")).toContainText("Inverter output");
+    await expect(row(page, "09:00–10:00")).toContainText(
+        "Energy delivered to the grid: 2.05\u00a0MWh",
+    );
+    await expect(row(page, "10:00–11:00")).not.toContainText("Inverter output");
+
+    await row(page, "09:00–10:00")
+        .getByRole("button", { name: "Edit 09:00–10:00", exact: true })
+        .click();
+    await expect(
+        page.getByLabel(
+            "Actual production for 09:00–10:00 (MWh) — Inverter output",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    await row(page, "10:00–11:00")
+        .getByRole("button", { name: "Edit 10:00–11:00", exact: true })
+        .click();
+    await expect(
+        page.getByLabel("Actual production for 10:00–11:00 (MWh)", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Üretim", exact: true }).click();
+    const trRow = (interval: string) =>
+        page
+            .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
+            .getByRole("row")
+            .filter({
+                has: page.getByRole("rowheader", {
+                    name: interval,
+                    exact: true,
+                }),
+            });
+    await expect(trRow("09:00–10:00")).toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await expect(trRow("09:00–10:00")).toContainText(
+        "Şebekeye verilen enerji: 2,05\u00a0MWh",
+    );
+    await expect(trRow("10:00–11:00")).not.toContainText(
+        "İnverter çıkışındaki üretim",
+    );
+    await trRow("09:00–10:00")
+        .getByRole("button", { name: "09:00–10:00 aralığını düzenle" })
+        .click();
+    await expect(
+        page.getByLabel(
+            "09:00–10:00 aralığında gerçekleşen üretim (MWh) — İnverter çıkışındaki üretim",
+            { exact: true },
+        ),
+    ).toBeVisible();
 });

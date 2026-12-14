@@ -90,6 +90,7 @@ def meter_and_calibration(
     observation = ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=end - timedelta(hours=1),
         ends_at=end,
         energy_mwh=MARKER_METER,

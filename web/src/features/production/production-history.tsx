@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { UnconfirmedError } from "@/lib/api/errors";
@@ -12,6 +12,7 @@ import { qualityOf } from "@/lib/production";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
+import type { Vocabulary } from "@/lib/vocabulary";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import {
@@ -68,6 +69,7 @@ export type ShownDay = { date: string; unsent: boolean };
 export function ProductionHistory({
     scope,
     configuration,
+    basis,
     timezone,
     day: requestedDay,
     baseDay,
@@ -78,6 +80,7 @@ export function ProductionHistory({
 }: {
     scope: PlantScope;
     configuration?: number;
+    basis?: Vocabulary["MeasurementBasis"];
     timezone: string;
     day?: string;
     baseDay: string | undefined;
@@ -147,15 +150,36 @@ export function ProductionHistory({
                 dropped(shownDay, next) ? t("access_dropped", { access }) : "",
             );
     }
+    const expected = configuration ?? null;
+    const mismatched =
+        reading.data !== undefined &&
+        reading.data.configuration_id !== expected;
+    const [resync, setResync] = useState("");
+    const [attempt, setAttempt] = useState(0);
+    const token = mismatched
+        ? `${date}/${expected}/${reading.data?.configuration_id}/${attempt}`
+        : "";
+    const resyncing = !!token && resync !== token;
+    const triggerResync = useEffectEvent(() => onSaved());
+    useEffect(() => {
+        if (!token) return;
+        let active = true;
+        const done = () => {
+            if (active) setResync(token);
+        };
+        void triggerResync().then(done, done);
+        return () => {
+            active = false;
+        };
+    }, [token]);
+    const history = mismatched ? undefined : reading.data;
     // A read answering the same rows keeps their object, so each answered read is told by its time.
     if (
-        reading.data &&
-        (reading.data !== reconciled?.history ||
-            reading.updatedAt !== reconciled.at)
+        history &&
+        (history !== reconciled?.history || reading.updatedAt !== reconciled.at)
     ) {
-        const fresh = reading.data;
-        setReconciled({ history: fresh, at: reading.updatedAt });
-        apply({ type: "rowsLoaded", day: date, history: fresh });
+        setReconciled({ history, at: reading.updatedAt });
+        apply({ type: "rowsLoaded", day: date, history });
     }
     if (lastUnit !== units.energy) {
         setLastUnit(units.energy);
@@ -167,7 +191,6 @@ export function ProductionHistory({
             }),
         );
     }
-    const history = reading.data;
     const derived = controls(screen, history?.intervals);
     useLeaveGuard(draft !== null || editorUnsaved(editor));
     const unsent = unsentInput(screen);
@@ -207,14 +230,15 @@ export function ProductionHistory({
                   (row) =>
                       daylight.includes(row) || intervalKey(row) === editing,
               );
-    const hasValues = rows.some((row) => row.effective != null);
+    const missing = rows.filter((row) => row.effective == null).length;
+    const zone = history?.timezone ?? timezone;
     const time = format.intervals(
-        history?.timezone ?? timezone,
+        zone,
         [
             ...rows.flatMap((row) => [
                 row,
                 ...row.provider_originals,
-                ...row.previous_configuration_observations,
+                ...row.other_basis_observations,
                 ...(row.revert_effective?.intervals ?? []),
             ]),
             ...(editor.status !== "closed"
@@ -256,8 +280,7 @@ export function ProductionHistory({
     const orphanRepeats = repeatsOrphan(screen);
     const datedInterval = (key: string) => {
         const [start = "", end = ""] = key.split("/");
-        const date = format.date(start, history?.timezone ?? timezone);
-        return `${date}, ${time(start)}–${time(end)}`;
+        return `${format.date(start, zone)}, ${time(start)}–${time(end)}`;
     };
 
     // Applies an event decided on the shown state; null when the screen refuses it.
@@ -326,6 +349,8 @@ export function ProductionHistory({
         setMessage("");
         try {
             const updated = await reading.reload();
+            if (updated.configuration_id !== expected)
+                throw new Error(t("update_failed"));
             apply({ type: "rowsLoaded", day: date, history: updated });
         } catch (error) {
             apply({ type: "reloadFailed", key, error });
@@ -381,12 +406,25 @@ export function ProductionHistory({
                 void reading.reload().catch(() => undefined);
         }
     }
-    const unavailable = (row: Interval | undefined) => {
-        const code = canManage
+    const unavailableCode = (row: Interval | undefined) =>
+        canManage
             ? row?.edit_unavailable_reason
             : row?.proposal_unavailable_reason;
+    const unavailable = (row: Interval | undefined) => {
+        const code = unavailableCode(row);
         return code ? reason(code, t("unavailable")) : t("unavailable");
     };
+    const noneAvailable =
+        propose && rows.length > 0 && !rows.some((row) => row.can_propose);
+    const isUnsupported = (row: Interval) =>
+        Boolean(configuration) &&
+        unavailableCode(row) === "unsupported_interval";
+    const hasUnsupported =
+        access !== "none" &&
+        !noneAvailable &&
+        visibleRows.some((row) => !canAct(access, row) && isUnsupported(row));
+    const rowUnavailable = (row: Interval) =>
+        isUnsupported(row) ? "" : unavailable(row);
     const orphaned = {
         unavailable: t("interval_changed"),
         held: t("interval_held"),
@@ -407,13 +445,15 @@ export function ProductionHistory({
         !(editor.error instanceof UnconfirmedError)
             ? editor.error
             : undefined;
+    const retryRead = () =>
+        mismatched ? setAttempt((n) => n + 1) : reading.retry();
     const refreshButton = (
         <button
             className="button secondary production-refresh"
             type="button"
             aria-label={t("refresh")}
-            disabled={!derived.refresh}
-            onClick={reading.retry}
+            disabled={!derived.refresh || resyncing}
+            onClick={retryRead}
         >
             <span aria-hidden="true">↻</span>
         </button>
@@ -509,7 +549,7 @@ export function ProductionHistory({
                 </div>
             )}
             <ProductionSourceDetails scope={scope} />
-            {reading.loading ? (
+            {reading.loading || resyncing ? (
                 <p role="status">{t("loading_production_history")}</p>
             ) : !history ? (
                 <>
@@ -518,7 +558,12 @@ export function ProductionHistory({
                         editor.attempt && (
                             <UnconfirmedNotice repeatable={false} />
                         )}
-                    <ReadFailed resource={reading} />
+                    <ReadFailed
+                        resource={{
+                            error: reading.error ?? t("update_failed"),
+                            retry: retryRead,
+                        }}
+                    />
                 </>
             ) : (
                 <>
@@ -530,7 +575,7 @@ export function ProductionHistory({
                         ref={summaryRef}
                     >
                         <strong>
-                            {!hasValues
+                            {missing === rows.length
                                 ? t("no_values")
                                 : day?.total_mwh == null
                                   ? t("total_unavailable")
@@ -543,27 +588,24 @@ export function ProductionHistory({
                                     })}
                         </strong>
                         {refreshButton}
-                        {rows.some((row) => row.effective == null) && (
+                        {missing > 0 && (
                             <span>
-                                {t("missing_intervals", {
-                                    count: rows.filter(
-                                        (row) => row.effective == null,
-                                    ).length,
-                                })}
+                                {t("missing_intervals", { count: missing })}
                             </span>
                         )}
                     </div>
-                    {propose &&
-                        rows.length > 0 &&
-                        !rows.some((row) => row.can_propose) && (
-                            <Notice>
-                                {t("none_available", {
-                                    reason: unavailable(
-                                        mostFrequentReason(rows),
-                                    ),
-                                })}
-                            </Notice>
-                        )}
+                    {noneAvailable && (
+                        <Notice>
+                            {t("none_available", {
+                                reason: unavailable(mostFrequentReason(rows)),
+                            })}
+                        </Notice>
+                    )}
+                    {hasUnsupported && (
+                        <p className="fine">
+                            {reason("unsupported_interval", t("unavailable"))}
+                        </p>
+                    )}
                     {!rows.length ? (
                         <p>{t("no_intervals")}</p>
                     ) : (
@@ -571,6 +613,7 @@ export function ProductionHistory({
                             tenantId={scope.tenant_id}
                             rows={rows}
                             visibleRows={visibleRows}
+                            basis={basis}
                             time={time}
                             intervalLabel={intervalLabel}
                             canManage={canManage}
@@ -579,7 +622,7 @@ export function ProductionHistory({
                             actionsDisabled={!derived.rowActions}
                             editingKey={editing}
                             editButtons={editButtons}
-                            unavailable={unavailable}
+                            unavailable={rowUnavailable}
                             onOpen={(row) =>
                                 request({
                                     type: "open",
@@ -592,6 +635,7 @@ export function ProductionHistory({
                                 editor.status !== "closed" && (
                                     <IntervalEditor
                                         row={row}
+                                        basis={basis}
                                         editor={editor}
                                         intervalLabel={intervalLabel}
                                         canManage={canManage}

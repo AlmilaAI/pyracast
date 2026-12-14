@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { Fragment, type ReactNode, type RefObject } from "react";
 import { PendingApproval } from "@/features/inbox/pending-approval";
+import type { Vocabulary } from "@/lib/vocabulary";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { intervalKey, type Interval } from "./model";
@@ -11,6 +12,7 @@ export function ProductionTable({
     tenantId,
     rows,
     visibleRows,
+    basis,
     time,
     intervalLabel,
     canManage,
@@ -26,6 +28,7 @@ export function ProductionTable({
     tenantId: number;
     rows: Interval[];
     visibleRows: Interval[];
+    basis?: Vocabulary["MeasurementBasis"];
     time: (value: string) => string;
     intervalLabel: (row: Interval) => string;
     canManage: boolean;
@@ -59,6 +62,8 @@ export function ProductionTable({
                         const key = intervalKey(row);
                         const pending = row.pending_request_id;
                         const held = pending != null;
+                        const act = canAct(row) && hasConfiguration;
+                        const notice = act ? "" : unavailable(row);
                         return (
                             <Fragment key={key}>
                                 <tr>
@@ -66,14 +71,14 @@ export function ProductionTable({
                                     <td>
                                         <ProductionReading
                                             row={row}
+                                            basis={basis}
                                             time={time}
                                         />
                                     </td>
                                     {actions && (
                                         <td>
                                             {(canManage || !held) &&
-                                                (canAct(row) &&
-                                                hasConfiguration ? (
+                                                (act ? (
                                                     <button
                                                         ref={(button) => {
                                                             if (button)
@@ -107,9 +112,11 @@ export function ProductionTable({
                                                         {t("edit")}
                                                     </button>
                                                 ) : (
-                                                    <span className="fine">
-                                                        {unavailable(row)}
-                                                    </span>
+                                                    notice && (
+                                                        <span className="fine">
+                                                            {notice}
+                                                        </span>
+                                                    )
                                                 ))}
                                             {held && (
                                                 <PendingApproval

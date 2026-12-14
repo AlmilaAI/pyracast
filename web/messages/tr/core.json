@@ -539,6 +539,10 @@
             "derived": "Türetildi",
             "assumed": "Varsayılan"
         },
+        "MeasurementBasis": {
+            "net_export": "Şebekeye verilen enerji",
+            "ac_generation": "İnverter çıkışındaki üretim"
+        },
         "RegimeWarning": {
             "aggregator_before_ten_years": "Lisanssız bir santral, yalnızca 10 yıllık alım süresi bittikten sonra toplayıcı portföyüne girebilir.",
             "aggregator_over_100_mw": "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir santral toplayıcı portföyüne giremez.",

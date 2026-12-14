@@ -1538,23 +1538,6 @@ export interface components {
             hourly_step: number;
             hourly_decimals: number;
         };
-        EarlierConfigurationObservationOutput: {
-            readonly id: number;
-            configuration_id: number;
-            /** Format: date-time */
-            readonly starts_at: string;
-            /** Format: date-time */
-            readonly ends_at: string;
-            /** Format: double */
-            readonly energy_mwh: number;
-            readonly quality: components["schemas"]["ObservationQualityEnum"];
-            readonly source: string;
-            /** Format: date-time */
-            readonly created_at: string;
-            supersedes_id: number | null;
-            readonly is_reverted: boolean;
-            configuration_revision: number;
-        };
         /** @description Body of every failed /api/ response. */
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -2336,6 +2319,7 @@ export interface components {
         ObservationOutput: {
             readonly id: number;
             configuration_id: number;
+            readonly measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             /** Format: date-time */
             readonly starts_at: string;
             /** Format: date-time */
@@ -3182,6 +3166,8 @@ export interface components {
             origin?: components["schemas"]["OriginEnum"];
             file_name?: string;
             file_sha256?: string;
+            /** Format: uuid */
+            import_key?: string;
             /** @default false */
             confirm_implausible?: boolean;
         };
@@ -3237,7 +3223,7 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
             observation: components["schemas"]["ObservationOutput"] | null;
-            previous_configuration_observations: components["schemas"]["EarlierConfigurationObservationOutput"][];
+            other_basis_observations: components["schemas"]["ObservationOutput"][];
             revision_id: number | null;
             effective: components["schemas"]["ProductionValueOutput"] | null;
             revert_effective:

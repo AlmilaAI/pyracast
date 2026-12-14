@@ -34,20 +34,34 @@ from pyracast.metering.models import (
 from pyracast.plants.forecast_sources import compose_snapshots
 from pyracast.plants.incident_policy import ExcludedPeriods, excludes_meter_hours
 from pyracast.plants.measurement_policy import (
+    LEGACY_MEASUREMENT_POLICY as LEGACY_MEASUREMENT_POLICY,
+)
+from pyracast.plants.measurement_policy import (
+    MEASUREMENT_POLICIES as MEASUREMENT_POLICIES,
+)
+from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
 )
 from pyracast.plants.models import (
     CalibrationRun,
+    MeasurementBasis,
     Plant,
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.observations import boundary_overlap_filter, observation_heads, run_values
+from pyracast.plants.observations import (
+    boundary_overlap_filter,
+    manual_observation_scope,
+    observation_heads,
+    resolve_window_manual_observations,
+    run_values,
+    select_manual_observations,
+)
 from pyracast.provider_readings import decode_provider_hour
 
 
 def _source_kinds(policy: str) -> list[str]:
-    if policy == MEASUREMENT_POLICY:
+    if policy in MEASUREMENT_POLICIES:
         return ["settlement_injection", "realtime_generation"]
     raise ValueError("Unknown measurement selection policy")
 
@@ -77,6 +91,7 @@ class ProductionMeasurements:
     selection: MeasurementSelection
     eligible_manual: tuple[ProductionObservation, ...] = ()
     incidents: tuple[IncidentEvidence, ...] = ()
+    other_basis_heads: tuple[ProductionObservation, ...] = ()
 
 
 # A JSON key lookup compares JSON values, so a column on the right-hand side is converted too.
@@ -147,15 +162,52 @@ def _code_run_at(configuration: PlantConfiguration, cutoff: datetime) -> int:
     return _resolved_run(configuration.code_run, starts, cutoff)
 
 
-def _manual_scope(configuration: PlantConfiguration, run: int) -> Q:
-    own = Q(configuration=configuration, code_run=run)
+def _legacy_manual_scope(
+    configurations: Sequence[PlantConfiguration], run: int, measurement_basis: str
+) -> Q:
+    own = Q(configuration_id__in=[row.pk for row in configurations], code_run=run)
     if run == 0:
         return own
     return own | Q(
-        plant_id=configuration.plant_id,
+        plant_id=configurations[0].plant_id,
         code_run=0,
-        configuration__measurement_basis=configuration.measurement_basis,
+        configuration__measurement_basis=measurement_basis,
     )
+
+
+def _legacy_select_manual(
+    configurations: Sequence[PlantConfiguration],
+    run: int,
+    measurement_basis: str,
+    cutoff: datetime,
+    *,
+    start: datetime,
+    end: datetime,
+    observation_id_cutoff: int | None = None,
+) -> list[ProductionObservation]:
+    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    eligible = list(
+        heads_query.filter(
+            _legacy_manual_scope(configurations, run, measurement_basis),
+            is_reverted=False,
+            starts_at__lt=end,
+            ends_at__gt=start,
+            ends_at__lte=cutoff,
+        ).order_by("starts_at", "id")
+    )
+    if run > 0:
+        bounds = boundary_overlap_filter([row for row in eligible if row.code_run == 0], start, end)
+        if bounds is not None:
+            eligible.extend(
+                heads_query.filter(
+                    bounds,
+                    configuration_id__in=[row.pk for row in configurations],
+                    code_run=run,
+                    is_reverted=False,
+                    ends_at__lte=cutoff,
+                )
+            )
+    return [row for row in run_values(eligible, run) if row.starts_at < end and row.ends_at > start]
 
 
 def latest_measurement_day(
@@ -166,17 +218,25 @@ def latest_measurement_day(
     *,
     policy: str = MEASUREMENT_POLICY,
 ) -> date | None:
+    _source_kinds(policy)
     zone = ZoneInfo(configuration.timezone)
     run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    manual_heads = heads.filter(
-        _manual_scope(configuration, run),
-        ends_at__lte=completed_before,
-        is_reverted=False,
-    )
+    if policy == MEASUREMENT_POLICY:
+        scope = manual_observation_scope(
+            configuration.plant_id, configuration.measurement_basis, run
+        )
+        active_run_scope = Q(
+            plant_id=configuration.plant_id,
+            measurement_basis=configuration.measurement_basis,
+        )
+    else:
+        scope = _legacy_manual_scope((configuration,), run, configuration.measurement_basis)
+        active_run_scope = Q(configuration=configuration)
+    manual_heads = heads.filter(scope, ends_at__lte=completed_before, is_reverted=False)
     if run > 0:
         run_heads = heads.filter(
-            configuration=configuration,
+            active_run_scope,
             code_run=run,
             is_reverted=False,
             ends_at__lte=cutoff,
@@ -190,6 +250,11 @@ def latest_measurement_day(
         if last_manual is not None
         else None
     )
+    if (
+        policy == MEASUREMENT_POLICY
+        and configuration.measurement_basis != MeasurementBasis.NET_EXPORT
+    ):
+        return manual_day
     days = (
         _current_meter_snapshots([configuration], cutoff, policy)
         .filter(
@@ -264,56 +329,61 @@ def select_production_measurements(
     end: datetime,
     cutoff: datetime,
 ) -> ProductionMeasurements:
-    all_heads = list(
-        observation_heads(cutoff=cutoff)
-        .select_related("configuration")
-        .filter(plant=plant, starts_at__lt=end, ends_at__gt=start)
-        .order_by("starts_at", "id")
-    )
     if configuration is None:
+        all_heads = list(
+            observation_heads(cutoff=cutoff)
+            .filter(plant=plant, starts_at__lt=end, ends_at__gt=start)
+            .order_by("starts_at", "id")
+        )
         return ProductionMeasurements(all_heads, MeasurementSelection([], [], []))
     run = configuration.code_run
-    run_heads = [row for row in all_heads if row.code_run == run]
-    eligible_manual = [
-        row
-        for row in all_heads
-        if not row.is_reverted
-        and row.ends_at <= cutoff
-        and (
-            (row.configuration_id == configuration.pk and row.code_run == run)
-            or (
-                run > 0
-                and row.code_run == 0
-                and row.configuration.measurement_basis == configuration.measurement_basis
-            )
+    basis = configuration.measurement_basis
+    scoped_heads = list(
+        observation_heads(cutoff=cutoff)
+        .filter(
+            manual_observation_scope(plant.pk, MeasurementBasis.values, run),
+            starts_at__lt=end,
+            ends_at__gt=start,
         )
-    ]
-    if run > 0:
-        bounds = boundary_overlap_filter(
-            [row for row in eligible_manual if row.code_run == 0], start, end
+        .order_by("starts_at", "id")
+    )
+    active_heads: list[ProductionObservation] = []
+    live_by_basis: defaultdict[str, list[ProductionObservation]] = defaultdict(list)
+    for row in scoped_heads:
+        if row.code_run == run and row.measurement_basis == basis:
+            active_heads.append(row)
+        if not row.is_reverted and row.ends_at <= cutoff:
+            live_by_basis[row.measurement_basis].append(row)
+    eligible_manual, manual = resolve_window_manual_observations(
+        live_by_basis.get(basis, ()),
+        plant.pk,
+        basis,
+        run,
+        cutoff,
+        start=start,
+        end=end,
+    )
+    other_basis_rows: list[ProductionObservation] = []
+    for other_basis in sorted(candidate for candidate in live_by_basis if candidate != basis):
+        _, chosen = resolve_window_manual_observations(
+            live_by_basis[other_basis],
+            plant.pk,
+            other_basis,
+            run,
+            cutoff,
+            start=start,
+            end=end,
         )
-        if bounds is not None:
-            eligible_manual.extend(
-                observation_heads(cutoff=cutoff).filter(
-                    bounds,
-                    configuration=configuration,
-                    code_run=run,
-                    is_reverted=False,
-                    ends_at__lte=cutoff,
-                )
-            )
-    manual = [
-        row
-        for row in run_values(eligible_manual, run)
-        if row.starts_at < end and row.ends_at > start
-    ]
+        other_basis_rows.extend(chosen)
+    other_basis_rows.sort(key=lambda row: (row.starts_at, row.measurement_basis, row.pk or 0))
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
     incidents = select_incidents(configuration.plant_id, start, end, cutoff)
     return ProductionMeasurements(
-        run_heads,
+        active_heads,
         _combine(start, end, manual, providers, incidents),
         tuple(eligible_manual),
         incidents,
+        tuple(other_basis_rows),
     )
 
 
@@ -331,6 +401,7 @@ def _select_sources(
     policy: str = MEASUREMENT_POLICY,
     marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> dict[int, MeasurementSelection]:
+    _source_kinds(policy)
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
     fallback_manual: list[ProductionObservation] = []
@@ -344,6 +415,20 @@ def _select_sources(
             ends_at__lte=cutoff,
         ).order_by("starts_at", "id"):
             manual[observation.configuration_id].append(observation)
+    elif policy == MEASUREMENT_POLICY:
+        active_run = code_run if code_run is not None else _code_run_at(configurations[-1], cutoff)
+        active_basis = configurations[-1].measurement_basis
+        selected_manual = select_manual_observations(
+            plant_id,
+            active_basis,
+            active_run,
+            cutoff,
+            start=start,
+            end=end,
+            observation_id_cutoff=observation_id_cutoff,
+        )
+        for row in configurations:
+            manual[row.pk] = selected_manual
     else:
         if code_run is not None:
             active_run = code_run
@@ -357,43 +442,18 @@ def _select_sources(
                 if _resolved_run(row.code_run, starts, cutoff) == active_run
             ]
         active_basis = configurations[-1].measurement_basis
-        active_ids = {row.pk for row in active_configs}
-        scope = Q(configuration_id__in=active_ids, code_run=active_run)
-        if active_run > 0:
-            scope |= Q(
-                plant_id=plant_id,
-                code_run=0,
-                configuration__measurement_basis=active_basis,
-            )
-        eligible = list(
-            heads_query.filter(
-                scope,
-                is_reverted=False,
-                starts_at__lt=end,
-                ends_at__gt=start,
-                ends_at__lte=cutoff,
-            ).order_by("starts_at", "id")
-        )
-        if active_run > 0:
-            bounds = boundary_overlap_filter(
-                [row for row in eligible if row.code_run == 0], start, end
-            )
-            if bounds is not None:
-                eligible.extend(
-                    heads_query.filter(
-                        bounds,
-                        configuration_id__in=active_ids,
-                        code_run=active_run,
-                        is_reverted=False,
-                        ends_at__lte=cutoff,
-                    )
-                )
         # Active-run entries stay scoped to their own configuration for pairing and provider
         # masking; eligible pre-meter fallbacks keep their original configuration for pairing
         # when present, and also mask overlapping provider readings across configurations.
-        for observation in run_values(eligible, active_run):
-            if not (observation.starts_at < end and observation.ends_at > start):
-                continue
+        for observation in _legacy_select_manual(
+            active_configs,
+            active_run,
+            active_basis,
+            cutoff,
+            start=start,
+            end=end,
+            observation_id_cutoff=observation_id_cutoff,
+        ):
             if observation.code_run == active_run:
                 manual[observation.configuration_id].append(observation)
             else:
@@ -404,14 +464,23 @@ def _select_sources(
                 )
                 manual[target].append(observation)
                 fallback_manual.append(observation)
-    providers = _provider_selection(
-        configurations,
-        start,
-        end,
-        cutoff,
-        production_snapshot_ids=production_snapshot_ids,
-        policy=policy,
-    )
+    if (
+        not configuration_only
+        and policy == MEASUREMENT_POLICY
+        and configurations[-1].measurement_basis != MeasurementBasis.NET_EXPORT
+    ):
+        providers: dict[int, tuple[list[Measurement], list[int]]] = {
+            row.pk: ([], []) for row in configurations
+        }
+    else:
+        providers = _provider_selection(
+            configurations,
+            start,
+            end,
+            cutoff,
+            production_snapshot_ids=production_snapshot_ids,
+            policy=policy,
+        )
     incidents = (
         select_incidents(plant_id, start, end, cutoff)
         if incident_revision_ids is None
@@ -624,18 +693,22 @@ def select_plant_meter(
     end: datetime,
     cutoff: datetime,
     *,
+    measurement_basis: str | None = None,
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
+    policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     return select_configuration_meter(
         meter_configurations_at(plant, cutoff),
         start,
         end,
         cutoff,
+        measurement_basis=measurement_basis,
         snapshot_ids=snapshot_ids,
         incident_revision_ids=incident_revision_ids,
         meter_policy=meter_policy,
+        policy=policy,
     )
 
 
@@ -645,32 +718,77 @@ def select_configuration_meter(
     end: datetime,
     cutoff: datetime,
     *,
+    measurement_basis: str | None = None,
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
+    policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
+    _source_kinds(policy)
     if not configurations or cutoff <= start:
         return [], 0
-    selected = _select_sources(
-        configurations,
-        start,
-        end,
-        cutoff,
-        production_snapshot_ids=snapshot_ids,
-        incident_revision_ids=incident_revision_ids,
-        marks_outage=excludes_meter_hours,
-    )
-    hours: dict[datetime, Measurement] = {}
-    dropped = 0
-    for configuration in configurations:
-        valid, overlapping, discarded = _configuration_hours(
-            selected[configuration.pk].effective, meter_policy
+    if policy == LEGACY_MEASUREMENT_POLICY:
+        selected = _select_sources(
+            configurations,
+            start,
+            end,
+            cutoff,
+            production_snapshot_ids=snapshot_ids,
+            incident_revision_ids=incident_revision_ids,
+            policy=policy,
+            marks_outage=excludes_meter_hours,
         )
-        for hour in overlapping:
-            hours.pop(hour, None)
-        hours.update(valid)
-        dropped += discarded
-    return [hours[start_at] for start_at in sorted(hours)], dropped
+        hours: dict[datetime, Measurement] = {}
+        dropped = 0
+        for configuration in configurations:
+            valid, overlapping, discarded = _configuration_hours(
+                selected[configuration.pk].effective, meter_policy
+            )
+            for hour in overlapping:
+                hours.pop(hour, None)
+            hours.update(valid)
+            dropped += discarded
+        return [hours[start_at] for start_at in sorted(hours)], dropped
+    plant_id = configurations[0].plant_id
+    active_basis = measurement_basis or configurations[-1].measurement_basis
+    starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
+    active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
+    manual = select_manual_observations(
+        plant_id,
+        active_basis,
+        active_run,
+        cutoff,
+        start=start,
+        end=end,
+    )
+    provider_rows: list[Measurement] = []
+    if active_basis == MeasurementBasis.NET_EXPORT and snapshot_ids != []:
+        net_export = [
+            row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
+        ]
+        if net_export:
+            selected_providers = _provider_selection(
+                net_export,
+                start,
+                end,
+                cutoff,
+                production_snapshot_ids=snapshot_ids,
+                policy=policy,
+            )
+            merged: dict[datetime, Measurement] = {}
+            for configuration in net_export:
+                for row in selected_providers[configuration.pk][0]:
+                    merged[row.starts_at] = row
+            provider_rows = sorted(merged.values(), key=lambda row: row.starts_at)
+    incidents = (
+        select_incidents(plant_id, start, end, cutoff)
+        if incident_revision_ids is None
+        else pinned_incidents(plant_id, incident_revision_ids)
+    )
+    incidents = tuple(row for row in incidents if excludes_meter_hours(row))
+    combined = _combine(start, end, manual, (provider_rows, []), incidents)
+    valid, _, dropped = _configuration_hours(combined.effective, meter_policy)
+    return [valid[start_at] for start_at in sorted(valid)], dropped
 
 
 def _configuration_hours(
@@ -789,17 +907,24 @@ def _latest_meter_snapshots(
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, list[EpiasSnapshot]]:
     kinds = _source_kinds(policy)
+    grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     if production_snapshot_ids is None:
         snapshots = _current_meter_snapshots(configurations, cutoff, policy)
     else:
+        eligible = (
+            [row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT]
+            if policy == MEASUREMENT_POLICY
+            else configurations
+        )
+        if not eligible:
+            return grouped
         snapshots = EpiasSnapshot.objects.filter(
-            configuration__in=configurations,
+            configuration__in=eligible,
             source_kind__in=kinds,
             available_at__lte=cutoff,
             collected_at__lte=cutoff,
             pk__in=production_snapshot_ids,
         )
-    grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     for snapshot in _effective_snapshots(snapshots, start, end):
         grouped[snapshot.configuration_id].append(snapshot)
     return grouped
@@ -906,6 +1031,8 @@ def meter_hours_by_source(
     """Hourly MWh of each meter by UTC hour start, without entered values or outage marks;
     both realtime and settlement come from the current meter period."""
     configurations = meter_configurations_at(plant, known_by)
+    if not configurations or configurations[-1].measurement_basis != MeasurementBasis.NET_EXPORT:
+        return MeterHoursBySource({}, {})
     snapshots = _latest_meter_snapshots(configurations, start, end, known_by)
     provisional: dict[datetime, float] = {}
     settlement: dict[datetime, float] = {}

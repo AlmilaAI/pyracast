@@ -407,3 +407,128 @@ def test_yesterdays_forecast_stays_fresh_while_todays_only_update_is_running(
     shown = read.forecast(0)
     assert shown["selection"]["forecast_id"] == previous.pk
     assert shown["freshness"] == "fresh"
+
+
+def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keeping_replays(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.method_forecasts.as_issued_reads import as_issued_report
+    from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+    from pyracast.notifications.reminder_slot import published_days
+    from pyracast.plants.issued_forecasts import (
+        day_ahead_issues,
+        issue_options,
+        issued_days,
+        plans_with_issue_ids,
+        retrospective_days,
+        retrospective_options,
+    )
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from pyracast.plants.plan_source import day_ahead_decision_cutoff
+    from tests.support.domain import declared_start
+    from tests.support.series_reads import company_plan
+
+    read = series_reads
+    today = local_day(0)
+    past_retro = local_day(-3)
+    past_live = local_day(-1)
+    tomorrow = local_day(1)
+    retro_net = read.retrospective(-3, time(11, 50))
+    live_past_net = read.issue(-1, issued_at=day_ahead_decision_cutoff(past_live))
+    live_today_net = read.issue(0, issued_at=NOW)
+    live_tomorrow_net = read.issue(1, issued_at=NOW)
+    company_plan(read, -1, {10: 5})
+
+    schedule = ReminderSchedule.objects.create(
+        region=read.system.region,
+        enabled=True,
+        times=["10:00"],
+        language="en",
+        effective_from=NOW - timedelta(days=2),
+        configured_by=read.system.member,
+    )
+    delivery = NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=NOW,
+        available_at=NOW,
+        preparation_deadline=NOW + timedelta(minutes=30),
+        language="en",
+        region_revision=read.system.region.revision,
+    )
+
+    # Before switching basis, all surfaces see the net_export issues.
+    assert issued_days(read.plant.pk, today, tomorrow, known_by=NOW)[today].issue == live_today_net
+    assert past_retro in retrospective_days(read.plant.pk, past_retro, past_live, today)
+    assert past_live in day_ahead_issues(
+        read.plant.pk, {past_live: day_ahead_decision_cutoff(past_live)}
+    )
+    assert today in published_days(delivery, read.plant.pk, NOW)
+
+    # Switch basis to ac_generation.
+    revise_plant(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        PlantParameters(
+            name=read.plant.name,
+            production_start=declared_start(read.plant),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    read.plant.refresh_from_db()
+
+    # Customer surfaces, as-issued accuracy and reminder slot hide old-basis issues.
+    assert issued_days(read.plant.pk, past_live, tomorrow, known_by=NOW) == {}
+    assert (
+        issue_options(read.plant.pk, [past_live, today, tomorrow], known_by=NOW, today=today) == {}
+    )
+    assert day_ahead_issues(read.plant.pk, {past_live: day_ahead_decision_cutoff(past_live)}) == {}
+    assert retrospective_days(read.plant.pk, past_retro, past_live, today) == {}
+    assert retrospective_options(read.plant.pk, past_retro, past_live, today, known_by=NOW) == {}
+    assert published_days(delivery, read.plant.pk, NOW) == {}
+    report = as_issued_report(read.plant, past_live, past_live, NOW)
+    assert report.days[0].issue is None
+
+    # Recorded plan comparisons and replay path (current_basis_only=False) keep old-basis issues.
+    (matched_plan,) = plans_with_issue_ids(read.plant, past_live, past_live, known_by=NOW)
+    assert matched_plan.live_issue_id == live_past_net.pk
+    unfiltered = day_ahead_issues(
+        read.plant.pk,
+        {past_live: day_ahead_decision_cutoff(past_live)},
+        current_basis_only=False,
+    )
+    assert unfiltered[past_live].pk == live_past_net.pk
+    assert retro_net.pk != live_tomorrow_net.pk
+
+    # New ac_generation issues are selected cleanly while old net_export issues remain hidden.
+    retro_ac = read.retrospective(-3, time(11, 55))
+    live_past_ac = read.issue(
+        -1,
+        issued_at=day_ahead_decision_cutoff(past_live),
+        slot_at=day_ahead_decision_cutoff(past_live) - timedelta(minutes=5),
+    )
+    live_today_ac = read.issue(0, issued_at=NOW, slot_at=NOW - timedelta(minutes=5))
+    assert issued_days(read.plant.pk, today, tomorrow, known_by=NOW)[today].issue == live_today_ac
+    assert issue_options(read.plant.pk, [today], known_by=NOW, today=today)[today][
+        0
+    ].forecast_id == (live_today_ac.pk)
+    assert (
+        day_ahead_issues(read.plant.pk, {past_live: day_ahead_decision_cutoff(past_live)})[
+            past_live
+        ].pk
+        == live_past_ac.pk
+    )
+    assert retrospective_days(read.plant.pk, past_retro, past_live, today)[past_retro].pk == (
+        retro_ac.pk
+    )
+    assert (
+        retrospective_options(read.plant.pk, past_retro, past_live, today, known_by=NOW)[
+            past_retro
+        ][0].forecast_id
+        == retro_ac.pk
+    )
+    assert published_days(delivery, read.plant.pk, NOW)[today].issue == live_today_ac

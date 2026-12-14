@@ -27,6 +27,7 @@ def test_production_loads_provider_once_and_preserves_original_under_manual_over
     observation = ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=start,
         ends_at=start + timedelta(hours=1),
         energy_mwh=7,

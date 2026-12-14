@@ -75,30 +75,39 @@ export async function signIn(
     };
 }
 
-function productionDay(date: string, rows: Row[]) {
-    return nativeProductionHistory(
-        date,
-        "Europe/Istanbul",
-        rows.map((row, index) => {
-            const minutes = 8 * 60 + index * 30;
-            const clock = (value: number) =>
-                `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
-            return {
-                starts_at: `${date}T${clock(minutes)}:00+03:00`,
-                ends_at: `${date}T${clock(minutes + 30)}:00+03:00`,
-                effective: reading,
-                ...row,
-            };
-        }),
-    );
+function productionDay(date: string, rows: Row[], configurationId = 31) {
+    return {
+        ...nativeProductionHistory(
+            date,
+            "Europe/Istanbul",
+            rows.map((row, index) => {
+                const minutes = 8 * 60 + index * 30;
+                const clock = (value: number) =>
+                    `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+                return {
+                    starts_at: `${date}T${clock(minutes)}:00+03:00`,
+                    ends_at: `${date}T${clock(minutes + 30)}:00+03:00`,
+                    effective: reading,
+                    ...row,
+                };
+            }),
+        ),
+        configuration_id: configurationId,
+    };
 }
 
-export async function serveProduction(page: Page, rows: Row[]) {
+export async function serveProduction(
+    page: Page,
+    rows: Row[],
+    configurationId: () => number = () => 31,
+) {
     await page.route("**/api/**/production/?*", (route) => {
         const date = new URL(route.request().url()).searchParams.get(
             "start_date",
         )!;
-        return route.fulfill({ json: productionDay(date, rows) });
+        return route.fulfill({
+            json: productionDay(date, rows, configurationId()),
+        });
     });
 }
 
@@ -260,28 +269,33 @@ export async function serveDirectProduction(
     page: Page,
     next: () => Answering,
     others: Row[] = [],
+    configurationId: () => number = () => 31,
 ) {
     const revisions: Revision[] = [];
     const requests: unknown[] = [];
     const head = () => revisions.at(-1);
     const day = (date: string) => {
         const current = head();
-        return productionDay(date, [
-            {
-                can_edit: true,
-                can_revert: !!current && !current.reverted,
-                revision_id: current?.id ?? null,
-                effective:
-                    current && !current.reverted
-                        ? { ...reading, energy_mwh: current.energy }
-                        : reading,
-                revert_effective:
-                    current && !current.reverted
-                        ? { intervals: [], token: "v1:empty" }
-                        : null,
-            },
-            ...others,
-        ]);
+        return productionDay(
+            date,
+            [
+                {
+                    can_edit: true,
+                    can_revert: !!current && !current.reverted,
+                    revision_id: current?.id ?? null,
+                    effective:
+                        current && !current.reverted
+                            ? { ...reading, energy_mwh: current.energy }
+                            : reading,
+                    revert_effective:
+                        current && !current.reverted
+                            ? { intervals: [], token: "v1:empty" }
+                            : null,
+                },
+                ...others,
+            ],
+            configurationId(),
+        );
     };
     await page.route("**/api/**/production/?*", (route) =>
         route.fulfill({

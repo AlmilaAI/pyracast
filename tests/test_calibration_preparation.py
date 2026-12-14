@@ -18,6 +18,7 @@ from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.calibration_runs import calibration_capacity
 from pyracast.plants.forecasting import power_limit
+from pyracast.plants.measurement_policy import LEGACY_MEASUREMENT_POLICY
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -645,7 +646,16 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
         list[dict[str, Any]], build_calibration_dataset(run, cfg2).manifest["observations"]
     )
     before_ids = [entry["observation_id"] for entry in before_entries]
-    assert obs_old_id not in before_ids
+    assert obs_old_id in before_ids
+    v2_run = CalibrationRun.objects.get(pk=run.pk)
+    v2_run.measurement_selection_policy = LEGACY_MEASUREMENT_POLICY
+    v2_before_ids = [
+        entry["observation_id"]
+        for entry in cast(
+            list[dict[str, Any]], build_calibration_dataset(v2_run, cfg2).manifest["observations"]
+        )
+    ]
+    assert obs_old_id not in v2_before_ids
 
     # First Connect mutates cfg2.code_run in place from 0 to 1 (even at the same timestamp NOW).
     connect(plant, system.admin)
@@ -657,7 +667,15 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
     )
     after_ids = [entry["observation_id"] for entry in after_entries]
     assert after_ids == before_ids
-    assert obs_old_id not in after_ids
+    assert obs_old_id in after_ids
+    v2_after_ids = [
+        entry["observation_id"]
+        for entry in cast(
+            list[dict[str, Any]], build_calibration_dataset(v2_run, cfg2).manifest["observations"]
+        )
+    ]
+    assert v2_after_ids == v2_before_ids
+    assert obs_old_id not in v2_after_ids
 
     # Historical reads strictly before connected_at also resolve code_run == 0.
     plant2_system, plant2 = make_plant(monkeypatch, label="s6-cutoff")
@@ -698,7 +716,11 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
     start, _ = local_day_bounds(date(2026, 11, 1), plant2_system.binding.timezone)
     _, end = local_day_bounds(date(2026, 11, 7), plant2_system.binding.timezone)
     p2_before, _ = measurements.select_measurements(p2_cfg2, start, end, NOW)
-    assert p2_old_id not in [row.pk for row in p2_before]
+    assert p2_old_id in [row.pk for row in p2_before]
+    p2_v2_before, _ = measurements.select_measurements(
+        p2_cfg2, start, end, NOW, policy=LEGACY_MEASUREMENT_POLICY
+    )
+    assert p2_old_id not in [row.pk for row in p2_v2_before]
 
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=1))
     EpiasConnection.objects.filter(plant=plant).update(enabled=False, reconnect_required=False)
@@ -708,9 +730,23 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
 
     p2_after, _ = measurements.select_measurements(p2_cfg2, start, end, NOW)
     assert [row.pk for row in p2_after] == [row.pk for row in p2_before]
+    p2_v2_after, _ = measurements.select_measurements(
+        p2_cfg2, start, end, NOW, policy=LEGACY_MEASUREMENT_POLICY
+    )
+    assert [row.pk for row in p2_v2_after] == [row.pk for row in p2_v2_before]
+    assert (
+        measurements.latest_measurement_day(
+            p2_cfg2,
+            local_day_bounds(date(2026, 11, 5), plant2_system.binding.timezone)[0],
+            NOW,
+            p2_watermark,
+        )
+        == old_day
+    )
     assert measurements.latest_measurement_day(
         p2_cfg2,
         local_day_bounds(date(2026, 11, 5), plant2_system.binding.timezone)[0],
         NOW,
         p2_watermark,
+        policy=LEGACY_MEASUREMENT_POLICY,
     ) == date(2026, 11, 3)

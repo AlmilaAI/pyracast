@@ -31,7 +31,7 @@ function row(day: string, hour: number, fields: Partial<Interval> = {}) {
         starts_at: `${day}T${clock(hour)}:00:00Z`,
         ends_at: `${day}T${clock(hour + 1)}:00:00Z`,
         observation: null,
-        previous_configuration_observations: [],
+        other_basis_observations: [],
         revision_id: null,
         effective: {
             energy_mwh: 1,

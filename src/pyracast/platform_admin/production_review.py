@@ -35,6 +35,7 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.metering.status import connection_reading_days
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
+from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.operations import configuration_is_current
 
 type RecoveryAction = Literal[
@@ -89,10 +90,24 @@ def _imported_days(plant: Plant) -> int:
             details__created_ids__contains=observation_id,
         )
     )
-    return (
-        ProductionObservation.objects.filter(
-            Exists(evidence), configuration=configuration, is_current=True, is_reverted=False
+    heads = ProductionObservation.objects.filter(
+        manual_observation_scope(plant.pk, configuration.measurement_basis, configuration.code_run),
+        is_current=True,
+        is_reverted=False,
+    )
+    if configuration.code_run > 0:
+        overridden = ProductionObservation.objects.filter(
+            plant=plant,
+            measurement_basis=configuration.measurement_basis,
+            code_run=configuration.code_run,
+            is_current=True,
+            is_reverted=False,
+            starts_at__lt=OuterRef("ends_at"),
+            ends_at__gt=OuterRef("starts_at"),
         )
+        heads = heads.exclude(Q(code_run=0) & Exists(overridden))
+    return (
+        heads.filter(Q(production_import__isnull=False) | Exists(evidence))
         .annotate(day=TruncDate("starts_at", tzinfo=ZoneInfo(configuration.timezone)))
         .values("day")
         .distinct()

@@ -1115,6 +1115,7 @@ def test_prior_short_stop_recovers_when_independent_meter_returns(
         ProductionObservation.objects.create(
             plant=plant,
             configuration_id=approved_configuration_id(plant),
+            measurement_basis="net_export",
             starts_at=first_supported,
             ends_at=first_supported + HOUR,
             energy_mwh=55,

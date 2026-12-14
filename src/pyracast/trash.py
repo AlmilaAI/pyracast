@@ -100,6 +100,7 @@ from pyracast.plants.models import (
     PlantRegimeEvidence,
     PlantRegimeRow,
     PlantSubmission,
+    ProductionImport,
     ProductionObservation,
     PublishedSeries,
 )
@@ -412,6 +413,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantRegime.objects.filter(plant=plant), budget)
     _delete(PlantRegimeEvidence.objects.filter(plant=plant), budget)
     _delete_leaves_first(ProductionObservation.objects.filter(plant=plant), "supersedes", budget)
+    _delete(ProductionImport.objects.filter(plant=plant), budget)
     _delete(PlantProductionPlanHour.objects.filter(plan__plant=plant), budget)
     _delete(PlantProductionPlan.objects.filter(plant=plant), budget)
     _purge_epias_history(plant, budget)

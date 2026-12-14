@@ -225,10 +225,12 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
         tracked_from=start,
         tracked_through=finish,
     )
-    assert plant.current_configuration_id is not None
+    configuration = plant.current_configuration
+    assert configuration is not None
     ProductionObservation.objects.create(
         plant=plant,
-        configuration_id=plant.current_configuration_id,
+        configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=start,
         ends_at=finish,
         energy_mwh=7.25,

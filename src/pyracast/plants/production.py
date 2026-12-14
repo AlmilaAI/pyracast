@@ -235,32 +235,6 @@ def production_total(plant: Plant, day: date, now: datetime) -> float | None:
     return native_production_days(plant, day, day, now).days[0].total_mwh
 
 
-def _earlier_configuration_heads(
-    heads: list[ProductionObservation], configuration: PlantConfiguration | None
-) -> list[tuple[ProductionObservation, dict[str, Any]]]:
-    """Live corrections recorded under an earlier configuration; they are shown beside every
-    interval they overlap but never enter its effective value or the day total."""
-    earlier = [
-        row
-        for row in heads
-        if not row.is_reverted
-        and (configuration is None or row.configuration_id != configuration.pk)
-    ]
-    revisions = dict(
-        PlantConfiguration.objects.filter(
-            pk__in={row.configuration_id for row in earlier}
-        ).values_list("pk", "revision")
-    )
-    return [
-        (
-            row,
-            ObservationOutput(row).data
-            | {"configuration_revision": revisions[row.configuration_id]},
-        )
-        for row in earlier
-    ]
-
-
 def production_history(
     plant: Plant,
     *,
@@ -295,7 +269,13 @@ def production_history(
     heads = selected.heads
     observations = [row for row in heads if not row.is_reverted]
     encoded = {row["id"]: row for row in ObservationOutput(observations, many=True).data}
-    earlier = _earlier_configuration_heads(heads, configuration)
+    other_basis = list(
+        zip(
+            selected.other_basis_heads,
+            ObservationOutput(selected.other_basis_heads, many=True).data,
+            strict=True,
+        )
+    )
     providers, effective = selected.selection.providers, selected.selection.effective
     revert_index = (
         RevertPreviewIndex(
@@ -304,11 +284,7 @@ def production_history(
         if configuration is not None
         else None
     )
-    scoped_observations = [
-        row
-        for row in observations
-        if not native_intervals or row.configuration_id == plant.current_configuration_id
-    ]
+    scoped_observations = observations
     scoped_starts = [row.starts_at for row in scoped_observations]
     scoped_ends = [row.ends_at for row in scoped_observations]
     exact_by_bounds: dict[tuple[datetime, datetime], ProductionObservation] = {}
@@ -317,11 +293,6 @@ def production_history(
     head_by_bounds: dict[tuple[datetime, datetime], ProductionObservation] = {}
     for row in heads:
         head_by_bounds.setdefault((row.starts_at, row.ends_at), row)
-    other_config_heads = (
-        [row for row in heads if row.configuration_id != plant.current_configuration_id]
-        if native_intervals
-        else []
-    )
     effective_starts = [row.starts_at for row in effective]
     provider_starts = [row.starts_at for row in providers]
     provider_ends = [row.ends_at for row in providers]
@@ -361,12 +332,6 @@ def production_history(
             originals = providers[
                 bisect_right(provider_ends, cursor) : bisect_left(provider_starts, end)
             ]
-            previous_configuration = bool(other_config_heads) and any(
-                row.starts_at < end
-                and row.ends_at > cursor
-                and (not row.is_reverted or (row.starts_at == cursor and row.ends_at == end))
-                for row in other_config_heads
-            )
             aligned = end - cursor in {timedelta(minutes=30), timedelta(minutes=60)} and all(
                 stamp.astimezone(ZoneInfo(zone)).minute in {0, 30}
                 and not (stamp.second or stamp.microsecond)
@@ -377,9 +342,6 @@ def production_history(
                 if configuration is None
                 else "configuration_not_current"
                 if not current
-                else "configuration_mismatch"
-                if previous_configuration
-                or (head is not None and head.configuration_id != configuration.pk)
                 else "observation_overlap"
                 if overlaps and exact is None
                 else "interval_not_completed"
@@ -404,9 +366,9 @@ def production_history(
                     "starts_at": cursor,
                     "ends_at": end,
                     "observation": encoded[exact.pk] if exact else None,
-                    "previous_configuration_observations": [
+                    "other_basis_observations": [
                         data
-                        for row, data in earlier
+                        for row, data in other_basis
                         if row.starts_at < end and row.ends_at > cursor
                     ],
                     "revision_id": head.pk if head else None,

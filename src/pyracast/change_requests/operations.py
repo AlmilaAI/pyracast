@@ -166,7 +166,7 @@ def submit_production(
     request = _create(
         authority,
         configuration.plant,
-        configuration_id,
+        configuration.pk,
         ChangeRequestKind.PRODUCTION,
         reason,
         idempotency_key,

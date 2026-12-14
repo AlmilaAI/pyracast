@@ -1,5 +1,5 @@
 from bisect import bisect_left, bisect_right
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from functools import reduce
 from operator import or_
@@ -7,6 +7,18 @@ from operator import or_
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.plants.models import ProductionObservation
+
+
+def manual_observation_scope(
+    plant_id: int, measurement_basis: str | Collection[str], code_run: int
+) -> Q:
+    basis_filter = (
+        Q(measurement_basis=measurement_basis)
+        if isinstance(measurement_basis, str)
+        else Q(measurement_basis__in=measurement_basis)
+    )
+    run_filter = Q(code_run=0) if code_run == 0 else Q(code_run__in=(code_run, 0))
+    return Q(plant_id=plant_id) & basis_filter & run_filter
 
 
 def observation_heads(
@@ -61,3 +73,74 @@ def boundary_overlap_filter(
     if max_end > end:
         parts.append(Q(starts_at__gte=end, starts_at__lt=max_end))
     return reduce(or_, parts) if parts else None
+
+
+def resolve_window_manual_observations(
+    candidates: Sequence[ProductionObservation],
+    plant_id: int,
+    measurement_basis: str,
+    code_run: int,
+    cutoff: datetime,
+    *,
+    start: datetime,
+    end: datetime,
+    observation_id_cutoff: int | None = None,
+) -> tuple[list[ProductionObservation], list[ProductionObservation]]:
+    """Expand pre-fetched live candidates with boundary-overlapping active-run rows and return
+    both the full candidate set (for revert preview) and the effective in-window rows."""
+    eligible = list(candidates)
+    if code_run > 0:
+        bounds = boundary_overlap_filter([row for row in eligible if row.code_run == 0], start, end)
+        if bounds is not None:
+            eligible.extend(
+                observation_heads(
+                    cutoff=cutoff, observation_id_cutoff=observation_id_cutoff
+                ).filter(
+                    bounds,
+                    plant_id=plant_id,
+                    measurement_basis=measurement_basis,
+                    code_run=code_run,
+                    is_reverted=False,
+                    ends_at__lte=cutoff,
+                )
+            )
+    selected = [
+        row for row in run_values(eligible, code_run) if row.starts_at < end and row.ends_at > start
+    ]
+    return eligible, selected
+
+
+def select_manual_observations(
+    plant_id: int,
+    measurement_basis: str,
+    code_run: int,
+    cutoff: datetime,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    observation_id_cutoff: int | None = None,
+) -> list[ProductionObservation]:
+    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    query = heads_query.filter(
+        manual_observation_scope(plant_id, measurement_basis, code_run),
+        is_reverted=False,
+        ends_at__lte=cutoff,
+    )
+    if end is not None:
+        query = query.filter(starts_at__lt=end)
+    if start is not None:
+        query = query.filter(ends_at__gt=start)
+    eligible = list(query.order_by("starts_at", "id"))
+    if start is not None and end is not None:
+        _, selected = resolve_window_manual_observations(
+            eligible,
+            plant_id,
+            measurement_basis,
+            code_run,
+            cutoff,
+            start=start,
+            end=end,
+            observation_id_cutoff=observation_id_cutoff,
+        )
+        return selected
+    return run_values(eligible, code_run)

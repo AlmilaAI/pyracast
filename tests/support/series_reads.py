@@ -234,6 +234,7 @@ class SeriesReads:
             ProductionObservation(
                 plant=self.plant,
                 configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 code_run=configuration.code_run,
                 starts_at=start + hour * HOUR,
                 ends_at=start + (hour + 1) * HOUR,

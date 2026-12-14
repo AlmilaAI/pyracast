@@ -278,6 +278,8 @@ def _day_ahead(
     rows = with_outage_scope(
         MethodIssue.objects.filter(
             plant=plant,
+            plant__current_configuration__isnull=False,
+            configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
             origin=MethodIssueOrigin.LIVE,
             status=MethodIssueStatus.ISSUED,
             mode="paid",

@@ -4,6 +4,7 @@ from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any, Self, cast
+from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
@@ -15,7 +16,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasPlant
-from pyracast.errors import ConflictError
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
@@ -186,7 +187,18 @@ def _upload(
 ) -> dict[str, Any]:
     changes = _preview(client, base, plant, rows, unit)["changes"]
     batch = {"configuration_id": plant.current_configuration_id, "unit": unit}
-    return _post(client, base + "changes/", batch | {"changes": changes, "origin": "csv_import"})
+    return _post(
+        client,
+        base + "changes/",
+        batch
+        | {
+            "changes": changes,
+            "origin": "csv_import",
+            "file_name": "upload.csv",
+            "file_sha256": "a" * 64,
+            "import_key": str(uuid4()),
+        },
+    )
 
 
 def _file_row(start: datetime, energy: float, quality: str, source: str) -> dict[str, Any]:
@@ -453,12 +465,14 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
     assert config is not None
     assert select_measurements(config, start, end, NOW)[0] == []
     history = production_history(plant, start_date=DAY, end_date=DAY)
-    [earlier] = history["intervals"][0]["previous_configuration_observations"]
+    [earlier] = history["intervals"][0]["other_basis_observations"]
     assert earlier["id"] == first
-    assert history["intervals"][0]["edit_unavailable_reason"] == "configuration_mismatch"
+    assert earlier["measurement_basis"] == "net_export"
+    assert history["intervals"][0]["edit_unavailable_reason"] is None
     assert history["intervals"][0]["provider_originals"] == []
-    with pytest.raises(ValidationError, match="earlier technical details"):
+    with pytest.raises(ConflictError) as basis_conflict:
         write(system, plant, [edit(start, 3, revision_id=first)])
+    assert basis_conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
     with pytest.raises(ValidationError, match="changed after these values were entered"):
         change_production(
             Member(system.member),
@@ -592,6 +606,7 @@ def test_database_current_overlap_and_revision_purge(monkeypatch: pytest.MonkeyP
         ProductionObservation.objects.create(
             plant=plant,
             configuration_id=plant.current_configuration_id,
+            measurement_basis="net_export",
             starts_at=start,
             ends_at=start + timedelta(minutes=30),
             energy_mwh=1,
@@ -754,9 +769,10 @@ def test_p21_run0_override_import_observations_and_earlier_period_exclusion(
     assert (before_by_slot[slot10], before_by_slot[slot11]) == (2.0, 4.0)
     assert all(v == 0.0 for k, v in before_by_slot.items() if k not in (slot10, slot11))
 
-    # Editing the run-0 observation by its id is refused with the earlier-technical-details text.
-    with pytest.raises(ValidationError, match="earlier technical details"):
+    # Editing the run-0 observation by its id is refused as a revision conflict.
+    with pytest.raises(ConflictError) as run0_conflict:
         write(sys2, plant2, [edit(slot10, 7.0, revision_id=obs0_10.pk)])
+    assert run0_conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
 
     # New run-1 correction (expected_revision_id=None) is accepted and overrides slot10.
     new_id = write(sys2, plant2, [edit(slot10, 7.0)])["ids"][0]
@@ -900,6 +916,7 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
     ProductionObservation.objects.create(
         plant=plant,
         configuration=cfg,
+        measurement_basis=cfg.measurement_basis,
         code_run=0,
         starts_at=other_slot,
         ends_at=other_slot + timedelta(hours=1),
@@ -1595,6 +1612,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
         ProductionObservation(
             plant=plant,
             configuration=cfg0,
+            measurement_basis=cfg0.measurement_basis,
             code_run=0,
             starts_at=range_start + timedelta(hours=h),
             ends_at=range_start + timedelta(hours=h, minutes=30 if h == 0 else 60),
@@ -1624,6 +1642,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 ProductionObservation(
                     plant=plant,
                     configuration=cfg1,
+                    measurement_basis=cfg1.measurement_basis,
                     code_run=1,
                     starts_at=slot,
                     ends_at=slot + timedelta(minutes=30),
@@ -1639,6 +1658,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 ProductionObservation(
                     plant=plant,
                     configuration=cfg1,
+                    measurement_basis=cfg1.measurement_basis,
                     code_run=1,
                     starts_at=slot + timedelta(minutes=30),
                     ends_at=slot + timedelta(hours=1),
@@ -1655,6 +1675,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 ProductionObservation(
                     plant=plant,
                     configuration=cfg1,
+                    measurement_basis=cfg1.measurement_basis,
                     code_run=1,
                     starts_at=slot,
                     ends_at=slot + timedelta(hours=1),
@@ -1830,6 +1851,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                     id=idx + 1,
                     plant=plant,
                     configuration=cfg0,
+                    measurement_basis=cfg0.measurement_basis,
                     code_run=0,
                     starts_at=_CountedDatetime.wrap(slot, counter),
                     ends_at=_CountedDatetime.wrap(slot_end, counter),
@@ -1846,6 +1868,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                     id=hours + idx + 1,
                     plant=plant,
                     configuration=cfg1,
+                    measurement_basis=cfg1.measurement_basis,
                     code_run=1,
                     starts_at=_CountedDatetime.wrap(slot, counter),
                     ends_at=_CountedDatetime.wrap(slot_end, counter),

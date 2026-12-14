@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Max, Q
+from django.db.models import Max
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
@@ -50,6 +50,7 @@ from pyracast.plants.models import (
     PlantSubmission,
     ProductionObservation,
 )
+from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.parameters import (
     PlantParameters,
     declaration,
@@ -460,17 +461,13 @@ def request_calibration(
             ):
                 return pending
             raise ValidationError(gettext("A calibration is already queued or being calculated."))
-        manual_scope = Q(configuration=configuration, code_run=configuration.code_run)
-        if configuration.code_run > 0:
-            manual_scope |= Q(
-                plant=plant,
-                code_run=0,
-                configuration__measurement_basis=configuration.measurement_basis,
-            )
         watermark = (
-            ProductionObservation.objects.filter(manual_scope, created_at__lte=now).aggregate(
-                last=Max("pk")
-            )["last"]
+            ProductionObservation.objects.filter(
+                manual_observation_scope(
+                    plant.pk, configuration.measurement_basis, configuration.code_run
+                ),
+                created_at__lte=now,
+            ).aggregate(last=Max("pk"))["last"]
             or 0
         )
         return create_run(

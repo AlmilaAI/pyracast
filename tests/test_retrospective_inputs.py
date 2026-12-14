@@ -125,6 +125,7 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
     ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         starts_at=end,
         ends_at=end + hour,
         energy_mwh=42,

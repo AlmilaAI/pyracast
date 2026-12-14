@@ -816,6 +816,7 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
                     ProductionObservation(
                         plant=plant_x,
                         configuration=cfg,
+                        measurement_basis=cfg.measurement_basis,
                         starts_at=start + offset * HOUR,
                         ends_at=start + (offset + 1) * HOUR,
                         energy_mwh=25.0,

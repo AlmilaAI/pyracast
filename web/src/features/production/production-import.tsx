@@ -35,6 +35,7 @@ type Selection =
           status: "preview";
           fileName: string;
           sha256: string;
+          key: string;
           preview: Preview;
       } & ProductionFile);
 type ImportResult = components["schemas"]["ObservationImportOutput"];
@@ -235,6 +236,7 @@ export function ProductionImport({
                                 setSelection({
                                     ...selection,
                                     status: "preview",
+                                    key: crypto.randomUUID(),
                                     preview,
                                 });
                                 setPreviewRequest({ status: "idle" });
@@ -400,13 +402,19 @@ export function ProductionImport({
                                 configuration,
                                 data.has("confirm_implausible"),
                             );
-                            const sending = attempt.next(body);
+                            const sending = attempt.next(body, selection.key);
                             setConfirming(true);
                             try {
                                 const response = await api
                                     .post(
                                         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/",
-                                        { path: scope, body },
+                                        {
+                                            path: scope,
+                                            body: {
+                                                ...body,
+                                                import_key: sending.key,
+                                            },
+                                        },
                                     )
                                     .catch((error: unknown) => {
                                         attempt.settle(sending, error);

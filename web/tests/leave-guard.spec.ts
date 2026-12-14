@@ -1514,7 +1514,7 @@ async function serveConfiguration(page: Page) {
               })
             : route.fallback(),
     );
-    return async () => {
+    const change = async () => {
         configuration = { ...configuration, id: 32, revision: 2 };
         const reread = page.waitForResponse(
             (response) =>
@@ -1525,6 +1525,7 @@ async function serveConfiguration(page: Page) {
         await focusWindow(page);
         await reread;
     };
+    return Object.assign(change, { id: () => configuration.id });
 }
 
 const discardedNotice =
@@ -1546,7 +1547,11 @@ for (const staged of [true, false])
         await page.clock.install({ time: now });
         await signIn(page, { role: "viewer" });
         const changeConfiguration = await serveConfiguration(page);
-        await serveProduction(page, [{ can_edit: false, can_propose: true }]);
+        await serveProduction(
+            page,
+            [{ can_edit: false, can_propose: true }],
+            changeConfiguration.id,
+        );
         await openPlant(page, "Production");
         const suggest = page.getByRole("button", {
             name: "Edit 08:00",
@@ -1572,7 +1577,11 @@ test("the notice of entries a configuration change discarded ends when plant mid
     await page.clock.install({ time: new Date(now.getTime() + 539 * 60_000) });
     await signIn(page, { role: "viewer" });
     const changeConfiguration = await serveConfiguration(page);
-    await serveProduction(page, [{ can_edit: false, can_propose: true }]);
+    await serveProduction(
+        page,
+        [{ can_edit: false, can_propose: true }],
+        changeConfiguration.id,
+    );
     await openPlant(page, "Production");
     const day = page.getByLabel("Day", { exact: true });
     await expect(day).toHaveValue("2026-11-09");
@@ -1592,7 +1601,12 @@ for (const typed of [false, true])
         await page.clock.install({ time: now });
         await signIn(page);
         const changeConfiguration = await serveConfiguration(page);
-        const server = await serveDirectProduction(page, answers("abort"));
+        const server = await serveDirectProduction(
+            page,
+            answers("abort"),
+            [],
+            changeConfiguration.id,
+        );
         server.changeByOperator(0.9);
         await openPlant(page, "Production");
         await page.getByRole("button", { name: /^Edit 08:00/ }).click();

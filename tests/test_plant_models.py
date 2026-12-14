@@ -77,6 +77,7 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     ProductionObservation.objects.create(
         plant=plant,
         configuration=config,
+        measurement_basis=config.measurement_basis,
         starts_at=NOW,
         ends_at=NOW + timedelta(hours=1),
         energy_mwh=1,
@@ -86,6 +87,7 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     ProductionObservation.objects.create(
         plant=other,
         configuration=other_config,
+        measurement_basis=other_config.measurement_basis,
         starts_at=NOW,
         ends_at=NOW + timedelta(hours=1),
         energy_mwh=1,
@@ -96,6 +98,7 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         ProductionObservation.objects.create(
             plant=plant,
             configuration=revised,
+            measurement_basis=revised.measurement_basis,
             starts_at=NOW + timedelta(minutes=30),
             ends_at=NOW + timedelta(minutes=60),
             energy_mwh=1,
@@ -105,6 +108,7 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     ProductionObservation.objects.create(
         plant=plant,
         configuration=revised,
+        measurement_basis=revised.measurement_basis,
         starts_at=NOW + timedelta(hours=1),
         ends_at=NOW + timedelta(hours=1, minutes=30),
         energy_mwh=1,
@@ -145,6 +149,7 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
             ProductionObservation.objects.create(
                 plant=plant,
                 configuration=config,
+                measurement_basis=config.measurement_basis,
                 starts_at=NOW,
                 ends_at=NOW + timedelta(minutes=30),
                 energy_mwh=energy,
@@ -155,8 +160,9 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         ProductionObservation.objects.create(
             plant=plant,
             configuration=config,
+            measurement_basis=config.measurement_basis,
             starts_at=NOW,
-            ends_at=NOW + timedelta(minutes=15),
+            ends_at=NOW + timedelta(minutes=10),
             energy_mwh=1,
             source="meter",
             recorded_by=system.member,

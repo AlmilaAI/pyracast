@@ -221,6 +221,7 @@ def _seed_meter_days(
                         ProductionObservation(
                             plant=plant,
                             configuration=configuration,
+                            measurement_basis=configuration.measurement_basis,
                             starts_at=half_start,
                             ends_at=half_start + HALF,
                             energy_mwh=half_energy,
@@ -235,6 +236,7 @@ def _seed_meter_days(
                     ProductionObservation(
                         plant=plant,
                         configuration=configuration,
+                        measurement_basis=configuration.measurement_basis,
                         starts_at=hour,
                         ends_at=hour + HOUR,
                         energy_mwh=energy,

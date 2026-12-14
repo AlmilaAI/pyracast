@@ -203,6 +203,7 @@ def test_a_changed_meter_policy_is_an_input_mismatch(replay: ReplayPlant) -> Non
         ProductionObservation.objects.create(
             plant=replay.plant,
             configuration=replay.configuration,
+            measurement_basis=replay.configuration.measurement_basis,
             starts_at=pair_start + timedelta(minutes=offset),
             ends_at=pair_start + timedelta(minutes=offset + 30),
             energy_mwh=energy,
@@ -1444,6 +1445,7 @@ def _seed_real_history_for_replay(
                 ProductionObservation(
                     plant=replay.plant,
                     configuration=replay.configuration,
+                    measurement_basis=replay.configuration.measurement_basis,
                     starts_at=start,
                     ends_at=start + HOUR,
                     energy_mwh=energy,
@@ -1538,3 +1540,36 @@ def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
     )
     assert replay.issue_on(FIRST).version == "open-blend-v4"
     assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v4") == two_arms
+
+
+def test_replay_keeps_recorded_earlier_basis_issue_with_empty_meters_after_basis_switch(
+    replay: ReplayPlant,
+) -> None:
+    from pyracast.accounts.authorization import Member as WorkspaceMember
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.domain import declared_start
+
+    recorded_morning(replay)
+    revise_plant(
+        WorkspaceMember(replay.system.member),
+        replay.system.tenant.pk,
+        replay.system.region.pk,
+        replay.plant.pk,
+        PlantParameters(
+            name=replay.plant.name,
+            production_start=declared_start(replay.plant),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    replay.plant.refresh_from_db()
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", CANDIDATE)
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    (day,) = document["days"]
+    assert day["inputs"]["kind"] == "recorded"
+    assert day["a"]["score"]["variants"]["settlement_all_hours"]["meter_mwh"] is None
+    assert "meter" in day["a"]["score"]["variants"]["settlement_all_hours"]["missing"]
+    assert day["a"]["score"]["variants"]["provisional_all_hours"]["meter_mwh"] is None
+    assert "meter" in day["a"]["score"]["variants"]["provisional_all_hours"]["missing"]

@@ -74,6 +74,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
         ProductionObservation.objects.create(
             plant=plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=at,
             ends_at=at + HOUR,
             energy_mwh=1,
@@ -179,6 +180,7 @@ def test_operator_pairs_only_valid_daylight_and_never_writes(
         ProductionObservation.objects.create(
             plant=archived.plant,
             configuration=archived.configuration,
+            measurement_basis=archived.configuration.measurement_basis,
             starts_at=at,
             ends_at=at + HOUR,
             energy_mwh=1,
@@ -457,3 +459,130 @@ def test_the_historical_local_day_must_be_complete(archived: Archived) -> None:
     _, end = local_day_bounds(TARGET, archived.configuration.timezone)
     archived.plant.region.timezone = "Asia/Tokyo"
     assert score(archived, now=end - HOUR)["days"][0]["status"] == "target_not_complete"
+
+
+def test_outage_shadow_selects_only_current_basis_issues_after_basis_switch(
+    archived: Archived, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.accounts.authorization import Member as WorkspaceMember
+    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+    from pyracast.method_forecasts.models import OutageShadowSample
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.domain import declared_start
+    from tests.support.plant_operations import set_plant_inverter
+
+    at_first, _, at_last = archived.training
+    publish(archived, monkeypatch, (at_first, at_last))
+
+    # Pre-existing stored sample remains untouched across a later basis switch.
+    existing_sample = OutageShadowSample.objects.create(
+        plant=archived.plant,
+        target_date=TARGET - DAY,
+        next_attempt_at=NOW,
+        evaluated_at=NOW,
+        result={"summary": {"status": "paired"}},
+    )
+
+    set_plant_inverter(archived.plant, 70.0)
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW - timedelta(minutes=10))
+        plant = revise_plant(
+            WorkspaceMember(archived.system.member),
+            archived.system.tenant.pk,
+            archived.system.region.pk,
+            archived.plant.pk,
+            PlantParameters(
+                name=archived.plant.name,
+                production_start=declared_start(archived.plant),
+                measurement_basis=MeasurementBasis.AC_GENERATION,
+            ),
+        )
+    plant = Plant.objects.select_related("region", "current_configuration").get(pk=plant.pk)
+    c2 = plant.current_configuration
+    assert c2 is not None
+    assert c2.measurement_basis == MeasurementBasis.AC_GENERATION
+
+    # With only the earlier net_export issue, both fresh evaluation and enrollment skip it.
+    old_only = evaluate_outage_shadow(plant, TARGET, TARGET, NOW)
+    old_days = old_only["days"]
+    assert isinstance(old_days, list)
+    assert old_days[0]["status"] == "no_day_ahead_issue"
+    assert outage_shadow_runtime._new_pairs(NOW) == []
+
+    # Recorded replay and previously stored sample decisions remain intact.
+    replayed = prepare_recorded_issue(archived.row)
+    assert recorded_inputs_match(archived.row, replayed)
+    existing_sample.refresh_from_db()
+    assert existing_sample.result == {"summary": {"status": "paired"}}
+
+    # Add an eligible ac_generation issue at an earlier slot than the old net_export issue so
+    # selecting without the basis filter would pick the newer net_export issue instead.
+    earlier_slot = LIVE_SLOT - timedelta(minutes=30)
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: LIVE_SLOT - DAY)
+        for at in archived.training:
+            ProductionObservation.objects.create(
+                plant=plant,
+                configuration=c2,
+                measurement_basis=MeasurementBasis.AC_GENERATION,
+                starts_at=at,
+                ends_at=at + HOUR,
+                energy_mwh=1.5,
+                source="operator readings",
+                recorded_by=archived.system.member,
+            )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: earlier_slot)
+        ac_site = WeatherSite(
+            plant_facts(plant.region, archived.row.facts),
+            archived.row.facts,
+            capacity_of(plant),
+            earlier_slot,
+            Mode.PAID,
+            MeasurementBasis.AC_GENERATION,
+        )
+        ac_prepared = prepare(ac_site, earlier_slot, {}, target_days=(TARGET,))
+        [ac_issue] = issue.compute_rows(ac_site, c2, ac_prepared, lambda: 0.0)
+        assert ac_issue.status == "issued"
+        ac_issue.save()
+    ac_signal = OutageSignal(
+        kind="persistent_derating",
+        starts_at=at_first,
+        ends_at=None,
+        observed_through=at_last + HOUR,
+        severity=0.6,
+        actual_mwh=4,
+        expected_mwh=10,
+        status="ongoing",
+        evidence={
+            "configuration_id": c2.pk,
+            "measurement_basis": MeasurementBasis.AC_GENERATION,
+            "meter_identity_revision_id": None,
+            "reference_source": OutageReferenceSource.SOLCAST,
+            "meter_sources": [],
+            "comparison_intervals": [
+                [begin.isoformat(), (begin + HOUR).isoformat()] for begin in (at_first, at_last)
+            ],
+        },
+        algorithm_version="trial-detector",
+    )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: earlier_slot - HOUR)
+        sync_signals(
+            plant.pk,
+            signals=(ac_signal,),
+            evaluated_at=earlier_slot - HOUR,
+            evidence_start=at_first,
+            evidence_end=earlier_slot - HOUR,
+        )
+
+    both = evaluate_outage_shadow(plant, TARGET, TARGET, NOW)
+    both_days = both["days"]
+    assert isinstance(both_days, list)
+    [day] = both_days
+    assert day["issue_id"] == ac_issue.pk
+    assert day["status"] == "no_paired_hours"
+    assert day["excluded_training_hours"] == 2
+    assert outage_shadow_runtime._new_pairs(NOW) == [(plant.pk, TARGET)]

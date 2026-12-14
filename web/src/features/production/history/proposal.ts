@@ -164,16 +164,21 @@ export function batchPreviewOutcomes(
     return outcomes;
 }
 
-export function previewChanges(items: readonly StagedChange[]): PreviewRow[] {
-    return items.map((item) => ({
+function changeRow(item: StagedChange): PreviewRow {
+    return {
         starts_at: item.starts_at,
         ends_at: item.ends_at,
         expected_revision_id: item.expectedRevision,
         action: item.action,
+        source: "operator",
         ...(item.action === "set"
-            ? { energy: item.energy, quality: item.quality, source: "operator" }
-            : { quality: "valid", source: "operator" }),
-    }));
+            ? { energy: item.energy, quality: item.quality }
+            : { quality: "valid" }),
+    };
+}
+
+export function previewChanges(items: readonly StagedChange[]): PreviewRow[] {
+    return items.map(changeRow);
 }
 
 // An edit on this screen is the operator's value; a revert ignores quality and source.
@@ -183,27 +188,13 @@ export function proposalChanges(
     unit: EnergyUnit = "MWh",
 ): ChangeRow[] {
     return items.map((item) => {
-        if (item.action === "set")
-            return {
-                starts_at: item.starts_at,
-                ends_at: item.ends_at,
-                expected_revision_id: item.expectedRevision,
-                action: "set",
-                energy: item.energy,
-                quality: item.quality,
-                source: "operator",
-            };
-        const effective = effectiveRevertFor(item, items, preview, unit);
+        const token =
+            item.action === "revert"
+                ? effectiveRevertFor(item, items, preview, unit)?.token
+                : undefined;
         return {
-            starts_at: item.starts_at,
-            ends_at: item.ends_at,
-            expected_revision_id: item.expectedRevision,
-            action: "revert",
-            quality: "valid",
-            source: "operator",
-            ...(effective?.token !== undefined && {
-                expected_revert_token: effective.token,
-            }),
+            ...changeRow(item),
+            ...(token !== undefined && { expected_revert_token: token }),
         };
     });
 }

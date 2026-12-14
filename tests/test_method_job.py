@@ -196,6 +196,7 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         ProductionObservation(
             plant=plant,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=row.start,
             ends_at=row.start + hour,
             energy_mwh=row.energy_mwh,

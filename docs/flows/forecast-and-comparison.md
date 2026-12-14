@@ -4,15 +4,18 @@ Customers read the issued forecast per day in the Forecast view and score it aga
 Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- A read takes only paid live issues known at read time: for a past day made before its first daylight, for
-  today and later made at the plant's current location. Reads use one read-only snapshot and call no provider.
+- A read takes only paid live issues known at read time whose measurement basis matches the plant's current
+  measurement basis: for a past day made before its first daylight, for today and later made at the plant's
+  current location. After a measurement-basis switch, earlier-basis live issues no longer qualify, and without
+  a matching issue the read answers as when none exists. Reads use one read-only snapshot and call no provider.
 - For a past day Automatic picks the day-ahead issue closest to measured production (newest wins a tie), else
   the newest day-ahead issue, and keeps its frozen outage scenario. Today and later show the newest issue with
   full outages and outages of unknown effect recomputed from current reports; a partial outage is already in
   the figures of issues made after it was entered, from its first day. The pair names the full outage when
   only full outages are declared and keeps its general labels when an effect is unknown.
-- Past days before the first live issue day show estimates
-  ([retrospective-values.md](retrospective-values.md)).
+- Past days before the first live issue day of the current measurement basis show estimates of the current
+  measurement basis ([retrospective-values.md](retrospective-values.md)); switching basis does not move
+  recorded replays or frozen plan comparisons.
 - Damaged stored data is logged and left out of a read; it never breaks the whole read.
 
 ## Comparison

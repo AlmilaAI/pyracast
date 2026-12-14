@@ -382,6 +382,7 @@ def _reading_under_current_configuration(world: PlanLinkWorld, day: date) -> Non
     ProductionObservation.objects.create(
         plant=world.plant,
         configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
         code_run=configuration.code_run,
         starts_at=noon,
         ends_at=noon + timedelta(hours=1),

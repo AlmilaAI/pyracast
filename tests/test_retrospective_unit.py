@@ -101,6 +101,7 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
             ProductionObservation(
                 plant=plant,
                 configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
                 starts_at=beginning + index * hour,
                 ends_at=beginning + (index + 1) * hour,
                 energy_mwh=30 if 9 <= index % 24 < 15 else 0,

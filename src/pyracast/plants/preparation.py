@@ -54,6 +54,7 @@ from pyracast.plants.numerics import (
     PowerInterval,
     evaluate_samples,
 )
+from pyracast.plants.observations import manual_observation_scope
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 
@@ -134,17 +135,11 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         if capacity is None:
             return None
         day_start, _ = local_day_bounds(today, configuration.timezone)
-        manual_scope = Q(configuration=configuration, code_run=configuration.code_run)
-        if configuration.code_run > 0:
-            manual_scope |= Q(
-                plant=plant,
-                code_run=0,
-                configuration__measurement_basis=configuration.measurement_basis,
-            )
         latest = (
             ProductionObservation.objects.filter(
-                manual_scope,
-                plant=plant,
+                manual_observation_scope(
+                    plant.pk, configuration.measurement_basis, configuration.code_run
+                ),
                 created_at__lte=moment,
                 ends_at__lte=day_start,
             )

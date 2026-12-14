@@ -267,6 +267,7 @@ def test_normalized_hobby_days_enter_current_calibration_with_original_provenanc
                 ProductionObservation(
                     plant=plant,
                     configuration_id=configuration_id,
+                    measurement_basis="net_export",
                     starts_at=start + timedelta(hours=hour),
                     ends_at=start + timedelta(hours=hour + 1),
                     energy_mwh=26,

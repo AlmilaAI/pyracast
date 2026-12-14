@@ -29,7 +29,8 @@ from pyracast.plants.measurements import (
     select_measurements,
     select_provider_measurements,
 )
-from pyracast.plants.models import Plant, PlantCapacity
+from pyracast.plants.models import Plant, PlantCapacity, PlantConfiguration
+from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.parameters import without_negative_zero
 from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
@@ -179,6 +180,16 @@ def validate_request(
     )
 
 
+def _production_target(request: ChangeRequest, plant: Plant | None = None) -> PlantConfiguration:
+    current = (plant or request.plant).current_configuration
+    if current is not None and (
+        request.configuration.measurement_basis,
+        request.configuration.code_run,
+    ) == (current.measurement_basis, current.code_run):
+        return current
+    return request.configuration
+
+
 def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     if request.status in DECIDED and request.reviewed_context.get("production_items"):
         items_by_id = {row.pk: row.applied_observation_id for row in request.production_items.all()}
@@ -195,8 +206,9 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     if end < last:
         end += timedelta(hours=1)
     now = timezone.now()
-    effective = select_measurements(request.configuration, start, end, now)[0]
-    providers = select_provider_measurements(request.configuration, start, end, now)[0]
+    target = _production_target(request)
+    effective = select_measurements(target, start, end, now)[0]
+    providers = select_provider_measurements(target, start, end, now)[0]
     prepared = [
         PreparedChange(
             row.starts_at,
@@ -209,15 +221,15 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         )
         for row in items
     ]
-    manual_after = effective_manual_after_changes(request.configuration, start, end, now, prepared)
+    manual_after = effective_manual_after_changes(target, start, end, now, prepared)
     warnings = production_change_warnings(
-        request.configuration,
+        target,
         prepared,
         providers=providers,
         manual=manual_after,
     )
     after_revert = (
-        combine_with_incidents(request.configuration, start, end, now, manual_after, providers)
+        combine_with_incidents(target, start, end, now, manual_after, providers)
         if any(row.reverted for row in prepared)
         else []
     )
@@ -300,6 +312,9 @@ def review_context(
         "configuration_id": plant.current_configuration_id,
     }
     if request.kind == ChangeRequestKind.PRODUCTION:
+        target = _production_target(request, plant)
+        context["code_run"] = target.code_run
+        context["measurement_basis"] = target.measurement_basis
         context["items"] = [
             {
                 key: row[key]
@@ -323,7 +338,11 @@ def review_context(
         for item in request.production_items.all():
             overlaps |= Q(starts_at__lt=item.ends_at, ends_at__gt=item.starts_at)
         context["heads"] = list(
-            plant.productionobservation_set.filter(overlaps, is_current=True)
+            plant.productionobservation_set.filter(
+                manual_observation_scope(plant.pk, target.measurement_basis, target.code_run),
+                overlaps,
+                is_current=True,
+            )
             .order_by("pk")
             .values_list("pk", flat=True)
         )

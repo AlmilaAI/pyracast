@@ -180,10 +180,27 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
     )
     plant.refresh_from_db()
     result = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
-    assert result["intervals"][0]["observation"] is None
-    assert result["intervals"][0]["effective"] is None
-    assert result["intervals"][0]["edit_unavailable_reason"] == "configuration_mismatch"
-    [earlier] = result["intervals"][0]["previous_configuration_observations"]
+    assert result["intervals"][0]["observation"]["id"] == restored
+    assert result["intervals"][0]["effective"]["energy_mwh"] == 3
+    assert result["intervals"][0]["edit_unavailable_reason"] is None
+    assert result["intervals"][0]["other_basis_observations"] == []
+    revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            production_start=declared_start(plant),
+            name="New",
+            measurement_basis="ac_generation",
+        ),
+    )
+    plant.refresh_from_db()
+    switched = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert switched["intervals"][0]["observation"] is None
+    assert switched["intervals"][0]["effective"] is None
+    assert switched["intervals"][0]["edit_unavailable_reason"] is None
+    [earlier] = switched["intervals"][0]["other_basis_observations"]
     assert earlier["id"] == restored
 
 

@@ -72,14 +72,24 @@ class _PlanIssueIds(TypedDict):
     current_measurement_basis: str | None
 
 
-def _eligible_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(
+def _at_current_basis() -> Q:
+    return Q(
+        plant__current_configuration__isnull=False,
+        configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
+    )
+
+
+def _eligible_issues(
+    plant_id: int, known_by: datetime, *, current_basis_only: bool = True
+) -> QuerySet[MethodIssue]:
+    issues = MethodIssue.objects.filter(
         plant_id=plant_id,
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         issued_at__lte=known_by,
     )
+    return issues.filter(_at_current_basis()) if current_basis_only else issues
 
 
 def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
@@ -222,14 +232,19 @@ def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, Me
     )
 
 
-def day_ahead_issues(plant_id: int, cutoffs: Mapping[date, datetime]) -> dict[date, MethodIssue]:
+def day_ahead_issues(
+    plant_id: int,
+    cutoffs: Mapping[date, datetime],
+    *,
+    current_basis_only: bool = True,
+) -> dict[date, MethodIssue]:
     if not cutoffs:
         return {}
     made_by_cutoff = reduce(
         or_, (Q(target_date=day, issued_at__lte=cutoff) for day, cutoff in cutoffs.items())
     )
     issues = (
-        _eligible_issues(plant_id, max(cutoffs.values()))
+        _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
         .filter(made_by_cutoff, version__in=METHOD_SERIES)
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
@@ -354,6 +369,7 @@ def _retrospective_issues(
     plant_id: int, first: date, last: date, today: date, *, known_by: datetime | None = None
 ) -> QuerySet[MethodIssue]:
     paid_issues = MethodIssue.objects.filter(
+        _at_current_basis(),
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
         mode="paid",

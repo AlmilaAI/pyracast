@@ -25,7 +25,7 @@ function row(hour: number, fields: Partial<Interval> = {}): Interval {
         starts_at,
         ends_at,
         observation: null,
-        previous_configuration_observations: [],
+        other_basis_observations: [],
         revision_id: null,
         effective: null,
         revert_effective: null,

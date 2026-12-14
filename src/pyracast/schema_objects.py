@@ -213,6 +213,37 @@ _OBSERVATION_GUARD_BEFORE_CODE_RUN = """
             END;
             """
 
+_OBSERVATION_GUARD_BEFORE_BASIS = """
+            BEGIN
+                IF TG_OP = 'UPDATE' THEN
+                    IF NOT (OLD.is_current AND NOT NEW.is_current)
+                        OR to_jsonb(NEW) - 'is_current' <> to_jsonb(OLD) - 'is_current' THEN
+                        RAISE EXCEPTION 'Production observation revisions are immutable'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM plants_productionobservation AS previous
+                    WHERE previous.id = NEW.supersedes_id
+                      AND previous.plant_id = NEW.plant_id
+                      AND previous.starts_at = NEW.starts_at
+                      AND previous.ends_at = NEW.ends_at
+                ) THEN
+                    RAISE EXCEPTION 'A production revision supersedes the same plant and interval'
+                        USING ERRCODE = '23514';
+                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM plants_productionobservation AS previous
+                    WHERE previous.id = NEW.supersedes_id
+                      AND previous.code_run = NEW.code_run
+                ) THEN
+                    RAISE EXCEPTION 'A production revision supersedes the same code run'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
 _OBSERVATION_GUARD = """
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
@@ -238,6 +269,14 @@ _OBSERVATION_GUARD = """
                       AND previous.code_run = NEW.code_run
                 ) THEN
                     RAISE EXCEPTION 'A production revision supersedes the same code run'
+                        USING ERRCODE = '23514';
+                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM plants_productionobservation AS previous
+                    WHERE previous.id = NEW.supersedes_id
+                      AND previous.measurement_basis = NEW.measurement_basis
+                ) THEN
+                    RAISE EXCEPTION 'A production revision supersedes the same measurement basis'
                         USING ERRCODE = '23514';
                 END IF;
                 RETURN NEW;
@@ -1238,7 +1277,26 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_productionobservation_revision",
         _OBSERVATION_GUARD,
         ("plants", "0003_lease_check_and_observation_trigger"),
-        (BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0029_plant_code_run")),),
+        (
+            BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0029_plant_code_run")),
+            BodyRevision(
+                _OBSERVATION_GUARD_BEFORE_BASIS,
+                ("plants", "0033_production_observation_basis_and_import"),
+            ),
+        ),
+    ),
+    _immutable(
+        "plants_productionimport",
+        "Production imports",
+        ("plants", "0033_production_observation_basis_and_import"),
+    ),
+    CompositeForeignKey(
+        "productionobservation_import_plant_basis_fk",
+        "plants_productionobservation",
+        ("production_import_id", "plant_id", "measurement_basis"),
+        "plants_productionimport",
+        ("id", "plant_id", "measurement_basis"),
+        ("plants", "0033_production_observation_basis_and_import"),
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",

@@ -39,6 +39,7 @@ def measurements(
         ProductionObservation.objects.create(
             plant_id=configuration.plant_id,
             configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
             starts_at=start,
             ends_at=start + timedelta(hours=1),
             energy_mwh=energy,

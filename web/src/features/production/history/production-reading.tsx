@@ -2,37 +2,43 @@
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import { productionSource, qualityOf } from "@/lib/production";
+import type { Vocabulary } from "@/lib/vocabulary";
 import { usePlantUnits } from "@/ui/plant-units";
 import { useLabel } from "@/ui/vocabulary";
 import { sameInterval, type Interval } from "./model";
 
 export function ProductionReading({
     row,
+    basis,
     time,
 }: {
     row: Interval;
+    basis?: Vocabulary["MeasurementBasis"];
     time: (value: string) => string;
 }) {
     const t = useTranslations("ProductionHistory");
     const format = useFormat();
     const units = usePlantUnits();
     const label = useLabel();
-    const entered =
-        row.observation != null || row.effective?.aggregated === true;
+    const effective = row.effective;
+    const entered = row.observation != null || effective?.aggregated === true;
     const originals = row.provider_originals;
+    const other = row.other_basis_observations;
     const corrected = entered && originals.length > 0;
     const source = productionSource(row);
-    const quality = row.effective?.quality;
+    const quality = effective?.quality;
+    const basisName = (value: Vocabulary["MeasurementBasis"]) =>
+        label("MeasurementBasis", value);
     return (
         <>
             <div className="production-value">
-                {row.effective == null
+                {effective == null
                     ? t("missing")
                     : format.recordedScaled(
-                          row.effective.energy_mwh,
+                          effective.energy_mwh,
                           units.scale,
                       )}{" "}
-                {row.effective && (
+                {effective && (
                     <span className="fine">
                         {source === "settlement" ? (
                             <abbr title={t("settlement_title")}>
@@ -52,6 +58,9 @@ export function ProductionReading({
                     </>
                 )}
             </div>
+            {other.length > 0 && basis && (
+                <div className="fine">{basisName(basis)}</div>
+            )}
             {quality && quality !== "valid" && (
                 <div className="fine">
                     {label("ObservationQuality", qualityOf(quality))}
@@ -78,13 +87,14 @@ export function ProductionReading({
                         )}
                     </div>
                 ))}
-            {row.previous_configuration_observations.map((observation) => (
+            {other.map((observation) => (
                 <div className="production-original" key={observation.id}>
                     {t(
                         sameInterval(observation, row)
-                            ? "recorded_under"
-                            : "recorded_under_interval",
+                            ? "other_basis"
+                            : "other_basis_interval",
                         {
+                            basis: basisName(observation.measurement_basis),
                             interval: `${time(observation.starts_at)}–${time(observation.ends_at)}`,
                             value: format.recordedQuantityScaled(
                                 observation.energy_mwh,

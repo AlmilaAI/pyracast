@@ -59,6 +59,7 @@ def prepare_cohorts(
                 ProductionObservation(
                     plant=plant,
                     configuration_id=plant.current_configuration_id,
+                    measurement_basis="net_export",
                     starts_at=cursor,
                     ends_at=cursor + timedelta(hours=1),
                     energy_mwh=26,

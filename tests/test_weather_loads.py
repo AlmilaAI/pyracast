@@ -407,8 +407,8 @@ def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScen
         plant.pk,
         PlantParameters(
             name=plant.name,
-            production_start=DECLARED_START,
-            measurement_basis="ac_generation",
+            production_start=DECLARED_START - DAY,
+            measurement_basis="net_export",
         ),
     )
     record = declaration(plant)
@@ -527,10 +527,18 @@ def test_weather_recomputes_meter_days_after_eviction_and_rollback(
         end: datetime,
         cutoff: datetime,
         *,
+        measurement_basis: str | None = None,
         snapshot_ids: list[int] | None = None,
     ) -> tuple[list[Measurement], int]:
         scans.append(plant.pk)
-        return select_plant_meter(plant, start, end, cutoff, snapshot_ids=snapshot_ids)
+        return select_plant_meter(
+            plant,
+            start,
+            end,
+            cutoff,
+            measurement_basis=measurement_basis,
+            snapshot_ids=snapshot_ids,
+        )
 
     def read_days(plant: Plant, *, remember: bool = False) -> frozenset[date]:
         if remember:
