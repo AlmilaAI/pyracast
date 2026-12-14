@@ -7,6 +7,7 @@ from pyracast.incidents.capacity_in_service import (
     DAY,
     PartialOutage,
     change_days,
+    covers,
     dated_facts_in_service,
     dc_in_service_on,
     partial_outages,
@@ -16,7 +17,7 @@ from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import OutageEffect
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads
-from pyracast.plants.capacity import Row, covering
+from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_issue
 from pyracast.plants.models import MethodIssue
@@ -111,7 +112,18 @@ def assumed_state_for_issue(issue: MethodIssue) -> AssumedState | None:
         facts = dated_facts_in_service(rows, losses, zone, configuration.measurement_basis)
         if facts_digest(facts) != stored["facts_sha256"]:
             raise ValueError("Recorded capacity in service does not match the forecast.")
-        return _uninterrupted_state(rows, losses, zone, start, issue.target_date)
+        state = _uninterrupted_state(rows, losses, zone, start, issue.target_date)
+        if (
+            not state.whole_plant
+            and state.since
+            and any(
+                local_day(loss.starts_at, zone) != state.since
+                for loss in losses
+                if loss.ends_at is None and covers(loss, issue.target_date, zone)
+            )
+        ):
+            return replace(state, since=None)
+        return state
 
 
 def safe_assumed_state(issue: MethodIssue) -> AssumedState | None:

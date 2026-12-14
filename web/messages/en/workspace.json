@@ -990,9 +990,9 @@
         "cutoffHelp": "Changes recorded by {time} count in that morning's forecast. Later changes count the next morning."
     },
     "OpenLosses": {
-        "heading": "Recorded as out of service",
+        "heading": "Open loss records",
         "stationsQuestion": "{count, plural, one {Inverter station {numbers} out since {day}. Still out?} other {Inverter stations {numbers} out since {day}. Still out?}}",
-        "panelsQuestion": "{panels} of panel capacity in service since {day}. Still reduced?",
+        "panelsQuestion": "Panel capacity in service is recorded as {panels} since {day}. Still so?",
         "stillSo": "Still so",
         "stillOpenConfirmed": "Still recorded as open. We keep asking until it is back in service.",
         "alreadyUpdated": "This record was already updated.",

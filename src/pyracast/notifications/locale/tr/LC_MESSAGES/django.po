@@ -53,8 +53,8 @@ msgid "%(plant)s: no forecast for %(date)s"
 msgstr "%(plant)s: %(date)s tahmini hazırlanamadı"
 
 #, python-format
-msgid "%(state)s, since %(day)s"
-msgstr "%(state)s, %(day)s tarihinden beri"
+msgid "%(state)s since %(day)s"
+msgstr "%(day)s tarihinden beri %(state)s"
 
 #, python-format
 msgid "%(subject)s (%(clock)s edition)"
@@ -73,6 +73,13 @@ msgstr[0] ""
 msgstr[1] ""
 "%(count)d inverter istasyonundan %(working)d tanesi ve %(panels)s panel gücü"
 " devrede"
+
+msgid ""
+"A panel capacity loss is recorded as open. If full capacity is back in "
+"service, record the return day in Pyracast."
+msgstr ""
+"Açık bir panel gücü kaybı kayıtlı. Tam güç yeniden devredeyse dönüş gününü "
+"Pyracast'te kaydedin."
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
@@ -174,13 +181,6 @@ msgid ""
 msgstr ""
 "Devre dışı inverter istasyonları kayıtlı. Yeniden devreye girdilerse dönüş "
 "gününü Pyracast'te kaydedin."
-
-msgid ""
-"Less panel capacity in service is recorded. If full capacity is back in "
-"service, record the return day in Pyracast."
-msgstr ""
-"Devrede daha az panel gücü kaydı açık. Tam kapasite yeniden devreye girdiyse"
-" dönüş gününü Pyracast'te kaydedin."
 
 msgid "Newer forecast data was not available."
 msgstr "Daha yeni tahmin verisi alınamadı."

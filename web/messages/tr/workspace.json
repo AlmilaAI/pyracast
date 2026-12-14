@@ -742,7 +742,7 @@
         "discardDraft": "Değişiklik talebinden vazgeç",
         "discarded": "Değişiklik talebinden vazgeçildi.",
         "waitingForApproval": "Onay bekliyor · Görüntüle",
-        "waitingForApprovalOf": "Onay bekliyor: {subject} için değişiklik talebini görüntüle",
+        "waitingForApprovalOf": "Onay bekliyor · Görüntüle ({subject})",
         "linkedRequest": "Değişiklik talebi",
         "unread": "Okunmamış"
     },
@@ -990,10 +990,10 @@
         "cutoffHelp": "Saat {time} ve öncesinde kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer."
     },
     "OpenLosses": {
-        "heading": "Devre dışı olarak kayıtlı",
+        "heading": "Açık kayıp kayıtları",
         "stationsQuestion": "{count, plural, one {{numbers} numaralı inverter istasyonu, {day} tarihinden beri devre dışı. Hâlâ devre dışı mı?} other {{numbers} numaralı inverter istasyonları, {day} tarihinden beri devre dışı. Hâlâ devre dışı mı?}}",
-        "panelsQuestion": "{day} tarihinden beri {panels} panel gücü devrede. Hâlâ düşüş sürüyor mu?",
-        "stillSo": "Hâlâ geçerli",
+        "panelsQuestion": "{day} tarihinden beri devredeki panel gücü {panels} olarak kayıtlı. Hâlâ böyle mi?",
+        "stillSo": "Hâlâ böyle",
         "stillOpenConfirmed": "Kayıt açık kalmaya devam ediyor. Yeniden devreye girene kadar sormaya devam edeceğiz.",
         "alreadyUpdated": "Bu kayıt bu arada güncellenmiş.",
         "backInService": "Yeniden devrede",

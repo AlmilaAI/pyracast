@@ -124,7 +124,8 @@ def _assumption(state: AssumedState, units: DisplayUnits, stopped: bool) -> str:
         )
     text = detail % {"count": count, "working": state.stations_in_service, "panels": panels}
     if state.since:
-        text = _("%(state)s, since %(day)s") % {"state": text, "day": assumed_day(state.since)}
+        day = assumed_day(state.since).replace(" ", NBSP)
+        text = _("%(state)s since %(day)s") % {"state": text, "day": day}
     prefix = (
         _("Apart from the recorded full outage: %(state)s") if stopped else _("Assumes: %(state)s")
     )
@@ -143,7 +144,7 @@ def _loss_prompt(effects: tuple[str, ...], mail: ForecastMail) -> dict[str, obje
     if OutageEffect.REDUCED_CAPACITY in effects:
         lines.append(
             _(
-                "Less panel capacity in service is recorded. If full capacity is back in service, "
+                "A panel capacity loss is recorded as open. If full capacity is back in service, "
                 "record the return day in Pyracast."
             )
         )

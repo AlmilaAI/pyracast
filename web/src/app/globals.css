@@ -716,6 +716,12 @@ details + .toolbar {
     margin-bottom: var(--space-4);
 }
 
+.outage-candidate .pending-approval {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
 .outage-candidate + .fine,
 .outage-candidate .button-group + form {
     margin-top: var(--space-3);

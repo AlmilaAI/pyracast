@@ -42,13 +42,19 @@ function focus(control: HTMLElement | null) {
     control?.focus();
 }
 
+type Notice = {
+    text: string;
+    kind?: "error" | "recorded";
+    requestId?: number;
+};
+
 type ReturnProps = Pick<LossProps, "scope" | "timezone" | "onChanged"> & {
     row: OutageRow;
     direct: boolean;
     first: string;
     today: string;
     close: () => void;
-    finish: (message: string) => Promise<void>;
+    finish: (notice?: Notice) => Promise<void>;
 };
 
 function ReturnForm({
@@ -68,10 +74,9 @@ function ReturnForm({
     const payload = (data: FormData) =>
         JSON.stringify([formText(data, "ends_at"), formText(data, "reason")]);
     async function submit(data: FormData): Promise<Submitted> {
-        const ends_at = plantMidnight(data, "ends_at", timezone, () =>
-            t("invalidReturn"),
-        );
-        if (!ends_at) throw new DisplayError(t("invalidReturn"));
+        const invalid = t("invalidReturn");
+        const ends_at = plantMidnight(data, "ends_at", timezone, () => invalid);
+        if (!ends_at) throw new DisplayError(invalid);
         const value = payload(data);
         const key =
             attempt?.payload === value ? attempt.key : crypto.randomUUID();
@@ -89,7 +94,12 @@ function ReturnForm({
             );
             return () =>
                 finish(
-                    proposal ? receipt(proposal.status) : t("returnRecorded"),
+                    proposal
+                        ? {
+                              requestId: proposal.id,
+                              text: receipt(proposal.status),
+                          }
+                        : { kind: "recorded", text: t("returnRecorded") },
                 );
         } catch (error) {
             if (liftedInPlace(error)) return;
@@ -98,7 +108,7 @@ function ReturnForm({
                 void onChanged();
             }
             if (!staleVersion(error, row.id)) throw error;
-            return () => finish(t("alreadyUpdated"));
+            return () => finish();
         }
     }
     return (
@@ -137,9 +147,7 @@ function ReturnForm({
     );
 }
 
-type Action =
-    | { kind: "checking" | "refreshing" }
-    | { kind: "return"; row: OutageRow; direct: boolean };
+type Action = { busy: true } | { row: OutageRow; direct: boolean };
 
 export function OpenLossCheck({
     scope,
@@ -155,49 +163,39 @@ export function OpenLossCheck({
     const format = useFormat();
     const units = usePlantUnits();
     const { manage: direct, propose } = useWorkspaceCapabilities();
+    const receipt = useReceipt();
     const message = useErrorMessage();
     const heading = useId();
     const [confirmed, setConfirmed] = useState<Record<number, number>>({});
-    const [action, setAction] = useState<Action>();
-    const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
-    const status = useRef<HTMLParagraphElement>(null);
+    const [step, setStep] = useState<Action | Notice>();
+    const notice = step && "text" in step ? step : undefined;
+    const busy = !!step && !notice;
+    const disabled = locked || busy;
     const toggle = useRef<HTMLButtonElement>(null);
     const today = plantDay(timezone);
-    const limit =
-        propose &&
-        resource.data?.proposal_unavailable_reason === "pending_request_limit";
-    const editing = action?.kind === "return" ? action : undefined;
+    const reason = resource.data?.proposal_unavailable_reason;
+    const limit = propose && reason === "pending_request_limit";
+    const editing = step && "row" in step ? step : undefined;
     const returnRow = editing && items.find((row) => row.id === editing.row.id);
     const changed =
         editing &&
         (direct !== editing.direct ||
             returnRow?.revision !== editing.row.revision ||
             (propose && (limit || returnRow?.pending_request_id != null)));
-    function select(next?: Action) {
-        setAction(next);
-        setNotice(undefined);
-    }
-    function announce(text: string, error = false) {
-        select();
-        setNotice({ text, error });
-    }
-    async function finish(text: string) {
-        select({ kind: "refreshing" });
+    const updated = { text: t("alreadyUpdated") };
+    async function finish(notice: Notice = updated) {
+        setStep({ busy: true });
         await onChanged();
-        announce(text);
+        setStep(notice);
     }
     if (changed && (!resource.error || resource.denied)) {
-        if (resource.denied) select();
-        else announce(t("alreadyUpdated"));
+        setStep(resource.denied ? undefined : updated);
     }
     useLayoutEffect(() => {
-        onEditing?.(!!action);
-    }, [action, onEditing]);
-    useLayoutEffect(() => {
-        if (notice) status.current?.focus();
-    }, [notice]);
+        onEditing?.(busy);
+    }, [busy, onEditing]);
     async function verify(row: OutageRow) {
-        select({ kind: "checking" });
+        setStep({ busy: true });
         try {
             const fresh = await resource.reload();
             const current = fresh.results.find((item) => item.id === row.id);
@@ -205,32 +203,38 @@ export function OpenLossCheck({
                 current?.status !== "active" ||
                 current.revision !== row.revision
             ) {
-                announce(t("alreadyUpdated"));
+                setStep(updated);
                 return;
             }
             setConfirmed((previous) => ({
                 ...previous,
                 [row.id]: row.revision,
             }));
-            select();
+            setStep(undefined);
         } catch (error) {
-            if (onEditing) select();
-            else announce(message(error), true);
+            setStep(
+                onEditing ? undefined : { text: message(error), kind: "error" },
+            );
         }
     }
-    const visible =
-        items.length > 0 && (!resource.error || editing || notice?.error);
+    const error = notice?.kind === "error";
+    const visible = items.length > 0 && (!resource.error || editing || error);
+    const recorded = notice?.kind === "recorded";
+    const questions =
+        !propose || items.some((row) => row.pending_request_id == null);
+    const cutoff = <Cutoff time={resource.data?.morning_update} />;
     return (
         <>
             <p
                 role="status"
                 tabIndex={-1}
-                ref={status}
+                ref={notice ? focus : null}
                 hidden={!notice}
-                className={notice?.error ? "field-error" : undefined}
+                className={error ? "field-error" : undefined}
             >
                 {notice?.text}
             </p>
+            {recorded && cutoff}
             {visible && (
                 <section
                     aria-labelledby={heading}
@@ -238,85 +242,91 @@ export function OpenLossCheck({
                 >
                     <h3 id={heading}>{t("heading")}</h3>
                     {items.map((row) => {
+                        const pending = propose ? row.pending_request_id : null;
                         const first = toPlantInput(
                             row.starts_at,
                             timezone,
                         ).slice(0, 10);
-                        const day = format.day(first);
+                        const day = format.day(first).replaceAll(" ", "\u00a0");
                         const question =
-                            row.effect === "stations_out"
-                                ? t("stationsQuestion", {
-                                      numbers: row.stations_out.join(", "),
-                                      count: row.stations_out.length,
-                                      day,
-                                  })
-                                : t("panelsQuestion", {
-                                      panels: format.recordedQuantityScaled(
-                                          row.available_dc_mw,
-                                          units.dc_power,
-                                          units.scale,
-                                      ),
-                                      day,
-                                  });
+                            pending != null
+                                ? notice?.requestId !== pending &&
+                                  receipt("pending")
+                                : row.effect === "stations_out"
+                                  ? t("stationsQuestion", {
+                                        numbers: row.stations_out.join(", "),
+                                        count: row.stations_out.length,
+                                        day,
+                                    })
+                                  : t("panelsQuestion", {
+                                        panels: format.recordedQuantityScaled(
+                                            row.available_dc_mw,
+                                            units.dc_power,
+                                            units.scale,
+                                        ),
+                                        day,
+                                    });
                         const active = editing?.row.id === row.id;
                         return (
                             <div className="outage-candidate" key={row.id}>
-                                <p>{question}</p>
-                                <div className="button-group">
-                                    {confirmed[row.id] === row.revision ? (
-                                        <p
-                                            role="status"
-                                            tabIndex={-1}
-                                            ref={focus}
-                                        >
-                                            {t("stillOpenConfirmed")}
-                                        </p>
-                                    ) : (
-                                        <button
-                                            className="button secondary"
-                                            type="button"
-                                            disabled={locked || !!action}
-                                            onClick={() => void verify(row)}
-                                        >
-                                            {t("stillSo")}
-                                        </button>
-                                    )}
-                                    {first >= today ? (
-                                        <p>{t("returnFromTomorrow")}</p>
-                                    ) : propose &&
-                                      row.pending_request_id != null ? (
-                                        <PendingApproval
-                                            tenantId={scope.tenant_id}
-                                            requestId={row.pending_request_id}
-                                            subject={row.title}
-                                        />
-                                    ) : (
-                                        (direct || (propose && !limit)) && (
-                                            <button
-                                                ref={
-                                                    active ? toggle : undefined
-                                                }
-                                                className="button"
-                                                type="button"
-                                                aria-expanded={active}
-                                                disabled={locked || !!action}
-                                                onClick={() =>
-                                                    select({
-                                                        kind: "return",
-                                                        row,
-                                                        direct,
-                                                    })
-                                                }
+                                {question && <p>{question}</p>}
+                                {pending != null ? (
+                                    <PendingApproval
+                                        tenantId={scope.tenant_id}
+                                        requestId={pending}
+                                        subject={row.title}
+                                    />
+                                ) : (
+                                    <div className="button-group">
+                                        {confirmed[row.id] === row.revision ? (
+                                            <p
+                                                role="status"
+                                                tabIndex={-1}
+                                                ref={focus}
                                             >
-                                                {t(
-                                                    direct
-                                                        ? "backInService"
-                                                        : "proposeReturn",
-                                                )}
+                                                {t("stillOpenConfirmed")}
+                                            </p>
+                                        ) : (
+                                            <button
+                                                className="button secondary"
+                                                type="button"
+                                                disabled={disabled}
+                                                onClick={() => void verify(row)}
+                                            >
+                                                {t("stillSo")}
                                             </button>
-                                        )
-                                    )}
-                                </div>
+                                        )}
+                                        {first >= today ? (
+                                            <p>{t("returnFromTomorrow")}</p>
+                                        ) : (
+                                            (direct || (propose && !limit)) && (
+                                                <button
+                                                    ref={
+                                                        active
+                                                            ? toggle
+                                                            : undefined
+                                                    }
+                                                    className="button"
+                                                    type="button"
+                                                    aria-expanded={active}
+                                                    disabled={disabled}
+                                                    onClick={() =>
+                                                        setStep({
+                                                            row,
+                                                            direct,
+                                                        })
+                                                    }
+                                                >
+                                                    {t(
+                                                        direct
+                                                            ? "backInService"
+                                                            : "proposeReturn",
+                                                    )}
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                )}
                                 {active && !changed && (
                                     <ReturnForm
                                         {...{
@@ -331,7 +341,7 @@ export function OpenLossCheck({
                                         }}
                                         close={() => {
                                             const button = toggle.current;
-                                            select();
+                                            setStep(undefined);
                                             requestAnimationFrame(() =>
                                                 button?.focus(),
                                             );
@@ -341,11 +351,11 @@ export function OpenLossCheck({
                             </div>
                         );
                     })}
-                    {limit && !onEditing && (
-                        <p>{limits("pending_request_limit")}</p>
+                    {questions && limit && !onEditing && (
+                        <p>{limits(reason)}</p>
                     )}
-                    <Cutoff time={resource.data?.morning_update} />
-                    {propose && (
+                    {questions && !recorded && cutoff}
+                    {questions && propose && (
                         <p className="fine">{t("viewerApprovalHelp")}</p>
                     )}
                 </section>

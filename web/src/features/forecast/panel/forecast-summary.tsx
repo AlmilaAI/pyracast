@@ -64,7 +64,10 @@ function AssumedPlantState({
                   panels,
               });
     const description = state.since
-        ? t("stateSince", { state: detail, day: format.day(state.since) })
+        ? t("stateSince", {
+              state: detail,
+              day: format.day(state.since).replaceAll(" ", "\u00a0"),
+          })
         : detail;
     return (
         <p className="fine">

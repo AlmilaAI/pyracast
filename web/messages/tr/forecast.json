@@ -28,7 +28,7 @@
         },
         "assumes": "Varsayım: {state}",
         "apartFromOutage": "Kayıtlı tam kesinti dışında: {state}",
-        "stateSince": "{state}, {day} tarihinden beri",
+        "stateSince": "{day} tarihinden beri {state}",
         "wholeWithStations": "santralin tamamı devrede ({count} inverter istasyonu, {panels} panel gücü)",
         "wholePanels": "santralin tamamı devrede ({panels} panel gücü)",
         "inServiceWithStations": "{count} inverter istasyonundan {working} tanesi ve {panels} panel gücü devrede",
