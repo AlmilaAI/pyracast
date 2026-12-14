@@ -32,9 +32,13 @@ from pyracast.method_forecasts.capacity_save import (
     save_capacity,
 )
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
-from pyracast.method_forecasts.readiness import forecast_wait_reasons, plants_forecast_reasons
+from pyracast.method_forecasts.readiness import (
+    forecast_wait_reasons,
+    plants_forecast_reasons,
+    with_readiness,
+)
 from pyracast.plants import operations
-from pyracast.plants.capacity import CapacityConflictError, with_latest_capacity
+from pyracast.plants.capacity import CapacityConflictError
 from pyracast.plants.comparison_workbook import (
     XLSX_MIME,
     ComparisonWorkbookData,
@@ -55,7 +59,7 @@ from pyracast.plants.production_changes import (
     preview_production,
     preview_production_changes,
 )
-from pyracast.plants.regime import RegimeConflictError, save_regime, with_latest_regime
+from pyracast.plants.regime import RegimeConflictError, save_regime
 from pyracast.plants.regime_api import RegimeOperationInput
 from pyracast.plants.registration import register_plant
 from pyracast.plants.serializers import (
@@ -114,12 +118,13 @@ class PlantsView(ScopedView[Plant]):
     serializer_class = PlantOutput
 
     def get_queryset(self) -> QuerySet[Plant]:
-        return with_latest_regime(with_latest_capacity(self.plant_queryset()))
+        return self.plant_queryset()
 
     @extend_schema(responses=PlantOutput(many=True))
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        page = cast(list[Plant], self.paginate_queryset(self.get_queryset()))
-        reasons = plants_forecast_reasons(page, now=timezone.now())
+        now = timezone.now()
+        page = cast(list[Plant], self.paginate_queryset(with_readiness(self.get_queryset(), now)))
+        reasons = plants_forecast_reasons(page, now=now)
         return self.get_paginated_response(
             PlantOutput(
                 page,
@@ -332,6 +337,7 @@ class PlantForecastView(ScopedView[Plant]):
         result = plant_outlook(
             *scope,
             readiness=forecast_wait_reasons,
+            prepare=with_readiness,
             target_date=values["date"],
             resolution_minutes=values["resolution_minutes"],
             forecast_id=values.get("forecast_id"),

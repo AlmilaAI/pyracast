@@ -9,8 +9,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import F, Max, OuterRef, Q, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Max, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
@@ -221,8 +220,18 @@ def _job_days(
     return days
 
 
+def with_meter_period(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+    revision = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("epiasconnection__pk"),
+        revision=OuterRef("epiasconnection__revision"),
+    )
+    return plants.select_related("epiasconnection").annotate(
+        period_start=Subquery(revision.values("meter_period_start")[:1])
+    )
+
+
 def batched_meter_evidence(
-    windows: Mapping[int, MeterEvidenceWindow], now: datetime
+    windows: Mapping[int, MeterEvidenceWindow], now: datetime, plants: Mapping[int, Plant]
 ) -> dict[int, MeterEvidence]:
     if not windows:
         return {}
@@ -241,19 +250,12 @@ def batched_meter_evidence(
         .annotate(latest=Max("pk"), live=Max("pk", filter=Q(is_reverted=False)))
     )
     observations = {row["plant_id"]: (row["latest"], row["live"] is not None) for row in heads}
-    revision = EpiasConnectionRevision.objects.filter(
-        connection_id=OuterRef("pk"), revision=OuterRef("revision")
-    )
-    connections = (
-        EpiasConnection.objects.filter(plant_id__in=windows, enabled=True)
-        .select_related("plant")
-        .annotate(
-            period_start=Coalesce(
-                Subquery(revision.values("meter_period_start")[:1]), F("revision")
-            )
-        )
-    )
-    links = {link.plant_id: (link, link.period_start) for link in connections}
+    links: dict[int, tuple[EpiasConnection, int]] = {}
+    for pk in windows:
+        plant = plants[pk]
+        link = getattr(plant, "epiasconnection", None)
+        if link is not None and link.enabled:
+            links[pk] = link, getattr(plant, "period_start", None) or link.revision
     days = _job_days(windows, links)
     result = {}
     for pk in windows:
@@ -287,7 +289,8 @@ def meter_evidence(plant: Plant, site: HistorySite, now: datetime) -> MeterEvide
         start,
         end,
     )
-    evidence = batched_meter_evidence({plant.pk: window}, now)[plant.pk]
+    source = with_meter_period(Plant.objects.all()).get(pk=plant.pk)
+    evidence = batched_meter_evidence({plant.pk: window}, now, {plant.pk: source})[plant.pk]
     if evidence.observation_id is None:
         return evidence
     incidents = select_incidents(plant.pk, start, end, now)

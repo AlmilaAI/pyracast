@@ -48,7 +48,7 @@ from pyracast.method_forecasts.readiness import (
     HistoryProgress,
     ProductionDataRemedy,
     ProgressBasis,
-    not_forecast_yet_plants,
+    not_forecast_yet_reasons_by_region,
 )
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
@@ -461,7 +461,7 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
 def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return {
         region_id: tuple(text for reason in reasons for text in console_reason_texts(reason))
-        for region_id, reasons in not_forecast_yet_plants(window.now).items()
+        for region_id, reasons in not_forecast_yet_reasons_by_region(window.now).items()
     }
 
 

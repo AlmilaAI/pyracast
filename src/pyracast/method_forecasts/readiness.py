@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from math import isfinite
+from typing import TYPE_CHECKING, TypedDict, cast
 
-from django.db.models import Exists, F, OuterRef, QuerySet, Subquery, TextChoices
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.utils import timezone
 
 from pyracast.forecast_method import analog, blend, levels
@@ -11,8 +14,9 @@ from pyracast.hosted_weather.models import OPEN_WEATHER_HISTORY_STATUSES, Weathe
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
+from pyracast.metering.models import PlantCodeProposal
 from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity, with_latest_capacity
-from pyracast.plants.issued_forecasts import issue_at_current_location
+from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
 from pyracast.plants.layout import layout_filters, layout_refusal, with_latest_capacity_id
 from pyracast.plants.models import (
     METHOD_SERIES,
@@ -23,16 +27,25 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     MountKind,
     Plant,
+    ProductionObservation,
     StorageCoupling,
 )
 from pyracast.plants.parameters import declaration
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.plants.registration_rules import BuiltRegistration
 from pyracast.regions.models import RegionStatus
-from pyracast.update_clock import qualified_zone
+from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .inputs import facts_in_cell_queryset
-from .weather_history_eligibility import ANNUAL_WINDOW, MeterEvidenceWindow, batched_meter_evidence
+from .weather_history_eligibility import (
+    ANNUAL_WINDOW,
+    MeterEvidenceWindow,
+    batched_meter_evidence,
+    with_meter_period,
+)
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 
 class ForecastWaitCode(TextChoices):
@@ -305,6 +318,11 @@ def _action_order(reason: ForecastReason) -> tuple[int, int]:
     return priority, ForecastWaitCode.values.index(reason.code)
 
 
+def _approved_waiting[T: (bool, Q)](*, refused: T, computable: T, qualified: T, unissued: T) -> T:
+    # Use the same membership rule for a single declaration and the aggregate SQL count.
+    return refused | (computable & qualified & unissued)
+
+
 def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
     approved = state.region_status == RegionStatus.APPROVED
     if state.measurement_basis is None or (approved and not state.has_configuration):
@@ -315,8 +333,12 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
     reasons = list(_layout_reasons(state)) if refusal else []
     if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
         return tuple(sorted(reasons, key=_action_order))
-    warming = approved and not reasons
-    if warming and (state.has_ever_issued or not qualified_zone(state.timezone_name)):
+    if approved and not _approved_waiting(
+        refused=refusal is not None,
+        computable=refusal is None,
+        qualified=qualified_zone(state.timezone_name),
+        unissued=not state.has_ever_issued,
+    ):
         return ()
     if production := _production_data_reason(state):
         reasons.append(production)
@@ -324,7 +346,7 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
         reasons.append(
             ForecastReason(ForecastWaitCode.IN_REVIEW, ForecastReasonActor.PLATFORM_ADMIN)
         )
-    if warming:
+    if approved and refusal is None:
         if not state.has_facts_in_cell:
             reasons.append(ForecastReason(ForecastWaitCode.WAITING_FOR_WEATHER_DATA))
         elif state.has_open_weather_history:
@@ -364,7 +386,9 @@ def _live_paid(now: datetime) -> QuerySet[MethodIssue]:
 
 
 def ever_issued_live_paid(now: datetime) -> QuerySet[MethodIssue]:
-    return _live_paid(now).filter(plant_id=OuterRef("pk"), status=MethodIssueStatus.ISSUED)
+    return _live_paid(now).filter(
+        issue_at_current_basis(), plant_id=OuterRef("pk"), status=MethodIssueStatus.ISSUED
+    )
 
 
 def _stored_progress(issue: MethodIssue, zone: str) -> StoredHistoryProgress | None:
@@ -421,9 +445,17 @@ def _latest_checks(now: datetime, ids: Sequence[int]) -> QuerySet[MethodIssue]:
     )
 
 
-def plants_forecast_reasons(
-    plants: Sequence[Plant], *, now: datetime
-) -> dict[int, tuple[ForecastReason, ...]]:
+class _ReadinessFields(TypedDict):
+    capacity_pk: int | None
+    facts_pk: int | None
+    history_start: date | None
+    issued: bool
+    downloading: bool
+    has_proposal: bool
+    has_observations: bool
+
+
+def with_readiness(plants: QuerySet[Plant], now: datetime) -> QuerySet[Plant]:
     facts = (
         facts_in_cell_queryset(OuterRef("cell_latitude"), OuterRef("cell_longitude"))
         .filter(plant_id=OuterRef("pk"))
@@ -434,8 +466,10 @@ def plants_forecast_reasons(
         region_revision=OuterRef("region__revision"),
         status__in=OPEN_WEATHER_HISTORY_STATUSES,
     )
-    metadata = (
-        with_latest_capacity_id(Plant.objects.filter(pk__in=[plant.pk for plant in plants]))
+    plants = with_latest_regime(with_latest_capacity(with_meter_period(plants)))
+    return (
+        with_latest_capacity_id(plants)
+        .select_related("region", "current_configuration", "submission")
         .alias(
             cell_latitude=coordinate_decimal_sql("region__latitude"),
             cell_longitude=coordinate_decimal_sql("region__longitude"),
@@ -446,16 +480,29 @@ def plants_forecast_reasons(
             history_start=Subquery(facts.values("history_from")[:1]),
             issued=Exists(ever_issued_live_paid(now)),
             downloading=Exists(history),
+            has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
+            has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
         )
     )
-    details = {row.pk: row for row in metadata}
-    codes = batched_workspace_code_readiness(plants)
+
+
+def plants_forecast_reasons(
+    plants: Sequence[Plant], *, now: datetime
+) -> dict[int, tuple[ForecastReason, ...]]:
+    if not plants:
+        return {}
+    if any(not hasattr(plant, "has_observations") for plant in plants):
+        plants = list(with_readiness(Plant.objects.filter(pk__in=[p.pk for p in plants]), now))
+    details = {p.pk: cast("WithAnnotations[Plant, _ReadinessFields]", p) for p in plants}
+    codes = batched_workspace_code_readiness(
+        plants, [p.pk for p in details.values() if p.has_proposal]
+    )
     states: dict[int, PlantReadinessInput] = {}
     windows: dict[int, MeterEvidenceWindow] = {}
     for plant in plants:
         pk = plant.pk
         record = declaration(plant)
-        if record is None or pk not in details or details[pk].capacity_pk is None:
+        if record is None or details[pk].capacity_pk is None:
             continue
         info = details[pk]
         zone = plant.region.timezone
@@ -480,6 +527,8 @@ def plants_forecast_reasons(
             has_facts_in_cell=info.facts_pk is not None,
             has_open_weather_history=info.downloading,
         )
+        if not info.has_observations and codes[pk].connection_state != "connected":
+            continue
         configuration = plant.current_configuration
         first = max(
             today - ANNUAL_WINDOW,
@@ -496,11 +545,13 @@ def plants_forecast_reasons(
             local_day_bounds(first, zone)[0],
             local_day_bounds(today, zone)[1],
         )
-    evidence = batched_meter_evidence(windows, now)
+    evidence = batched_meter_evidence(windows, now, details)
+    for pk, meter in evidence.items():
+        states[pk] = replace(states[pk], has_meter_evidence=meter.has_evidence)
     warming = [
         pk
         for pk, state in states.items()
-        if evidence[pk].has_evidence
+        if state.has_meter_evidence
         and state.has_facts_in_cell
         and not state.has_ever_issued
         and not state.has_open_weather_history
@@ -518,35 +569,38 @@ def plants_forecast_reasons(
             )
     result: dict[int, tuple[ForecastReason, ...]] = {plant.pk: () for plant in plants}
     for pk, state in states.items():
-        result[pk] = forecast_reasons_for_state(
-            replace(state, has_meter_evidence=evidence[pk].has_evidence)
-        )
+        result[pk] = forecast_reasons_for_state(state)
     return result
 
 
 def plant_forecast_reasons(
     plant: Plant, *, now: datetime | None = None
 ) -> tuple[ForecastReason, ...]:
-    return plants_forecast_reasons([plant], now=now or timezone.now())[plant.pk]
+    now = now or timezone.now()
+    return plants_forecast_reasons([plant], now=now)[plant.pk]
 
 
-def not_forecast_yet_plants(now: datetime) -> dict[int, tuple[ForecastReason, ...]]:
-    candidates = (
-        with_latest_capacity_id(Plant.objects.active())
-        .filter(region__status=RegionStatus.APPROVED)
-        .filter(~Exists(ever_issued_live_paid(now)) | ~layout_filters().computable)
+def not_forecast_yet_plants(now: datetime) -> QuerySet[Plant]:
+    layout = layout_filters()
+    waiting = _approved_waiting(
+        refused=layout.refusal,
+        computable=layout.computable,
+        qualified=Q(region__timezone__in=QUALIFIED_ZONES),
+        unissued=~Q(Exists(ever_issued_live_paid(now))),
     )
-    plants = list(
-        with_latest_regime(with_latest_capacity(candidates)).select_related(
-            "region", "current_configuration", "submission"
-        )
+    return with_latest_capacity_id(Plant.objects.active()).filter(
+        waiting, region__status=RegionStatus.APPROVED
     )
+
+
+def not_forecast_yet_reasons_by_region(now: datetime) -> dict[int, tuple[ForecastReason, ...]]:
+    plants = list(with_readiness(not_forecast_yet_plants(now), now))
     reasons = plants_forecast_reasons(plants, now=now)
-    return {plant.region_id: reasons[plant.pk] for plant in plants if reasons[plant.pk]}
+    return {plant.region_id: reasons[plant.pk] for plant in plants}
 
 
-def not_forecast_yet_region_ids(now: datetime) -> frozenset[int]:
-    return frozenset(not_forecast_yet_plants(now))
+def not_forecast_yet_region_ids(now: datetime) -> QuerySet[Plant, int]:
+    return not_forecast_yet_plants(now).values_list("region_id", flat=True)
 
 
 def forecast_wait_reasons(plant: Plant, now: datetime) -> tuple[ForecastReason, ...]:

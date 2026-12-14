@@ -219,6 +219,63 @@ def test_past_row_owns_its_refusal_facts(
     assert _forecast(client, plant) == reasons
 
 
+def test_first_live_forecast_and_alarm_follow_the_current_meter_basis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Member as WorkspaceMember
+    from pyracast.plants.models import MethodIssueOrigin
+    from pyracast.plants.operations import revise_plant
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.domain import declared_start
+    from tests.support.retrospective import held_issue
+
+    system, plant = neutral_plant(monkeypatch)
+    now = NOW + timedelta(days=5)
+    yesterday = now - timedelta(days=1)
+    tomorrow = now.date() + timedelta(days=1)
+    facts = enroll(
+        system,
+        plant,
+        monkeypatch,
+        at=NOW,
+        rows=(Row(1, HISTORY_FROM, 70, 92, inverter_capacity_mw=70, arrays=TRACKING_ARRAYS),),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    client = Client()
+    client.force_login(system.member)
+    held_issue(
+        facts, day=now.date(), slot=yesterday, issued_at=yesterday, origin=MethodIssueOrigin.LIVE
+    )
+    assert _forecast(client, plant, tomorrow) == []
+    counts = delivery_health(now).counts
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 1)
+
+    plant = revise_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        PlantParameters(
+            name=plant.name,
+            production_start=declared_start(plant),
+            measurement_basis="ac_generation",
+        ),
+    )
+    reasons = _forecast(client, plant, tomorrow)
+    assert [(r["code"], r["remedy"]) for r in reasons] == [
+        ("no_production_data", "production_file")
+    ]
+    assert _parameters(client, plant)["forecast_reasons"] == reasons
+    counts = delivery_health(now).counts
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (1, 0)
+
+    facts.plant = plant
+    held_issue(facts, day=tomorrow, slot=now, issued_at=now, origin=MethodIssueOrigin.LIVE)
+    assert _parameters(client, plant)["forecast_reasons"] == []
+    counts = delivery_health(now).counts
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 0)
+
+
 def test_missing_readings_and_weather_are_independent(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = neutral_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -594,9 +651,11 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
         ("dual_axis", "unsupported_mounting"),
     ]:
         array = CapacityArray(dc_share=Decimal("1"), placement=ArrayPlacement.GROUND, mount=kind)
-        (reason,) = forecast_reasons_for_state(
+        reasons = forecast_reasons_for_state(
             replace(state, has_meter_evidence=True, rows=(replace(row, arrays=(array,)),))
         )
+        assert len(reasons) == 1
+        reason = reasons[0]
         assert (reason.code, reason.first_day, reason.other_description) == (
             expected,
             HISTORY_FROM,
@@ -607,14 +666,18 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
         (MarketCodeReadiness(proposal_state="needs_review"), "market_code_review"),
         (MarketCodeReadiness(proposal_state="not_found"), "market_code_correct"),
     ]:
-        reason, weather = forecast_reasons_for_state(replace(state, market_code=connection))
+        reasons = forecast_reasons_for_state(replace(state, market_code=connection))
+        assert len(reasons) == 2
+        reason, weather = reasons[0], reasons[1]
         assert (reason.remedy, weather.code) == (remedy, "waiting_for_weather_data")
         assert console_reason_texts(reason)[0].startswith("No production data yet")
-    (downloading,) = forecast_reasons_for_state(
+    reasons = forecast_reasons_for_state(
         replace(
             state, has_facts_in_cell=True, has_open_weather_history=True, has_meter_evidence=True
         )
     )
+    assert len(reasons) == 1
+    downloading = reasons[0]
     assert downloading.code == "downloading_weather_history"
     assert console_reason_texts(downloading) == ("Downloading weather history.",)
 

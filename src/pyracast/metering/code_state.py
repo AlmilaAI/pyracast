@@ -1,6 +1,6 @@
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -574,13 +574,15 @@ def workspace_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantC
     return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
 
 
-def batched_workspace_code_readiness(plants: Sequence[Plant]) -> dict[int, MarketCodeReadiness]:
+def batched_workspace_code_readiness(
+    plants: Sequence[Plant], proposal_plants: Collection[int]
+) -> dict[int, MarketCodeReadiness]:
     by_id = {plant.pk: plant for plant in plants}
-    links = {link.plant_id: link for link in EpiasConnection.objects.filter(plant_id__in=by_id)}
+    links = {pk: getattr(plant, "epiasconnection", None) for pk, plant in by_id.items()}
     annotations = PlantCodeProposalQuerySet.ownership_annotations()
     proposals = (
         PlantCodeProposal.objects.open()
-        .filter(plant_id__in=by_id)
+        .filter(plant_id__in=proposal_plants)
         .select_related("verification")
         .annotate(
             other_owner=annotations["_other_owner"],

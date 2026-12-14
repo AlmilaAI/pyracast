@@ -2,6 +2,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime
 
 from django.core.exceptions import ValidationError
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
@@ -9,7 +10,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import RequestedMode
-from pyracast.plants.forecasting import require_resolution
+from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.issued_forecasts import retrospective_days
 from pyracast.plants.method_outlook import method_outlook, retrospective_value
@@ -30,12 +31,14 @@ def plant_outlook(
     resolution_minutes: int,
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
+    prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
     readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
-        plant = Plant.objects.get(pk=plant_id, region=region)
+        plants = Plant.objects.filter(pk=plant_id, region=region)
+        plant = plants.get()
         plant.region = region
         now = timezone.now()
         today = plant_today(plant, now)
@@ -55,6 +58,8 @@ def plant_outlook(
                 forecast_id=forecast_id,
             )
             chosen = selections[target_date]
+            if chosen.issue is None and target_date >= today and prepare is not None:
+                plant = with_latest_known_configuration(prepare(plants, now), now).get()
             outlook = day_outlook(plant, target_date, resolution_minutes, now, chosen=chosen)
             outlook["retrospective"] = None
             if (

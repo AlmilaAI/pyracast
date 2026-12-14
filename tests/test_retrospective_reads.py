@@ -22,6 +22,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 EARLY = time(8, 50)
 LATE = time(9, 50)
 ENVELOPE = {
+    "forecast_reasons",
     "plant_id",
     "date",
     "timezone",
@@ -141,6 +142,7 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
     for (plant, offset), body in zip(requests, admin, strict=True):
         value = body["retrospective"]
         assert set(body) == ENVELOPE
+        assert body["forecast_reasons"] == []
         if plant is sibling or -6 <= offset <= -3:
             assert_missing_issued_forecast(body)
             assert set(value) == FIGURE
@@ -280,6 +282,19 @@ def test_an_estimate_before_the_first_configuration_keeps_the_issued_forecast_mi
 
     series_reads.retrospective(-3, LATE, damage=True)
     assert series_reads.forecast(-3) == missing
+
+
+def test_a_missing_forecast_respects_the_cutoff_when_reading_readiness(
+    series_reads: SeriesReads,
+) -> None:
+    plant = series_reads.plant
+    PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW)
+    today = series_reads.forecast(0)
+    assert today["configuration_id"] is None
+    assert today["unavailable_reason"] == "configuration_unavailable"
+    tomorrow = series_reads.forecast(1)
+    assert tomorrow["configuration_id"] == plant.current_configuration_id
+    assert tomorrow["unavailable_reason"] == "forecast_unavailable"
 
 
 def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(

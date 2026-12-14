@@ -16,6 +16,7 @@ from django.http import Http404
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone, translation
+from django.utils.formats import date_format
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -353,6 +354,7 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
 
 @pytest.mark.parametrize("with_site", [False, True])
 def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool) -> None:
+    start = plant_today()
     system = make_system()
     if not with_site:
         system.binding.delete()
@@ -360,13 +362,16 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Fixed plant"),
+        PlantParameters(production_start=start, name="Fixed plant"),
         Values(80, 100),
     )
     client, _ = verified_admin()
     page = client.get(f"/admin/plants/{system.region.pk}/")
 
-    notice = b"Fixed array direction is assumed. Declare the direction the panels face."
+    notice = (
+        f"From {date_format(start, 'j F Y')}: Fixed array direction is assumed. "
+        "Declare the direction the panels face."
+    ).encode()
     button = b'value="approve"'
     assert notice in page.content
     assert page.content.index(notice) < page.content.index(button)

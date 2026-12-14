@@ -21,9 +21,9 @@ command and the console, which only reads it ([platform-console.md](platform-con
   have, listed by plant. `failed_method_jobs` excludes failed morning jobs whose stored `last_error` is one
   of `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
   runtime faults alarming. `tomorrow_missing` alarms only for an enrolled plant that already has a live paid
-  issued row at its current location and whose current declaration is not refused by `LAYOUT_REFUSALS`, with
-  no timing exemption. Approved plants refused by `LAYOUT_REFUSALS`, and forecastable plants in supported
-  time zones waiting for weather data, method facts or warming up before their first live paid issue, appear
+  issue at its current location and measurement basis and a computable layout.
+  There is no timing exemption. Approved plants refused by `LAYOUT_REFUSALS`, and forecastable plants in supported
+  time zones waiting for weather data, method facts or warming up before their first live paid issue on that basis, appear
   under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`; waiting for weather data
   or method facts adds no step to `steps_waiting_for_platform_admin`.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons

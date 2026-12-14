@@ -160,7 +160,7 @@ def _steps_waiting(window: Window) -> Q:
 
 
 def _not_forecast_yet(window: Window) -> Q:
-    return _regions(not_forecast_yet_region_ids(window.now))
+    return Q(pk__in=not_forecast_yet_region_ids(window.now))
 
 
 def _calibration_claimable_at() -> Greatest:
