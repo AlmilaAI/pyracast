@@ -53,6 +53,7 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
+from tests.support.plant_api import layout_codes
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -1738,7 +1739,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     sites_data = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()
     params = sites_data["results"][0]["plant"]["parameters"]
     assert "forecast_available" not in params
-    assert params["forecast_unavailable_reason"] is None
+    assert layout_codes(params) == []
 
     # 3. Missing inverter capacity on ac_generation shows named reason on console and customer API.
     assert plant.current_configuration_id is not None
@@ -1756,7 +1757,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     params = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0][
         "plant"
     ]["parameters"]
-    assert params["forecast_unavailable_reason"] == "missing_inverter_capacity"
+    assert layout_codes(params) == ["missing_inverter_capacity"]
 
     # 4. Storage behind net-export meter shows named reason on console and customer API.
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
@@ -1788,7 +1789,7 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     params = member_client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0][
         "plant"
     ]["parameters"]
-    assert params["forecast_unavailable_reason"] == "unsupported_site_equipment"
+    assert layout_codes(params) == ["unsupported_site_equipment"]
 
 
 def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -> None:

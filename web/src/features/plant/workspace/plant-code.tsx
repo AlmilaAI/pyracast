@@ -22,7 +22,6 @@ import { Notice } from "@/ui/ui";
 import styles from "./plant-code.module.css";
 
 type PlantCodeOutput = components["schemas"]["PlantCodeOutput"];
-type PlantCodeConnection = components["schemas"]["PlantCodeConnection"];
 type PlantCodeOperationInput = components["schemas"]["PlantCodeOperationInput"];
 type FocusTarget = "change" | "remove" | "correct";
 
@@ -58,12 +57,6 @@ function shouldPoll(state: PlantCodeOutput | undefined) {
         state?.proposal.state === "checking" ||
         state?.proposal.state === "accepted"
     );
-}
-
-function connectionSignature(connection: PlantCodeConnection) {
-    return connection.state === "none"
-        ? "none"
-        : `${connection.state}:${connection.code}:${connection.registered_name}:${connection.revision}`;
 }
 
 function conflictState(error: unknown): PlantCodeOutput | null {
@@ -111,7 +104,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const [write, setWrite] = useState<WriteState>(WRITE_IDLE);
     const runningRef = useRef(false);
     const attemptRef = useRef(0);
-    const prevConnectionRef = useRef<string | undefined>(undefined);
+    const previousVersion = useRef<string | undefined>(undefined);
     const returnFocusRef = useRef<FocusTarget | null>(null);
     const confirmFocusedRef = useRef(false);
     const panelRef = useRef<HTMLElement>(null);
@@ -135,21 +128,21 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
               : IDLE;
     if (data && mode !== effectiveMode) setMode(effectiveMode);
 
-    const connectionKey = data
-        ? connectionSignature(data.connection)
+    const stateKey = data
+        ? `${data.version}:${data.proposal.state === "accepted" && data.proposal.awaits_approval}`
         : undefined;
     useEffect(() => {
-        if (connectionKey === undefined) return;
-        const previous = prevConnectionRef.current;
-        prevConnectionRef.current = connectionKey;
-        if (previous !== undefined && previous !== connectionKey) {
+        if (stateKey === undefined) return;
+        const previous = previousVersion.current;
+        previousVersion.current = stateKey;
+        if (previous !== undefined && previous !== stateKey) {
             const key = keys.request(owner, CODE_PATH, { path: scope });
             void client.invalidateQueries({
                 queryKey: keys.workspace(owner, scope.tenant_id),
                 predicate: (query) => !partialMatchKey(query.queryKey, key),
             });
         }
-    }, [client, connectionKey, owner, scope]);
+    }, [client, stateKey, owner, scope]);
 
     useEffect(() => {
         const panel = panelRef.current;

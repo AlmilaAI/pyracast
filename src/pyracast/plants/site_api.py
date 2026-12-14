@@ -18,6 +18,7 @@ from pyracast.accounts.authorization import (
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
+from pyracast.method_forecasts.readiness import plants_forecast_reasons
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
 from pyracast.plants.capacity import local_day
@@ -132,11 +133,14 @@ class SitesView(GenericAPIView[Region]):
     def get(self, request: Request, tenant_id: int) -> Response:
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
         reminders = reminder_summaries(tenant_id, [region.pk for region in page])
+        records = sites(page)
+        reasons = plants_forecast_reasons([s.plant for s in records if s.plant], now=timezone.now())
         rows = serializers.ListSerializer(
-            sites(page),
+            records,
             child=SiteOutput(),
             context={
                 "reminders": reminders,
+                "forecast_reasons": reasons,
                 "include_commercial_terms": is_workspace_administrator(request._request),
             },
         )

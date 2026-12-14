@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
@@ -884,7 +885,9 @@ test("the technical details file names the location and technical details as the
             inverter_capacity_mw: 4,
             measurement_basis: "net_export",
             mounting_type: "fixed",
-            forecast_unavailable_reason: "undeclared_array_direction",
+            forecast_reasons: [
+                reasonFor("undeclared_array_direction", "2025-10-01"),
+            ],
             production_start: "2025-10-01",
         },
         {
@@ -953,7 +956,7 @@ test("an unlicensed plant exports scaled kWh, kW, kWp and kW AC headers and valu
             inverter_capacity_mw: 0.7,
             measurement_basis: "ac_generation",
             mounting_type: "fixed",
-            forecast_unavailable_reason: null,
+            forecast_reasons: [],
             production_start: "2025-10-01",
         },
         {

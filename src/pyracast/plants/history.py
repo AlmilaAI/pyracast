@@ -1,3 +1,4 @@
+from collections.abc import Callable, Sequence
 from datetime import date, datetime
 
 from django.core.exceptions import ValidationError
@@ -29,6 +30,7 @@ def plant_outlook(
     resolution_minutes: int,
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
+    readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -71,6 +73,14 @@ def plant_outlook(
                         log_fault("plant", plant.pk, target_date, "retrospective", damage)
                     else:
                         outlook["unavailable_reason"] = "forecast_unavailable"
+            if readiness is not None:
+                outlook["forecast_reasons"] = (
+                    readiness(plant, now)
+                    if target_date >= today
+                    and outlook["result"] is None
+                    and outlook["retrospective"] is None
+                    else ()
+                )
             return outlook
 
 

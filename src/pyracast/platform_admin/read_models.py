@@ -42,10 +42,17 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.readiness import (
+    ForecastReason,
+    ForecastWaitCode,
+    HistoryProgress,
+    ProductionDataRemedy,
+    ProgressBasis,
+    not_forecast_yet_plants,
+)
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
     missing_tomorrow_reference,
-    not_forecast_yet_plants,
     unreadable_weather,
 )
 from pyracast.method_forecasts.weather_history_progress import stopped_history_reasons
@@ -77,11 +84,11 @@ from pyracast.orchestration.waiting_steps import (
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
-from pyracast.plants.layout import layout_refusal_reasons
 from pyracast.plants.models import (
     AUTOMATIC_CALIBRATION_ACTIONS,
     CalibrationError,
     CalibrationStatus,
+    MountKind,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -314,17 +321,148 @@ def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
     }
 
 
+def _history_text(progress: HistoryProgress) -> str:
+    preliminary = progress.basis == ProgressBasis.PRELIMINARY
+    if progress.meter_hours < progress.required_meter_hours:
+        template = (
+            _(
+                "Gathering history (preliminary check, as of %(date)s): up to %(days)s of"
+                " %(required_days)s days, %(meter_hours)s of %(required_meter_hours)s "
+                "hours."
+            )
+            if preliminary
+            else _(
+                "Gathering history: %(days)s of %(required_days)s days, %(meter_hours)s "
+                "of %(required_meter_hours)s hours, as of %(date)s."
+            )
+        )
+    elif progress.daylight_hours is not None:
+        template = (
+            _(
+                "Gathering history (preliminary check, as of %(date)s): up to %(hours)s "
+                "of %(required_hours)s daylight hours (%(days)s of %(required_days)s "
+                "days)."
+            )
+            if preliminary
+            else _(
+                "Gathering history: %(days)s of %(required_days)s days, %(hours)s of "
+                "%(required_hours)s daylight hours, as of %(date)s."
+            )
+        )
+    else:
+        template = (
+            _(
+                "Gathering history (preliminary check, as of %(date)s): up to %(days)s of"
+                " %(required_days)s days."
+            )
+            if preliminary
+            else _("Gathering history: %(days)s of %(required_days)s days, as of %(date)s.")
+        )
+    return template % {
+        "date": date_format(progress.as_of, "j F"),
+        "days": min(progress.meter_days, progress.required_meter_days),
+        "required_days": progress.required_meter_days,
+        "meter_hours": progress.meter_hours,
+        "required_meter_hours": progress.required_meter_hours,
+        "hours": min(progress.daylight_hours or 0, progress.required_daylight_hours),
+        "required_hours": progress.required_daylight_hours,
+    }
+
+
+def _layout_texts(reason: ForecastReason) -> tuple[str, ...]:
+    code = ForecastWaitCode
+    if reason.code == code.UNSUPPORTED_MOUNTING:
+        if reason.mount_kind == MountKind.DUAL_AXIS:
+            return (_("Dual-axis tracker is not modelled yet."),)
+        if reason.other_description:
+            return (
+                _("Mount not modelled: %(description)s")
+                % {"description": reason.other_description},
+            )
+        return (_("Mounting type not supported."),)
+    if reason.code == code.UNSUPPORTED_SITE_EQUIPMENT:
+        texts = []
+        if reason.storage_present:
+            texts.append(_("Storage is behind the measured meter."))
+        if reason.other_generation_present:
+            texts.append(_("Other generation shares the net-export meter."))
+        return tuple(texts)
+    return (
+        {
+            code.UNDECLARED_ARRAY_DIRECTION: _(
+                "Fixed array direction is assumed. Declare the direction the panels face."
+            ),
+            code.EXPORT_LIMIT_NOT_KNOWN: _("Export limit is not known."),
+            code.EXPORT_LIMIT_ZERO: _("Export limit is zero."),
+            code.EXPORT_LIMIT_BELOW_INVERTER_CAPACITY: _(
+                "Export limit is below declared inverter capacity."
+            ),
+            code.MISSING_INVERTER_CAPACITY: _(
+                "Inverter capacity is not known for this inverter-output meter."
+            ),
+        }[reason.code],
+    )
+
+
+def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
+    if reason.first_day is not None:
+        return tuple(
+            _("From %(date)s: %(reason)s")
+            % {"date": date_format(reason.first_day, "j F Y"), "reason": text}
+            for text in _layout_texts(reason)
+        )
+    if reason.remedy is not None:
+        return (
+            {
+                ProductionDataRemedy.MARKET_CODE: _(
+                    "No production data yet (market code missing)."
+                ),
+                ProductionDataRemedy.MARKET_CODE_CONNECT: _(
+                    "No production data yet (market code awaiting connection)."
+                ),
+                ProductionDataRemedy.MARKET_CODE_CORRECT: _(
+                    "No production data yet (market code not found)."
+                ),
+                ProductionDataRemedy.MARKET_CODE_REVIEW: _(
+                    "No production data yet (market code in review)."
+                ),
+                ProductionDataRemedy.MARKET_CODE_HELD: _(
+                    "No production data yet (market code connection stopped)."
+                ),
+                ProductionDataRemedy.MARKET_CODE_CHECKING: _(
+                    "No production data yet (checking market code)."
+                ),
+                ProductionDataRemedy.MARKET_CODE_CONNECTING: _(
+                    "No production data yet (connecting market code)."
+                ),
+                ProductionDataRemedy.AWAITING_MARKET_READINGS: _(
+                    "No production data yet (waiting for connected meter readings)."
+                ),
+                ProductionDataRemedy.PRODUCTION_FILE: _(
+                    "No production data yet (no uploaded file)."
+                ),
+                ProductionDataRemedy.PRODUCTION_FILE_OR_MARKET_CODE: _("No production data yet."),
+            }[reason.remedy],
+        )
+    if reason.progress is not None:
+        return (_history_text(reason.progress),)
+    return (
+        {
+            ForecastWaitCode.IN_REVIEW: _("Waiting for approval."),
+            ForecastWaitCode.WAITING_FOR_WEATHER_DATA: _("Waiting for weather data."),
+            ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY: _("Downloading weather history."),
+            ForecastWaitCode.GATHERING_HISTORY: _(
+                "Gathering initial history before first forecast."
+            ),
+        }[reason.code],
+    )
+
+
 def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
-    result: dict[int, tuple[str, ...]] = {}
-    for region_id, state in not_forecast_yet_plants(window.now).items():
-        if state.kind == "layout_refusal":
-            reasons = layout_refusal_reasons(state.rows, state.measurement_basis)
-            result[region_id] = reasons or (_("Layout is not forecast yet."),)
-        elif state.kind == "weather_history":
-            result[region_id] = (_("Downloading weather history."),)
-        else:
-            result[region_id] = (_("Gathering initial history before first forecast."),)
-    return result
+    return {
+        region_id: tuple(text for reason in reasons for text in console_reason_texts(reason))
+        for region_id, reasons in not_forecast_yet_plants(window.now).items()
+    }
 
 
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {

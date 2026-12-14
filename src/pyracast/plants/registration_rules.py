@@ -20,12 +20,10 @@ from pyracast.plants.capacity import (
     Row,
     StorageSpec,
 )
-from pyracast.plants.layout import LAYOUT_REFUSALS, layout_all_refusals, layout_refusal
 from pyracast.plants.models import (
     ArrayPlacement,
     LicenceKind,
     MeasurementBasis,
-    MethodIssueStatus,
     MountKind,
     SellerKind,
     ThermalClass,
@@ -195,8 +193,6 @@ class BuiltRegistration:
     grid_level: str | None = None
     grid_level_source: str | None = None
     eic: str = ""
-    forecast_unavailable_reason: MethodIssueStatus | None = None
-    forecast_unavailable_reasons: tuple[MethodIssueStatus, ...] = ()
     not_known: tuple[RegistrationNotKnown, ...] = ()
     warnings: tuple[RegistrationWarning, ...] = ()
 
@@ -605,10 +601,6 @@ def build_registration(
         other_generation=OtherGenerationSpec(present=other_generation_present),
         provenance=row_provenance,
     )
-    refused = layout_refusal([candidate_row], measurement_basis)
-    forecast_unavailable_reason = refused if refused in LAYOUT_REFUSALS else None
-    forecast_unavailable_reasons = layout_all_refusals([candidate_row], measurement_basis)
-
     not_known: list[RegistrationNotKnown] = []
     if (
         answers.licence_choice == RegistrationLicenceChoice.UNLICENSED_OWN_SITE
@@ -647,8 +639,6 @@ def build_registration(
         grid_level=grid_level,
         grid_level_source=grid_level_source,
         eic=cleaned_eic,
-        forecast_unavailable_reason=forecast_unavailable_reason,
-        forecast_unavailable_reasons=forecast_unavailable_reasons,
         not_known=tuple(not_known),
         warnings=tuple(warnings),
     )

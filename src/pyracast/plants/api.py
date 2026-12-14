@@ -4,6 +4,7 @@ from typing import Any, cast
 from django.db.models import Model, QuerySet
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.http import content_disposition_header
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -31,6 +32,7 @@ from pyracast.method_forecasts.capacity_save import (
     save_capacity,
 )
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.method_forecasts.readiness import forecast_wait_reasons, plants_forecast_reasons
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, with_latest_capacity
 from pyracast.plants.comparison_workbook import (
@@ -116,12 +118,16 @@ class PlantsView(ScopedView[Plant]):
 
     @extend_schema(responses=PlantOutput(many=True))
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        page = self.paginate_queryset(self.get_queryset())
+        page = cast(list[Plant], self.paginate_queryset(self.get_queryset()))
+        reasons = plants_forecast_reasons(page, now=timezone.now())
         return self.get_paginated_response(
             PlantOutput(
                 page,
                 many=True,
-                context={"include_commercial_terms": is_workspace_administrator(request._request)},
+                context={
+                    "forecast_reasons": reasons,
+                    "include_commercial_terms": is_workspace_administrator(request._request),
+                },
             ).data
         )
 
@@ -325,6 +331,7 @@ class PlantForecastView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            readiness=forecast_wait_reasons,
             target_date=values["date"],
             resolution_minutes=values["resolution_minutes"],
             forecast_id=values.get("forecast_id"),

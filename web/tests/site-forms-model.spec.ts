@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { expect, test } from "@playwright/test";
 import {
     binnedAt,
@@ -10,7 +11,7 @@ import {
     sameLocation,
 } from "../src/features/portfolio/site-location";
 import {
-    kwThousandsDotDigits,
+    kwThousandsDotHint,
     onboardingSteps,
     otherUnitPower,
     powerToMw,
@@ -30,8 +31,8 @@ import {
     discardAbandonedPlantArrival,
     markCreatedPlantArrival,
 } from "../src/features/portfolio/power-unit-memory";
-import { resolveForecastNotice } from "../src/features/plant/forecast-notice";
-import { pendingRefusalReasons } from "../src/features/plant/pending-refusals";
+import { formatForecastReason } from "../src/features/plant/forecast-notice";
+
 import {
     REGISTRATION_ANSWER_ROW_ORDER,
     REGISTRATION_ASSUMED_ROW_ORDER,
@@ -275,240 +276,97 @@ test("power parsing, thousands-dot detection, and decimalValue reject thousands 
     expect(powerToMw("1200", "kW")).toBe(1.2);
     expect(powerToMw("1.2", "MW")).toBe(1.2);
 
-    expect(kwThousandsDotDigits("1.200", "kW")).toBe("1200");
-    expect(kwThousandsDotDigits("2.500", "kW")).toBe("2500");
-    expect(kwThousandsDotDigits("1.200.000", "kW")).toBe("1200000");
-    expect(kwThousandsDotDigits("1.200", "MW")).toBeNull();
-    expect(kwThousandsDotDigits("1200", "kW")).toBeNull();
-    expect(kwThousandsDotDigits("0.000", "kW")).toBeNull();
-    expect(kwThousandsDotDigits("-1.200", "kW")).toBeNull();
-    expect(kwThousandsDotDigits("abc.123", "kW")).toBeNull();
+    expect(kwThousandsDotHint("1.200", "kW")).toEqual({
+        digits: "1200",
+        multipleDots: false,
+    });
+    expect(kwThousandsDotHint("2.500", "kW")).toEqual({
+        digits: "2500",
+        multipleDots: false,
+    });
+    expect(kwThousandsDotHint("1.200.000", "kW")).toEqual({
+        digits: "1200000",
+        multipleDots: true,
+    });
+    expect(kwThousandsDotHint("1.200", "MW")).toBeNull();
+    expect(kwThousandsDotHint("1200", "kW")).toBeNull();
+    expect(kwThousandsDotHint("0.000", "kW")).toBeNull();
+    expect(kwThousandsDotHint("-1.200", "kW")).toBeNull();
+    expect(kwThousandsDotHint("abc.123", "kW")).toBeNull();
 });
 
-test("pendingRefusalReasons collects simultaneous refusals only when the server returned a primary reason", () => {
-    const baseRow = {
-        entry: 1,
-        first_day: "2025-10-01",
-        export_limit_mw: null,
-        dc_capacity_mw: 1.2,
-        inverter_capacity_mw: null,
-        inverter_station_count: null,
-        state: "current" as const,
-        arrays: [
-            {
-                position: 1,
-                dc_share: "1.000000",
-                placement: "roof" as const,
-                mount: "fixed" as const,
-                tilt: 10,
-                azimuth: 180,
-                axis_azimuth: null,
-                gcr: null,
-                max_angle: null,
-                backtrack: null,
-                other_description: "",
-                bifacial: null,
-                bifaciality: null,
-                gamma_pdc: -0.0035,
-                thermal_class: "semi_integrated" as const,
-                field_sources: { azimuth: "assumed" as const },
-            },
-        ],
-        stations: [],
-        storage: {
-            present: true,
-            power_mw: null,
-            energy_mwh: null,
-            coupling: null,
-            charges_from_grid: null,
-            in_licence: null,
-            in_market_unit: null,
-        },
-        other_generation: {
-            present: true,
-            kind: "",
-            power_mw: null,
-            in_licence: null,
-            in_market_unit: null,
-        },
-        field_sources: {},
+test("forecast notices follow server facts, role and the date of the refusal", () => {
+    const config = (key: string, values?: Record<string, string | number>) =>
+        values?.message ? `${values.date}: ${values.message}` : key;
+    const onboarding = (
+        key: string,
+        values?: Record<string, string | number>,
+    ) => String(values?.field ?? key);
+    const reason = reasonFor("export_limit_not_known", "2025-01-01", {
+        missing_field: "licence_power",
+    });
+    const options = {
+        surface: "pending" as const,
+        canWrite: true,
+        locale: "en",
     };
-    expect(pendingRefusalReasons(null, baseRow, "net_export")).toEqual([]);
+    expect(formatForecastReason(config, onboarding, reason, options)).toBe(
+        "1 January 2025: licensedpowerquestion (exportlimitlabel)",
+    );
     expect(
-        pendingRefusalReasons("unsupported_mounting", undefined, undefined),
-    ).toEqual(["unsupported_mounting"]);
-    expect(
-        pendingRefusalReasons("unsupported_mounting", baseRow, "net_export"),
-    ).toEqual([
-        "unsupported_mounting",
-        "undeclared_array_direction",
-        "unsupported_export_limit",
-        "unsupported_site_equipment",
-    ]);
-    expect(
-        pendingRefusalReasons(
-            "unsupported_mounting",
-            { ...baseRow, export_limit_mw: 0 },
-            "ac_generation",
+        formatForecastReason(
+            config,
+            onboarding,
+            { ...reason, missing_field: "agreement_power" },
+            options,
         ),
-    ).toEqual([
-        "unsupported_mounting",
-        "undeclared_array_direction",
-        "missing_inverter_capacity",
-        "unsupported_export_limit",
-        "unsupported_site_equipment",
-    ]);
+    ).toBe("1 January 2025: unlicensedpowerquestion (exportlimitlabel)");
     expect(
-        pendingRefusalReasons(
-            "unsupported_export_limit",
-            {
-                ...baseRow,
-                inverter_capacity_mw: 2,
-                export_limit_mw: 1,
-                storage: { ...baseRow.storage, coupling: "ac" as const },
-                arrays: [{ ...baseRow.arrays[0]!, field_sources: {} }],
-            },
-            "ac_generation",
+        formatForecastReason(
+            config,
+            onboarding,
+            { ...reason, missing_field: "export_limit" },
+            options,
         ),
-    ).toEqual(["unsupported_export_limit"]);
-});
-
-test("resolveForecastNotice selects the licence-specific and write-aware unknown export limit key", () => {
+    ).toBe("1 January 2025: exportlimitlabel");
     expect(
-        resolveForecastNotice({
-            reason: "unsupported_export_limit",
-            exportLimitMw: null,
-            measurementBasis: "net_export",
-            canWrite: true,
-            context: "registration",
-            licenceKind: "licensed",
-        }),
-    ).toEqual({
-        namespace: "PlantOnboarding",
-        key: "unknownPowerNotice",
-        pending: true,
-        field: "licensed",
-    });
-    expect(
-        resolveForecastNotice({
-            reason: "unsupported_export_limit",
-            exportLimitMw: null,
-            measurementBasis: "net_export",
-            canWrite: true,
-            context: "registration",
-            licenceKind: "unlicensed",
-        }),
-    ).toEqual({
-        namespace: "PlantOnboarding",
-        key: "unknownPowerNotice",
-        pending: true,
-        field: "unlicensed",
-    });
-    expect(
-        resolveForecastNotice({
-            reason: "unsupported_export_limit",
-            exportLimitMw: null,
-            measurementBasis: "net_export",
+        formatForecastReason(config, onboarding, reason, {
+            ...options,
+            surface: "settings",
             canWrite: false,
-            context: "registration",
-            licenceKind: "unlicensed",
         }),
-    ).toEqual({
-        namespace: "PlantOnboarding",
-        key: "unknownPowerNotice",
-        pending: false,
-        field: "unlicensed",
-    });
+    ).toBe("1 January 2025: forecastNotice.unknown_export_limit_readonly");
     expect(
-        resolveForecastNotice({
-            reason: "unsupported_export_limit",
-            exportLimitMw: null,
-            measurementBasis: "net_export",
-            canWrite: true,
-            context: "settings",
-            licenceKind: null,
+        formatForecastReason(config, onboarding, reason, {
+            ...options,
+            surface: "settings",
+            omitDatePrefix: true,
         }),
-    ).toEqual({
-        namespace: "PlantConfiguration",
-        key: "forecastNotice.unknown_export_limit_settings",
-    });
+    ).toBe("forecastNotice.unknown_export_limit_settings");
     expect(
-        resolveForecastNotice({
-            reason: "unsupported_export_limit",
-            exportLimitMw: null,
-            measurementBasis: "net_export",
-            canWrite: false,
-            context: "settings",
-            licenceKind: null,
-        }),
-    ).toEqual({
-        namespace: "PlantConfiguration",
-        key: "forecastNotice.unknown_export_limit_readonly",
-    });
-    for (const basis of ["ac_generation", null] as const) {
-        for (const context of ["settings", "registration"] as const) {
-            for (const canWrite of [true, false]) {
-                expect(
-                    resolveForecastNotice({
-                        reason: "unsupported_export_limit",
-                        exportLimitMw: null,
-                        measurementBasis: basis,
-                        canWrite,
-                        context,
-                        licenceKind: "unlicensed_own_site",
-                    }),
-                ).toEqual({
-                    namespace: "PlantConfiguration",
-                    key: "forecastNotice.unsupported_export_limit",
-                });
-            }
-        }
-    }
+        formatForecastReason(
+            config,
+            onboarding,
+            reasonFor("export_limit_zero"),
+            options,
+        ),
+    ).toBe("zeroExportLimitForecastNotice");
     expect(
-        resolveForecastNotice({
-            reason: "missing_inverter_capacity",
-            exportLimitMw: null,
-            measurementBasis: "ac_generation",
-            canWrite: true,
-            context: "registration",
-            licenceKind: "unlicensed_own_site",
-        }),
-    ).toEqual({
-        namespace: "PlantOnboarding",
-        key: "unknownPowerNotice",
-        pending: true,
-        field: "both",
-    });
+        formatForecastReason(
+            config,
+            onboarding,
+            reasonFor("export_limit_below_inverter_capacity"),
+            options,
+        ),
+    ).toBe("forecastNotice.export_limit_below_inverter_capacity");
     expect(
-        resolveForecastNotice({
-            reason: "missing_inverter_capacity",
-            exportLimitMw: 0,
-            measurementBasis: "ac_generation",
-            canWrite: true,
-            context: "registration",
-            licenceKind: "unlicensed_own_site",
-        }),
-    ).toEqual({
-        namespace: "PlantOnboarding",
-        key: "unknownPowerNotice",
-        pending: true,
-        field: "inverter",
-    });
-    expect(
-        resolveForecastNotice({
-            reason: "missing_inverter_capacity",
-            exportLimitMw: null,
-            measurementBasis: "ac_generation",
-            canWrite: false,
-            context: "registration",
-            licenceKind: "unlicensed_own_site",
-        }),
-    ).toEqual({
-        namespace: "PlantOnboarding",
-        key: "unknownPowerNotice",
-        pending: false,
-        field: "agreement",
-    });
+        formatForecastReason(
+            config,
+            onboarding,
+            reasonFor("unsupported_mounting", null, { mount_kind: "other" }),
+            options,
+        ),
+    ).toBe("otherMountForecastNotice");
 });
 
 test("created-plant arrival is consumed once on forecast, discarded on non-landing sections and routes, and cleared only for matching refusal", () => {
@@ -730,4 +588,72 @@ test("ambiguousThousandsDot allows unchanged pre-filled and confirmed decimals w
     });
     expect(ambiguousThousandsDot("0.456", 1000, "")).toBeNull();
     expect(ambiguousThousandsDot("1.200", 1, "")).toBeNull();
+});
+
+test("readiness maps server actions without deriving them from capacity", () => {
+    const translate = (key: string) => key;
+    for (const [code, writer, viewer] of [
+        [
+            "missing_inverter_capacity",
+            "missing_inverter_capacity",
+            "missing_inverter_capacity_readonly",
+        ],
+        [
+            "export_limit_not_known",
+            "unknown_export_limit_settings",
+            "unknown_export_limit_readonly",
+        ],
+        [
+            "unsupported_mounting",
+            "unsupported_mounting",
+            "unsupported_mounting",
+        ],
+        [
+            "unsupported_site_equipment",
+            "unsupported_site_equipment",
+            "unsupported_site_equipment",
+        ],
+        [
+            "export_limit_below_inverter_capacity",
+            "export_limit_below_inverter_capacity",
+            "export_limit_below_inverter_capacity",
+        ],
+        ["export_limit_zero", "export_limit_zero", "export_limit_zero"],
+    ] as const) {
+        for (const canWrite of [true, false]) {
+            expect(
+                formatForecastReason(translate, translate, reasonFor(code), {
+                    surface: "settings",
+                    locale: "en",
+                    canWrite,
+                }),
+            ).toBe("forecastNotice." + (canWrite ? writer : viewer));
+        }
+    }
+    for (const remedy of [
+        "market_code",
+        "market_code_connect",
+        "market_code_correct",
+        "production_file",
+        "production_file_or_market_code",
+    ] as const) {
+        const reason = reasonFor("no_production_data", null, { remedy });
+        const suffix =
+            remedy === "production_file"
+                ? "file"
+                : remedy === "production_file_or_market_code"
+                  ? "either"
+                  : remedy;
+        for (const canWrite of [true, false]) {
+            expect(
+                formatForecastReason(translate, translate, reason, {
+                    surface: "forecast",
+                    locale: "en",
+                    canWrite,
+                }),
+            ).toBe(
+                `forecastNotice.no_production_data_${suffix}${canWrite ? "" : "_readonly"}`,
+            );
+        }
+    }
 });

@@ -2,7 +2,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import { Fragment, type ReactNode } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
-import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { contactEmail } from "@/lib/public-metadata";
@@ -19,8 +18,7 @@ import {
     type RegistrationSummaryRowKey,
 } from "@/features/portfolio/registration-summary-rows";
 import { ContactText } from "./contact-text";
-import { formatForecastNotice, resolveForecastNotice } from "./forecast-notice";
-import { pendingRefusalReasons } from "./pending-refusals";
+import { formatForecastReason } from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
 export function PendingPlantSummary({
@@ -47,25 +45,15 @@ export function PendingPlantSummary({
     const currentRow = currentOf(plant.capacity.rows);
     const currentRegime = currentOf(plant.regime?.rows);
     const params = plant.parameters;
-    const reasons = pendingRefusalReasons(
-        params?.forecast_unavailable_reason ?? null,
-        currentRow,
-        params?.measurement_basis,
+    const reasons =
+        params?.forecast_reasons.filter(
+            (reason) => reason.code !== "in_review",
+        ) ?? [];
+    const inReview = params?.forecast_reasons.some(
+        (reason) => reason.code === "in_review",
     );
     const lk = currentRegime?.licence_kind;
     const isLicensed = lk === "licensed";
-    const codeQueryEnabled = canManage && isLicensed && !plant.market_code;
-    const { data: code } = useApiQuery(
-        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/code/",
-        { path: scope },
-        { enabled: codeQueryEnabled },
-    );
-    const codeStateKnown = !codeQueryEnabled || !!code;
-    const missingMarketCode = !!(
-        codeQueryEnabled &&
-        code?.connection.state === "none" &&
-        code.proposal.state === "none"
-    );
     const fmt = format.recorded;
     const arrays = currentRow?.arrays ?? [];
     const [a0, a1] = arrays;
@@ -213,7 +201,7 @@ export function PendingPlantSummary({
             );
         }
         const limitNode = withAssumed(
-            lim == null ? layout("notKnown") : formatPower(lim),
+            lim == null ? t("notKnownYet") : formatPower(lim),
             s.export_limit_mw,
         );
         if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
@@ -308,22 +296,13 @@ export function PendingPlantSummary({
             : []),
     ];
 
-    const missingItems: Array<
-        readonly ["export_limit" | "market_code", string]
-    > = [
-        ...(lim === null &&
-        !reasons.includes("unsupported_export_limit") &&
-        !(
-            isOwnSite &&
-            inv === null &&
-            reasons.includes("missing_inverter_capacity")
-        )
-            ? ([["export_limit", exportLimitLabel]] as const)
-            : []),
-        ...(missingMarketCode
-            ? ([["market_code", onboarding("marketCodeLabel")]] as const)
-            : []),
-    ];
+    const missingLimit =
+        lim === null &&
+        !reasons.some(
+            (r) =>
+                r.code === "export_limit_not_known" ||
+                r.missing_field === "agreement_and_export_limit",
+        );
 
     const openSettings = (view?: "sales") =>
         navigate(
@@ -365,50 +344,67 @@ export function PendingPlantSummary({
             {reasons.length ? (
                 <Notice>
                     {reasons.map((item) => {
-                        const resolved = resolveForecastNotice({
-                            reason: item,
-                            exportLimitMw: lim,
-                            measurementBasis: params?.measurement_basis ?? null,
-                            mount: a0?.mount ?? null,
-                            canWrite,
-                            context: "registration",
-                            licenceKind: isOwnSite
-                                ? "unlicensed_own_site"
-                                : (lk ?? null),
-                        });
-                        const text = formatForecastNotice(
-                            resolved,
-                            onboarding,
+                        const text = formatForecastReason(
                             config,
-                            locale,
-                            invLabel,
+                            onboarding,
+                            item,
+                            {
+                                surface: "pending",
+                                canWrite,
+                                locale,
+                                inverterLabel: invLabel,
+                            },
                         );
-                        if (!text) return null;
-                        return canManage && resolved && "field" in resolved ? (
-                            <p key={item} className="review-notice-row">
+                        const power =
+                            item.code === "missing_inverter_capacity" ||
+                            item.code === "export_limit_not_known";
+                        const market =
+                            item.remedy &&
+                            [
+                                "market_code",
+                                "market_code_connect",
+                                "market_code_correct",
+                                "production_file_or_market_code",
+                            ].includes(item.remedy);
+                        return canManage && (power || market) ? (
+                            <p key={item.code} className="review-notice-row">
                                 <span>{text}</span>
-                                {settingsButton(powerQuestionSubject, true)}
+                                {settingsButton(
+                                    power
+                                        ? powerQuestionSubject
+                                        : onboarding("marketCodeLabel"),
+                                    power ||
+                                        item.remedy === "market_code" ||
+                                        item.remedy ===
+                                            "production_file_or_market_code",
+                                )}
                             </p>
                         ) : (
-                            <Fragment key={item}>
+                            <Fragment key={item.code}>
                                 <p>{text}</p>
-                                {item === "undeclared_array_direction" && (
-                                    <p>
-                                        <ContactText
-                                            text={t("directionSupportAction", {
-                                                contact: contactEmail,
-                                            })}
-                                        />
-                                    </p>
-                                )}
+                                {item.code === "undeclared_array_direction" &&
+                                    canWrite && (
+                                        <p>
+                                            <ContactText
+                                                text={t(
+                                                    "directionSupportAction",
+                                                    {
+                                                        contact: contactEmail,
+                                                    },
+                                                )}
+                                            />
+                                        </p>
+                                    )}
                             </Fragment>
                         );
                     })}
                 </Notice>
             ) : (
-                <p className="fine review-footer">
-                    {onboarding("reviewFooter")}
-                </p>
+                inReview && (
+                    <p className="fine review-footer">
+                        {onboarding("reviewFooter")}
+                    </p>
+                )
             )}
 
             <section className="panel">
@@ -427,25 +423,17 @@ export function PendingPlantSummary({
                 <section className="panel">
                     <h2>{t("completeRecordTitle")}</h2>
                     <p>{t("completeRecordBody")}</p>
-                    {!reasons.length &&
-                        codeStateKnown &&
-                        !missingMarketCode && <p>{t("forecastsDoNotWait")}</p>}
-                    {missingItems.length > 0 && (
+                    {!reasons.length && inReview && (
+                        <p>{t("forecastsDoNotWait")}</p>
+                    )}
+                    {missingLimit && (
                         <ul className="review-not-known-list">
-                            {missingItems.map(([key, subject]) => (
-                                <li key={key}>
-                                    <span className="review-value-row">
-                                        <span>
-                                            {key === "export_limit"
-                                                ? t("missingExportLimit")
-                                                : onboarding(
-                                                      "notKnown.market_code",
-                                                  )}
-                                        </span>
-                                        {settingsButton(subject, true)}
-                                    </span>
-                                </li>
-                            ))}
+                            <li>
+                                <span className="review-value-row">
+                                    <span>{t("missingExportLimit")}</span>
+                                    {settingsButton(exportLimitLabel, true)}
+                                </span>
+                            </li>
                         </ul>
                     )}
                     <div className="button-group">

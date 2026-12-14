@@ -211,7 +211,9 @@ def test_zero_and_unknown_export_limit_refused_by_name(
         assert history_site(plant, CHECK_AT) is None
         assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True))
         listing = admin_client.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
-        assert "Export limit is zero or not known." in listing
+        assert (
+            "Export limit is zero." if mode == "zero" else "Export limit is not known."
+        ) in listing
 
 
 def test_storage_and_other_generation_refused_by_name(

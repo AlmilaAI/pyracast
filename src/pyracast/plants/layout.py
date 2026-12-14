@@ -4,7 +4,6 @@ from itertools import groupby
 from math import isfinite
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
-from django.utils.translation import gettext as _
 
 from pyracast.forecast_method.contract import (
     THERMAL_CLASS_COEFFICIENTS,
@@ -41,10 +40,8 @@ __all__ = [
     "canonical_layout_rows",
     "dated_layouts",
     "dated_layouts_if_computable",
-    "layout_all_refusals",
     "layout_filters",
     "layout_refusal",
-    "layout_refusal_reasons",
     "method_cap_mw",
     "method_serves_plant",
     "method_serves_rows",
@@ -228,56 +225,6 @@ def layout_refusal(
     return None
 
 
-def layout_all_refusals(
-    rows: Sequence[Row], measurement_basis: MeasurementBasis | str
-) -> tuple[MethodIssueStatus, ...]:
-    """Every customer-facing layout refusal that applies simultaneously to ``rows``."""
-    basis = MeasurementBasis(measurement_basis)
-    if not rows or any(not row.arrays for row in rows):
-        return ()
-    reasons: list[MethodIssueStatus] = []
-    if any(
-        array.mount in (MountKind.DUAL_AXIS, MountKind.OTHER)
-        for row in rows
-        for array in row.arrays
-    ):
-        reasons.append(MethodIssueStatus.UNSUPPORTED_MOUNTING)
-    if any(
-        array.mount == MountKind.FIXED
-        and (array.azimuth is None or array.provenance.get("azimuth") == "assumed")
-        for row in rows
-        for array in row.arrays
-    ):
-        reasons.append(MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION)
-    if basis == MeasurementBasis.NET_EXPORT:
-        if any(not _positive_finite(row.export_limit_mw) for row in rows):
-            reasons.append(MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT)
-        if any(row.storage.present is True or row.other_generation.present is True for row in rows):
-            reasons.append(MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT)
-    else:
-        if any(not _positive_finite(row.inverter_capacity_mw) for row in rows):
-            reasons.append(MethodIssueStatus.MISSING_INVERTER_CAPACITY)
-        if any(
-            row.export_limit_mw is not None
-            and (
-                not isfinite(row.export_limit_mw)
-                or (
-                    row.inverter_capacity_mw is not None
-                    and row.export_limit_mw < row.inverter_capacity_mw
-                )
-                or (row.inverter_capacity_mw is None and row.export_limit_mw <= 0)
-            )
-            for row in rows
-        ):
-            reasons.append(MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT)
-        if any(
-            row.storage.present is True and row.storage.coupling != StorageCoupling.AC
-            for row in rows
-        ):
-            reasons.append(MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT)
-    return tuple(reasons)
-
-
 @dataclass(frozen=True)
 class LayoutFilters:
     computable: Q
@@ -383,47 +330,6 @@ def layout_filters() -> LayoutFilters:
         & ~cap_or_equipment_refusal
     )
     return LayoutFilters(computable=computable, refusal=refusal)
-
-
-def layout_refusal_reasons(
-    rows: Sequence[Row], measurement_basis: MeasurementBasis | str
-) -> tuple[str, ...]:
-    basis = MeasurementBasis(measurement_basis)
-    refusal = layout_refusal(rows, basis)
-    if refusal is None or refusal not in LAYOUT_REFUSALS:
-        return ()
-    if refusal == MethodIssueStatus.UNSUPPORTED_MOUNTING:
-        reasons: list[str] = []
-        for row in rows:
-            for array in row.arrays:
-                if array.mount == MountKind.DUAL_AXIS:
-                    reasons.append(_("Dual-axis tracker is not modelled yet."))
-                elif array.mount == MountKind.OTHER:
-                    if array.other_description:
-                        reasons.append(
-                            _("Mount not modelled: %(description)s")
-                            % {"description": array.other_description}
-                        )
-                    else:
-                        reasons.append(_("Mounting type not supported."))
-        return tuple(dict.fromkeys(reasons))
-    if refusal == MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION:
-        return (_("Fixed array direction is assumed. Declare the direction the panels face."),)
-    if refusal == MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT:
-        if basis == MeasurementBasis.NET_EXPORT:
-            return (_("Export limit is zero or not known."),)
-        return (_("Export limit is below declared inverter capacity."),)
-    if refusal == MethodIssueStatus.MISSING_INVERTER_CAPACITY:
-        return (_("Inverter capacity is not known for this inverter-output meter."),)
-    equipment_reasons: list[str] = []
-    if basis == MeasurementBasis.NET_EXPORT:
-        if any(row.storage.present is True for row in rows):
-            equipment_reasons.append(_("Storage is behind the measured meter."))
-        if any(row.other_generation.present is True for row in rows):
-            equipment_reasons.append(_("Other generation shares the net-export meter."))
-    else:
-        equipment_reasons.append(_("Storage is behind the measured meter."))
-    return tuple(dict.fromkeys(equipment_reasons))
 
 
 def method_serves_rows(rows: Sequence[Row], measurement_basis: MeasurementBasis | str) -> bool:

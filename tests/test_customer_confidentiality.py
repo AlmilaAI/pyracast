@@ -87,6 +87,22 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "actor",
+    "after_approval",
+    "basis",
+    "daylight_hours",
+    "forecast_reasons",
+    "meter_days",
+    "meter_hours",
+    "missing_field",
+    "mount_kind",
+    "other_generation_present",
+    "progress",
+    "remedy",
+    "required_daylight_hours",
+    "required_meter_days",
+    "required_meter_hours",
+    "storage_present",
     "support",
     "visit_id",
     "editing",
@@ -202,8 +218,6 @@ CUSTOMER_FIELDS = {
     "energy_mwh",
     "export_limit_source",
     "field_sources",
-    "forecast_unavailable_reason",
-    "forecast_unavailable_reasons",
     "gamma_pdc",
     "gcr",
     "grid_level",
@@ -690,6 +704,29 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
         for operation in operations.values():
             fields.update(parameter["name"] for parameter in operation.get("parameters", ()))
     assert fields == CUSTOMER_FIELDS
+    assert fields.isdisjoint({"forecast_unavailable_reason", "forecast_unavailable_reasons"})
+    readiness = [
+        schema["components"]["schemas"][name]
+        for name in (
+            "ForecastReasonOutput",
+            "HistoryProgressOutput",
+            "ForecastWaitCodeEnum",
+            "ForecastReasonActorEnum",
+            "ProductionDataRemedyEnum",
+            "MissingPowerFieldEnum",
+            "ProgressBasisEnum",
+        )
+    ]
+    for language in ("en", "tr"):
+        messages = json.loads(
+            (
+                Path(__file__).parents[1] / "web" / "messages" / language / "workspace.json"
+            ).read_text(encoding="utf-8")
+        )
+        readiness.append(messages["PlantConfiguration"]["forecastNotice"])
+    for value in _json_strings(readiness):
+        assert not provider_names(value)
+        assert all(word not in value.lower() for word in ("analog", "level", "open-blend"))
     assert sorted({name for value in _json_strings(schema) for name in provider_names(value)}) == []
     schemas = schema["components"]["schemas"]
     assert schemas["ProductionIntervalOutput"]["properties"]["revert_effective"] == {
@@ -1302,7 +1339,7 @@ def test_customer_layout_payload_uses_field_sources_and_hides_provenance(
     assert response.status_code == 200, response.content
     payload = response.json()
     plant_data = payload["results"][0]
-    assert "forecast_unavailable_reason" in plant_data["parameters"]
+    assert "forecast_reasons" in plant_data["parameters"]
     assert "mounting_type" not in plant_data["current_configuration"]
     assert "inverter_capacity_mw" not in plant_data["current_configuration"]
     row = plant_data["capacity"]["rows"][0]

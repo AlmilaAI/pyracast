@@ -1097,6 +1097,11 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
     ws_checking = _get_code(client, system, plant)
     assert ws_checking["connection"]["state"] == "connected"
     assert ws_checking["proposal"] == {"state": "none"}
+    site = client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0]
+    assert all(
+        reason["remedy"] != "market_code_checking"
+        for reason in site["plant"]["parameters"]["forecast_reasons"]
+    )
     assert (
         _post_code(
             client,
@@ -1867,6 +1872,13 @@ def test_p7_workspace_needs_review_confidentiality(monkeypatch: pytest.MonkeyPat
     assert get_resp.status_code == 200
     body = get_resp.json()
     assert body["proposal"] == {"id": pid, "code": CODE_A, "state": "needs_review"}
+    sites = c1.get(f"/api/tenants/{sys1.tenant.pk}/sites/").json()["results"]
+    assert len(sites) == 1
+    reasons = sites[0]["plant"]["parameters"]["forecast_reasons"]
+    assert any(
+        r["remedy"] == "market_code_review" and r["actor"] == "platform_admin" for r in reasons
+    )
+    assert not any(value in str(reasons) for value in (CODE_A, sentinel_registered, sentinel_plant))
     assert sentinel_plant not in get_resp.content.decode()
     assert sentinel_registered not in get_resp.content.decode()
 
@@ -1935,6 +1947,12 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     held_state = _get_code(c1, sys1, p1)
     assert held_state["connection"]["state"] == "held"
+    reasons = c1.get(f"/api/tenants/{sys1.tenant.pk}/sites/").json()["results"][0]["plant"][
+        "parameters"
+    ]["forecast_reasons"]
+    assert any(
+        r["remedy"] == "market_code_held" and r["actor"] == "platform_admin" for r in reasons
+    )
     refused_a = _post_code(
         c1,
         sys1,
@@ -2714,3 +2732,89 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
             meter_period_start=3,
             code_run_start=1,
         )
+
+
+@pytest.mark.parametrize("start", [NOW.date(), START])
+def test_forecast_distinguishes_acceptance_connection_and_collection(
+    monkeypatch: pytest.MonkeyPatch, start: date
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=False)
+    client = _login(system.member)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=start, name="Tracker"),
+        Values(100, 130, start, mounting_type="tracking"),
+    )
+    viewer = User.objects.create(username="read-only")
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    read = _login(viewer)
+
+    def reasons() -> list[tuple[str, str | None]]:
+        response = read.get(f"/api/tenants/{system.tenant.pk}/sites/")
+        assert response.status_code == 200
+        rows = response.json()["results"][0]["plant"]["parameters"].get("forecast_reasons", [])
+        assert CODE_A not in str(rows)
+        assert PLANT_A.name not in str(rows)
+        return [(r["code"], r["remedy"]) for r in rows]
+
+    review = ("in_review", None)
+    state = _get_code(client, system, plant)
+    missing = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_C, "expected_version": state["version"]},
+    ).json()["proposal"]
+    _run_lookup(missing["id"], MarketStub(realtime=(PLANT_A,)))
+    assert reasons() == [("no_production_data", "market_code_correct"), review]
+    state = _get_code(client, system, plant)
+    proposal = _post_code(
+        client,
+        system,
+        plant,
+        {"operation": "propose", "code": CODE_A, "expected_version": state["version"]},
+    ).json()["proposal"]
+    assert reasons() == [review, ("no_production_data", "market_code_checking")]
+    _run_lookup(proposal["id"], MarketStub())
+    assert reasons() == [("no_production_data", "market_code_connect"), review]
+    found = _get_code(client, system, plant)
+    accepted = _post_code(
+        client,
+        system,
+        plant,
+        {
+            "operation": "connect",
+            "proposal_id": proposal["id"],
+            "expected_version": found["version"],
+        },
+    )
+    assert accepted.json()["proposal"]["state"] == "accepted"
+    assert reasons() == [review]
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+    weather = ("waiting_for_weather_data", None)
+    assert reasons() == [("no_production_data", "market_code_connecting"), weather]
+    console, _ = verified_admin()
+    assert (
+        b"No production data yet (connecting market code)."
+        in console.get("/admin/plants/?issue=plants_not_forecast_yet").content
+    )
+    assert reconcile_production() == [proposal["id"]]
+    jobs = EpiasCollectionJob.objects.filter(plant=plant)
+    if start == NOW.date():
+        assert jobs.count() == 0
+        assert reasons() == [("no_production_data", "awaiting_market_readings"), weather]
+    else:
+        assert jobs.exists()
+        assert reasons() == [weather]
+    assert (
+        read.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"][0]["plant"][
+            "market_code"
+        ]["code"]
+        == CODE_A
+    )

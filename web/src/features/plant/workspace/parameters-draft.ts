@@ -2,10 +2,7 @@ import type { Plant } from "@/lib/api";
 import type { Configuration } from "@/features/portfolio/plant-configuration-fields";
 import type { DisplayUnits } from "@/ui/plant-units";
 
-export type EditableParameters = Omit<
-    Configuration,
-    "forecast_unavailable_reason"
->;
+export type EditableParameters = Omit<Configuration, "forecast_reasons">;
 export type Values = EditableParameters & { name: string };
 export type ValueField = keyof Values;
 

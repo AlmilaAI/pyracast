@@ -359,7 +359,8 @@ def test_missing_source_waits_quietly_under_not_forecast_yet_until_cell_run_arri
     assert report.counts["steps_waiting_for_platform_admin"] == 0
     assert report.healthy is True
     assert not_forecast_yet_reasons(Window(now, DISPATCH_LAG))[region.pk] == (
-        "Gathering initial history before first forecast.",
+        "No production data yet.",
+        "Waiting for weather data.",
     )
 
     arrived = _seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now + timedelta(minutes=1))

@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
 import { accountWith, mockApi, sessionIdentity } from "./support/workspace";
@@ -176,8 +177,10 @@ test("mounting starts unselected and fixed panels with unknown direction show a 
                 seller_source: "declared",
                 grid_level: null,
                 grid_level_source: null,
-                forecast_unavailable_reason: "undeclared_array_direction",
-                forecast_unavailable_reasons: ["undeclared_array_direction"],
+                forecast_reasons: [
+                    reasonFor("undeclared_array_direction", "2025-10-01"),
+                ],
+
                 not_known: ["market_code"],
                 warnings: [],
             },

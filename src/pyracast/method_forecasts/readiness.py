@@ -1,0 +1,555 @@
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
+from math import isfinite
+
+from django.db.models import Exists, F, OuterRef, QuerySet, Subquery, TextChoices
+from django.utils import timezone
+
+from pyracast.forecast_method import analog, blend, levels
+from pyracast.hosted_weather.models import OPEN_WEATHER_HISTORY_STATUSES, WeatherHistoryLoad
+from pyracast.hosted_weather.points import coordinate_decimal_sql
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
+from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity, with_latest_capacity
+from pyracast.plants.issued_forecasts import issue_at_current_location
+from pyracast.plants.layout import layout_filters, layout_refusal, with_latest_capacity_id
+from pyracast.plants.models import (
+    METHOD_SERIES,
+    LicenceKind,
+    MeasurementBasis,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    MountKind,
+    Plant,
+    StorageCoupling,
+)
+from pyracast.plants.parameters import declaration
+from pyracast.plants.regime import plant_regime, with_latest_regime
+from pyracast.plants.registration_rules import BuiltRegistration
+from pyracast.regions.models import RegionStatus
+from pyracast.update_clock import qualified_zone
+
+from .inputs import facts_in_cell_queryset
+from .weather_history_eligibility import ANNUAL_WINDOW, MeterEvidenceWindow, batched_meter_evidence
+
+
+class ForecastWaitCode(TextChoices):
+    MISSING_INVERTER_CAPACITY = "missing_inverter_capacity"
+    EXPORT_LIMIT_NOT_KNOWN = "export_limit_not_known"
+    UNDECLARED_ARRAY_DIRECTION = "undeclared_array_direction"
+    UNSUPPORTED_MOUNTING = "unsupported_mounting"
+    EXPORT_LIMIT_ZERO = "export_limit_zero"
+    EXPORT_LIMIT_BELOW_INVERTER_CAPACITY = "export_limit_below_inverter_capacity"
+    UNSUPPORTED_SITE_EQUIPMENT = "unsupported_site_equipment"
+    NO_PRODUCTION_DATA = "no_production_data"
+    IN_REVIEW = "in_review"
+    WAITING_FOR_WEATHER_DATA = "waiting_for_weather_data"
+    DOWNLOADING_WEATHER_HISTORY = "downloading_weather_history"
+    GATHERING_HISTORY = "gathering_history"
+
+
+class ForecastReasonActor(TextChoices):
+    WORKSPACE_ADMIN = "workspace_admin"
+    PLATFORM_ADMIN = "platform_admin"
+    NONE = "none"
+
+
+class ProductionDataRemedy(TextChoices):
+    MARKET_CODE = "market_code"
+    PRODUCTION_FILE = "production_file"
+    PRODUCTION_FILE_OR_MARKET_CODE = "production_file_or_market_code"
+    MARKET_CODE_CONNECT = "market_code_connect"
+    MARKET_CODE_CORRECT = "market_code_correct"
+    MARKET_CODE_REVIEW = "market_code_review"
+    MARKET_CODE_HELD = "market_code_held"
+    MARKET_CODE_CHECKING = "market_code_checking"
+    MARKET_CODE_CONNECTING = "market_code_connecting"
+    AWAITING_MARKET_READINGS = "awaiting_market_readings"
+
+
+class MissingPowerField(TextChoices):
+    LICENCE_POWER = "licence_power"
+    AGREEMENT_POWER = "agreement_power"
+    EXPORT_LIMIT = "export_limit"
+    INVERTER_CAPACITY = "inverter_capacity"
+    AGREEMENT_AND_EXPORT_LIMIT = "agreement_and_export_limit"
+
+
+class ProgressBasis(TextChoices):
+    MEASURED = "measured"
+    PRELIMINARY = "preliminary"
+
+
+@dataclass(frozen=True)
+class StoredHistoryProgress:
+    basis: ProgressBasis
+    member_meter_counts: tuple[tuple[int, int], ...]
+    daylight_hours: int | None
+    as_of: date
+
+
+@dataclass(frozen=True)
+class HistoryProgress:
+    basis: ProgressBasis
+    meter_days: int
+    required_meter_days: int
+    meter_hours: int
+    required_meter_hours: int
+    daylight_hours: int | None
+    required_daylight_hours: int
+    as_of: date
+
+
+@dataclass(frozen=True)
+class ForecastReason:
+    code: ForecastWaitCode
+    actor: ForecastReasonActor = ForecastReasonActor.NONE
+    first_day: date | None = None
+    missing_field: MissingPowerField | None = None
+    mount_kind: MountKind | None = None
+    other_description: str | None = None
+    storage_present: bool | None = None
+    other_generation_present: bool | None = None
+    remedy: ProductionDataRemedy | None = None
+    after_approval: bool | None = None
+    progress: HistoryProgress | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlantReadinessInput:
+    timezone_name: str
+    measurement_basis: str | None
+    rows: tuple[Row, ...]
+    licence_kind: str | None = None
+    feeds_consumer_at_connection_point: bool | None = None
+    preview: bool = False
+    preview_has_eic: bool = False
+    region_status: str | None = None
+    has_configuration: bool = False
+    has_meter_evidence: bool = False
+    market_code: MarketCodeReadiness = field(default_factory=MarketCodeReadiness)
+    has_ever_issued: bool = False
+    has_facts_in_cell: bool = False
+    has_open_weather_history: bool = False
+    stored_progress: StoredHistoryProgress | None = None
+
+
+def select_joint_member_progress(
+    member_counts: Sequence[tuple[int, int]],
+    *,
+    required_days: int,
+    required_hours: int,
+    min_members: int,
+) -> tuple[int, int]:
+    if not 0 < min_members <= len(member_counts):
+        return 0, 0
+
+    def rank(pair: tuple[int, int]) -> tuple[bool, float, float, int, int]:
+        days, hours = pair
+        d = days / required_days if required_days > 0 else 1.0
+        h = hours / required_hours if required_hours > 0 else 1.0
+        return days >= required_days and hours >= required_hours, min(d, h), max(d, h), days, hours
+
+    return sorted(member_counts, key=rank, reverse=True)[min_members - 1]
+
+
+def build_history_progress(stored: StoredHistoryProgress) -> HistoryProgress:
+    days, hours = select_joint_member_progress(
+        stored.member_meter_counts,
+        required_days=levels.MIN_METER_DAYS,
+        required_hours=levels.MIN_METER_HOURS,
+        min_members=blend.MIN_MEMBERS,
+    )
+    return HistoryProgress(
+        stored.basis,
+        days,
+        levels.MIN_METER_DAYS,
+        hours,
+        levels.MIN_METER_HOURS,
+        stored.daylight_hours,
+        analog.MIN_HISTORY_HOURS,
+        stored.as_of,
+    )
+
+
+def _layout_reasons(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
+    code = ForecastWaitCode
+    writer = ForecastReasonActor.WORKSPACE_ADMIN
+    net = state.measurement_basis == MeasurementBasis.NET_EXPORT
+    own_site = (
+        state.licence_kind == LicenceKind.UNLICENSED and state.feeds_consumer_at_connection_point
+    )
+    reasons: dict[ForecastWaitCode, ForecastReason] = {}
+
+    def add(reason: ForecastReason) -> None:
+        reasons.setdefault(reason.code, reason)
+
+    for row in sorted(state.rows, key=lambda r: r.first_day):
+        day = row.first_day
+        for array in row.arrays:
+            if array.mount in (MountKind.DUAL_AXIS, MountKind.OTHER):
+                description = (
+                    array.other_description.strip() if array.mount == MountKind.OTHER else ""
+                )
+                add(
+                    ForecastReason(
+                        code.UNSUPPORTED_MOUNTING,
+                        first_day=day,
+                        mount_kind=MountKind(array.mount),
+                        other_description=description or None,
+                    )
+                )
+            if array.mount == MountKind.FIXED and (
+                array.azimuth is None or array.provenance.get("azimuth") == "assumed"
+            ):
+                add(
+                    ForecastReason(
+                        code.UNDECLARED_ARRAY_DIRECTION,
+                        writer if state.preview else ForecastReasonActor.PLATFORM_ADMIN,
+                        day,
+                    )
+                )
+        limit = row.export_limit_mw
+        inverter = row.inverter_capacity_mw
+        if not net and (inverter is None or not isfinite(inverter) or inverter <= 0):
+            field = MissingPowerField.INVERTER_CAPACITY
+            if own_site:
+                field = (
+                    MissingPowerField.AGREEMENT_AND_EXPORT_LIMIT
+                    if limit is None
+                    else MissingPowerField.AGREEMENT_POWER
+                )
+            add(ForecastReason(code.MISSING_INVERTER_CAPACITY, writer, day, field))
+        if net and limit is None:
+            field = {
+                LicenceKind.LICENSED.value: MissingPowerField.LICENCE_POWER,
+                LicenceKind.UNLICENSED.value: MissingPowerField.AGREEMENT_POWER,
+            }.get(state.licence_kind or "", MissingPowerField.EXPORT_LIMIT)
+            add(ForecastReason(code.EXPORT_LIMIT_NOT_KNOWN, writer, day, field))
+        if limit is not None:
+            if isfinite(limit) and limit <= 0:
+                add(ForecastReason(code.EXPORT_LIMIT_ZERO, first_day=day))
+            elif not net and (
+                not isfinite(limit)
+                or (inverter is not None and isfinite(inverter) and limit < inverter)
+            ):
+                add(ForecastReason(code.EXPORT_LIMIT_BELOW_INVERTER_CAPACITY, first_day=day))
+        storage = row.storage.present is True
+        other = net and row.other_generation.present is True
+        if other or (storage and (net or row.storage.coupling != StorageCoupling.AC)):
+            add(
+                ForecastReason(
+                    code.UNSUPPORTED_SITE_EQUIPMENT,
+                    first_day=day,
+                    storage_present=storage,
+                    other_generation_present=other,
+                )
+            )
+    return tuple(reasons.values())
+
+
+def _production_data_reason(state: PlantReadinessInput) -> ForecastReason | None:
+    approved = state.region_status == RegionStatus.APPROVED
+    if state.has_meter_evidence or (approved and state.has_ever_issued):
+        return None
+    action = ProductionDataRemedy
+    actor = ForecastReasonActor
+    owner = actor.WORKSPACE_ADMIN
+    after = False
+    market = state.market_code
+    if (
+        state.measurement_basis == MeasurementBasis.AC_GENERATION
+        or state.licence_kind == LicenceKind.UNLICENSED
+    ):
+        remedy = action.PRODUCTION_FILE
+        after = not approved
+    elif state.preview_has_eic:
+        return None
+    elif market.connection_state == "connected" or market.proposal_state == "accepted":
+        if not approved:
+            return None
+        owner = actor.NONE
+        remedy = (
+            action.AWAITING_MARKET_READINGS
+            if market.connection_state == "connected"
+            else action.MARKET_CODE_CONNECTING
+        )
+    elif market.proposal_state == "found":
+        remedy = action.MARKET_CODE_CONNECT
+    elif market.proposal_state == "not_found":
+        remedy = action.MARKET_CODE_CORRECT
+    elif market.proposal_state == "needs_review":
+        remedy, owner = action.MARKET_CODE_REVIEW, actor.PLATFORM_ADMIN
+    elif market.proposal_state == "checking":
+        remedy, owner = action.MARKET_CODE_CHECKING, actor.NONE
+    elif market.connection_state == "held":
+        remedy, owner = action.MARKET_CODE_HELD, actor.PLATFORM_ADMIN
+    else:
+        remedy = (
+            action.MARKET_CODE
+            if state.licence_kind == LicenceKind.LICENSED
+            else action.PRODUCTION_FILE_OR_MARKET_CODE
+        )
+    return ForecastReason(
+        ForecastWaitCode.NO_PRODUCTION_DATA, owner, remedy=remedy, after_approval=after
+    )
+
+
+def _action_order(reason: ForecastReason) -> tuple[int, int]:
+    if reason.actor == ForecastReasonActor.WORKSPACE_ADMIN:
+        priority = 2 if reason.after_approval else 0
+    else:
+        priority = 1 if reason.actor == ForecastReasonActor.PLATFORM_ADMIN else 3
+    return priority, ForecastWaitCode.values.index(reason.code)
+
+
+def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
+    approved = state.region_status == RegionStatus.APPROVED
+    if state.measurement_basis is None or (approved and not state.has_configuration):
+        return ()
+    refusal = layout_refusal(state.rows, state.measurement_basis)
+    if refusal == MethodIssueStatus.FACTS_INCOMPLETE:
+        return ()
+    reasons = list(_layout_reasons(state)) if refusal else []
+    if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
+        return tuple(sorted(reasons, key=_action_order))
+    warming = approved and not reasons
+    if warming and (state.has_ever_issued or not qualified_zone(state.timezone_name)):
+        return ()
+    if production := _production_data_reason(state):
+        reasons.append(production)
+    if state.region_status == RegionStatus.PENDING:
+        reasons.append(
+            ForecastReason(ForecastWaitCode.IN_REVIEW, ForecastReasonActor.PLATFORM_ADMIN)
+        )
+    if warming:
+        if not state.has_facts_in_cell:
+            reasons.append(ForecastReason(ForecastWaitCode.WAITING_FOR_WEATHER_DATA))
+        elif state.has_open_weather_history:
+            reasons.append(ForecastReason(ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY))
+        elif state.has_meter_evidence:
+            progress = (
+                build_history_progress(state.stored_progress) if state.stored_progress else None
+            )
+            reasons.append(ForecastReason(ForecastWaitCode.GATHERING_HISTORY, progress=progress))
+    return tuple(sorted(reasons, key=_action_order))
+
+
+def registration_forecast_reasons(
+    built: BuiltRegistration, *, timezone_name: str
+) -> tuple[ForecastReason, ...]:
+    return forecast_reasons_for_state(
+        PlantReadinessInput(
+            preview=True,
+            timezone_name=timezone_name,
+            rows=(built.candidate_row,),
+            measurement_basis=built.measurement_basis,
+            licence_kind=built.licence_kind,
+            feeds_consumer_at_connection_point=built.consumer_at_point,
+            preview_has_eic=bool(built.eic),
+        )
+    )
+
+
+def _live_paid(now: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(
+        issue_at_current_location(),
+        origin=MethodIssueOrigin.LIVE,
+        mode="paid",
+        version__in=METHOD_SERIES,
+        issued_at__lte=now,
+    )
+
+
+def ever_issued_live_paid(now: datetime) -> QuerySet[MethodIssue]:
+    return _live_paid(now).filter(plant_id=OuterRef("pk"), status=MethodIssueStatus.ISSUED)
+
+
+def _stored_progress(issue: MethodIssue, zone: str) -> StoredHistoryProgress | None:
+    if issue.status not in (
+        MethodIssueStatus.SHORT_METER_HISTORY,
+        MethodIssueStatus.SHORT_ANALOG_HISTORY,
+    ) or not isinstance(issue.diagnostics, dict):
+        return None
+    measured = "history_progress" in issue.diagnostics
+    block = issue.diagnostics.get("history_progress" if measured else "history_coverage")
+    if not isinstance(block, dict) or block.get("stage") != issue.status:
+        return None
+    counts = block.get("member_meter_counts")
+    if (
+        not isinstance(counts, list)
+        or not counts
+        or not all(
+            isinstance(pair, list)
+            and len(pair) == 2
+            and all(type(n) is int and n >= 0 for n in pair)
+            for pair in counts
+        )
+    ):
+        return None
+    hours = block.get("daylight_hours" if measured else "covered_daylight_hours")
+    if issue.status == MethodIssueStatus.SHORT_ANALOG_HISTORY:
+        if type(hours) is not int or hours < 0:
+            return None
+    elif hours is not None:
+        return None
+    return StoredHistoryProgress(
+        ProgressBasis.MEASURED if measured else ProgressBasis.PRELIMINARY,
+        tuple((d, h) for d, h in counts),
+        hours,
+        local_day(issue.issued_at, zone),
+    )
+
+
+def _latest_checks(now: datetime, ids: Sequence[int]) -> QuerySet[MethodIssue]:
+    return (
+        _live_paid(now)
+        .filter(plant_id__in=ids)
+        .order_by("plant_id", "-reference_at", "-slot_at", "-target_date")
+        .distinct("plant_id")
+        .only(
+            "plant_id",
+            "status",
+            "configuration_id",
+            "capacity_id",
+            "facts_id",
+            "issued_at",
+            "diagnostics",
+        )
+    )
+
+
+def plants_forecast_reasons(
+    plants: Sequence[Plant], *, now: datetime
+) -> dict[int, tuple[ForecastReason, ...]]:
+    facts = (
+        facts_in_cell_queryset(OuterRef("cell_latitude"), OuterRef("cell_longitude"))
+        .filter(plant_id=OuterRef("pk"))
+        .order_by("-revision")
+    )
+    history = WeatherHistoryLoad.objects.filter(
+        plant_id=OuterRef("pk"),
+        region_revision=OuterRef("region__revision"),
+        status__in=OPEN_WEATHER_HISTORY_STATUSES,
+    )
+    metadata = (
+        with_latest_capacity_id(Plant.objects.filter(pk__in=[plant.pk for plant in plants]))
+        .alias(
+            cell_latitude=coordinate_decimal_sql("region__latitude"),
+            cell_longitude=coordinate_decimal_sql("region__longitude"),
+        )
+        .annotate(
+            capacity_pk=F("latest_capacity_id"),
+            facts_pk=Subquery(facts.values("pk")[:1]),
+            history_start=Subquery(facts.values("history_from")[:1]),
+            issued=Exists(ever_issued_live_paid(now)),
+            downloading=Exists(history),
+        )
+    )
+    details = {row.pk: row for row in metadata}
+    codes = batched_workspace_code_readiness(plants)
+    states: dict[int, PlantReadinessInput] = {}
+    windows: dict[int, MeterEvidenceWindow] = {}
+    for plant in plants:
+        pk = plant.pk
+        record = declaration(plant)
+        if record is None or pk not in details or details[pk].capacity_pk is None:
+            continue
+        info = details[pk]
+        zone = plant.region.timezone
+        today = local_day(now, zone)
+        _, rows = plant_capacity(plant)
+        if not rows:
+            continue
+        regime = plant_regime(plant)
+        current = in_force(regime[1], today) if regime else None
+        states[pk] = PlantReadinessInput(
+            timezone_name=zone,
+            region_status=plant.region.status,
+            has_configuration=plant.current_configuration_id is not None,
+            measurement_basis=record.measurement_basis,
+            rows=rows,
+            licence_kind=current.licence_kind if current else None,
+            feeds_consumer_at_connection_point=current.feeds_consumer_at_connection_point
+            if current
+            else None,
+            market_code=codes[pk],
+            has_ever_issued=info.issued,
+            has_facts_in_cell=info.facts_pk is not None,
+            has_open_weather_history=info.downloading,
+        )
+        configuration = plant.current_configuration
+        first = max(
+            today - ANNUAL_WINDOW,
+            record.production_start,
+            rows[0].first_day,
+            info.history_start or rows[0].first_day,
+        )
+        windows[pk] = MeterEvidenceWindow(
+            plant.current_configuration_id,
+            record.measurement_basis,
+            configuration.code_run if configuration else 0,
+            first,
+            today,
+            local_day_bounds(first, zone)[0],
+            local_day_bounds(today, zone)[1],
+        )
+    evidence = batched_meter_evidence(windows, now)
+    warming = [
+        pk
+        for pk, state in states.items()
+        if evidence[pk].has_evidence
+        and state.has_facts_in_cell
+        and not state.has_ever_issued
+        and not state.has_open_weather_history
+    ]
+    for issue in _latest_checks(now, warming):
+        pk = issue.plant_id
+        info = details[pk]
+        if (issue.configuration_id, issue.capacity_id, issue.facts_id) == (
+            windows[pk].configuration_id,
+            info.capacity_pk,
+            info.facts_pk,
+        ):
+            states[pk] = replace(
+                states[pk], stored_progress=_stored_progress(issue, states[pk].timezone_name)
+            )
+    result: dict[int, tuple[ForecastReason, ...]] = {plant.pk: () for plant in plants}
+    for pk, state in states.items():
+        result[pk] = forecast_reasons_for_state(
+            replace(state, has_meter_evidence=evidence[pk].has_evidence)
+        )
+    return result
+
+
+def plant_forecast_reasons(
+    plant: Plant, *, now: datetime | None = None
+) -> tuple[ForecastReason, ...]:
+    return plants_forecast_reasons([plant], now=now or timezone.now())[plant.pk]
+
+
+def not_forecast_yet_plants(now: datetime) -> dict[int, tuple[ForecastReason, ...]]:
+    candidates = (
+        with_latest_capacity_id(Plant.objects.active())
+        .filter(region__status=RegionStatus.APPROVED)
+        .filter(~Exists(ever_issued_live_paid(now)) | ~layout_filters().computable)
+    )
+    plants = list(
+        with_latest_regime(with_latest_capacity(candidates)).select_related(
+            "region", "current_configuration", "submission"
+        )
+    )
+    reasons = plants_forecast_reasons(plants, now=now)
+    return {plant.region_id: reasons[plant.pk] for plant in plants if reasons[plant.pk]}
+
+
+def not_forecast_yet_region_ids(now: datetime) -> frozenset[int]:
+    return frozenset(not_forecast_yet_plants(now))
+
+
+def forecast_wait_reasons(plant: Plant, now: datetime) -> tuple[ForecastReason, ...]:
+    if plant.region.status not in (RegionStatus.APPROVED, RegionStatus.PENDING):
+        return ()
+    return plant_forecast_reasons(plant, now=now)

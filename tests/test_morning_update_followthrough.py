@@ -1107,7 +1107,7 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
     assert report.counts["plants_not_forecast_yet"] == 1
     assert report.healthy is True
     html = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"}).content.decode()
-    assert "Gathering initial history before first forecast." in html
+    assert "No production data yet." in html
 
     # (1c) Retrospective ISSUED row and mode="free" live ISSUED row do NOT arm tomorrow_missing.
     create_issue(

@@ -16,6 +16,7 @@ from pyracast.plants.models import (
     PlantRegimeRow,
 )
 from pyracast.regions.models import Region
+from tests.support.plant_api import layout_codes
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -76,10 +77,10 @@ def test_mount_card_rules_and_overrides() -> None:
         if direction in ("not_sure", "several_directions"):
             assert arr["azimuth"] == 180.0
             assert arr["field_sources"]["azimuth"] == "assumed"
-            assert body_36["forecast_unavailable_reason"] == "undeclared_array_direction"
+            assert layout_codes(body_36) == ["undeclared_array_direction"]
         else:
             assert "azimuth" not in arr["field_sources"]
-            assert body_36["forecast_unavailable_reason"] is None
+            assert layout_codes(body_36) == []
 
         res_42 = post_preview(
             mount_card="ground_fixed", direction=direction, latitude=42.0, longitude=35.0
@@ -113,7 +114,7 @@ def test_mount_card_rules_and_overrides() -> None:
         assert arr["field_sources"]["thermal_class"] == "assumed"
         assert arr["gamma_pdc"] == -0.0035
         assert arr["field_sources"]["gamma_pdc"] == "assumed"
-    assert ew_body["forecast_unavailable_reason"] is None
+    assert layout_codes(ew_body) == []
 
     # Tracker matches OPEN_BLEND_V2_TRACKER with all tracker parameters assumed and eligible.
     tracker = post_preview(mount_card="tracker", direction=None)
@@ -139,7 +140,7 @@ def test_mount_card_rules_and_overrides() -> None:
         "thermal_class",
     ):
         assert t_arr["field_sources"][key] == "assumed"
-    assert tracker_body["forecast_unavailable_reason"] is None
+    assert layout_codes(tracker_body) == []
 
     # Tracker array_overrides are refused with HTTP 400 on array_overrides and write nothing.
     tracker_override_preview = post_preview(
@@ -186,7 +187,7 @@ def test_mount_card_rules_and_overrides() -> None:
     assert o_arr["gamma_pdc"] is None
     assert o_arr["thermal_class"] is None
     assert o_arr["field_sources"] == {"placement": "assumed"}
-    assert other_body["forecast_unavailable_reason"] == "unsupported_mounting"
+    assert layout_codes(other_body) == ["unsupported_mounting"]
 
     # Overriding roof tilt and assumed azimuth clears both assumed marks and restores eligibility.
     overridden = post_preview(
@@ -201,7 +202,7 @@ def test_mount_card_rules_and_overrides() -> None:
     assert ov_arr["azimuth"] == 135.0
     assert "tilt" not in ov_arr["field_sources"]
     assert "azimuth" not in ov_arr["field_sources"]
-    assert ov_body["forecast_unavailable_reason"] is None
+    assert layout_codes(ov_body) == []
 
     # Invalid fixed/roof override bounds, tracker-only keys, and unknown positions return HTTP 400.
     for bad_override in (
@@ -315,7 +316,16 @@ def test_pure_registration_rules_and_edge_validations() -> None:
     built = build_registration(base_answers, latitude=38.0, today=TODAY)
     assert RegistrationWarning.DC_CAPACITY_HIGH in built.warnings
     assert RegistrationWarning.EXPORT_LIMIT_ABOVE_PANELS in built.warnings
-    assert built.forecast_unavailable_reasons == ()
+    from pyracast.method_forecasts.readiness import (
+        PlantReadinessInput,
+        forecast_reasons_for_state,
+        registration_forecast_reasons,
+    )
+    from pyracast.plants.layout import layout_refusal
+
+    assert not any(
+        r.first_day for r in registration_forecast_reasons(built, timezone_name="Europe/Istanbul")
+    )
 
     multi_refusal = build_registration(
         RegistrationAnswers(
@@ -332,12 +342,19 @@ def test_pure_registration_rules_and_edge_validations() -> None:
         latitude=38.0,
         today=TODAY,
     )
-    assert multi_refusal.forecast_unavailable_reason == MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION
-    assert multi_refusal.forecast_unavailable_reasons == (
-        MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION,
-        MethodIssueStatus.MISSING_INVERTER_CAPACITY,
-        MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT,
+    assert (
+        layout_refusal((multi_refusal.candidate_row,), multi_refusal.measurement_basis)
+        == MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION
     )
+    assert [
+        r.code
+        for r in registration_forecast_reasons(multi_refusal, timezone_name="Europe/Istanbul")
+    ] == [
+        "missing_inverter_capacity",
+        "undeclared_array_direction",
+        "no_production_data",
+        "unsupported_site_equipment",
+    ]
 
     net_multi = build_registration(
         RegistrationAnswers(
@@ -354,11 +371,14 @@ def test_pure_registration_rules_and_edge_validations() -> None:
         latitude=38.0,
         today=TODAY,
     )
-    assert net_multi.forecast_unavailable_reasons == (
-        MethodIssueStatus.UNSUPPORTED_MOUNTING,
-        MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT,
-        MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT,
-    )
+    assert [
+        r.code for r in registration_forecast_reasons(net_multi, timezone_name="Europe/Istanbul")
+    ] == [
+        "export_limit_not_known",
+        "no_production_data",
+        "unsupported_mounting",
+        "unsupported_site_equipment",
+    ]
 
     ac_zero = build_registration(
         RegistrationAnswers(
@@ -375,15 +395,23 @@ def test_pure_registration_rules_and_edge_validations() -> None:
         latitude=38.0,
         today=TODAY,
     )
-    assert ac_zero.forecast_unavailable_reasons == (
-        MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION,
-        MethodIssueStatus.MISSING_INVERTER_CAPACITY,
-        MethodIssueStatus.UNSUPPORTED_EXPORT_LIMIT,
+    assert [
+        r.code for r in registration_forecast_reasons(ac_zero, timezone_name="Europe/Istanbul")
+    ] == [
+        "missing_inverter_capacity",
+        "undeclared_array_direction",
+        "no_production_data",
+        "export_limit_zero",
+    ]
+
+    assert (
+        forecast_reasons_for_state(
+            PlantReadinessInput(
+                timezone_name="Europe/Istanbul", measurement_basis="net_export", rows=()
+            )
+        )
+        == ()
     )
-
-    from pyracast.plants.layout import layout_all_refusals
-
-    assert layout_all_refusals((), "net_export") == ()
 
     # Cross-field refusal checks
     invalid_variants: list[dict[str, Any]] = [

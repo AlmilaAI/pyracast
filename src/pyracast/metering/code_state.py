@@ -13,6 +13,7 @@ from pyracast.metering.plant_code_models import (
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
+    PlantCodeProposalQuerySet,
 )
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import Plant
@@ -155,6 +156,21 @@ def allows_manual_selection(proposal: ProposalState) -> bool:
 
 
 @dataclass(frozen=True)
+class MarketCodeReadiness:
+    connection_state: Literal["none", "connected", "held"] = "none"
+    proposal_state: Literal[
+        "none", "checking", "found", "accepted", "not_found", "needs_review"
+    ] = "none"
+
+
+@dataclass(frozen=True)
+class _OwnershipFlags:
+    other_owner: bool
+    competing: bool
+    previous_workspace: bool
+
+
+@dataclass(frozen=True)
 class PlantCodeState:
     connection: ConnectionState
     proposal: ProposalState
@@ -271,7 +287,7 @@ def _proposal_state(
     plant: Plant,
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal | None,
-    ownership: EicOwnership | None,
+    ownership: EicOwnership | _OwnershipFlags | None,
     *,
     as_unaccepted: bool,
 ) -> ProposalState:
@@ -376,9 +392,13 @@ def _proposal_state(
 def _matched_review_reason(
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal,
-    ownership: EicOwnership,
+    ownership: EicOwnership | _OwnershipFlags,
 ) -> ReviewReason | None:
-    if ownership.owner is not None:
+    if isinstance(ownership, EicOwnership):
+        ownership = _OwnershipFlags(
+            ownership.owner is not None, bool(ownership.competing), ownership.previous_workspace
+        )
+    if ownership.other_owner:
         return "owner"
     if not proposal.epias_name.strip():
         return "unnamed"
@@ -552,3 +572,40 @@ def workspace_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantC
         plant, connection, visible_proposal, ownership, as_unaccepted=as_unaccepted
     )
     return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
+
+
+def batched_workspace_code_readiness(plants: Sequence[Plant]) -> dict[int, MarketCodeReadiness]:
+    by_id = {plant.pk: plant for plant in plants}
+    links = {link.plant_id: link for link in EpiasConnection.objects.filter(plant_id__in=by_id)}
+    annotations = PlantCodeProposalQuerySet.ownership_annotations()
+    proposals = (
+        PlantCodeProposal.objects.open()
+        .filter(plant_id__in=by_id)
+        .select_related("verification")
+        .annotate(
+            other_owner=annotations["_other_owner"],
+            competing=annotations["_competing"],
+            last_tenant=annotations["_last_code_tenant"],
+        )
+    )
+    result = {pk: MarketCodeReadiness(_connection_state(links.get(pk)).state) for pk in by_id}
+    for proposal in proposals:
+        pk = proposal.plant_id
+        plant = by_id[pk]
+        link = links.get(pk)
+        if is_hidden_operator_check(link, proposal):
+            continue
+        flags = _OwnershipFlags(
+            proposal.other_owner,
+            proposal.competing,
+            proposal.last_tenant not in (None, plant.region.tenant_id),
+        )
+        # The batch already knows approval. Avoid a query per accepted code.
+        state = _proposal_state(plant, link, proposal, flags, as_unaccepted=True)
+        result[pk] = MarketCodeReadiness(
+            result[pk].connection_state,
+            "accepted"
+            if isinstance(state, FoundProposal) and proposal.accepted_at is not None
+            else state.state,
+        )
+    return result

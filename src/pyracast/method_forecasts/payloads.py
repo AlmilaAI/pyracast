@@ -123,8 +123,19 @@ def figures(
 
 
 def day_diagnostics(day: DayForecast) -> dict[str, object]:
-    return {
-        "method": _json(asdict(day.diagnostics)),
+    method = asdict(day.diagnostics)
+    counts = method.pop("member_meter_counts")
+    result: dict[str, object] = {
+        "method": _json(method),
         "members": [member.value for member in day.members_used],
         "source_counts": Counter(hour.source for hour in day.hours),
     }
+    if day.status in ("short_meter_history", "short_analog_history"):
+        result["history_progress"] = {
+            "stage": day.status,
+            "member_meter_counts": [list(pair) for pair in counts],
+            "daylight_hours": day.diagnostics.analog_history_hours
+            if day.status == "short_analog_history"
+            else None,
+        }
+    return result

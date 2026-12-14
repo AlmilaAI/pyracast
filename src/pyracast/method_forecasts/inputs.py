@@ -36,7 +36,6 @@ from pyracast.plants.measurement_policy import (
 from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import (
     MethodIssue,
-    MethodIssueStatus,
     PlantCapacity,
     PlantMethodFacts,
     active_plant,
@@ -44,6 +43,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 
 from .assemble import (
+    HistoryCoverageRefusal,
     HistoryThresholds,
     StoredWeather,
     assemble_with_weather,
@@ -246,7 +246,7 @@ def history_refusal(
     thresholds: HistoryThresholds,
     *,
     as_of: datetime,
-) -> dict[date, MethodIssueStatus] | None:
+) -> dict[date, HistoryCoverageRefusal] | None:
     if not target_days:
         return None
     first = history_start(site.facts.history_from, site.capacity)
@@ -265,12 +265,9 @@ def history_refusal(
     )
     meter_starts = tuple(row.starts_at for row in rows)
     weather: Iterable[StoredWeather] = _weather(site, as_of, None) if meter_starts else ()
-    refused = assemble_history_refusal(
+    return assemble_history_refusal(
         site.plant, site.slot, first, weather, meter_starts, target_days, thresholds, as_of=as_of
     )
-    if refused is None:
-        return None
-    return {day: MethodIssueStatus(status) for day, status in refused.items()}
 
 
 def prepare(

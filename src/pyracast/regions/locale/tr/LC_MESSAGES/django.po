@@ -1372,8 +1372,11 @@ msgstr "Süresi doldu"
 msgid "Expires"
 msgstr "Son geçerlilik"
 
-msgid "Export limit is zero or not known."
-msgstr "Şebekeye veriş sınırı sıfır veya bilinmiyor."
+msgid "Export limit is not known."
+msgstr "Şebekeye veriş sınırı bilinmiyor."
+
+msgid "Export limit is zero."
+msgstr "Şebekeye veriş sınırı sıfır."
 
 msgid "Failed"
 msgstr "Başarısız"
@@ -1523,11 +1526,63 @@ msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 msgid "From"
 msgstr "Başlangıç"
 
+#, python-format
+msgid "From %(date)s: %(reason)s"
+msgstr "%(date)s tarihinden itibaren: %(reason)s"
+
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"
 
 msgid "From weather data"
 msgstr "Hava verilerinden"
+
+#, python-format
+msgid ""
+"Gathering history (preliminary check, as of %(date)s): up to %(days)s of "
+"%(required_days)s days, %(meter_hours)s of %(required_meter_hours)s hours."
+msgstr ""
+"Geçmiş veriler toplanıyor (ön kontrol, %(date)s itibarıyla): en fazla "
+"%(days)s / %(required_days)s gün, %(meter_hours)s / %(required_meter_hours)s"
+" saat."
+
+#, python-format
+msgid ""
+"Gathering history (preliminary check, as of %(date)s): up to %(days)s of "
+"%(required_days)s days."
+msgstr ""
+"Geçmiş veriler toplanıyor (ön kontrol, %(date)s itibarıyla): en fazla "
+"%(days)s / %(required_days)s gün."
+
+#, python-format
+msgid ""
+"Gathering history (preliminary check, as of %(date)s): up to %(hours)s of "
+"%(required_hours)s daylight hours (%(days)s of %(required_days)s days)."
+msgstr ""
+"Geçmiş veriler toplanıyor (ön kontrol, %(date)s itibarıyla): en fazla "
+"%(hours)s / %(required_hours)s gün ışığı saati (%(days)s / %(required_days)s"
+" gün)."
+
+#, python-format
+msgid ""
+"Gathering history: %(days)s of %(required_days)s days, %(hours)s of "
+"%(required_hours)s daylight hours, as of %(date)s."
+msgstr ""
+"Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
+"%(required_days)s gün, %(hours)s / %(required_hours)s gün ışığı saati."
+
+#, python-format
+msgid ""
+"Gathering history: %(days)s of %(required_days)s days, %(meter_hours)s of "
+"%(required_meter_hours)s hours, as of %(date)s."
+msgstr ""
+"Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
+"%(required_days)s gün, %(meter_hours)s / %(required_meter_hours)s saat."
+
+#, python-format
+msgid "Gathering history: %(days)s of %(required_days)s days, as of %(date)s."
+msgstr ""
+"Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
+"%(required_days)s gün."
 
 msgid "Gathering initial history before first forecast."
 msgstr "İlk tahmin için başlangıç geçmişi toplanıyor."
@@ -1806,9 +1861,6 @@ msgstr "Enlem (°)"
 
 msgid "Layout"
 msgstr "Düzen"
-
-msgid "Layout is not forecast yet."
-msgstr "Düzen henüz tahmin edilmiyor."
 
 msgid "Layout saved."
 msgstr "Düzen kaydedildi."
@@ -2222,6 +2274,36 @@ msgstr "Henüz santral yok. İlk santrali konumu ve kapasitesiyle ekleyin."
 
 msgid "No production collection jobs match this view."
 msgstr "Bu görünümde üretim verisi toplama işi yok."
+
+msgid "No production data yet (checking market code)."
+msgstr "Henüz üretim verisi yok (piyasa kodu kontrol ediliyor)."
+
+msgid "No production data yet (connecting market code)."
+msgstr "Henüz üretim verisi yok (piyasa kodu bağlanıyor)."
+
+msgid "No production data yet (market code awaiting connection)."
+msgstr "Henüz üretim verisi yok (piyasa kodu bağlanmayı bekliyor)."
+
+msgid "No production data yet (market code connection stopped)."
+msgstr "Henüz üretim verisi yok (piyasa kodu bağlantısı durduruldu)."
+
+msgid "No production data yet (market code in review)."
+msgstr "Henüz üretim verisi yok (piyasa kodu incelemede)."
+
+msgid "No production data yet (market code missing)."
+msgstr "Henüz üretim verisi yok (piyasa kodu eksik)."
+
+msgid "No production data yet (market code not found)."
+msgstr "Henüz üretim verisi yok (piyasa kodu bulunamadı)."
+
+msgid "No production data yet (no uploaded file)."
+msgstr "Henüz üretim verisi yok (yüklenmiş dosya yok)."
+
+msgid "No production data yet (waiting for connected meter readings)."
+msgstr "Henüz üretim verisi yok (bağlı sayaç verileri bekleniyor)."
+
+msgid "No production data yet."
+msgstr "Henüz üretim verisi yok."
 
 msgid ""
 "No provider account yet. An account is added with the first plant that uses "
@@ -4719,6 +4801,9 @@ msgstr "%(resource)s görüntülendi"
 
 msgid "Waiting"
 msgstr "Bekliyor"
+
+msgid "Waiting for approval."
+msgstr "Onay bekleniyor."
 
 msgid "Waiting for plant approval."
 msgstr "Santral onayı bekleniyor."

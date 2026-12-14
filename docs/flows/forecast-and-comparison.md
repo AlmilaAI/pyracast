@@ -8,6 +8,9 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   measurement basis: for a past day made before its first daylight, for today and later made at the plant's
   current location. After a measurement-basis switch, earlier-basis live issues no longer qualify, and without
   a matching issue the read answers as when none exists. Reads use one read-only snapshot and call no provider.
+- For a missing current or future forecast, the screen shows the server's ordered prerequisites when
+  available. Layout reasons name the affected row's start date. History progress names the check date and
+  distinguishes preliminary coverage from measured counts. A missing past day keeps its ordinary message.
 - For a past day Automatic picks the day-ahead issue closest to measured production (newest wins a tie), else
   the newest day-ahead issue, and keeps its frozen outage scenario. Today and later show the newest issue with
   full outages and outages of unknown effect recomputed from current reports; a partial outage is already in

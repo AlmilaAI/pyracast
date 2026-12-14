@@ -337,9 +337,10 @@ def _run_morning_schedule(
     ("meter_days", "expected_status"),
     [
         (0, MethodIssueStatus.SHORT_METER_HISTORY),
+        (5, MethodIssueStatus.SHORT_METER_HISTORY),
         (10, MethodIssueStatus.SHORT_ANALOG_HISTORY),
     ],
-    ids=["zero_meter", "ten_days_meter"],
+    ids=["zero_meter", "five_days_meter", "ten_days_meter"],
 )
 def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim_and_late_claim(
     monkeypatch: pytest.MonkeyPatch,
@@ -409,6 +410,53 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     assert [row.target_date for row in rows] == [TODAY, TOMORROW, AFTER]
     assert all(row.status == expected_status for row in rows)
     assert all(row.version == "open-blend-v4" for row in rows)
+    coverage = rows[-1].diagnostics.get("history_coverage")
+    assert coverage is not None
+    assert coverage["stage"] == expected_status
+    assert coverage["covered_daylight_hours"] == (110 if meter_days == 10 else None)
+    assert coverage["member_meter_counts"] == [[meter_days, meter_days * 11]] * len(Member)
+    from django.test import Client
+
+    from pyracast.accounts.models import UserLanguagePreference
+    from tests.support.api import verified_admin
+
+    client = Client()
+    client.force_login(member)
+    base = f"/api/tenants/{plant.region.tenant_id}"
+    reasons = client.get(f"{base}/sites/").json()["results"][0]["plant"]["parameters"][
+        "forecast_reasons"
+    ]
+    if meter_days:
+        assert reasons[0]["progress"] == {
+            "basis": "preliminary",
+            "as_of": TODAY.isoformat(),
+            "meter_days": meter_days,
+            "meter_hours": meter_days * 11,
+            "required_meter_days": 7,
+            "required_meter_hours": 40,
+            "required_daylight_hours": 400,
+            "daylight_hours": 110 if meter_days == 10 else None,
+        }
+        console, operator = verified_admin()
+        for language, text in (
+            ("en", "preliminary check, as of 10 December"),
+            ("tr", "ön kontrol, 10 Aral\u0131k itibar\u0131yla"),
+        ):
+            UserLanguagePreference.objects.update_or_create(
+                user=operator, defaults={"language": language}
+            )
+            assert (
+                text in console.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
+            )
+    else:
+        assert reasons[0]["code"] == "no_production_data"
+    for day in (TODAY - DAY, TODAY, TOMORROW, AFTER):
+        data = client.get(
+            f"{base}/regions/{plant.region_id}/plants/{plant.pk}/forecast/",
+            {"date": day.isoformat()},
+        ).json()
+        assert data["forecast_reasons"] == (reasons if day >= TODAY else [])
+    assert received == []
     checks = list(MethodCheck.objects.filter(job=job).order_by("check_at"))
     assert len(checks) == len(WINDOW) + len(CATCH_UP)
     assert all(check.runs == [] for check in checks)
@@ -483,6 +531,9 @@ def test_catch_up_fetches_and_issues_when_remaining_weather_history_arrives_at_0
     )
     assert [row.target_date for row in issued] == [TODAY, TOMORROW, AFTER]
     assert all(row.status == MethodIssueStatus.ISSUED for row in issued)
+    assert all(
+        {"history_coverage", "history_progress"}.isdisjoint(row.diagnostics) for row in issued
+    )
     assert all(row.version == "open-blend-v4" for row in issued)
 
 

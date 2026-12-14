@@ -1,3 +1,4 @@
+import { reasonFor } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { expect, test, type Page } from "./support/test";
 import {
@@ -143,7 +144,7 @@ function makePlant({
 }: {
     rows: LayoutRow[];
     mountingType: "fixed" | "tracking" | null;
-    forecastUnavailableReason?: Schemas["PlantParametersOutput"]["forecast_unavailable_reason"];
+    forecastUnavailableReason?: Parameters<typeof reasonFor>[0] | null;
     inverterCapacityMw?: number | null;
 }) {
     return {
@@ -152,7 +153,17 @@ function makePlant({
             inverter_capacity_mw: inverterCapacityMw,
             measurement_basis: "net_export" as const,
             mounting_type: mountingType,
-            forecast_unavailable_reason: forecastUnavailableReason,
+            forecast_reasons: forecastUnavailableReason
+                ? [
+                      reasonFor(
+                          forecastUnavailableReason,
+                          rows.find((r) => r.state === "current")?.first_day ??
+                              rows[0]?.first_day ??
+                              "2025-10-01",
+                          {},
+                      ),
+                  ]
+                : [],
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
@@ -312,7 +323,8 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [multiRow],
                 mountingType: null,
-                forecastUnavailableReason: "unsupported_export_limit",
+                forecastUnavailableReason:
+                    "export_limit_below_inverter_capacity",
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -327,8 +339,8 @@ for (const language of ["en", "tr"] as const) {
         const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
         const layout = capacity.locator(".capacity-layout");
         const noticeText = tr
-            ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
-            : "Forecasts are not yet available for this export limit.";
+            ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
+            : "Forecasts are not yet available while the grid export limit is below the inverter capacity.";
 
         await expect(layout).toBeVisible();
         await expect(
@@ -384,7 +396,8 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [zeroExportRow],
                 mountingType: null,
-                forecastUnavailableReason: "unsupported_export_limit",
+                forecastUnavailableReason:
+                    "export_limit_below_inverter_capacity",
                 inverterCapacityMw: 2.5,
             }),
             role: "admin",
@@ -519,7 +532,7 @@ for (const language of ["en", "tr"] as const) {
             plantData: makePlant({
                 rows: [plannedOnlyRow],
                 mountingType: null,
-                forecastUnavailableReason: "unsupported_export_limit",
+                forecastUnavailableReason: "export_limit_zero",
                 inverterCapacityMw: 10,
             }),
             role: "viewer",
@@ -535,14 +548,23 @@ for (const language of ["en", "tr"] as const) {
                 : "Panel layout: not set yet",
             { exact: true },
         );
-        const notice = layout.getByText(
+        const notice = capacity.getByText(
             tr
-                ? "Bu şebekeye veriş sınırı için henüz tahmin yapılmıyor."
-                : "Forecasts are not yet available for this export limit.",
+                ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
+                : "Forecasts are not yet available when the grid export limit is zero.",
             { exact: true },
         );
         await expect(emptyLine).toBeVisible();
         await expect(notice).toBeVisible();
+        await expect(
+            capacity.locator(
+                ".capacity-row + .capacity-layout-forecast-notice",
+            ),
+        ).toHaveText(
+            tr
+                ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
+                : "Forecasts are not yet available when the grid export limit is zero.",
+        );
         const noticeBeforeEmpty = await notice.evaluate(
             (noticeNode, emptyNode) =>
                 Boolean(

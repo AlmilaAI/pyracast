@@ -210,16 +210,22 @@ def _weather_complete(hour: WeatherHour) -> bool:
     )
 
 
-def _member_level_ready(
+@dataclass(frozen=True)
+class HistoryCoverageRefusal:
+    status: Literal["short_meter_history", "short_analog_history"]
+    member_meter_counts: tuple[tuple[int, int], ...]
+    covered_daylight_hours: int | None = None
+
+
+def _covered_counts(
     day_counts: Mapping[date, int], cutoff: date, thresholds: HistoryThresholds
-) -> bool:
-    counted_days = 0
-    counted_hours = 0
-    for day, count in day_counts.items():
-        if day <= cutoff and count >= thresholds.min_day_hours:
-            counted_days += 1
-            counted_hours += count
-    return counted_days >= thresholds.min_meter_days and counted_hours >= thresholds.min_meter_hours
+) -> tuple[int, int]:
+    counts = [
+        count
+        for day, count in day_counts.items()
+        if day <= cutoff and count >= thresholds.min_day_hours
+    ]
+    return len(counts), sum(counts)
 
 
 def history_refusal(
@@ -232,7 +238,7 @@ def history_refusal(
     thresholds: HistoryThresholds,
     *,
     as_of: datetime,
-) -> dict[date, Literal["short_meter_history", "short_analog_history"]] | None:
+) -> dict[date, HistoryCoverageRefusal] | None:
     if not target_days:
         return None
     unique_starts = tuple(sorted({start.astimezone(UTC) for start in meter_starts}))
@@ -254,16 +260,20 @@ def history_refusal(
                     covered_hours_by_day[run.day][hour.start].add(run.member)
             if count:
                 covered_by_member[run.member][run.day] = count
-    refusals: dict[date, Literal["short_meter_history", "short_analog_history"]] = {}
+    refusals: dict[date, HistoryCoverageRefusal] = {}
     for day in target_days:
         cutoff = day - timedelta(days=thresholds.meter_lag_days)
-        ready_members = frozenset(
+        counts = {
+            member: _covered_counts(days, cutoff, thresholds)
+            for member, days in covered_by_member.items()
+        }
+        ready_members = {
             member
-            for member in Member
-            if _member_level_ready(covered_by_member[member], cutoff, thresholds)
-        )
+            for member, (d, h) in counts.items()
+            if d >= thresholds.min_meter_days and h >= thresholds.min_meter_hours
+        }
         if len(ready_members) < thresholds.min_members:
-            refusals[day] = "short_meter_history"
+            refusals[day] = HistoryCoverageRefusal("short_meter_history", tuple(counts.values()))
             continue
         analog_hours = sum(
             1
@@ -273,7 +283,9 @@ def history_refusal(
             if len(members & ready_members) >= thresholds.min_members
         )
         if analog_hours < thresholds.min_history_hours:
-            refusals[day] = "short_analog_history"
+            refusals[day] = HistoryCoverageRefusal(
+                "short_analog_history", tuple(counts.values()), analog_hours
+            )
             continue
         return None
     return refusals
