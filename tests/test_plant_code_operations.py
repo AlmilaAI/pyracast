@@ -9,7 +9,6 @@ from uuid import uuid4
 import httpx
 import pytest
 from allauth.account.models import EmailAddress
-from django.apps import apps
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.test import Client
@@ -187,11 +186,6 @@ def _current_cfg(plant: Plant) -> PlantConfiguration:
     cfg_id = plant.current_configuration_id
     assert cfg_id is not None
     return PlantConfiguration.objects.get(pk=cfg_id)
-
-
-def _proposal_model() -> Any:
-    name = "PlantCodeProposal"
-    return apps.get_model("metering", name)
 
 
 def _plant_url(system: System, plant: Plant) -> str:
@@ -439,7 +433,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
         **{"epias-provider_plant_id": str(PLANT_B.id)},
     )
     assert queued.status_code == 302, queued.content
-    proposals = _proposal_model().objects
+    proposals = PlantCodeProposal.objects
     lease = uuid4()
     expires = NOW + timedelta(minutes=10)
     proposals.filter(pk=proposal_id).update(lease_token=lease, lease_expires_at=expires)
@@ -1097,7 +1091,7 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
     assert conn.enabled is True
     assert not PlantEvent.objects.filter(plant=plant, action="epias_disconnected").exists()
 
-    hidden_proposal = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    hidden_proposal = PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True)
     ws_checking = _get_code(client, system, plant)
     assert ws_checking["connection"]["state"] == "connected"
     assert ws_checking["proposal"] == {"state": "none"}
@@ -1139,7 +1133,7 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
         {"operation": "propose", "code": CODE_A, "expected_version": ws_checking["version"]},
     )
     assert noop.status_code == 200
-    assert _proposal_model().objects.get(pk=hidden_proposal.pk).retired_at is None
+    assert PlantCodeProposal.objects.get(pk=hidden_proposal.pk).retired_at is None
 
     _run_lookup(hidden_proposal.pk, stub)
     assert stub.calls == ["realtime_directory", "settlement_directory"]
@@ -1210,7 +1204,7 @@ def test_p4_non_contradicting_enabled_recheck_retires_and_enriches(
         ).status_code
         == 302
     )
-    prop1 = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    prop1 = PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True)
     _run_lookup(prop1.pk, stub)
     prop1.refresh_from_db()
     assert prop1.resolution == "superseded"
@@ -1227,7 +1221,7 @@ def test_p4_non_contradicting_enabled_recheck_retires_and_enriches(
         ).status_code
         == 302
     )
-    prop2 = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    prop2 = PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True)
     _run_lookup(prop2.pk, stub, now=later)
     prop2.refresh_from_db()
     assert prop2.resolution == "superseded"
@@ -1597,7 +1591,7 @@ def test_p7_roles_visits_demotion_suspension_and_tenant_isolation(
         ).status_code
         == 404
     )
-    assert _proposal_model().objects.get(pk=pid_b).retired_at is None
+    assert PlantCodeProposal.objects.get(pk=pid_b).retired_at is None
 
     _run_lookup(pid_b, stub)
     found = _get_code(admin_client, system, plant)
@@ -1643,7 +1637,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     propose_fields = form_fields(page.content, "epias_propose")
     ordinary = _console_post(console_client, url, propose_fields, **{"epias_propose-eic": CODE_B})
     assert ordinary.status_code == 400
-    assert not _proposal_model().objects.filter(plant=plant, retired_at__isnull=True).exists()
+    assert not PlantCodeProposal.objects.filter(plant=plant, retired_at__isnull=True).exists()
 
     unconfirmed = _console_post(
         console_client, url, propose_fields, **{"epias_propose-eic": MISTYPED_CODE}
@@ -1665,14 +1659,14 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
 
     # Confirm ruling 2 (platform-origin open proposal): Check again retires it replaced.
     page_with_pa_prop = console_client.get(url)
-    pa_prop = _proposal_model().objects.get(plant=plant, retired_at__isnull=True)
+    pa_prop = PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True)
     recheck_ok = _console_post(
         console_client, url, form_fields(page_with_pa_prop.content, "epias_reconnect")
     )
     assert recheck_ok.status_code == 302, recheck_ok.content
     pa_prop.refresh_from_db()
     assert pa_prop.resolution == "replaced"
-    _run_lookup(_proposal_model().objects.get(plant=plant, retired_at__isnull=True).pk, stub)
+    _run_lookup(PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True).pk, stub)
 
     # Confirm ruling 2 (workspace, support_visit, blank origin): Check again refused with E2 text.
     expected_e2_msg = (
@@ -1704,7 +1698,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
             assert pr.status_code == 200
             pid = pr.json()["proposal"]["id"]
             if origin_case == "migrated":
-                _proposal_model().objects.filter(pk=pid).update(
+                PlantCodeProposal.objects.filter(pk=pid).update(
                     proposed_by=None, proposed_at=None, origin=""
                 )
         review_page = console_client.get(url)
@@ -1717,7 +1711,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
         )
         assert refused.status_code == 400
         assert expected_e2_msg in refused.content.decode()
-        assert _proposal_model().objects.get(pk=pid).retired_at is None
+        assert PlantCodeProposal.objects.get(pk=pid).retired_at is None
         st_clean = _get_code(ws_client, system, plant)
         assert (
             _post_code(
@@ -1810,7 +1804,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
         ).status_code
         == 400
     )
-    assert _proposal_model().objects.get(pk=pid_acc).accepted_at is not None
+    assert PlantCodeProposal.objects.get(pk=pid_acc).accepted_at is not None
 
     # Unnamed result: every Connect 409 / refused, console offers Retry only.
     approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
@@ -1830,7 +1824,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     )
     pid_u = pu.json()["proposal"]["id"]
     _run_lookup(pid_u, stub)
-    _proposal_model().objects.filter(pk=pid_u).update(epias_name="")
+    PlantCodeProposal.objects.filter(pk=pid_u).update(epias_name="")
     u_state = _get_code(ws_client, system, plant)
     assert u_state["proposal"] == {"id": pid_u, "code": CODE_B, "state": "needs_review"}
     assert (
@@ -1982,8 +1976,8 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
         ).status_code
         == 302
     )
-    assert _proposal_model().objects.get(pk=pid_b).resolution == "replaced"
-    manual_prop = _proposal_model().objects.get(plant=p1, retired_at__isnull=True)
+    assert PlantCodeProposal.objects.get(pk=pid_b).resolution == "replaced"
+    manual_prop = PlantCodeProposal.objects.get(plant=p1, retired_at__isnull=True)
     _run_lookup(manual_prop.pk, stub)
     page_ready = console_client.get(url1)
     assert PLANT_A.name in page_ready.content.decode()
@@ -2331,7 +2325,7 @@ def test_p10_remove_then_connect_same_or_other_code_including_confirmed_mistyped
         ).status_code
         == 302
     )
-    _run_lookup(_proposal_model().objects.get(plant=plant, retired_at__isnull=True).pk, stub)
+    _run_lookup(PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True).pk, stub)
     st_m = _get_code(client, system, plant)
     assert (
         _post_code(
@@ -2386,7 +2380,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     system, plant = make_plant(monkeypatch, label="p11-1")
     client = _login(system.member)
     _connect_via_api(client, system, plant, CODE_A, stub)
-    orig_proposal = _proposal_model().objects.get(plant=plant, resolution="connected")
+    orig_proposal = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
     cfg_orig = plant.current_configuration_id
 
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -2523,7 +2517,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     # Migrated connection (no recorded acceptance) -> restore -> found, waits for Connect (O3).
     stub.realtime = (PLANT_A, mistyped_plant)
     _connect_via_api(client, system, plant, CODE_A, stub)
-    _proposal_model().objects.filter(plant=plant, resolution="connected").update(
+    PlantCodeProposal.objects.filter(plant=plant, resolution="connected").update(
         accepted_by=None, accepted_at=None, accepted_origin="", accepted_version=""
     )
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -2576,7 +2570,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
         ).status_code
         == 302
     )
-    _run_lookup(_proposal_model().objects.get(plant=plant, retired_at__isnull=True).pk, stub)
+    _run_lookup(PlantCodeProposal.objects.get(plant=plant, retired_at__isnull=True).pk, stub)
     st_m = _get_code(client, system, plant)
     assert (
         _post_code(
@@ -2596,7 +2590,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     assert _get_code(client, system, plant)["proposal"]["code"] == MISTYPED_CODE
 
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    assert _proposal_model().objects.filter(plant=plant, restored_from__isnull=False).exists()
+    assert PlantCodeProposal.objects.filter(plant=plant, restored_from__isnull=False).exists()
     purge_expired(NOW + timedelta(days=31))
     assert not Plant.objects.filter(pk=plant.pk).exists()
 

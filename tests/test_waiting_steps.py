@@ -4,7 +4,6 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from django.apps import apps
 from django.core.management import CommandError, call_command
 from django.urls import reverse
 
@@ -642,31 +641,7 @@ def test_a_plant_whose_reference_compared_other_series_shows_the_reference_step(
     assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(NOW).get(waiting.region_id, ())
 
 
-def _p15_proposal_model() -> Any:
-    for name in ("PlantCodeProposal", "EicLookup"):
-        try:
-            return apps.get_model("metering", name)
-        except LookupError:
-            continue
-    raise AssertionError("No proposal model found")
-
-
-def _p15_make_proposal(plant: Plant, **fields: Any) -> Any:
-    model = _p15_proposal_model()
-    field_names = {f.name for f in model._meta.get_fields()}
-    extra = (
-        {"parameters_revision": plant.parameters_revision}
-        if "parameters_revision" in field_names
-        else {}
-    )
-    return model.objects.create(plant=plant, available_at=NOW, **extra, **fields)
-
-
 def _p15_make_revision(connection: EpiasConnection) -> EpiasConnectionRevision:
-    rev_fields = {f.name for f in EpiasConnectionRevision._meta.get_fields()}
-    extra: dict[str, Any] = (
-        {"code_run_start": connection.revision} if "code_run_start" in rev_fields else {}
-    )
     return EpiasConnectionRevision.objects.create(
         connection=connection,
         revision=connection.revision,
@@ -674,7 +649,7 @@ def _p15_make_revision(connection: EpiasConnection) -> EpiasConnectionRevision:
         provider_plant_id=connection.provider_plant_id,
         eic=connection.eic,
         connected_at=NOW,
-        **extra,
+        code_run_start=connection.revision,
     )
 
 
@@ -696,8 +671,9 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         connected_by=system.admin,
     )
     _p15_make_revision(other_conn)
-    prop = _p15_make_proposal(
-        waiting,
+    prop = PlantCodeProposal.objects.create(
+        plant=waiting,
+        available_at=NOW,
         eic=code_a,
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=71,
@@ -714,8 +690,9 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
 
     # 2. Competing matched proposal on another plant counts both.
     EpiasConnection.objects.filter(pk=other_conn.pk).update(enabled=False, reconnect_required=False)
-    other_prop = _p15_make_proposal(
-        other,
+    other_prop = PlantCodeProposal.objects.create(
+        plant=other,
+        available_at=NOW,
         eic=code_a,
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=71,
@@ -725,28 +702,23 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     assert waiting_count() == 2
 
     # 3. Previous workspace (historical revision on other workspace) still counts waiting.
-    _p15_proposal_model().objects.filter(pk=other_prop.pk).update(
+    PlantCodeProposal.objects.filter(pk=other_prop.pk).update(
         retired_at=NOW, resolution="withdrawn"
     )
     assert listed_regions() == [waiting.region_id]
     assert waiting_count() == 1
 
     # 4. Unnamed matched result counts; queued verification turns it into checking (not counted).
-    _p15_proposal_model().objects.filter(pk=prop.pk).update(retired_at=NOW, resolution="withdrawn")
-    unnamed = _p15_make_proposal(
-        waiting,
+    PlantCodeProposal.objects.filter(pk=prop.pk).update(retired_at=NOW, resolution="withdrawn")
+    unnamed = PlantCodeProposal.objects.create(
+        plant=waiting,
+        available_at=NOW,
         eic=code_b,
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=82,
         epias_name="",
     )
     assert listed_regions() == [waiting.region_id]
-    ver_fields = {f.name for f in EicVerification._meta.get_fields()}
-    ver_extra: dict[str, Any] = (
-        {"parameters_revision": waiting.parameters_revision}
-        if "parameters_revision" in ver_fields
-        else {}
-    )
     ver = EicVerification.objects.create(
         lookup=unnamed,
         action="connect",
@@ -754,14 +726,11 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         provider_plant_id=82,
         operator=system.admin,
         available_at=NOW,
-        **ver_extra,
     )
     assert waiting_count() == 0
     assert listed_regions() == []
     ver.delete()
-    _p15_proposal_model().objects.filter(pk=unnamed.pk).update(
-        retired_at=NOW, resolution="withdrawn"
-    )
+    PlantCodeProposal.objects.filter(pk=unnamed.pk).update(retired_at=NOW, resolution="withdrawn")
 
     # 5. Identity differs on an enabled connection counts; resolution clears all three.
     w_conn = EpiasConnection.objects.create(
@@ -773,8 +742,9 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         connected_by=system.admin,
     )
     _p15_make_revision(w_conn)
-    differs = _p15_make_proposal(
-        waiting,
+    differs = PlantCodeProposal.objects.create(
+        plant=waiting,
+        available_at=NOW,
         eic=code_b,
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=182,
@@ -783,7 +753,7 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     )
     assert listed_regions() == [waiting.region_id]
     assert waiting_count() == 1
-    _p15_proposal_model().objects.filter(pk=differs.pk).update(
+    PlantCodeProposal.objects.filter(pk=differs.pk).update(
         retired_at=NOW, resolution="connected", connected_revision=2
     )
     assert waiting_count() == 0
@@ -791,8 +761,9 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
 
     # 6. Owner appearing while an accepted proposal waits makes it counted.
     EpiasConnection.objects.filter(pk=w_conn.pk).update(enabled=False, reconnect_required=False)
-    acc_prop = _p15_make_proposal(
-        waiting,
+    acc_prop = PlantCodeProposal.objects.create(
+        plant=waiting,
+        available_at=NOW,
         eic=code_c,
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=93,
@@ -808,9 +779,7 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     )
     assert listed_regions() == [waiting.region_id]
     assert waiting_count() == 1
-    _p15_proposal_model().objects.filter(pk=acc_prop.pk).update(
-        retired_at=NOW, resolution="withdrawn"
-    )
+    PlantCodeProposal.objects.filter(pk=acc_prop.pk).update(retired_at=NOW, resolution="withdrawn")
     assert waiting_count() == 0
 
 
