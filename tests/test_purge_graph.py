@@ -684,3 +684,30 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     assert not PlantCodeProposal.objects.exists()
     after = _retained_data()
     assert all(marker not in after for marker in markers)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_purging_a_plant_removes_automatic_replacement_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.method_forecasts.models import RetrospectiveUnit
+    from pyracast.orchestration.reconcile import reconcile
+    from tests.support.method_issues import count_stations
+    from tests.support.retrospective import NOW as PLANNED
+    from tests.support.retrospective import held_issue, retrospective_plant
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
+    held_issue(facts)
+    count_stations(plant, system.admin, PLANNED)
+    reconcile(PLANNED)
+    assert RetrospectiveRequest.objects.count() == 1
+    request = RetrospectiveRequest.objects.get()
+    assert request.actor_id is None
+    request.units.update(status="done", outcome="replaced", finished_at=PLANNED)
+    RetrospectiveRequest.objects.update(status="finished", finished_at=PLANNED)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    assert trash.purge_expired(PLANNED + RETENTION) == {"regions": 1, "plants": 1}
+    assert not RetrospectiveUnit.objects.exists()
+    assert not RetrospectiveRequest.objects.exists()
