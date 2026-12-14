@@ -90,6 +90,20 @@ def first_morning_at(plant: Plant) -> datetime | None:
     )
 
 
+def first_live_issue_day(plant: Plant) -> date | None:
+    return (
+        MethodIssue.objects.filter(
+            plant=plant,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            issued_at__lt=F("cutoff_at"),
+        )
+        .order_by("target_date")
+        .values_list("target_date", flat=True)
+        .first()
+    )
+
+
 def _period(
     plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
 ) -> Period | None:
@@ -108,17 +122,7 @@ def _period(
     )
     first_job = first_morning_at(plant)
     boundary = facts.recorded_at if first_job is None else first_job
-    first_issue = (
-        MethodIssue.objects.filter(
-            plant=plant,
-            origin=MethodIssueOrigin.LIVE,
-            status=MethodIssueStatus.ISSUED,
-            issued_at__lt=F("cutoff_at"),
-        )
-        .order_by("target_date")
-        .values_list("target_date", flat=True)
-        .first()
-    )
+    first_issue = first_live_issue_day(plant)
     today = now.astimezone(zone).date()
     last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
     if first_issue is not None:
@@ -214,6 +218,20 @@ def _open_request_conflict() -> ConflictError:
     )
 
 
+def _create_request(request: RetrospectiveRequest, slots: tuple[Slot, ...]) -> RetrospectiveRequest:
+    held = _held_keys(request.plant, request.first_day, request.last_day)
+    if all(slot in held for slot in slots):
+        if RetrospectiveRequest.objects.filter(
+            plant=request.plant, status=RequestStatus.OPEN
+        ).exists():
+            raise _open_request_conflict()
+        request.status = RequestStatus.FINISHED
+        request.finished_at = request.created_at
+    request.save(force_insert=True)
+    RetrospectiveUnit.objects.bulk_create([_new_unit(request, slot, held) for slot in slots])
+    return request
+
+
 def start_retrospective(
     actor: User,
     region_id: int,
@@ -250,16 +268,7 @@ def start_retrospective(
                     details={"expected_facts": facts.pk, "expected_capacity": capacity.pk},
                 )
             slots = _requested_slots(selection.period, first, last, times)
-            held = _held_keys(plant, first, last)
-            finished = all(slot in held for slot in slots)
-            if (
-                finished
-                and RetrospectiveRequest.objects.filter(
-                    plant=plant, status=RequestStatus.OPEN
-                ).exists()
-            ):
-                raise _open_request_conflict()
-            request = RetrospectiveRequest.objects.create(
+            request = RetrospectiveRequest(
                 plant=plant,
                 facts=facts,
                 capacity=capacity,
@@ -268,13 +277,8 @@ def start_retrospective(
                 last_day=last,
                 times=list(times),
                 created_at=now,
-                status=RequestStatus.FINISHED if finished else RequestStatus.OPEN,
-                finished_at=now if finished else None,
             )
-            RetrospectiveUnit.objects.bulk_create(
-                [_new_unit(request, slot, held) for slot in slots]
-            )
-            return request
+            return _create_request(request, slots)
     except IntegrityError as error:
         if violated_constraint(error) == OPEN_REQUEST_CONSTRAINT:
             raise _open_request_conflict() from error
