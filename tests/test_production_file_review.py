@@ -260,11 +260,28 @@ def test_polar_night_has_no_offset_and_only_zero_solar_production() -> None:
 
 def test_semicolon_rows_refuse_ambiguous_grouping_only() -> None:
     result = review(
-        b"time;kW\n2026-05-01 11:00;850\n2026-05-01 12:00;12.345\n2026-05-01 13:00;1.234,56\n",
+        b"time;kW\n2026-05-01 11:00;850\n2026-05-01 12:00;12.345\n"
+        b"2026-05-01 13:00;1.234,56\n2026-05-01 14:00;0.250\n",
         timestamp_edge="start",
     )
-    assert [r.energy_mwh for r in result.rows] == [0.85, 1.23456]
+    assert [r.energy_mwh for r in result.rows] == [0.85, 1.23456, 0.00025]
     assert [(r.record.number, r.reason) for r in result.refused] == [(3, "unreadable_value")]
+
+
+def test_workbook_distinguishes_grouped_text_from_numeric_cells() -> None:
+    book = Workbook()
+    sheet = book.create_sheet("Meter")
+    sheet.append(["Time", "kW"])
+    for hour, value in enumerate([12.345, "12.345", "1.234,56", "850,5", "0.250", 850], 10):
+        sheet.append([datetime(2026, 5, 1, hour), value])
+    buffer = BytesIO()
+    book.save(buffer)
+
+    result = review(buffer.getvalue(), "xlsx", timestamp_edge="start")
+
+    assert [(r.record.number, r.reason) for r in result.refused] == [(3, "unreadable_value")]
+    assert [r.energy_mwh for r in result.rows] == [0.012345, 1.23456, 0.8505, 0.00025, 0.85]
+    assert result.review["column_options"][0]["samples"] == ["12.345", "1.234,56", "850,5"]
 
 
 def test_low_output_keeps_the_named_power_unit_available() -> None:

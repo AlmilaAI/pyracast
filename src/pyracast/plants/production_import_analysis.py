@@ -98,9 +98,9 @@ def _stamps(
     spans = set()
     for record in table.rows:
         try:
-            stamp = timestamp(record.cells[first], zone)
+            stamp = timestamp(record.text(first), zone)
             if last is not None:
-                finish = timestamp(record.cells[last], zone)
+                finish = timestamp(record.text(last), zone)
                 duration = finish - stamp
                 if duration not in {n * MINUTE for n in SUPPORTED_INTERVAL_MINUTES}:
                     raise FileRefused("unsupported_interval")
@@ -164,11 +164,11 @@ def _option(
     samples: list[str] = []
     count = 0
     for record, stamp in zip(table.rows, times, strict=True):
-        raw = record.cells[index]
         try:
-            value = float(number(raw, table.decimal_comma))
+            value = float(number(record.cells[index], table.decimal_comma))
         except RowRefusedError:
             continue
+        raw = record.text(index)
         count += 1
         if len(samples) < 3:
             samples.append(raw)
@@ -222,11 +222,11 @@ def _quality(record: Record, keys: list[str]) -> tuple[str, str]:
     quality = "valid"
     source = "meter"
     if "quality" in keys:
-        quality = QUALITIES.get(record.cells[keys.index("quality")].strip().lower(), "")
+        quality = QUALITIES.get(record.text(keys.index("quality")).strip().lower(), "")
         if quality == "mixed":
             raise RowRefusedError("mixed_status")
     if "source" in keys:
-        source = unguarded(record.cells[keys.index("source")]).strip()
+        source = unguarded(record.text(keys.index("source"))).strip()
     if not quality or not source or len(source) > 200:
         raise RowRefusedError("invalid_status_or_source")
     return quality, source
@@ -249,8 +249,8 @@ def _readings(
     groups: dict[datetime, list[Reading]] = defaultdict(list)
     supplied = set()
     for record, stamp in zip(table.rows, times, strict=True):
-        raw = record.cells[index]
-        label = record.cells[first]
+        raw = record.text(index)
+        label = record.text(first)
         try:
             if isinstance(stamp, str):
                 raise RowRefusedError(stamp)
@@ -269,7 +269,7 @@ def _readings(
                 raise RowRefusedError("uncovered_capacity_date")
             supplied.add(start)
             quality, source = _quality(record, keys)
-            value = interval_energy(number(raw, table.decimal_comma), unit, minutes)
+            value = interval_energy(number(record.cells[index], table.decimal_comma), unit, minutes)
             groups[start].append(
                 Reading(
                     record,

@@ -69,11 +69,17 @@ class RowRefusedError(ValueError):
     pass
 
 
+type Cell = str | int | float
+
+
 @dataclass(frozen=True, slots=True)
 class Record:
     sheet: str
     number: int
-    cells: tuple[str, ...]
+    cells: tuple[Cell, ...]
+
+    def text(self, index: int) -> str:
+        return str(self.cells[index])
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,11 +109,12 @@ def unguarded(value: str) -> str:
     return value
 
 
-def number(value: str, decimal_comma: bool) -> Decimal:
-    value = value.strip()
+def number(cell: Cell, decimal_comma: bool) -> Decimal:
+    decimal_comma = decimal_comma and isinstance(cell, str)
+    value = str(cell).strip()
     if value.startswith("="):
         raise RowRefusedError("formula_cell")
-    if decimal_comma and re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", value):
+    if decimal_comma and re.fullmatch(r"[+-]?[1-9]\d{0,2}(?:\.\d{3})+", value):
         raise RowRefusedError("unreadable_value")
     if decimal_comma and "," in value:
         if not re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+", value):
@@ -151,7 +158,7 @@ def _checked_rows(rows: Iterable[tuple[int, Iterable[Any]]], sheet: str) -> Iter
     for n, row in rows:
         if n > MAX_IMPORT_ROWS + 1:
             raise FileRefused("file_limits")
-        cells: list[str] = []
+        cells: list[Cell] = []
         for cell in row:
             if isinstance(cell, datetime):
                 rounded = (cell + timedelta(seconds=30)).replace(second=0, microsecond=0)
@@ -160,8 +167,8 @@ def _checked_rows(rows: Iterable[tuple[int, Iterable[Any]]], sheet: str) -> Iter
             value = "" if cell is None else str(cell)
             if len(cells) >= MAX_IMPORT_COLUMNS or len(value) > MAX_CELL_CHARS or "\0" in value:
                 raise FileRefused("file_limits")
-            cells.append(value)
-        while cells and not cells[-1].strip():
+            cells.append(cell if isinstance(cell, int | float) else value)
+        while cells and not str(cells[-1]).strip():
             cells.pop()
         if cells:
             yield Record(sheet, n, tuple(cells))
@@ -209,7 +216,7 @@ def _combine(sheets: Iterable[Iterator[Record]], decimal_comma: bool) -> Table:
         first = next(sheet, None)
         if first is None:
             continue
-        header = tuple(c.strip() for c in first.cells)
+        header = tuple(str(c).strip() for c in first.cells)
         normalized = tuple(c.casefold() for c in header)
         if (
             len(set(normalized)) != len(header)
@@ -241,7 +248,7 @@ def read_file(data: bytes, file_format: str) -> Table:
             delimiter = ";" if first.count(";") > first.count(",") else ","
             return _combine([_checked_rows(_csv_rows(text, delimiter), "CSV")], delimiter == ";")
         with closing(_workbook(data)) as sheets:
-            return _combine(sheets, False)
+            return _combine(sheets, decimal_comma=True)
     except FileRefused:
         raise
     except (

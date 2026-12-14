@@ -36,8 +36,10 @@ The plants application owns entered values and file imports.
 
 - A workspace administrator uploads one CSV or Excel (.xlsx) file per plant at a time. The worker
   reads it all before writing. Times must match plant-local time. Explicit matching offsets can
-  distinguish repeated hours. Ambiguous numbers are refused. Interval energy or mean power converts
-  to MWh at entered-value precision. Review resolves uncertain columns, timestamp edges and units,
+  distinguish repeated hours. Semicolon CSV and Excel text accept decimal commas and unambiguous
+  decimal points such as `0.250`. They refuse `12.345` because the point could group thousands.
+  Numeric Excel cells keep their value. Interval energy or mean power converts to MWh at
+  entered-value precision. Review resolves uncertain columns, timestamp edges and units,
   keeping plausible named units available even at low output. A conflicting meter point stops import.
   English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
 - Each local day uses dated capacity. Zero permitted export throughout stops export imports. On
