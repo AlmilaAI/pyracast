@@ -812,3 +812,22 @@ test("a return checks the current revision and respects support editing", async 
         await page.unrouteAll({ behavior: "wait" });
     }
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`the pending link names the visible action and record in ${language}`, async ({
+        page,
+    }) => {
+        const data = await site(page, "viewer", language);
+        data.pending = true;
+        await page.goto(forecast);
+        const en = language === "en";
+        const region = group(page, en ? question : "Açık kayıp kayıtları");
+        await expect(region.getByRole("link")).toHaveAccessibleName(
+            en
+                ? "Waiting for approval: view the change request for Panel repair"
+                : "Onay bekliyor · Görüntüle (Panel repair)",
+        );
+        await expect(region.getByRole("button")).toHaveCount(0);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+}
