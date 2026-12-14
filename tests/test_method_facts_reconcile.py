@@ -242,12 +242,14 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
 
-    # Tracker at .004 rounding boundary -> cell (39.00, 35.00), earliest free run beats later paid.
+    # The earlier free run must not supply paid facts.
     _, _, _, tracker_region, tracker = _make_site(
         latitude=39.004, longitude=35.004, first_day=date(2025, 1, 1), label="tracker"
     )
-    earliest = _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
-    _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
+    _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
+    earliest = _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
+
+    assert proposed_facts(tracker, now.date()).source_run_id == earliest.pk
 
     # Declared fixed roof at .005 boundary -> cell (39.01, 35.01), fetched_at tie broken by pk.
     _, _, _, roof_region, roof = _make_site(
@@ -276,7 +278,7 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
     _run_phase("reconcile", now)
 
     tracker_facts = PlantMethodFacts.objects.get(plant=tracker, revision=1)
-    assert tracker_facts.altitude_m == 812.0
+    assert tracker_facts.altitude_m == 850.0
     assert tracker_facts.history_from == date(2025, 12, 10)
     assert (tracker_facts.latitude, tracker_facts.longitude) == (
         tracker_region.latitude,

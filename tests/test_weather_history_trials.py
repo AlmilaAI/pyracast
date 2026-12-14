@@ -1155,3 +1155,126 @@ def test_reconcile_does_not_save_a_load_when_quiet_time_ends_during_its_quote(
     weather.clock.now = AS_OF
     load = _load(weather, plant)
     assert load.planned == 1
+
+
+def _irradiance_gap(request: httpx.Request, *, wind: bool) -> httpx.Response:
+    data = weather_answer(request).json()
+    for name, values in data["hourly"].items():
+        if name != "time" and not (wind and name.startswith("wind_speed")):
+            data["hourly"][name] = [None] * len(values)
+    return httpx.Response(200, json=data)
+
+
+@pytest.mark.parametrize("wind", [False, True])
+def test_unusable_trial_keeps_the_alarm_and_defers_the_named_run(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, wind: bool
+) -> None:
+    plant, load, keys = _trip(weather, monkeypatch)
+    now = weather.clock.now
+    weather.answer = lambda request: _irradiance_gap(request, wind=wind)
+    weather.slice(load.pk)
+    assert _sent(weather) == keys[:1]
+    assert _held_for(plant, keys[0]).count() == 1
+    assert _breaker(load) == (20, now + HOUR)
+    assert _alarm(weather) == 1
+    assert _pinned(load, weather) == keys[1:]
+    assert (
+        _receipt_rows(plant)
+        .filter(model=keys[0].model, first_hour=keys[0].first_hour, recorded_at=now)
+        .exists()
+    )
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+@pytest.mark.parametrize("wind", [False, True])
+def test_occupied_unusable_weather_is_neither_ready_nor_immediately_buyable(
+    weather: WeatherScenario, fixed: bool, wind: bool
+) -> None:
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+
+    first = date(2026, 4, 3) if fixed else FIRST_DAY
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(first), "fixed_24h") if fixed else _keys(1)[0]
+    plant = _plant(weather, [key], first=first)
+    load = _load(weather, plant)
+    before = quote_weather_history(plant, weather.clock.now)
+    weather.answer = lambda request: _irradiance_gap(request, wind=wind)
+    weather.slice(load.pk)
+    after = quote_weather_history(plant, weather.clock.now)
+    assert _sent(weather) == [key]
+    assert after.planned == 0
+    assert after.ready == before.ready
+    assert after.awaiting_recheck == int(not fixed)
+    assert _receipt_rows(plant).count() == int(not fixed)
+    weather.reconcile()
+    assert weather.publish() == []
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_history_needs_no_purchase_when_two_young_versions_cover_opposite_days(
+    weather: WeatherScenario, reverse: bool
+) -> None:
+    from pyracast.hosted_weather.fetching import fetch_history_item
+    from pyracast.hosted_weather.store import store_series
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+    from pyracast.openmeteo.access import configured_access
+    from tests.support.hosted_weather import POINT
+
+    key = _keys(1)[0]
+    item = _history_item(key)
+    plant = _plant(weather, [key])
+    load = _load(weather, plant)
+    for version, index in enumerate((10, 34) if reverse else (34, 10), 1):
+
+        def answer(request: httpx.Request, index: int = index) -> httpx.Response:
+            data = weather_answer(request).json()
+            data["hourly"]["direct_normal_irradiance"][index] = None
+            return httpx.Response(200, json=data)
+
+        at = key.first_hour + (6 + version) * HOUR
+
+        def clock(at: datetime = at) -> datetime:
+            return at
+
+        series = fetch_history_item(
+            item,
+            configured_access(),
+            POINT,
+            now=clock,
+            transport=httpx.MockTransport(answer),
+        )
+        assert store_series(item, series, POINT, version=version) == "stored"
+    quote = quote_weather_history(plant, weather.clock.now)
+    assert quote.keys == ()
+    assert quote.ready == quote.total
+    token = uuid4()
+    WeatherHistoryLoad.objects.filter(pk=load.pk).update(
+        status="loading", lease_token=token, lease_expires_at=AS_OF + LEASE
+    )
+    assert (
+        reservations.reserve_weather_call(load.pk, token, item, now=lambda: AS_OF)
+        == ReservationDecision.SKIP
+    )
+    weather.clock.advance(LEASE + SECOND)
+    weather.deliver(load.pk)
+    assert _sent(weather) == []
+    _assert_charges(weather, load, total=0)
+
+
+def test_late_lower_weather_id_invalidates_an_idle_history_plan(weather: WeatherScenario) -> None:
+    from tests.support.concurrency import behind_open_transaction
+
+    plant = _plant(weather, [])
+    lower = WeatherKey(Model.ICON_GLOBAL, midnight(FIRST_DAY - 4 * DAY))
+    higher = WeatherKey(Model.ICON_GLOBAL, midnight(FIRST_DAY - 3 * DAY))
+
+    def plan() -> object:
+        seed_held(plant, [higher])
+        planner.reconcile_weather_history(AS_OF)
+        return planner._planner.no_work[plant.pk]
+
+    _, cached = behind_open_transaction(
+        lambda: seed_held(plant, [lower]), plan, expect_waiter="returns"
+    )
+    assert _held_for(plant, lower).get().pk < _held_for(plant, higher).get().pk
+    planner.reconcile_weather_history(AS_OF)
+    assert planner._planner.no_work[plant.pk] != cached

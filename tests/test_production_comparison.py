@@ -378,3 +378,14 @@ def test_comparison_keeps_a_measured_total_that_rounds_to_zero(
     [day] = answer["days"]
     assert day["measured_energy_mwh"] == 0
     assert answer["daily_mae_mwh"] == day["predicted_energy_mwh"]
+
+
+def test_plan_replay_requires_the_pinned_target_weather(series_reads: SeriesReads) -> None:
+    from tests.support.invariants import stored_again
+    from tests.support.series_reads import retrospective_plan_issue
+
+    row = retrospective_plan_issue(series_reads, -1, time(8, 40))
+    ids = {row.pk}
+    assert verified_plan_replays(row.plant_id, ids) == {row.pk: True}
+    stored_again(row, inputs={**row.inputs, "weather_ids": []})
+    assert verified_plan_replays(row.plant_id, ids) == {}

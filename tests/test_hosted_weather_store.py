@@ -434,3 +434,29 @@ def test_storage_propagates_other_database_constraint_failures(
             POINT,
         )
     assert not HostedRun.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("models", "gfs_global"),
+        ("latitude", "-0.0"),
+        ("latitude", "40.0049996"),
+        ("cell_selection", "nearest"),
+        ("elevation", "1000"),
+        ("wind_speed_unit", "kmh"),
+    ],
+)
+def test_wire_contract_rejects_ambiguous_or_altered_parameters(
+    single_run: tuple[HistoryItem, ModelSeries], key: str, value: str
+) -> None:
+    from pyracast.hosted_weather.store import SeriesMismatch, store_series
+
+    item, series = single_run
+    record = series.requests[0]
+    kept = tuple(pair for pair in record.params if key == "models" or pair[0] != key)
+    altered = replace(record, params=((key, value), *kept))
+    point = Point(float(value), POINT.longitude) if key == "latitude" else POINT
+    with pytest.raises(SeriesMismatch):
+        store_series(item, replace(series, requests=(altered,)), point)
