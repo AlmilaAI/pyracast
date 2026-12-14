@@ -3,14 +3,13 @@ from typing import Literal, Self, TypedDict
 from django.apps import apps
 from django.conf import settings
 from django.db import connection, models
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
 from pyracast.metering.market_calls import MarketCall
 from pyracast.plants.events import DisconnectCause
-from pyracast.plants.models import active_plant
 
 EIC_LOCK_SPACE = 0x50594549
 
@@ -76,33 +75,20 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
         return self.filter(retired_at__isnull=True)
 
     @staticmethod
-    def ownership_annotations() -> dict[str, Exists | Subquery]:
+    def other_owner() -> Exists:
         connection_model = apps.get_model("metering", "EpiasConnection")
-        revision_model = apps.get_model("metering", "EpiasConnectionRevision")
-        live_code = Q(enabled=True) | Q(reconnect_required=True)
-        own_live = connection_model.objects.filter(
-            live_code,
-            plant_id=OuterRef("plant_id"),
-            eic=OuterRef("eic"),
-        )
-        other_owner = Exists(
-            connection_model.objects.filter(live_code, eic=OuterRef("eic")).exclude(
-                plant_id=OuterRef("plant_id")
-            )
-        )
-        competing = Exists(
-            PlantCodeProposal.objects.filter(
-                active_plant("plant__"),
-                retired_at__isnull=True,
-                manual_only=False,
-                outcome=LookupOutcome.MATCHED,
-                eic=OuterRef("eic"),
+        return Exists(
+            connection_model.objects.filter(
+                Q(enabled=True) | Q(reconnect_required=True), eic=OuterRef("eic")
             ).exclude(plant_id=OuterRef("plant_id"))
         )
-        last_tenant = Subquery(
-            revision_model.objects.filter(eic=OuterRef("eic"))
-            .order_by("-pk")
-            .values("connection__plant__region__tenant_id")[:1]
+
+    def needs_review(self) -> Self:
+        connection_model = apps.get_model("metering", "EpiasConnection")
+        own_live = connection_model.objects.filter(
+            Q(enabled=True) | Q(reconnect_required=True),
+            plant_id=OuterRef("plant_id"),
+            eic=OuterRef("eic"),
         )
         rt_differs = Exists(own_live.exclude(provider_plant_id=OuterRef("provider_plant_id")))
         st_differs = Exists(
@@ -118,32 +104,22 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
                 disconnect_cause=DisconnectCause.OPERATOR,
             )
         )
-        return dict(
-            _other_owner=other_owner,
-            _competing=competing,
-            _last_code_tenant=last_tenant,
-            _rt_differs=rt_differs,
-            _st_differs=st_differs,
-            _stopped=stopped,
-        )
-
-    def needs_review(self) -> Self:
         matched_review = Q(outcome=LookupOutcome.MATCHED) & (
-            Q(epias_name="")
+            Q(epias_name__regex=r"^\s*$")
             | Q(operator_verified=True)
             | Q(_other_owner=True)
-            | Q(_competing=True)
             | Q(_rt_differs=True)
             | (Q(settlement_plant_id__isnull=False) & Q(_st_differs=True))
             | Q(_stopped=True)
-            | (
-                Q(_last_code_tenant__isnull=False)
-                & ~Q(_last_code_tenant=F("plant__region__tenant_id"))
-            )
         )
         return (
             self.filter(verification__isnull=True)
-            .alias(**self.ownership_annotations())
+            .alias(
+                _other_owner=self.other_owner(),
+                _rt_differs=rt_differs,
+                _st_differs=st_differs,
+                _stopped=stopped,
+            )
             .filter(
                 Q(
                     outcome__in=(

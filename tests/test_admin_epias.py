@@ -13,11 +13,12 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import strip_tags
+from django.utils.translation import override
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Membership
+from pyracast.accounts.models import Membership, UserLanguagePreference
 from pyracast.connections.models import SiteBinding
 from pyracast.epias import (
     CREDENTIALS_MISSING,
@@ -43,6 +44,7 @@ from pyracast.metering.models import (
 from pyracast.metering.plant_codes import propose_code
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
+from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantEvent
@@ -53,9 +55,11 @@ from pyracast.plants.production_changes import (
     ProductionChange,
     change_production,
 )
+from pyracast.platform_admin.read_models import waiting_step_actions
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
+from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant, saved_actuals
 from tests.support.production_files import import_file
@@ -797,7 +801,7 @@ def _archive_day(
 
 
 @pytest.mark.parametrize("owner_connected", [True, False], ids=["owned", "also-declared"])
-def test_console_links_the_other_eic_claimant_and_limits_recovery(
+def test_console_links_only_the_plant_holding_the_code(
     monkeypatch: pytest.MonkeyPatch, owner_connected: bool
 ) -> None:
     system, plant = _console_plant(monkeypatch, approved=True, eic=CONSOLE_EIC)
@@ -841,13 +845,15 @@ def test_console_links_the_other_eic_claimant_and_limits_recovery(
         )
     html = unescape(client.get(url).content.decode())
     other_url = reverse("admin:workspace_plant", args=(other_region.pk,))
-    assert f'href="{other_url}">Other array</a>' in html
     if owner_connected:
+        assert f'href="{other_url}">Other array</a>' in html
         assert "EIC connected to another plant:" in html
         assert not _production_controls(html)
     else:
-        assert "EIC also declared for:" in html
-        assert _production_controls(html) == ["epias_connect_proposal"]
+        assert f"EIC matched: {PROVIDER_PLANT.name}" in html
+        assert "EIC also declared for:" not in html
+        assert other_url not in html
+        assert not _production_controls(html)
 
 
 def test_console_reviews_conflicting_verified_identity_without_changing_the_feed(
@@ -1137,3 +1143,60 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     assert client.post(url, confirm_fields).status_code == 302
     connection.refresh_from_db()
     assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 888)
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("other", ["proposal", "released"])
+def test_only_local_ambiguity_needs_a_console_decision(
+    monkeypatch: pytest.MonkeyPatch, language: str, other: str
+) -> None:
+    _, a = make_plant(monkeypatch, label="north", eic=CONSOLE_EIC)
+    system, b = make_plant(monkeypatch, label="south", eic=CONSOLE_EIC)
+    _, third = make_plant(monkeypatch, label="west", eic=CONSOLE_EIC)
+    PlantCodeProposal.objects.filter(plant__in=(a, b)).update(
+        outcome="matched",
+        provider_plant_id=PROVIDER_PLANT.id,
+        epias_name=PROVIDER_PLANT.name,
+        looked_up_at=NOW,
+    )
+    if other == "released":
+        attach(monkeypatch, b, system.admin, NOW)
+        release(monkeypatch, b, system.admin, NOW)
+    PlantCodeProposal.objects.filter(plant=third).update(
+        outcome="ambiguous",
+        looked_up_at=NOW,
+        candidates=[
+            {"directory": "realtime", "id": identifier, "name": name}
+            for identifier, name in ((7, "West one"), (8, "West two"))
+        ],
+    )
+    client, operator = verified_admin()
+    UserLanguagePreference.objects.create(user=operator, language=language)
+    url = reverse("admin:workspace_plant", args=(a.region_id,))
+    html = unescape(client.get(url).content.decode())
+    turkish = language == "tr"
+    matched = "EIC eşleşti" if turkish else "EIC matched"
+    assert f"{matched}: {PROVIDER_PLANT.name}" in html
+    assert (
+        "EIC başka santralde de bildirildi:" if turkish else "EIC also declared for:"
+    ) not in html
+    assert (
+        "Önceki bağlant\u0131y\u0131 kontrol edin" if turkish else "Review previous connection"
+    ) not in html
+    assert reverse("admin:workspace_plant", args=(b.region_id,)) not in html
+    assert b.name not in html
+    assert "epias_connect_proposal" not in html
+    refusal = _confirm_verified(client, url, a)
+    assert refusal.status_code == 400
+    assert not EpiasConnection.objects.filter(plant=a).exists()
+    assert plant_code_state(a).proposal.state == "found"
+    if other == "proposal":
+        assert plant_code_state(b).proposal.state == "found"
+    third_url = reverse("admin:workspace_plant", args=(third.region_id,))
+    ambiguous = "EIC birden çok santralle eşleşti" if turkish else "EIC matches several plants"
+    assert ambiguous in client.get(third_url).content.decode()
+    with override(language):
+        assert waiting_steps(NOW) == {third.region_id: (WaitingStep.PLANT_CODE_UNRESOLVED,)}
+        (link,) = waiting_step_actions(NOW)[third.region_id]
+        assert link.label == ("Santral kodunu kontrol edin" if turkish else "Check the plant code")
+        assert link.url == f"{third_url}#production-data-title"
