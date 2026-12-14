@@ -162,6 +162,7 @@ KEPT = {
     "plants.Plant.automatic_calibration_enabled_by": HISTORY,
     "plants.PlantSubmission.submitted_by": HISTORY,
     "plants.PlantConfiguration.created_by": HISTORY,
+    "plants.ProductionImportJob.actor": HISTORY,
     "plants.ProductionImport.imported_by": HISTORY,
     "plants.ProductionObservation.recorded_by": HISTORY,
     "plants.PlantProductionPlan.recorded_by": HISTORY,

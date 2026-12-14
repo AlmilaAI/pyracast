@@ -1,62 +1,77 @@
 # Production values
 
-Measured production and its CSV files: `src/pyracast/plants/` owns the values, `web/src/lib/csv.ts` the files.
+The plants application owns entered values and file imports.
 
 ## Which value counts
-- Entered values belong to their plant, measurement basis (`ProductionObservation.measurement_basis`), and
-  code run (`PlantConfiguration.code_run`), not to a single technical configuration. Re-approving a plant
-  without changing its measurement basis or code run keeps every entered value active, editable and read by
-  the same rule across the production screen, calibration, outage detection and the forecast method (including
-  half-hour pairs saved across re-approvals of the same basis and run).
-- A current entered value of the active basis and code run hides overlapping provider meter hours; an eligible
-  pre-meter entry (`code_run == 0`) on the same basis counts where the active run has no non-reverted entry,
-  masks provider hours and is overridden by new corrections under the run (never superseded across runs or
-  across bases, which the database refuses). Values of another code run never count or block edits; values
-  of another measurement basis stay stored and appear read-only beside their overlapping intervals under that
-  basis's name, never entering totals, edits, calibration, outage detection or forecast training.
-- Otherwise, only when the plant's current measurement basis is `net_export` with an enabled EPİAŞ connection,
-  provider readings (both realtime and settlement) come only from the current meter period, with settlement
-  (UEVM) winning over real-time; a renumbered ID of the same code hides older provider readings until backfill
-  completes while keeping entered values. Switching away from `net_export` stops EPİAŞ readings from entering
-  totals, training, scores or eligibility checks even if an old connection remains enabled.
-- Of the answers stored for one meter day and kind, the newest that carries a reading counts; an answer
-  without one is kept as a record of the attempt and never hides an earlier reading, while a later answer
-  with readings, zeros included, replaces it (`src/pyracast/plants/measurements.py`).
-- A recorded outage marks an overlapped valid value as an outage.
-- Production views, calibration, outage detection and new forecast runs share one manual-observation reader
-  rule (`src/pyracast/plants/observations.py`, `MEASUREMENT_POLICY` v3), while recorded legacy forecast issues
-  and calibration runs keep their pinned v2 selection rule for replay (`src/pyracast/plants/measurements.py`).
+
+- Entered values belong to a plant, measurement basis and code run. Re-approval with both unchanged
+  preserves edits and readings, including half-hour pairs spanning configurations. Other runs neither
+  count nor block edits. Overlapping values from another basis appear read-only under that basis's
+  name and never enter calculations.
+- A current entry hides overlapping provider hours. A pre-meter entry (`code_run == 0`) on the same
+  basis applies where the active run has no non-reverted entry. It also masks provider hours.
+  Corrections take precedence without superseding revisions across runs or bases.
+- Only `net_export` with an enabled EPİAŞ connection uses provider readings, including for training,
+  scores and eligibility. Only the current meter period counts. Settlement (UEVM) outranks real-time.
+  Renumbering the same code hides older provider readings until backfill, preserving entered values.
+- For each meter day and kind, the newest answer carrying readings wins, including zeros.
+  Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
+  as outages.
+- Production, calibration, outage detection and new forecasts share the v3 observation policy.
+  Legacy forecast and calibration replay keeps the recorded policy.
 
 ## Entering and correcting values
-- Every save appends a revision that records the acting user and never changes a stored one. Removing an
-  entered value writes a reverted revision, so the interval falls back to any eligible pre-meter entry, the meter
-  reading or missing. A write against an earlier configuration of the same measurement basis and code run
-  resolves to the current configuration; a basis or code-run change refuses the write.
-- A change names the revision it was made from; any other current revision refuses the whole batch. Removing an
-  entered value also names its displayed post-undo outcome token (`expected_revert_token`), refusing the batch
-  if the underlying post-undo effective outcome changed while preserving replay of an already-applied direct
-  write. Multi-row batches that include removals preview their combined post-undo outcomes and tokens from one
-  snapshot before submission. A retry of an applied direct batch answers as the first call did, and a batch
-  mixing applied and new changes is refused; new member change requests require each submitted revision to stay
-  current and removable while exact proposal retries return the original request by idempotency key. Pending
-  production change requests stay approvable across same-basis, same-code-run re-approvals and are refused or
-  invalidated when the basis or code run changes.
-- Mean power above `pyracast.plants.production_changes.PLAUSIBLE_CAPACITY_FACTOR` times the power ceiling
-  needs confirming.
-- CSV import previews from one snapshot without row locks, mints an `import_key` per preview (reusing
-  an unconfirmed commit's key on identical re-previews) and commits the revisions it returned through the same write path,
-  recording an immutable `ProductionImport` provenance row keyed by `(plant, import_key)` when new observations
-  are written and linking every created observation to it.
-  The preview drops rows equal to the meter reading shown for their slot, so a downloaded day imported again
-  never turns readings into entered values. kWh becomes MWh by shifting the decimal text, not the float.
-- The `import_production` command is a separate insert-only writer without revision, day-span or plausibility
-  checks; it hashes the uploaded file, records a `ProductionImport` provenance row when new observations are
-  created, accepts an overlap on the same basis and code run only as an exact duplicate and needs Solcast
-  estimated actuals covering each row. The database can store 15-minute intervals ahead of bulk meter history
-  imports, while current writers accept only 30-minute and 60-minute intervals.
+
+- Each save appends a revision naming the actor. Removal appends a reversion, revealing an eligible
+  pre-meter entry, a meter reading or a gap. Writes and pending proposals follow re-approvals with
+  unchanged basis and run. Changing either blocks writes and invalidates pending proposals.
+- Each change names the current revision. Removals also name the displayed outcome after undo
+  (`expected_revert_token`). Preview combined removals from one snapshot. A stale revision or changed
+  outcome refuses the batch. An applied batch replays its original answer. Mixing applied and new
+  changes fails. New member proposals require current, removable revisions. Exact retries return the
+  original proposal by idempotency key.
+- Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
+
+## File imports
+
+- A workspace administrator uploads one CSV or Excel (.xlsx) file per plant at a time. The worker
+  reads it all before writing. Times must match plant-local time. Explicit matching offsets can
+  distinguish repeated hours. Semicolon CSV and Excel text accept decimal commas and unambiguous
+  decimal points such as `0.250`. They refuse `12.345` because the point could group thousands.
+  Numeric Excel cells keep their value. Interval energy or mean power converts to MWh at
+  entered-value precision.
+  Only a unique capacity match is preselected. A low-output column can keep its named unit
+  without matching. A single time column requires a start or end choice even without a numeric
+  example. Review then shows the inclusive plant-local date range, including gaps. Intervals
+  ending at midnight belong to the preceding day.
+  A conflicting meter point stops import.
+  English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
+- Support can review imports and download refused rows during a visit. Choosing a file and changing
+  an import require editing to be on.
+- Each local day uses dated capacity. Zero permitted export throughout stops export imports. On
+  well-covered solar days a baseline-adjusted check refuses a median shift of at least an hour in
+  raw readings. For panels alone, valid night readings become zero before plausibility checks.
+  Daytime negatives within 0.5% of the interval ceiling become zero. Frozen readings become invalid
+  only in daylight, allowing for clipping.
+- Confirmation names the review version. Before each group of local days the worker rechecks
+  configuration, code run, capacity and reviewed readings. Entered-value writes and cursor advance
+  commit together. The table warns about edits during review and import. Progress retains
+  processed days across requeues. Work continues after the page closes. Stopping a running
+  import requires confirmation and keeps saved days.
+- One immutable `ProductionImport` links all revisions. Matching energy and quality preserve the
+  existing source. Repeating a successful file returns the result by plant and digest. Changing
+  interval length requires complete coverage of displaced entries, pre-meter values and provider
+  readings. Absent intervals remain gaps. Refused rows can leave hours incomplete.
+- Files accept 15, 30 or 60 minutes. Correct quarters by re-importing. Manual edits and proposals
+  accept halves and hours. The table groups quarters. Incomplete clock hours contribute no partial
+  energy to day totals. New forecasts count only complete, contiguous valid UTC hours
+  (`complete_utc_hours_v3`).
 
 ## CSV download
-- Files are built in the browser from what the screen holds (no request, no audit) as an explicit column list in
-  the plant's `display_units` (`Actual (kWh)`/`Actual (MWh)` for production so downloaded files re-import cleanly);
-  never add provenance, internal ids or Solcast data. A text cell starting with `=`, `+`, `-` or `@` that is
-  not a plain signed number gets one apostrophe against formulas; the import removes exactly that one.
+
+- The browser exports selected columns from screen data without a request or audit, using plant
+  `display_units` (`Actual (kWh)` or `Actual (MWh)`). Omit provenance, internal ids and Solcast data.
+  Guard text starting with `=`, `+`, `-` or `@` with one apostrophe unless it is a plain signed number.
+  Import removes exactly that apostrophe.
+- The refused-rows download includes stable reason codes and translates headings and reasons into
+  the reader's language.

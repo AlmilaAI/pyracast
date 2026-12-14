@@ -69,11 +69,9 @@ test("the console opens one visit and leave returns to the workspace", async ({
     await expect(
         source.getByText("Not connected", { exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Import CSV" }).click();
-    await expect(page.locator("#production-import")).toHaveAttribute(
-        "open",
-        "",
-    );
+    await expect(
+        page.getByRole("button", { name: "Import a file" }),
+    ).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Download CSV" }),
     ).toBeVisible();

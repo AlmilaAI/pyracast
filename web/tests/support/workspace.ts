@@ -557,30 +557,10 @@ export async function mockApi(
                 connected: false,
                 update_failed: false,
             });
-        else if (path.endsWith("/production/preview/")) {
-            const body = route.request().postDataJSON() as {
-                unit: string;
-                observations: {
-                    starts_at: string;
-                    ends_at: string;
-                    energy: number;
-                }[];
-            };
-            data = answer("ProductionPreviewOutput", {
-                warnings: [],
-                changes: body.observations.map((row) => ({
-                    ...row,
-                    action: "set",
-                    expected_revision_id: null,
-                })),
-                preview: body.observations.map((row) => ({
-                    starts_at: row.starts_at,
-                    ends_at: row.ends_at,
-                    current_energy_mwh: null,
-                    new_energy_mwh:
-                        row.energy / (body.unit === "kWh" ? 1000 : 1),
-                    corrected: false,
-                })),
+        else if (path.endsWith("/production/imports/")) {
+            data = answer("ProductionImportsOutput", {
+                active: null,
+                latest: null,
             });
         } else if (path.endsWith("/production/changes/")) {
             expect(route.request().postDataJSON()).toMatchObject({

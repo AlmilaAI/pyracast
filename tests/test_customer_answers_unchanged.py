@@ -40,6 +40,8 @@ def stable(value: Any) -> Any:
 
 
 def body(response: Any) -> Any:
+    if response.get("Content-Type", "").startswith("text/csv"):
+        return b"".join(response).decode("utf-8-sig")
     if response.get("Content-Type") == XLSX_MIME:
         return [
             [sheet.title, [list(row) for row in sheet.iter_rows(values_only=True)]]
@@ -69,6 +71,7 @@ def writes(client: Client, screens: WorkspaceScreens) -> dict[str, Any]:
         "user_id": screens.viewer.pk,
         "incident_id": screens.outage.pk,
         "candidate_id": screens.candidate.pk,
+        "job_id": screens.import_id,
     }
     answers = {}
     for route, methods in ROUTE_POLICIES.items():

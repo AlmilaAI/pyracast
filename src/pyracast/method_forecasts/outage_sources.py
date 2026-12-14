@@ -27,6 +27,7 @@ from pyracast.openmeteo.satellite import (
     SatelliteSeries,
 )
 from pyracast.plants.capacity import Row, capacity_rows, covering, current_capacity, local_day
+from pyracast.plants.intervals import tile_exact
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
@@ -188,18 +189,9 @@ def measured_hours(rows: Iterable[Measurement]) -> dict[datetime, PowerEvidence]
 
 
 def _spans_hour(hour: datetime, rows: list[Measurement]) -> bool:
-    cursor = hour
-    for row in sorted(rows, key=lambda reading: reading.starts_at):
-        if (
-            row.starts_at != cursor
-            or row.ends_at <= cursor
-            or row.ends_at > hour + HOUR
-            or not isfinite(row.energy_mwh)
-            or row.energy_mwh < 0
-        ):
-            return False
-        cursor = row.ends_at
-    return cursor == hour + HOUR
+    return tile_exact(rows, hour, hour + HOUR) is not None and all(
+        isfinite(row.energy_mwh) and row.energy_mwh >= 0 for row in rows
+    )
 
 
 def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvidence:

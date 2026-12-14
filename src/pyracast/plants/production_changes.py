@@ -1,7 +1,6 @@
-import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from math import isfinite
@@ -19,15 +18,14 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize, authoriz
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
-from pyracast.plants.availability import interval_is_covered, reference_intervals
 from pyracast.plants.capacity import capacity_rows, current_capacity, in_force, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
+from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, validate_interval_bounds
 from pyracast.plants.measurements import (
     Measurement,
     combine_with_incidents,
     revert_outcome,
-    select_measurements,
     select_provider_measurements,
 )
 from pyracast.plants.models import (
@@ -38,7 +36,6 @@ from pyracast.plants.models import (
     ProductionImport,
     ProductionObservation,
 )
-from pyracast.plants.numerics import PowerInterval
 from pyracast.plants.observations import (
     boundary_overlap_filter,
     manual_observation_scope,
@@ -50,7 +47,6 @@ from pyracast.plants.preparation import request_preparation
 from pyracast.regions.models import Region
 
 PRODUCTION_BATCH_LIMIT = 2000
-ROW_TIME_INVALID = gettext_lazy("Row %(row)s: the date or time is not valid.")
 OVERLAPPING = gettext_lazy(
     "Some values overlap in time with each other or with saved values. "
     "Enter one value per interval."
@@ -65,7 +61,7 @@ PLAUSIBLE_CAPACITY_FACTOR = 1.25
 
 type ProductionUnit = Literal["MWh", "kWh"]
 type ProductionAction = Literal["set", "revert"]
-type ProductionOrigin = Literal["editor", "csv_import", "change_request"]
+type ProductionOrigin = Literal["editor", "change_request"]
 
 
 @dataclass(frozen=True)
@@ -125,9 +121,6 @@ class PreparedChange:
 @dataclass(frozen=True)
 class AuditContext:
     origin: ProductionOrigin = "editor"
-    file_name: str = ""
-    file_sha256: str = ""
-    import_key: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -138,9 +131,6 @@ class ProductionImportMetadata:
     unit: str
 
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
 def validate_batch(unit: str, count: int) -> None:
     if unit not in {"MWh", "kWh"}:
         raise ValidationError(UNEXPECTED)
@@ -149,25 +139,16 @@ def validate_batch(unit: str, count: int) -> None:
 
 
 def normalize_observation(
-    observation: ObservationInput, unit: str, zone: ZoneInfo, now: datetime
+    observation: ObservationInput,
+    unit: str,
+    zone: ZoneInfo,
+    now: datetime,
+    *,
+    allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
 ) -> tuple[datetime, datetime, float, str, str]:
-    start, end = observation.starts_at, observation.ends_at
-    if start.utcoffset() is None or end.utcoffset() is None:
-        raise ValidationError(UNEXPECTED)
-    start, end = start.astimezone(UTC), end.astimezone(UTC)
-    if end - start not in {timedelta(minutes=30), timedelta(minutes=60)} or end > now:
-        raise ValidationError(
-            gettext("Enter values only for half hours or hours that have already ended.")
-        )
-    local = start.astimezone(zone)
-    for stamp in (local, end.astimezone(zone)):
-        if stamp.minute not in (0, 30) or stamp.second or stamp.microsecond:
-            raise ValidationError(
-                gettext("Start and end each value on the hour or half hour in plant time.")
-            )
-    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), zone)
-    if end > midnight.astimezone(UTC):
-        raise ValidationError(gettext("A value cannot run past midnight in plant time."))
+    start, end = validate_interval_bounds(
+        observation.starts_at, observation.ends_at, zone, now=now, allowed_minutes=allowed_intervals
+    )
     value = observation.energy
     if isinstance(value, bool) or not isfinite(value) or value < 0:
         raise ValidationError(gettext("Enter zero or a positive number."))
@@ -229,6 +210,7 @@ def prepare_production_changes(
     unit: str,
     changes: list[ProductionChange],
     *,
+    allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
     capture_revisions: bool = False,
     allow_replay: bool = True,
 ) -> list[PreparedChange]:
@@ -247,6 +229,7 @@ def prepare_production_changes(
             unit,
             zone,
             now,
+            allowed_intervals=allowed_intervals,
         )
         for change in changes
     ]
@@ -326,38 +309,6 @@ def capacity_warnings(
     return warnings
 
 
-def _interval_minutes(spans: list[tuple[datetime, datetime]]) -> int | None:
-    durations = {int((end - start).total_seconds() // 60) for start, end in spans}
-    return next(iter(durations)) if len(durations) == 1 else None
-
-
-def _validate_import_metadata(
-    metadata: ProductionImportMetadata, unit: str
-) -> ProductionImportMetadata:
-    file_name = metadata.file_name.strip()
-    if (
-        not file_name
-        or len(file_name) > 255
-        or not _SHA256_RE.fullmatch(metadata.file_sha256)
-        or metadata.unit != unit
-    ):
-        raise ValidationError(UNEXPECTED)
-    return ProductionImportMetadata(metadata.import_key, metadata.file_sha256, file_name, unit)
-
-
-def _validate_audit(audit: AuditContext, unit: str) -> ProductionImportMetadata | None:
-    if audit.origin == "csv_import":
-        if audit.import_key is None:
-            raise ValidationError(UNEXPECTED)
-        return _validate_import_metadata(
-            ProductionImportMetadata(audit.import_key, audit.file_sha256, audit.file_name, unit),
-            unit,
-        )
-    if audit.import_key is not None:
-        raise ValidationError(UNEXPECTED)
-    return None
-
-
 def _resolve_production_import(
     plant: Plant,
     actor: User,
@@ -434,8 +385,8 @@ def _audit(
         "configuration_id": configuration_id,
         "created_ids": created_ids,
         "unchanged": unchanged,
-        "file_name": audit.file_name or None,
-        "file_sha256": audit.file_sha256 or None,
+        "file_name": None,
+        "file_sha256": None,
     }
 
 
@@ -531,7 +482,6 @@ def change_production(
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         effective_audit = audit or AuditContext()
-        import_metadata = _validate_audit(effective_audit, unit)
         configuration = lock_production_configuration(
             tenant_id, region_id, plant_id, configuration_id
         )
@@ -540,18 +490,7 @@ def change_production(
         writes = [row for row in prepared if row.writes]
         if not confirm_implausible and capacity_warnings(configuration, writes):
             raise DomainError(ErrorCode.PRODUCTION_IMPLAUSIBLE, field="changes")
-        batch = (
-            _resolve_production_import(
-                configuration.plant,
-                actor,
-                configuration.measurement_basis,
-                import_metadata,
-                _interval_minutes([(row.starts_at, row.ends_at) for row in writes]),
-            )
-            if writes and import_metadata is not None
-            else None
-        )
-        saved = _commit(actor, configuration, writes, production_import=batch)
+        saved = _commit(actor, configuration, writes)
         ids = [
             saved[(row.starts_at, row.ends_at)]
             if row.writes
@@ -684,198 +623,3 @@ def _covers(spans: list[tuple[datetime, datetime]], start: datetime, end: dateti
         if cursor >= end:
             return True
     return False
-
-
-def _repeats_provider_value(
-    row: PreparedChange, shown: Measurement | None, original: Measurement | None
-) -> bool:
-    return (
-        shown is not None
-        and shown.snapshot is not None
-        and original is not None
-        and (row.energy_mwh, row.quality) == (original.energy_mwh, original.quality)
-    )
-
-
-def preview_production(
-    access: WorkspaceAccess,
-    tenant_id: int,
-    region_id: int,
-    plant_id: int,
-    *,
-    configuration_id: int,
-    unit: str,
-    observations: list[ObservationInput],
-) -> dict[str, Any]:
-    """Read-only: takes no row lock; the commit revalidates every token it returns."""
-    with read_snapshot():
-        authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
-        configuration = lock_production_configuration(
-            tenant_id, region_id, plant_id, configuration_id, lock=False
-        )
-        changes = [
-            ProductionChange(
-                item.starts_at, item.ends_at, None, "set", item.energy, item.quality, item.source
-            )
-            for item in observations
-        ]
-        prepared = prepare_production_changes(configuration, unit, changes, capture_revisions=True)
-        start, end = _hour_span(prepared)
-        now = timezone.now()
-        current = {
-            (row.starts_at, row.ends_at): row
-            for row in select_measurements(configuration, start, end, now)[0]
-        }
-        current_values = {key: row.energy_mwh for key, row in current.items()}
-        originals = {
-            (row.starts_at, row.ends_at): row
-            for row in select_provider_measurements(configuration, start, end, now)[0]
-        }
-        kept = [
-            (change, row)
-            for change, row in zip(changes, prepared, strict=True)
-            if not _repeats_provider_value(
-                row,
-                current.get((row.starts_at, row.ends_at)),
-                originals.get((row.starts_at, row.ends_at)),
-            )
-        ]
-        if not kept:
-            raise ValidationError(gettext("This file changes no value."))
-        rows = [row for _, row in kept]
-        return {
-            "changes": [
-                {
-                    "starts_at": change.starts_at,
-                    "ends_at": change.ends_at,
-                    "expected_revision_id": row.previous.pk if row.previous else None,
-                    "action": change.action,
-                    "energy": change.energy,
-                    "quality": change.quality,
-                    "source": change.source,
-                }
-                for change, row in kept
-            ],
-            "preview": [
-                {
-                    "starts_at": row.starts_at,
-                    "ends_at": row.ends_at,
-                    "current_energy_mwh": current_values.get((row.starts_at, row.ends_at)),
-                    "new_energy_mwh": row.energy_mwh,
-                    "corrected": row.previous is not None and not row.previous.is_reverted,
-                }
-                for row in rows
-            ],
-            "warnings": production_change_warnings(configuration, rows)
-            + capacity_warnings(configuration, rows),
-        }
-
-
-def import_observations(
-    access: WorkspaceAccess,
-    tenant_id: int,
-    region_id: int,
-    plant_id: int,
-    *,
-    configuration_id: int,
-    unit: str,
-    observations: list[ObservationInput],
-    import_metadata: ProductionImportMetadata | None = None,
-) -> ObservationImportResult:
-    validate_batch(unit, len(observations))
-    validated_metadata = (
-        _validate_import_metadata(import_metadata, unit) if import_metadata is not None else None
-    )
-    with transaction.atomic():
-        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
-        configuration = lock_production_configuration(
-            tenant_id, region_id, plant_id, configuration_id
-        )
-        plant = configuration.plant
-        now, zone = timezone.now(), ZoneInfo(configuration.timezone)
-        references: dict[date, tuple[PowerInterval, ...]] = {}
-        to_create: list[tuple[datetime, datetime, float, str, str]] = []
-        slots: list[tuple[Literal["existing", "new"], int]] = []
-        for item in observations:
-            start, end, value, quality, source = normalize_observation(item, unit, zone, now)
-            overlap = (
-                ProductionObservation.objects.filter(
-                    plant=plant,
-                    measurement_basis=configuration.measurement_basis,
-                    code_run=configuration.code_run,
-                    starts_at__lt=end,
-                    ends_at__gt=start,
-                    is_current=True,
-                )
-                .order_by("is_reverted", "pk")
-                .first()
-            )
-            if overlap is not None:
-                if (
-                    overlap.starts_at != start
-                    or overlap.ends_at != end
-                    or overlap.energy_mwh != value
-                    or overlap.quality != quality
-                    or overlap.source != source
-                    or overlap.is_reverted
-                ):
-                    raise ValidationError(OVERLAPPING)
-                slots.append(("existing", overlap.pk))
-                continue
-            batch_match: int | None = None
-            for index, pending in enumerate(to_create):
-                if pending[0] < end and pending[1] > start:
-                    if pending != (start, end, value, quality, source):
-                        raise ValidationError(OVERLAPPING)
-                    batch_match = index
-                    break
-            if batch_match is not None:
-                slots.append(("new", batch_match))
-                continue
-            day = start.astimezone(zone).date()
-            if day not in references:
-                references[day] = reference_intervals(configuration, day, now)
-            if not interval_is_covered(references[day], start, end):
-                raise DomainError(ErrorCode.ESTIMATED_ACTUALS_UNAVAILABLE)
-            slots.append(("new", len(to_create)))
-            to_create.append((start, end, value, quality, source))
-        created_rows: list[ProductionObservation] = []
-        if to_create:
-            batch = (
-                _resolve_production_import(
-                    plant,
-                    actor,
-                    configuration.measurement_basis,
-                    validated_metadata,
-                    _interval_minutes([(row[0], row[1]) for row in to_create]),
-                )
-                if validated_metadata is not None
-                else None
-            )
-            created_rows = ProductionObservation.objects.bulk_create(
-                ProductionObservation(
-                    plant=plant,
-                    configuration=configuration,
-                    measurement_basis=configuration.measurement_basis,
-                    code_run=configuration.code_run,
-                    production_import=batch,
-                    starts_at=start,
-                    ends_at=end,
-                    energy_mwh=value,
-                    quality=quality,
-                    source=source,
-                    recorded_by=actor,
-                )
-                for start, end, value, quality, source in to_create
-            )
-        ids = [created_rows[index].pk if kind == "new" else index for kind, index in slots]
-        created = len(created_rows)
-        if created:
-            record_plant_event(
-                plant_id=plant.pk,
-                actor=actor,
-                action=PlantEventAction.OBSERVATIONS_IMPORTED,
-                details={"configuration_id": configuration.pk, "created": created, "ids": ids},
-            )
-            request_preparation([plant.pk])
-        return {"created": created, "existing": len(ids) - created, "count": len(ids), "ids": ids}

@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
@@ -25,6 +26,8 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production_import_jobs import upload
+from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from tests.support.change_request_boundaries import (
@@ -59,6 +62,7 @@ class WorkspaceScreens:
     invitation: WorkspaceInvitation
     trash: Region
     location: RegionLocationChangeRequest
+    import_id: int
 
     @property
     def base(self) -> str:
@@ -98,6 +102,7 @@ class WorkspaceScreens:
     def route_reads(self) -> dict[str, tuple[str, ...]]:
         paths = self.paths()
         plant = self.plant_path
+        job = plant + f"production/imports/{self.import_id}/"
         return {
             TENANT + "change-requests/": (paths["pending"], paths["history"], paths["mine"]),
             TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
@@ -118,6 +123,9 @@ class WorkspaceScreens:
             PLANT + "performance/export/": (plant + "performance/export/",),
             PLANT + "production-source/": (paths["source"],),
             PLANT + "production/": (paths["production"],),
+            PLANT + "production/imports/": (plant + "production/imports/",),
+            PLANT + "production/imports/<int:job_id>/": (job,),
+            PLANT + "production/imports/<int:job_id>/refused.csv": (job + "refused.csv",),
         }
 
 
@@ -266,6 +274,15 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
     trash = _region(system.tenant, system.member, labelled("Retired site", label), 40.5)
     trash.deleted_at = NOW - timedelta(days=1)
     trash.save(update_fields=["deleted_at"])
+    job, created = upload(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        SimpleUploadedFile("meter.csv", b"Start,End,MW\n2026-11-09 11:00,2026-11-09 12:00,bad\n"),
+    )
+    assert created
+    deliver_production_import(job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None)
     return WorkspaceScreens(
         system,
         system.tenant,
@@ -280,4 +297,5 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
         invitation,
         trash,
         location,
+        job.pk,
     )

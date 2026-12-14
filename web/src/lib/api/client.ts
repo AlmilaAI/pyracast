@@ -20,7 +20,9 @@ type RequiredBody<O> = O extends {
     requestBody: { content: { "application/json": infer B } };
 }
     ? B
-    : never;
+    : O extends { requestBody: { content: { "multipart/form-data": unknown } } }
+      ? FormData
+      : never;
 type OptionalBody<O> = O extends { requestBody?: infer R }
     ? [NonNullable<R>] extends [never]
         ? never
@@ -95,7 +97,6 @@ const READS: ReadonlySet<string> = new Set<PathFor<"post">>([
     "/api/tenants/{tenant_id}/sites/location-check/",
     "/api/tenants/{tenant_id}/sites/preview/",
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",
-    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/preview/",
     "/api/tenants/{tenant_id}/regions/{region_id}/reminders/preview/",
 ]);
 
@@ -107,7 +108,6 @@ function verb<V extends Verb>(method: Method) {
         const answer = send<Answer<P, V>>({
             method,
             url: buildUrl(path, options),
-            // Customer endpoints accept JSON bodies only, so a body-less POST sends {}.
             body:
                 (options as Loose | undefined)?.body ??
                 (method === "POST" ? {} : undefined),

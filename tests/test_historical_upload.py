@@ -26,10 +26,11 @@ from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.numerics import evaluate_samples, fit_calibration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent
 from tests.support.domain import NOW, System
 from tests.support.historical_reference_import import system_for_import
+from tests.support.production_files import enter_observations
 
 
 def row(**updates: Any) -> dict[str, Any]:
@@ -481,7 +482,7 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
             == timedelta(hours=1)
             for interval in source.intervals
         )
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,

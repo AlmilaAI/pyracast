@@ -1,8 +1,10 @@
 from dataclasses import asdict
 from datetime import date, timedelta
+from itertools import batched
 from typing import Any
 
 import pytest
+from django.db import transaction
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.models import HistoricalReferenceImport
@@ -15,13 +17,14 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEvent,
 )
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.training import run_calibration
 from tests.support.domain import NOW
 from tests.support.historical_reference_import import source_settings
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant
 from tests.support.plant_training import actual_snapshot_for
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -165,15 +168,18 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
         while start < end:
             observations.append(ObservationInput(start, start + timedelta(hours=1), 26))
             start += timedelta(hours=1)
-    import_observations(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=plant.current_configuration_id,
-        unit="MWh",
-        observations=observations,
-    )
+    # Preparation after commit must see both batches.
+    with transaction.atomic():
+        for batch in batched(observations, 30 * 24, strict=False):
+            enter_observations(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                configuration_id=plant.current_configuration_id,
+                unit="MWh",
+                observations=list(batch),
+            )
     run = CalibrationRun.objects.get()
     assert run_calibration(run.pk, NOW)
     run.refresh_from_db()

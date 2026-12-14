@@ -28,7 +28,7 @@ from pyracast.plants.models import (
     PlantEvent,
     ProductionObservation,
 )
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.runtime import dispatch_calibrations
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction
@@ -39,6 +39,7 @@ from tests.support.jobs import publish
 from tests.support.plant_operations import half_hours, make_plant
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, write
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -261,7 +262,7 @@ def automated_candidate(system: System, plant: Plant) -> CalibrationRun:
             rows.append(ObservationInput(start, start + timedelta(hours=1), 26))
             start += timedelta(hours=1)
     assert plant.current_configuration_id is not None
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,

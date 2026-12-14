@@ -125,6 +125,21 @@ CAPACITY_DETAILS = {
     "before": CAPACITY_ROWS,
     "after": CAPACITY_ROWS,
 }
+IMPORT_DETAILS = {
+    "import_job_id": INTEGER,
+    "production_import_id": OPTIONAL_INTEGER,
+    "configuration_id": INTEGER,
+    "measurement_basis": TEXT,
+    "code_run": INTEGER,
+    "file_name": TEXT,
+    "file_sha256": TEXT,
+    "file_unit": TEXT,
+    "interval_minutes": OPTIONAL_INTEGER,
+    "written": INTEGER,
+    "unchanged": INTEGER,
+    "refused": INTEGER,
+    "status": TEXT,
+}
 PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     PlantEventAction.CAPACITY_CHANGED: CAPACITY_DETAILS,
     PlantEventAction.SUBMISSION_SAVED: SUBMISSION,
@@ -135,6 +150,7 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
         "created": INTEGER,
         "ids": INTEGERS,
     },
+    PlantEventAction.PRODUCTION_IMPORTED: IMPORT_DETAILS,
     PlantEventAction.PRODUCTION_CHANGED: {
         "origin": TEXT,
         "configuration_id": INTEGER,
@@ -198,6 +214,7 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.CONFIGURATION_CREATED: frozenset(CHANGED_FIELDS),
     PlantEventAction.PLANT_RENAMED: frozenset({"old", "new"}),
     PlantEventAction.OBSERVATIONS_IMPORTED: frozenset({"configuration_id", "created", "ids"}),
+    PlantEventAction.PRODUCTION_IMPORTED: frozenset(IMPORT_DETAILS) - {"file_name"},
     PlantEventAction.PRODUCTION_CHANGED: frozenset(
         {"origin", "configuration_id", "created_ids", "unchanged", "file_sha256"}
     ),

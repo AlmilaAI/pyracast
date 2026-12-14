@@ -215,6 +215,9 @@ msgstr ""
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
 
+msgid "Above plant capacity"
+msgstr "Santral kapasitesinin üstünde"
+
 msgid "Accepted"
 msgstr "Kabul edildi"
 
@@ -320,6 +323,9 @@ msgstr "Zaten kayıtlı"
 msgid "Altitude (m)"
 msgstr "Rakım (m)"
 
+msgid "Ambiguous daylight-saving time"
+msgstr "Belirsiz yaz saati"
+
 msgid "Ambiguous or nonexistent local source timestamp."
 msgstr ""
 "Yaz saati geçişi nedeniyle belirsiz veya geçersiz bir saat var. Saat farkını"
@@ -362,6 +368,13 @@ msgid ""
 msgstr ""
 "Bu kayıtta başka bir değişiklik sürüyor; hiçbir şey kaydedilmedi. Biraz "
 "sonra yeniden deneyin."
+
+msgid ""
+"Another import is already open on this plant. Finish or cancel it before "
+"uploading a new file."
+msgstr ""
+"Bu santralde zaten açık bir içe aktarma var. Yeni bir dosya yüklemeden önce "
+"onu tamamlayın veya iptal edin."
 
 msgid ""
 "Another outage already covers part of this time. Change the start or the "
@@ -495,6 +508,9 @@ msgstr "Geri takip"
 
 msgid "Based on revision"
 msgstr "Esas alınan revizyon"
+
+msgid "Below zero"
+msgstr "Sıfırın altında"
 
 msgid "Bifacial"
 msgstr "Çift yüzeyli"
@@ -696,6 +712,9 @@ msgstr "%(date)s veya daha sonraki bir gün seçin."
 msgid "Choose %(date)s or an earlier day."
 msgstr "%(date)s veya daha önceki bir günü seçin."
 
+msgid "Choose a CSV or Excel (.xlsx) file."
+msgstr "Bir CSV veya Excel (.xlsx) dosyası seçin."
+
 msgid "Choose a date range of 1 to 31 days."
 msgstr "1 ile 31 gün arasında bir tarih aralığı seçin."
 
@@ -884,6 +903,9 @@ msgstr "Doğrulama uygulamanızla onaylandı."
 msgid "Confirmed with your passkey."
 msgstr "Geçiş anahtarınızla onaylandı."
 
+msgid "Conflicting duplicate time"
+msgstr "Çakışan yinelenen zaman"
+
 msgid "Conflicting source metadata declarations."
 msgstr "Dosyada çelişen yapılandırma bilgileri var."
 
@@ -982,6 +1004,9 @@ msgstr "Veri toplama"
 
 msgid "Data viewed"
 msgstr "Görüntülenen veriler"
+
+msgid "Date before plant capacity"
+msgstr "Santral kapasitesi öncesi tarih"
 
 msgid "Day"
 msgstr "Gün"
@@ -1520,6 +1545,9 @@ msgstr ""
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 
+msgid "Formula cell"
+msgstr "Formül hücresi"
+
 msgid "From"
 msgstr "Başlangıç"
 
@@ -1713,6 +1741,9 @@ msgstr "Periyot"
 msgid ""
 "Interval duration was declared by the operator, not provided by every row."
 msgstr "Eksik periyot bilgisi seçiminize göre tamamlandı."
+
+msgid "Interval not ended yet"
+msgstr "Henüz bitmemiş aralık"
 
 msgid ""
 "Interval power reaches %(power)s kW, above the reference capacity of "
@@ -2086,6 +2117,9 @@ msgstr "Eksik tahminler"
 msgid "Missing message queues"
 msgstr "Eksik mesaj kuyrukları"
 
+msgid "Mixed statuses in one hour"
+msgstr "Bir saatte farklı durumlar"
+
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
 
@@ -2397,6 +2431,9 @@ msgstr "Gönderildiği belli değil"
 msgid "Not needed"
 msgstr "Gerekmiyor"
 
+msgid "Not on interval grid"
+msgstr "Aralık düzenine uymuyor"
+
 msgid "Not present in file"
 msgstr "Dosyada bulunmayanlar"
 
@@ -2584,6 +2621,9 @@ msgstr "Kısmi veri"
 
 msgid "Partial forecast"
 msgstr "Kısmi tahmin"
+
+msgid "Partially overlaps saved hour"
+msgstr "Kayıtlı saatle kısmen çakışıyor"
 
 msgid "Passkey %(number)s"
 msgstr "Geçiş anahtarı %(number)s"
@@ -2859,11 +2899,29 @@ msgstr "Üretim verisi"
 msgid "Production data connection"
 msgstr "Üretim verisi bağlantısı"
 
+msgid "Production file details updated"
+msgstr "Üretim dosyası bilgileri güncellendi"
+
+msgid "Production file uploaded"
+msgstr "Üretim dosyası yüklendi"
+
 msgid "Production history"
 msgstr "Üretim geçmişi"
 
 msgid "Production history too short"
 msgstr "Üretim geçmişi yetersiz"
+
+msgid "Production import cancelled"
+msgstr "Üretim içe aktarma iptal edildi"
+
+msgid "Production import confirmed"
+msgstr "Üretim içe aktarma onaylandı"
+
+msgid "Production imported"
+msgstr "Üretim içe aktarıldı"
+
+msgid "Production imports"
+msgstr "Üretim içe aktarmaları"
 
 msgid "Production jobs running"
 msgstr "Çalışan üretim işleri"
@@ -3035,6 +3093,9 @@ msgstr "Kuyruklar"
 msgid "Quota exhausted"
 msgstr "Kota tükendi"
 
+msgid "Raw value"
+msgstr "Ham değer"
+
 msgid "Read from file"
 msgstr "Dosyadan oku"
 
@@ -3054,6 +3115,9 @@ msgstr "Neden"
 msgctxt "support entry"
 msgid "Reason"
 msgstr "Neden"
+
+msgid "Reason code"
+msgstr "Gerekçe kodu"
 
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
@@ -3148,6 +3212,9 @@ msgstr "Yenile"
 
 msgid "Refresh progress"
 msgstr "İlerlemeyi yenile"
+
+msgid "Refused production rows"
+msgstr "Reddedilen üretim satırları"
 
 msgid "Reject location change"
 msgstr "Konum değişikliğini reddet"
@@ -3443,8 +3510,8 @@ msgstr "Rol"
 msgid "Rotation limit (°)"
 msgstr "Dönüş sınırı (°)"
 
-msgid "Row %(row)s: the date or time is not valid."
-msgstr "Satır %(row)s: tarih veya saat geçerli değil."
+msgid "Row"
+msgstr "Satır"
 
 msgid "Running"
 msgstr "Çalışıyor"
@@ -3601,6 +3668,9 @@ msgstr "Uzlaştırma üretimi"
 
 msgid "Shadow forecasts"
 msgstr "Gölge tahminler"
+
+msgid "Sheet"
+msgstr "Sayfa"
 
 msgid "Show %(count)s more date range"
 msgid_plural "Show %(count)s more date ranges"
@@ -4226,6 +4296,9 @@ msgstr ""
 msgid "The response could not be read"
 msgstr "Yanıt okunamadı"
 
+msgid "The review changed. Check the updated summary before confirming."
+msgstr "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin."
+
 msgid "The review could not be applied. Reload and review the current plant."
 msgstr "İnceleme uygulanamadı. Yeniden yükleyip güncel santrali inceleyin."
 
@@ -4468,8 +4541,9 @@ msgstr ""
 msgid "This field is required."
 msgstr "Bu alan zorunludur."
 
-msgid "This file changes no value."
-msgstr "Bu dosya hiçbir değeri değiştirmiyor."
+msgid ""
+"This file is larger than 7 MB. Split it into smaller files and try again."
+msgstr "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin."
 
 msgid "This file was already imported on %(date)s by %(actor)s."
 msgstr "Bu dosya %(date)s tarihinde %(actor)s tarafından zaten içe aktarıldı."
@@ -4612,6 +4686,9 @@ msgstr "Eğim"
 msgid "Tilt (°)"
 msgstr "Eğim (°)"
 
+msgid "Time"
+msgstr "Zaman"
+
 msgid "Time zone"
 msgstr "Saat dilimi"
 
@@ -4670,6 +4747,15 @@ msgstr "Yayımlanmamış veri"
 
 msgid "Unpublished or incomplete"
 msgstr "Yayımlanmamış veya eksik"
+
+msgid "Unreadable status or source"
+msgstr "Okunamayan durum veya kaynak"
+
+msgid "Unreadable time"
+msgstr "Okunamayan zaman"
+
+msgid "Unreadable value"
+msgstr "Okunamayan değer"
 
 msgid "Unspecified"
 msgstr "Belirtilmedi"
@@ -4927,6 +5013,9 @@ msgstr ""
 
 msgid "Write only. It is never shown again."
 msgstr "Yalnızca yazılır. Bir daha gösterilmez."
+
+msgid "Wrong time zone"
+msgstr "Yanlış saat dilimi"
 
 msgid "Yes"
 msgstr "Evet"

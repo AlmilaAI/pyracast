@@ -25,7 +25,7 @@ from pyracast.forecasts.models import (
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.capacity_normalization import normalize, scaled_system
 from tests.support.domain import NOW, FakeAdapter, System, make_system
@@ -42,6 +42,7 @@ from tests.support.metering import connected, day_data, run_admitted_epias_job
 from tests.support.plant_operations import make_plant, saved_actuals
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, provider, revert_token, write
+from tests.support.production_files import enter_observations
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import sibling
 
@@ -391,7 +392,7 @@ def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Call
     def entered(hour: int) -> object:
         assert plant.current_configuration_id is not None
         moment = start + timedelta(hours=hour)
-        return import_observations(
+        return enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,

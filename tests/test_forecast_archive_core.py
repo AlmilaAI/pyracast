@@ -274,7 +274,7 @@ def test_preparation_excludes_missing_or_later_configuration_and_mixed_sources(
     with pytest.raises(ValueError, match="must match"):
         save_forecast_issuances(prepared, source, source.collected_at, plant=plant)
     source.source_kind = original_kind
-    plant.current_configuration = None
+    plant.current_configuration_id = None
     plant.save(update_fields=("current_configuration",))
     assert prepare_forecast_issuances(source) == ()
     plant.current_configuration_id = prepared[0].configuration_id

@@ -1298,6 +1298,22 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id", "measurement_basis"),
         ("plants", "0033_production_observation_basis_and_import"),
     ),
+    CompositeForeignKey(
+        "productionimportjob_config_plant_fk",
+        "plants_productionimportjob",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+        ("plants", "0034_production_import_job"),
+    ),
+    CompositeForeignKey(
+        "productionimportjob_import_plant_basis_fk",
+        "plants_productionimportjob",
+        ("production_import_id", "plant_id", "measurement_basis"),
+        "plants_productionimport",
+        ("id", "plant_id", "measurement_basis"),
+        ("plants", "0034_production_import_job"),
+    ),
     RowTrigger(
         "remindermemberrole_workspace_guard",
         "notifications_remindermemberrole",

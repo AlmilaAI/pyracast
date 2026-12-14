@@ -82,7 +82,12 @@ API_ROUTES = sorted(
         (PLANT + "production/", ("GET",)),
         (PLANT + "production/changes/", ("POST",)),
         (PLANT + "production/changes/preview/", ("POST",)),
-        (PLANT + "production/preview/", ("POST",)),
+        (PLANT + "production/imports/", ("GET", "POST")),
+        (PLANT + "production/imports/<int:job_id>/", ("GET",)),
+        (PLANT + "production/imports/<int:job_id>/answers/", ("POST",)),
+        (PLANT + "production/imports/<int:job_id>/confirm/", ("POST",)),
+        (PLANT + "production/imports/<int:job_id>/cancel/", ("POST",)),
+        (PLANT + "production/imports/<int:job_id>/refused.csv", ("GET",)),
         (PLANT + "regime/", ("POST",)),
     ]
 )

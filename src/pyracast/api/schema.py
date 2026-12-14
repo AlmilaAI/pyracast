@@ -42,7 +42,7 @@ REFUSALS = {
     "401": "Sign-in is required.",
     "403": "Access was refused.",
     "404": "The addressed item or page does not exist.",
-    "415": "Send the request as JSON.",
+    "415": "Use the content type specified for this request.",
     "429": "Too many requests; Retry-After gives the seconds to wait.",
 }
 

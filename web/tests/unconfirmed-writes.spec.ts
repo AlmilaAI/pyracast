@@ -64,11 +64,11 @@ const labels = {
         draft: "Change request",
         reason: "Reason for correction",
         send: "Send for approval",
-        importCsv: "Import CSV",
+        importCsv: "Import a file",
         csv: "CSV file",
         preview: "Preview",
-        confirm: "Import 5 values",
-        imported: "Imported. New values: 4 · Already saved: 1",
+        confirm: "Confirm import",
+        imported: "Imported 4 values · 1 unchanged",
         report: "Report outage",
         title: "Title",
         saveOutage: "Save",
@@ -100,11 +100,11 @@ const labels = {
         draft: "Değişiklik talebi",
         reason: "Düzeltme gerekçesi",
         send: "Onaya gönder",
-        importCsv: "CSV içe aktar",
+        importCsv: "Dosya içe aktar",
         csv: "CSV dosyası",
         preview: "Önizle",
-        confirm: "5 değeri içe aktar",
-        imported: "İçe aktarıldı. Yeni değer: 4 · Zaten kayıtlı: 1",
+        confirm: "İçe aktarmayı onayla",
+        imported: "4 değer içe aktarıldı · 1 değişmedi",
         report: "Kesinti bildir",
         title: "Başlık",
         saveOutage: "Kaydet",
@@ -234,26 +234,17 @@ const csv = [
     "2026-11-09T10:00:00+03:00,2026-11-09T10:30:00+03:00,250,valid,meter",
 ].join("\n");
 
-// 08:00 has no reading, 08:30 has another one the import replaces, 09:00 already has the imported one, and 09:30 and
-// 10:00 have its energy with another quality or source, which the import replaces.
-const importHeads = {
-    "2026-11-09T08:30:00+03:00": 1000,
-    "2026-11-09T09:00:00+03:00": 250,
-    "2026-11-09T09:30:00+03:00": { energy: 250, quality: "outage" },
-    "2026-11-09T10:00:00+03:00": { energy: 250, source: "scada" },
-};
-
+const importHeads = { written: 4, unchanged: 1 };
 async function prepareImport(page: Page, language: Language = "en") {
     const said = labels[language];
     await page
         .getByRole("button", { name: said.importCsv, exact: true })
         .click();
-    await page.getByLabel(said.csv).setInputFiles({
+    await page.locator("#production-import input").setInputFiles({
         name: "meter.csv",
         mimeType: "text/csv",
         buffer: Buffer.from(csv),
     });
-    await page.getByRole("button", { name: said.preview, exact: true }).click();
     return {
         importer: page.locator(".production-import"),
         confirm: page.getByRole("button", { name: said.confirm }),
@@ -372,7 +363,7 @@ for (const language of ["en", "tr"] as const) {
         expect(server.created()).toBe(1);
     });
 
-    test(`an import lost before and after it was applied is told with the advice and confirmed again shows the server's counts once (${language})`, async ({
+    test(`an import lost before and after it was applied is reconciled with the job and shows the server's counts once (${language})`, async ({
         page,
     }) => {
         await page.clock.setFixedTime(now);
@@ -385,16 +376,13 @@ for (const language of ["en", "tr"] as const) {
         );
         await openPlant(page, said.production);
         const { importer, confirm } = await prepareImport(page, language);
-        for (let send = 0; send < 2; send++) {
-            await confirm.click();
-            await expectUnconfirmed(importer, true, language);
-        }
+        await confirm.click();
+        await expect(importer.getByRole("alert")).toBeVisible();
         await confirm.click();
         await expect(importer.getByText(said.imported)).toBeVisible();
         await expect(confirm).toHaveCount(0);
-        expect(server.requests).toHaveLength(3);
+        expect(server.requests).toHaveLength(2);
         expect(server.requests[1]).toEqual(server.requests[0]);
-        expect(server.requests[2]).toEqual(server.requests[0]);
         expect(server.applied()).toBe(4);
     });
 
@@ -1004,30 +992,6 @@ test("a Refresh details started before a refused approval does not release the h
 const unreachable =
     "Pyracast could not be reached. Check your connection and try again.";
 
-test("a CSV preview whose answer was lost says the preview failed and Try again shows it", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await serveProduction(page, [{ can_edit: true }]);
-    await serveImport(page, answers(), importHeads);
-    let previews = 0;
-    await page.route("**/production/preview/", (route) =>
-        previews++ === 0 ? route.abort("failed") : route.fallback(),
-    );
-    await openPlant(page, "Production");
-    const { importer, confirm } = await prepareImport(page);
-    const failure = importer.getByRole("alert");
-    await expect(failure).toContainText(unreachable);
-    await expect(importer).not.toContainText(texts.en.title);
-    await failure
-        .getByRole("button", { name: "Try again", exact: true })
-        .click();
-    await expect(importer.getByRole("alert")).toHaveCount(0);
-    await expect(confirm).toBeVisible();
-    expect(previews).toBe(2);
-});
-
 test("an invitation preview whose answer was lost says it could not be read and Retry shows it", async ({
     page,
 }) => {
@@ -1275,40 +1239,6 @@ test("unchecking the confirmation of a lost cancellation removes the advice with
     expect(server.writes).toHaveLength(2);
     expect(server.writes[1]).toEqual(server.writes[0]);
     expect(server.applied()).toBe(1);
-});
-
-test("unchecking the capacity confirmation of a lost import removes the advice without sending, and the import confirmed again applies once", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await serveProduction(page, [{ can_edit: true }]);
-    const server = await serveImport(page, answers("abort"), importHeads, [
-        {
-            code: "energy_exceeds_capacity",
-            starts_at: "2026-11-09T08:30:00+03:00",
-            ends_at: "2026-11-09T09:00:00+03:00",
-        },
-    ]);
-    await openPlant(page, "Production");
-    const { importer, confirm } = await prepareImport(page);
-    const confirmation = importer.getByRole("checkbox", {
-        name: "I checked these values and want to save them.",
-    });
-    await confirmation.check();
-    await confirm.click();
-    await expectUnconfirmed(importer, true);
-    await confirmation.uncheck();
-    await expectUnconfirmed(importer, false);
-    await confirmation.check();
-    await expectUnconfirmed(importer, true);
-    expect(server.requests).toHaveLength(1);
-    await confirm.click();
-    await expect(importer.getByText(labels.en.imported)).toBeVisible();
-    expect(server.requests).toHaveLength(2);
-    expect(server.requests[1]).toEqual(server.requests[0]);
-    expect(server.requests[0]).toMatchObject({ confirm_implausible: true });
-    expect(server.applied()).toBe(4);
 });
 
 test("a direct change lost after it took its interval out of the default view keeps the editor and its advice in view", async ({
@@ -1938,34 +1868,6 @@ test("a lost approval whose repeat is throttled keeps its notice beside the thro
     expect(applied()).toBe(1);
 });
 
-test("a lost import asks before the comparison loads its document, and after Stay its Confirm keeps the advice and applies once", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await serveProduction(page, [{ can_edit: true }]);
-    const server = await serveImport(page, answers("drop"), importHeads);
-    await openPlant(page, "Production");
-    const { importer, confirm } = await prepareImport(page);
-    await confirm.click();
-    await expectUnconfirmed(importer, true);
-    const asked = new Promise<string>((resolve) =>
-        page.once("dialog", (dialog) => {
-            resolve(dialog.type());
-            void dialog.dismiss();
-        }),
-    );
-    await page.getByRole("button", { name: "Comparison", exact: true }).click();
-    expect(await asked).toBe("beforeunload");
-    await expect(confirm).toBeEnabled();
-    await expectUnconfirmed(importer, true);
-    await confirm.click();
-    await expect(importer.getByText(labels.en.imported)).toBeVisible();
-    expect(server.requests).toHaveLength(2);
-    expect(server.requests[1]).toEqual(server.requests[0]);
-    expect(server.applied()).toBe(4);
-});
-
 test("a lost outage proposal whose reason changed without an input event is sent as a new proposal, told without the advice while it runs", async ({
     page,
 }) => {
@@ -2031,38 +1933,7 @@ test("a lost direct change whose Reload is refused is told beside the refusal, a
     expect(server.applied()).toBe(1);
 });
 
-test("a lost import whose preview then fails is told beside the failure, and Try again shows its Confirm with the advice", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await serveProduction(page, [{ can_edit: true }]);
-    const server = await serveImport(page, answers("drop"), importHeads);
-    await openPlant(page, "Production");
-    const { importer, confirm } = await prepareImport(page);
-    await confirm.click();
-    await expectUnconfirmed(importer, true);
-    const failing = (route: Route) => route.abort("failed");
-    await page.route("**/production/preview/", failing);
-    await page
-        .getByRole("button", { name: labels.en.preview, exact: true })
-        .click();
-    await expect(confirm).toHaveCount(0);
-    await expect(
-        importer.getByRole("button", { name: "Try again" }),
-    ).toBeVisible();
-    await expectUnconfirmed(importer, false);
-    await page.unroute("**/production/preview/", failing);
-    await importer.getByRole("button", { name: "Try again" }).click();
-    await expectUnconfirmed(importer, true);
-    await confirm.click();
-    await expect(importer.getByText(labels.en.imported)).toBeVisible();
-    expect(server.requests).toHaveLength(2);
-    expect(server.requests[1]).toEqual(server.requests[0]);
-    expect(server.applied()).toBe(4);
-});
-
-test("a throttled first import confirmation keeps its preview import_key across the retry", async ({
+test("a throttled first import confirmation keeps its reviewed version across the retry", async ({
     page,
 }) => {
     await page.clock.setFixedTime(now);

@@ -22,12 +22,14 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import System, declared_start
 from tests.support.errors import raises_code
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, write
+from tests.support.production_files import enter_observations, import_file
 from tests.support.provisional_measurements import DAY
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -164,8 +166,10 @@ def test_production_preview_does_not_wait_for_row_locks_held_elsewhere(
     body = {
         "configuration_id": plant.current_configuration_id,
         "unit": "MWh",
-        "observations": [
+        "changes": [
             {
+                "action": "set",
+                "expected_revision_id": None,
                 "starts_at": start.isoformat(),
                 "ends_at": (start + timedelta(hours=1)).isoformat(),
                 "energy": 2,
@@ -175,10 +179,12 @@ def test_production_preview_does_not_wait_for_row_locks_held_elsewhere(
     }
     with row_locked_elsewhere(model, pk), short_lock_timeout():
         response = client.post(
-            production_url(system, plant) + "preview/", body, content_type="application/json"
+            production_url(system, plant) + "changes/preview/",
+            body,
+            content_type="application/json",
         )
     assert response.status_code == 200, response.content
-    assert response.json()["changes"][0]["expected_revision_id"] is None
+    assert response.json()["changes"][0]["revert_effective"] is None
 
 
 def test_month_of_half_hours_commits_with_a_bounded_statement_count(
@@ -212,10 +218,6 @@ def test_production_change_event_records_origin_counts_and_file_identity(
         {
             "configuration_id": plant.current_configuration_id,
             "unit": "MWh",
-            "origin": "csv_import",
-            "file_name": "meter.csv",
-            "file_sha256": "a" * 64,
-            "import_key": str(uuid4()),
             "changes": [
                 change(start, 2, kept),
                 change(start + timedelta(hours=1), 4, None),
@@ -226,12 +228,12 @@ def test_production_change_event_records_origin_counts_and_file_identity(
     assert response.status_code == 200, response.content
     created = response.json()["ids"][1]
     assert events(plant)[-1] == {
-        "origin": "csv_import",
+        "origin": "editor",
         "configuration_id": plant.current_configuration_id,
         "created_ids": [created],
         "unchanged": 1,
-        "file_name": "meter.csv",
-        "file_sha256": "a" * 64,
+        "file_name": None,
+        "file_sha256": None,
     }
     assert events(plant)[0]["origin"] == "editor"
 
@@ -243,34 +245,18 @@ def test_energy_above_plant_capacity_needs_confirmation_and_is_previewed(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     client = admin(system)
     base = production_url(system, plant)
-    preview = client.post(
-        base + "preview/",
-        {
-            "configuration_id": plant.current_configuration_id,
-            "unit": "MWh",
-            "observations": [
-                {
-                    "starts_at": start.isoformat(),
-                    "ends_at": (start + timedelta(hours=1)).isoformat(),
-                    "energy": 4200,
-                    "source": "csv",
-                },
-                {
-                    "starts_at": (start + timedelta(hours=1)).isoformat(),
-                    "ends_at": (start + timedelta(hours=2)).isoformat(),
-                    "energy": 110,
-                    "source": "csv",
-                },
-            ],
-        },
-        content_type="application/json",
+    from pyracast.plants.production_changes import capacity_warnings, prepare_production_changes
+
+    config = plant.current_configuration
+    assert config
+    changes = prepare_production_changes(
+        config, "MWh", [edit(start, 4200), edit(start + timedelta(hours=1), 110)]
     )
-    assert preview.status_code == 200, preview.content
-    assert preview.json()["warnings"] == [
+    assert capacity_warnings(config, changes) == [
         {
             "code": "energy_exceeds_capacity",
-            "starts_at": start.isoformat().replace("+00:00", "Z"),
-            "ends_at": (start + timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+            "starts_at": start,
+            "ends_at": start + timedelta(hours=1),
         }
     ]
     payload = {
@@ -519,18 +505,16 @@ def test_database_enforces_basis_scoped_keys_concurrent_dual_basis_and_import_fk
     assert isinstance(wrong_plant_fk.value.__cause__, ForeignKeyViolation)
 
 
-def test_fifteen_minute_observation_stored_in_database_but_rejected_by_writers(
+def test_quarters_are_stored_but_cannot_be_edited(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.core.exceptions import ValidationError
 
     from pyracast.plants.models import MeasurementBasis
     from pyracast.plants.production_changes import (
-        ObservationInput,
         ProductionChange,
         change_production,
-        import_observations,
-        preview_production,
+        preview_production_changes,
     )
 
     system, plant = make_plant(monkeypatch)
@@ -564,30 +548,21 @@ def test_fifteen_minute_observation_stored_in_database_but_rejected_by_writers(
             ],
         )
     with pytest.raises(ValidationError):
-        preview_production(
+        preview_production_changes(
             *scope,
             configuration_id=c1.pk,
             unit="MWh",
-            observations=[ObservationInput(next_slot, next_slot + timedelta(minutes=15), 0.25)],
-        )
-    with pytest.raises(ValidationError):
-        import_observations(
-            *scope,
-            configuration_id=c1.pk,
-            unit="MWh",
-            observations=[ObservationInput(next_slot, next_slot + timedelta(minutes=15), 0.25)],
+            changes=[
+                ProductionChange(next_slot, next_slot + timedelta(minutes=15), None, "set", 0.25)
+            ],
         )
 
 
-def test_csv_import_and_command_record_immutable_production_imports(
+def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Any,
 ) -> None:
-    import hashlib
-    from pathlib import Path
     from uuid import uuid4
 
-    from django.core.management import call_command
     from django.db import IntegrityError
     from psycopg.errors import CheckViolation
 
@@ -596,7 +571,6 @@ def test_csv_import_and_command_record_immutable_production_imports(
     from pyracast.trash import RETENTION, purge_expired, trash_region
     from tests.support.domain import NOW
     from tests.support.plant_operations import saved_actuals
-    from tests.support.production_changes import revert_token
 
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
@@ -606,7 +580,6 @@ def test_csv_import_and_command_record_immutable_production_imports(
     client = admin(system)
     url = production_url(system, plant) + "changes/"
 
-    # Missing import_key on csv_import or stray import_key on editor returns 400.
     missing_key = client.post(
         url,
         {
@@ -633,127 +606,40 @@ def test_csv_import_and_command_record_immutable_production_imports(
     )
     assert stray_key.status_code == 400
 
-    # Valid CSV import creates one ProductionImport linked to every created observation.
-    key_one = str(uuid4())
-    payload_one = {
-        "configuration_id": c1.pk,
-        "unit": "MWh",
-        "origin": "csv_import",
-        "file_name": "meter.csv",
-        "file_sha256": "a" * 64,
-        "import_key": key_one,
-        "changes": [change(start, 2, None)],
-    }
-    first = client.post(url, payload_one, content_type="application/json")
-    assert first.status_code == 200, first.content
-    assert ProductionImport.objects.filter(plant=plant).count() == 1
-    batch_one = ProductionImport.objects.get(plant=plant, import_key=key_one)
+    start += timedelta(hours=12)
+    rows = [
+        ObservationInput(start, start + timedelta(hours=1), 2),
+        ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), 3),
+    ]
+    first = import_file(system, plant, rows)
+    batch_one = ProductionImport.objects.get(plant=plant)
     assert batch_one.interval_minutes == 60
     assert batch_one.measurement_basis == MeasurementBasis.NET_EXPORT
-    obs_one = ProductionObservation.objects.get(pk=first.json()["ids"][0])
-    assert obs_one.production_import_id == batch_one.pk
-
-    # Identical retry returns 200 without creating a second ProductionImport.
-    retry = client.post(url, payload_one, content_type="application/json")
-    assert retry.status_code == 200, retry.content
-    assert retry.json() == first.json()
+    assert first.production_import_id == batch_one.pk
+    assert ProductionObservation.objects.filter(production_import=batch_one).count() == 2
+    assert import_file(system, plant, rows) == first
     assert ProductionImport.objects.filter(plant=plant).count() == 1
-
-    # Second sequential batch with the SAME import_key and matching metadata reuses batch_one.
-    second_batch = client.post(
-        url,
-        payload_one | {"changes": [change(start + timedelta(hours=1), 3, None)]},
-        content_type="application/json",
+    from pyracast.plants.production_changes import (
+        ProductionImportMetadata,
+        _resolve_production_import,
     )
-    assert second_batch.status_code == 200, second_batch.content
-    assert ProductionImport.objects.filter(plant=plant).count() == 1
+
+    metadata = ProductionImportMetadata(
+        batch_one.import_key, batch_one.file_sha256, batch_one.file_name, batch_one.unit
+    )
     assert (
-        ProductionObservation.objects.get(pk=second_batch.json()["ids"][0]).production_import_id
-        == batch_one.pk
+        _resolve_production_import(plant, system.member, c1.measurement_basis, metadata, 60)
+        == batch_one
     )
-
-    # Mismatched metadata with the same import_key returns 409.
-    mismatch = client.post(
-        url,
-        payload_one
-        | {
-            "file_sha256": "b" * 64,
-            "changes": [change(start + timedelta(hours=2), 4, None)],
-        },
-        content_type="application/json",
-    )
-    assert mismatch.status_code == 409
-    assert mismatch.json()["code"] == "production_revision_changed"
-
-    # Reverting and re-uploading the same file_sha256 under a new import_key creates a second row.
-    reverted = write(
-        system,
-        plant,
-        [
-            edit(
-                start,
-                0,
-                revision_id=obs_one.pk,
-                action="revert",
-                expected_revert_token=revert_token(plant, start),
-            )
-        ],
-    )["ids"][0]
-    key_two = str(uuid4())
-    reupload = client.post(
-        url,
-        payload_one
-        | {
-            "import_key": key_two,
-            "changes": [change(start, 2, reverted)],
-        },
-        content_type="application/json",
-    )
-    assert reupload.status_code == 200, reupload.content
+    with raises_code("production_revision_changed"):
+        _resolve_production_import(plant, system.member, c1.measurement_basis, metadata, 30)
+    second = import_file(system, plant, [ObservationInput(start, start + timedelta(hours=1), 4)])
+    assert second.production_import_id != batch_one.pk
     assert ProductionImport.objects.filter(plant=plant).count() == 2
-
     # ProductionImport rows are immutable on UPDATE.
     with pytest.raises(IntegrityError) as immut_err, transaction.atomic():
         ProductionImport.objects.filter(pk=batch_one.pk).update(file_name="tampered.csv")
     assert isinstance(immut_err.value.__cause__, CheckViolation)
-
-    # import_production records ProductionImport (with interval_minutes=None for mixed 30/60 CSV).
-    monkeypatch.chdir(tmp_path)
-    csv_path = Path(tmp_path) / "mixed.csv"
-    s3 = start + timedelta(hours=3)
-    s4 = start + timedelta(hours=4)
-    csv_bytes = (
-        "starts_at,ends_at,energy,quality,source\n"
-        f"{s3.isoformat()},{(s3 + timedelta(minutes=30)).isoformat()},0.5,valid,logger\n"
-        f"{s4.isoformat()},{(s4 + timedelta(hours=1)).isoformat()},1.2,valid,logger\n"
-    ).encode()
-    csv_path.write_bytes(csv_bytes)
-    expected_sha = hashlib.sha256(csv_bytes).hexdigest()
-    call_command(
-        "import_production",
-        username=system.member.username,
-        plant_id=plant.pk,
-        configuration_id=c1.pk,
-        unit="MWh",
-        file=csv_path,
-    )
-    assert ProductionImport.objects.filter(plant=plant).count() == 3
-    cmd_batch = ProductionImport.objects.get(plant=plant, file_sha256=expected_sha)
-    assert cmd_batch.file_name == "mixed.csv"
-    assert cmd_batch.interval_minutes is None
-    assert cmd_batch.unit == "MWh"
-    assert cmd_batch.imported_by_id == system.member.pk
-    assert ProductionObservation.objects.filter(production_import=cmd_batch).count() == 2
-    # Re-running import_production on identical rows creates no additional ProductionImport.
-    call_command(
-        "import_production",
-        username=system.member.username,
-        plant_id=plant.pk,
-        configuration_id=c1.pk,
-        unit="MWh",
-        file=csv_path,
-    )
-    assert ProductionImport.objects.filter(plant=plant).count() == 3
 
     # _imported_days survives same-scope re-approval and clears on basis switch.
     revise_plant(
@@ -797,12 +683,7 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     from pyracast.plants.models import ProductionImport
     from pyracast.plants.observations import select_manual_observations
     from pyracast.plants.production_changes import (
-        AuditContext,
         ObservationInput,
-        ProductionChange,
-        ProductionImportMetadata,
-        change_production,
-        import_observations,
     )
     from pyracast.platform_admin.production_review import _imported_days
     from tests.support.domain import NOW
@@ -815,12 +696,11 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     day1 = DAY - timedelta(days=1)
     saved_actuals(system, day1)
     saved_actuals(system, DAY)
-    start1, _ = local_day_bounds(day1, system.binding.timezone)
-    start2, _ = local_day_bounds(DAY, system.binding.timezone)
+    start1 = local_day_bounds(day1, system.binding.timezone)[0] + timedelta(hours=12)
+    start2 = local_day_bounds(DAY, system.binding.timezone)[0] + timedelta(hours=12)
     client = admin(system)
     url = production_url(system, plant) + "changes/"
 
-    # Missing or blank file_name or file_sha256 on csv_import returns 400.
     for bad in (
         {"file_sha256": "a" * 64, "import_key": str(uuid4())},
         {"file_name": "   ", "file_sha256": "a" * 64, "import_key": str(uuid4())},
@@ -839,54 +719,32 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
         )
         assert response.status_code == 400
 
-    # Direct Python calls also enforce AuditContext and ProductionImportMetadata validation.
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    for bad_audit in (
-        AuditContext("csv_import", "meter.csv", "a" * 64, None),
-        AuditContext("csv_import", " ", "a" * 64, uuid4()),
-        AuditContext("editor", "", "", uuid4()),
-    ):
-        with pytest.raises(ValidationError):
-            change_production(
-                *scope,
-                configuration_id=c1.pk,
-                unit="MWh",
-                changes=[ProductionChange(start1, start1 + timedelta(hours=1), None, "set", 1.0)],
-                audit=bad_audit,
-            )
-
     # In-batch identical duplicate is deduplicated; conflicting in-batch overlap is refused.
     dup = ObservationInput(start1, start1 + timedelta(hours=1), 1.5, source="csv")
     conflict = ObservationInput(
         start1 + timedelta(minutes=30), start1 + timedelta(hours=1), 2.0, source="csv"
     )
     with pytest.raises(ValidationError, match="overlap"):
-        import_observations(
+        enter_observations(
             *scope,
             configuration_id=c1.pk,
             unit="MWh",
             observations=[dup, conflict],
         )
-    dedup = import_observations(
-        *scope,
-        configuration_id=c1.pk,
-        unit="MWh",
-        observations=[dup, dup],
-        import_metadata=ProductionImportMetadata(uuid4(), "e" * 64, "day1.csv", "MWh"),
-    )
-    assert dedup["created"] == 1
-    assert dedup["existing"] == 1
+    dedup = import_file(system, plant, [dup, dup], "day1.csv")
+    assert dedup.progress["written"] == 1
+    assert dedup.review["duplicates"] == 1
     batch = ProductionImport.objects.get(plant=plant)
     assert "day1.csv" in str(batch)
 
     # Also import a second day on run 0, then connect (code_run 0 -> 1) and override day1
     # with an editor entry so _imported_days drops day1 while retaining day2.
-    import_observations(
-        *scope,
-        configuration_id=c1.pk,
-        unit="MWh",
-        observations=[ObservationInput(start2, start2 + timedelta(hours=1), 2.5, source="csv")],
-        import_metadata=ProductionImportMetadata(uuid4(), "f" * 64, "day2.csv", "MWh"),
+    import_file(
+        system,
+        plant,
+        [ObservationInput(start2, start2 + timedelta(hours=1), 2.5, source="csv")],
+        "day2.csv",
     )
     assert _imported_days(plant) == 2
     connect(plant, system.admin)
@@ -905,7 +763,7 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     ]
 
 
-def test_import_observations_replays_live_half_hour_over_earlier_reverted_hour_after_reapproval(
+def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_after_reapproval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.core.exceptions import ValidationError
@@ -916,7 +774,6 @@ def test_import_observations_replays_live_half_hour_over_earlier_reverted_hour_a
         ObservationInput,
         ProductionChange,
         change_production,
-        import_observations,
     )
     from tests.support.domain import declared_start
     from tests.support.plant_operations import saved_actuals
@@ -977,7 +834,7 @@ def test_import_observations_replays_live_half_hour_over_earlier_reverted_hour_a
 
     # Re-importing the identical live half-hour must replay cleanly instead of hitting the
     # lower-id reverted full-hour head.
-    replayed = import_observations(
+    replayed = enter_observations(
         *scope,
         configuration_id=revised.current_configuration_id,
         unit="MWh",
@@ -985,21 +842,12 @@ def test_import_observations_replays_live_half_hour_over_earlier_reverted_hour_a
     )
     assert replayed == {"created": 0, "existing": 1, "count": 1, "ids": live_half["ids"]}
 
-    # Differing value on the live half-hour and importing into the reverted-only second half
-    # both remain rejected as overlapping.
+    # A partial overlap is still refused, but a correction can replace an exact match.
     with pytest.raises(ValidationError, match="overlap in time"):
-        import_observations(
-            *scope,
-            configuration_id=revised.current_configuration_id,
-            unit="MWh",
-            observations=[ObservationInput(hour_start, hour_start + half, 1.5, source="csv")],
-        )
-    with pytest.raises(ValidationError, match="overlap in time"):
-        import_observations(
-            *scope,
-            configuration_id=revised.current_configuration_id,
-            unit="MWh",
-            observations=[
-                ObservationInput(hour_start + half, hour_start + hour, 0.9, source="csv")
-            ],
-        )
+        write(system, revised, [edit(hour_start, 1.5, revision_id=reverted["ids"][0])])
+    corrected = write(
+        system, revised, [edit(hour_start, 1.5, minutes=30, revision_id=live_half["ids"][0])]
+    )
+    assert corrected["created"] == 1
+    second = write(system, revised, [edit(hour_start + half, 0.9, minutes=30)])
+    assert second["created"] == 1

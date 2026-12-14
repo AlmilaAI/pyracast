@@ -29,7 +29,6 @@
         "@tanstack/react-query": "5.108.5",
         "next": "16.5.0",
         "next-intl": "4.16.3",
-        "papaparse": "5.7.1",
         "qrcode.react": "4.2.0",
         "react": "19.3.1",
         "react-dom": "19.3.1"
@@ -53,6 +52,7 @@
         "knip": "6.52.0",
         "monocart-coverage-reports": "3.3.1",
         "openapi-typescript": "7.13.0",
+        "papaparse": "5.7.1",
         "pngjs": "7.0.0",
         "prettier": "3.10.2",
         "typescript": "5.9.3",

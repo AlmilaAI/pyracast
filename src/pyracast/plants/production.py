@@ -2,7 +2,6 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from math import fsum
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -20,6 +19,8 @@ from pyracast.plants.availability import (
     interval_is_covered,
     reference_intervals,
 )
+from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
+from pyracast.plants.intervals import aligned as interval_aligned
 from pyracast.plants.measurements import (
     Measurement,
     RevertPreviewIndex,
@@ -57,15 +58,20 @@ def _value(row: Measurement) -> dict[str, Any]:
     }
 
 
+def _complete_slot(rows: list[Measurement], start: datetime, end: datetime) -> bool:
+    return tile_exact(rows, start, end) is not None and all(
+        row.quality != "invalid" for row in rows
+    )
+
+
 def slot_value(rows: list[Measurement], start: datetime, end: datetime) -> dict[str, Any] | None:
     contained = [row for row in rows if row.starts_at >= start and row.ends_at <= end]
     if len(contained) == 1 and contained[0].starts_at == start and contained[0].ends_at == end:
         return _value(contained[0])
-    if len(contained) != 2:
+    if not _complete_slot(contained, start, end):
         return None
-    try:
-        energy = fsum(row.energy_mwh for row in contained)
-    except OverflowError:
+    energy = sum_tiled_energy(row.energy_mwh for row in contained)
+    if energy is None:
         return None
     qualities = {row.quality for row in contained}
     return {
@@ -83,10 +89,37 @@ def _total(
 ) -> float | None:
     if not all(_coverage(rows, begin, finish) for begin, finish in required):
         return None
-    try:
-        return fsum(row.energy_mwh for row in rows if row.quality != "invalid")
-    except OverflowError:
-        return None
+    return sum_tiled_energy(row.energy_mwh for row in rows if row.quality != "invalid")
+
+
+def _quarter_hours(rows: list[Measurement], start: datetime) -> set[datetime]:
+    hour = timedelta(hours=1)
+    return {
+        start + ((row.starts_at - start) // hour) * hour
+        for row in rows
+        if row.ends_at - row.starts_at < timedelta(minutes=30)
+    }
+
+
+def _day_values(
+    rows: list[Measurement], start: datetime, end: datetime, windows: TimeWindows
+) -> tuple[float | None, bool]:
+    hour = timedelta(hours=1)
+    groups: defaultdict[datetime, list[Measurement]] = defaultdict(list)
+    shifted: set[datetime] = set()
+    for row in rows:
+        begin = start + ((row.starts_at - start) // hour) * hour
+        groups[begin].append(row)
+        if row.ends_at > begin + hour:
+            # Keep native bounds on both sides of a shifted hour.
+            shifted.update((begin, begin + hour))
+
+    # Coverage is independent of whether the energy sum fits in a float.
+    covered = []
+    for begin, group in groups.items():
+        if begin in shifted or _complete_slot(group, begin, begin + hour):
+            covered.extend(group)
+    return _total(covered, windows or ((start, end),)), _coverage(covered, start, end)
 
 
 def _provider(row: Measurement) -> dict[str, Any]:
@@ -113,9 +146,12 @@ def _slots(
     native_intervals: bool,
 ) -> list[tuple[datetime, datetime]]:
     result = []
+    hours = _quarter_hours(rows, start)
     cursor = start
     while cursor < end:
-        if native_intervals:
+        if cursor in hours:
+            finish = cursor + timedelta(hours=1)
+        elif native_intervals:
             following = next((row for row in rows if row.starts_at >= cursor), None)
             if following is not None and following.starts_at == cursor:
                 finish = following.ends_at
@@ -213,12 +249,13 @@ def native_production_days(
             row for row in rows_by_day.get(day, ()) if row.starts_at >= start and row.ends_at <= end
         ]
         daylight = daylight_window(day, zone, location.latitude, location.longitude)
+        total, complete = _day_values(rows, start, end, daylight.windows)
         days.append(
             NativeProductionDay(
                 date=day,
                 daylight_windows=daylight.windows,
-                total_mwh=_total(rows, daylight.windows or ((start, end),)),
-                complete=_coverage(rows, start, end),
+                total_mwh=total,
+                complete=complete,
                 provisional_production=_provisional_production(rows),
                 slots=tuple(
                     NativeSlot(begin, finish, slot_value(rows, begin, finish))
@@ -314,9 +351,7 @@ def production_history(
             ]
             if row.ends_at <= day_end
         ]
-        complete = _coverage(day_rows, cursor, day_end)
-        required = daylight.windows or ((cursor, day_end),)
-        total = _total(day_rows, required)
+        total, complete = _day_values(day_rows, cursor, day_end, daylight.windows)
         available_count = recorded_count = missing_count = 0
         slots = _slots(day_rows, cursor, day_end, resolution_minutes, native_intervals)
         for cursor, end in slots:
@@ -332,11 +367,7 @@ def production_history(
             originals = providers[
                 bisect_right(provider_ends, cursor) : bisect_left(provider_starts, end)
             ]
-            aligned = end - cursor in {timedelta(minutes=30), timedelta(minutes=60)} and all(
-                stamp.astimezone(ZoneInfo(zone)).minute in {0, 30}
-                and not (stamp.second or stamp.microsecond)
-                for stamp in (cursor, end)
-            )
+            aligned = interval_aligned(cursor, end, ZoneInfo(zone), EDITABLE_INTERVAL_MINUTES)
             technical_reason = (
                 "configuration_unavailable"
                 if configuration is None
@@ -375,6 +406,9 @@ def production_history(
                     "effective": slot_value(day_rows, cursor, end),
                     "revert_effective": revert_effective,
                     "provider_originals": [_provider(row) for row in originals],
+                    "has_quarters": any(
+                        r.ends_at - r.starts_at == timedelta(minutes=15) for r in overlaps
+                    ),
                     "can_edit": edit_reason is None,
                     "can_propose": may_propose and technical_reason is None,
                     "can_propose_revert": can_propose_revert,

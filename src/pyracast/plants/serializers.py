@@ -6,7 +6,6 @@ from typing import Any
 from django.db import models
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from django.utils.formats import number_format
 from django.utils.translation import gettext
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -98,7 +97,7 @@ from pyracast.plants.plan_comparison import (
     PlanSource,
 )
 from pyracast.plants.plan_financial_scenario import PlanFinancialScenario
-from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT, ROW_TIME_INVALID
+from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT
 from pyracast.plants.regime_api import (
     RegimeOutput,
     serialize_plant_regime,
@@ -725,55 +724,6 @@ class PlantConflict(serializers.Serializer[dict[str, Any]]):
     current = PlantOutput()
 
 
-class ObservationRow(InputSerializer):
-    starts_at = AwareDateTime()
-    ends_at = AwareDateTime()
-    energy = FiniteFloat(min_value=0)
-    quality = serializers.ChoiceField(
-        choices=ObservationQuality.choices, default=ObservationQuality.VALID
-    )
-    source = serializers.CharField(max_length=200)  # type: ignore[assignment]
-
-
-class ObservationImport(InputSerializer):
-    configuration_id = serializers.IntegerField(min_value=1)
-    unit = serializers.ChoiceField(choices=("MWh", "kWh"))
-    observations: Any = serializers.ListSerializer(
-        child=ObservationRow(), allow_empty=False, max_length=PRODUCTION_BATCH_LIMIT
-    )
-
-    def to_internal_value(self, data: Any) -> dict[str, Any]:
-        try:
-            return super().to_internal_value(data)
-        except serializers.ValidationError as error:
-            raise serializers.ValidationError(_with_row_times(error.detail)) from error
-
-
-TIME_FIELDS = frozenset(("starts_at", "ends_at"))
-
-
-def _with_row_times(detail: Any) -> Any:
-    rows = detail.get("observations") if isinstance(detail, dict) else None
-    if not isinstance(rows, dict):
-        return detail
-    named: dict[object, object] = {}
-    sentences: list[str] = []
-    for index, row in rows.items():
-        if isinstance(index, int) and isinstance(row, dict) and row.keys() & TIME_FIELDS:
-            # Rows are numbered as lines of the uploaded file, whose first line is the header.
-            sentence = str(
-                ROW_TIME_INVALID % {"row": number_format(index + 2, force_grouping=True)}
-            )
-            sentences.append(sentence)
-            row = {
-                field: [sentence] if field in TIME_FIELDS else text for field, text in row.items()
-            }
-        named[index] = row
-    if not sentences:
-        return detail
-    return detail | {"observations": named, "non_field_errors": sentences[:1]}
-
-
 class ObservationImportOutput(serializers.Serializer[dict[str, Any]]):
     created = serializers.IntegerField()
     existing = serializers.IntegerField()
@@ -828,51 +778,7 @@ class ProductionChangesInput(InputSerializer):
 
 
 class ProductionCommitInput(ProductionChangesInput):
-    origin = serializers.ChoiceField(choices=("editor", "csv_import"), required=False)
-    file_name = serializers.CharField(max_length=255, required=False)
-    file_sha256 = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
-    import_key = serializers.UUIDField(required=False)
     confirm_implausible = serializers.BooleanField(default=False)
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        attrs = super().validate(attrs)
-        origin = attrs.get("origin", "editor")
-        if origin == "csv_import":
-            errors: dict[str, list[Any]] = {}
-            file_name = attrs.get("file_name", "").strip()
-            if not file_name:
-                errors["file_name"] = [UNEXPECTED]
-            else:
-                attrs["file_name"] = file_name
-            if not attrs.get("file_sha256"):
-                errors["file_sha256"] = [UNEXPECTED]
-            if not attrs.get("import_key"):
-                errors["import_key"] = [UNEXPECTED]
-            if errors:
-                raise serializers.ValidationError(errors)
-        elif "import_key" in attrs:
-            raise serializers.ValidationError({"import_key": [UNEXPECTED]})
-        return attrs
-
-
-class ProductionPreviewRowOutput(serializers.Serializer[dict[str, Any]]):
-    starts_at = serializers.DateTimeField()
-    ends_at = serializers.DateTimeField()
-    current_energy_mwh = serializers.FloatField(allow_null=True)
-    new_energy_mwh = serializers.FloatField()
-    corrected = serializers.BooleanField()
-
-
-class ProductionPreviewWarningOutput(serializers.Serializer[dict[str, Any]]):
-    code = serializers.ChoiceField(choices=("provider_hour_incomplete", "energy_exceeds_capacity"))
-    starts_at = serializers.DateTimeField()
-    ends_at = serializers.DateTimeField()
-
-
-class ProductionPreviewOutput(serializers.Serializer[dict[str, Any]]):
-    changes = ProductionChangeRow(many=True)
-    preview = ProductionPreviewRowOutput(many=True)
-    warnings = ProductionPreviewWarningOutput(many=True)
 
 
 class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
@@ -1153,6 +1059,7 @@ class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
+    has_quarters = serializers.BooleanField(required=False)
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
     observation = ObservationOutput(allow_null=True)

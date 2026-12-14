@@ -42,6 +42,7 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
     assert {entry.rows: entry.period for entry in RETENTION} == {
         "sessions": timedelta(0),
         "abandoned_signups": timedelta(days=7),
+        "abandoned_production_imports": timedelta(0),
         "finished_mail": timedelta(days=7),
         "closed_invitations": timedelta(days=90),
         "rendered_reminder_mail": timedelta(days=90),

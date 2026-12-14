@@ -10,7 +10,6 @@ import { ProductionReading } from "./production-reading";
 
 export function ProductionTable({
     tenantId,
-    rows,
     visibleRows,
     basis,
     time,
@@ -26,7 +25,6 @@ export function ProductionTable({
     renderEditor,
 }: {
     tenantId: number;
-    rows: Interval[];
     visibleRows: Interval[];
     basis?: Vocabulary["MeasurementBasis"];
     time: (value: string) => string;
@@ -43,9 +41,12 @@ export function ProductionTable({
 }) {
     const t = useTranslations("ProductionHistory");
     const units = usePlantUnits();
-    const actions =
-        canManage ||
-        rows.some((row) => row.can_propose || row.pending_request_id != null);
+    const actions = visibleRows.some(
+        (row) =>
+            row.pending_request_id != null ||
+            (hasConfiguration && canAct(row)) ||
+            Boolean(unavailable(row)),
+    );
     return (
         <ScrollRegion label={t("production_intervals")}>
             <table className="production-table">

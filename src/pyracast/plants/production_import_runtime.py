@@ -1,0 +1,271 @@
+import csv
+import gzip
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime
+from io import StringIO
+from time import monotonic
+from typing import Any
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+
+from pyracast.background.admission import lock_admission
+from pyracast.background.claims import claim_unless_contended
+from pyracast.background.deadlines import LEASE
+from pyracast.background.lease import expired, owns, release, take
+from pyracast.background.retry_policy import PRODUCTION_IMPORT
+from pyracast.db import read_snapshot
+from pyracast.plants.capacity import plant_capacity
+from pyracast.plants.models import (
+    LEASED_IMPORT_STATUSES,
+    ProductionImportJob,
+    ProductionObservation,
+)
+from pyracast.plants.models import (
+    ProductionImportJobStatus as Status,
+)
+from pyracast.plants.models import (
+    ProductionImportStopReason as Reason,
+)
+from pyracast.plants.production_import_analysis import Analysis, Refusal, analyse_file
+from pyracast.plants.production_import_jobs import finish, lock_job, stop_if_changed
+from pyracast.plants.production_import_reader import FileRefused, formula_like, read_file
+from pyracast.plants.production_import_writes import (
+    chunks,
+    classify,
+    commit_chunk,
+    revisions_changed,
+)
+
+type Admit = Callable[[int, datetime], bool]
+type Served = Callable[[int, datetime], None]
+
+
+@transaction.atomic
+def claim_import(job_id: int, admit_background: Admit) -> UUID | None:
+    lock_admission()
+    job = lock_job(job_id)
+    now = timezone.now()
+    if not job or job.status not in (Status.UPLOADED, Status.QUEUED, *LEASED_IMPORT_STATUSES):
+        return None
+    job.dispatched_at = None
+    if (
+        not expired(job, now)
+        or job.available_at > now
+        or (job.fenced_until and job.fenced_until > now)
+        or not admit_background(job_id, now)
+    ):
+        job.save(update_fields=["dispatched_at"])
+        return None
+    if stop_if_changed(job, now):
+        return None
+    if job.status in LEASED_IMPORT_STATUSES:
+        job.failures += 1
+        if PRODUCTION_IMPORT.exhausted(job.failures):
+            finish(job, Status.STOPPED, now, Reason.ATTEMPTS_EXHAUSTED)
+            return None
+    status = Status.WRITING if job.status in (Status.QUEUED, Status.WRITING) else Status.ANALYSING
+    token = take(job, status, now, LEASE)
+    job.save()
+    return token
+
+
+def _guarded(value: str) -> str:
+    return "'" + value if formula_like(value) else value
+
+
+def _refused_csv(rows: list[Refusal]) -> bytes | None:
+    if not rows:
+        return None
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    for r in rows:
+        writer.writerow(
+            (
+                _guarded(r.record.sheet),
+                r.record.number,
+                _guarded(r.stamp),
+                _guarded(r.value),
+                r.reason,
+            )
+        )
+    data = gzip.compress(output.getvalue().encode("utf-8"))
+    if len(data) > 2 * 1024 * 1024:
+        raise FileRefused("file_limits")
+    return data
+
+
+def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
+    review = result.review
+    if review.get("refusal_code") or review.get("questions"):
+        return {}
+    stats: Counter[str] = Counter()
+    fingerprints = {}
+    days = 0
+    samples: list[dict[str, Any]] = []
+    with read_snapshot():
+        job.reviewed_at = timezone.now()
+        job.reviewed_observation_id = (
+            ProductionObservation.objects.filter(
+                plant_id=job.plant_id,
+                measurement_basis=job.measurement_basis,
+                code_run=job.code_run,
+            ).aggregate(maximum=Max("pk"))["maximum"]
+            or 0
+        )
+        for chunk in chunks(result.rows):
+            changes = classify(job, chunk, job.reviewed_at)
+            result.refused.extend(changes.refused)
+            stats.update(changes.counts)
+            fingerprints[chunk.key] = changes.fingerprint
+            days += chunk.days
+            if not samples:
+                rejected = {r.record for r in changes.refused}
+                examples = [row for row in chunk.rows if row.record not in rejected]
+                for row in sorted(examples, key=lambda r: -r.energy_mwh)[:2]:
+                    samples.append(
+                        {
+                            "raw": row.value,
+                            "start": row.starts_at.isoformat(),
+                            "end": row.ends_at.isoformat(),
+                            "energy_mwh": row.energy_mwh,
+                        }
+                    )
+    review.update(stats)
+    review.update(samples=samples, unchanged=stats["unchanged"], writable=stats["writable"])
+    result.count_refusals()
+    if not stats["unchanged"] and not stats["writable"]:
+        review["refusal_code"] = "no_valid_rows"
+    return {
+        "fingerprints": fingerprints,
+        "days_total": days,
+        "days_done": 0,
+        "written": 0,
+        "unchanged": 0,
+        "refused": review["refused"],
+        "refused_by_reason": review["refused_by_reason"],
+        "gap_intervals": review.get("gap_intervals", 0),
+    }
+
+
+def _active(job_id: int, token: UUID, status: str) -> ProductionImportJob | None:
+    job = lock_job(job_id)
+    now = timezone.now()
+    if (
+        job
+        and owns(job, token, status, now)
+        and not job.fenced_token
+        and not stop_if_changed(job, now)
+    ):
+        return job
+    return None
+
+
+def _analyse(job: ProductionImportJob) -> Analysis:
+    config = job.configuration
+    _, capacities = plant_capacity(job.plant)
+    data = bytes(job.file_bytes or b"")
+    return analyse_file(
+        read_file(data, job.file_format),
+        job.answers,
+        zone=config.timezone,
+        latitude=config.latitude,
+        longitude=config.longitude,
+        basis=job.measurement_basis,
+        capacities=capacities,
+        cutoff=job.cutoff_at,
+    )
+
+
+def _publish(job: ProductionImportJob, token: UUID, result: Analysis) -> None:
+    progress = _review(job, result)
+    refused = _refused_csv(result.refused)
+    with transaction.atomic():
+        current = _active(job.pk, token, Status.ANALYSING)
+        if not current:
+            return
+        current.review = result.review
+        current.progress = progress
+        current.refused_csv_gz = refused
+        current.file_unit = result.review.get("file_unit", "")
+        current.interval_minutes = result.review.get("interval_minutes")
+        current.reviewed_at = job.reviewed_at
+        current.reviewed_observation_id = job.reviewed_observation_id
+        if code := result.review.get("refusal_code"):
+            reason = Reason.NO_VALID_ROWS if code == "no_valid_rows" else Reason.FILE_REFUSED
+            finish(current, Status.REFUSED, timezone.now(), reason)
+        else:
+            current.status = Status.REVIEW
+            release(current)
+            current.save()
+
+
+def _write(
+    job: ProductionImportJob,
+    token: UUID,
+    result: Analysis,
+    admit: Admit,
+    served: Served,
+    started: float,
+) -> None:
+    for chunk in chunks(result.rows):
+        if job.day_cursor and chunk.rows[-1].day <= job.day_cursor:
+            continue
+        with transaction.atomic():
+            current = _active(job.pk, token, Status.WRITING)
+            if not current:
+                return
+            now = timezone.now()
+            changes = classify(current, chunk, now)
+            if revisions_changed(current, chunk) or changes.fingerprint != current.progress[
+                "fingerprints"
+            ].get(chunk.key):
+                finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
+                return
+            commit_chunk(current, chunk, changes)
+            if current.progress["days_done"] == current.progress["days_total"]:
+                finish(current, Status.SUCCEEDED, now)
+                served(current.plant_id, now)
+                return
+            if monotonic() - started >= 60 or not admit(job.pk, now):
+                current.status = Status.QUEUED
+                current.available_at = now
+                release(current)
+                current.save()
+                served(current.plant_id, now)
+                return
+            current.lease_expires_at = now + LEASE
+            current.save()
+    with transaction.atomic():
+        if current := _active(job.pk, token, Status.WRITING):
+            finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
+
+
+def deliver_production_import(job_id: int, *, admit_background: Admit, mark_served: Served) -> None:
+    started = monotonic()
+    token = claim_unless_contended(
+        "production_import", job_id, lambda: claim_import(job_id, admit_background)
+    )
+    if not token:
+        return
+    job = (
+        ProductionImportJob.objects.select_related("plant", "configuration")
+        .filter(pk=job_id, lease_token=token)
+        .first()
+    )
+    if not job:
+        return
+    try:
+        result = _analyse(job)
+        if job.status == Status.ANALYSING:
+            _publish(job, token, result)
+        else:
+            _write(job, token, result, admit_background, mark_served, started)
+    except FileRefused as error:
+        with transaction.atomic():
+            if current := _active(job_id, token, job.status):
+                current.review = {"refusal_code": str(error)}
+                finish(current, Status.REFUSED, timezone.now(), Reason.FILE_REFUSED)

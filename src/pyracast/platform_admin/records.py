@@ -392,6 +392,20 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "regions/plants/outages"): gettext_lazy("Outages"),
     ("GET", "regions/plants/performance"): gettext_lazy("Plant performance"),
     ("GET", "regions/plants/performance/export"): gettext_lazy("Plant performance spreadsheet"),
+    ("GET", "regions/plants/production/imports"): gettext_lazy("Production imports"),
+    ("GET", "regions/plants/production/imports/refused.csv"): gettext_lazy(
+        "Refused production rows"
+    ),
+    ("POST", "regions/plants/production/imports"): gettext_lazy("Production file uploaded"),
+    ("POST", "regions/plants/production/imports/answers"): gettext_lazy(
+        "Production file details updated"
+    ),
+    ("POST", "regions/plants/production/imports/confirm"): gettext_lazy(
+        "Production import confirmed"
+    ),
+    ("POST", "regions/plants/production/imports/cancel"): gettext_lazy(
+        "Production import cancelled"
+    ),
     ("GET", "regions/plants/production"): gettext_lazy("Production history"),
     ("GET", "regions/plants/production-source"): gettext_lazy("Production data connection"),
     ("POST", "change-requests/approve"): gettext_lazy("Request approved"),

@@ -45,7 +45,8 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
     ObservationImportResult,
     ObservationInput,
-    import_observations,
+    ProductionChange,
+    change_production,
 )
 from pyracast.regions.models import AuditEvent, Region
 from tests.support.domain import (
@@ -58,6 +59,7 @@ from tests.support.domain import (
 )
 from tests.support.errors import raises_code
 from tests.support.plant_operations import make_plant, ready_run, request_run, saved_actuals
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -345,11 +347,11 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
     arguments: dict[str, Any] = dict(
         configuration_id=plant.current_configuration_id, unit="kWh", observations=[item]
     )
-    first = import_observations(
+    first = enter_observations(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, **arguments
     )
     stamp = ProductionObservation.objects.get().created_at
-    replay = import_observations(
+    replay = enter_observations(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, **arguments
     )
     assert first["created"] == replay["existing"] == 1
@@ -357,7 +359,7 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
     second = ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), 500)
     conflict = ObservationInput(start + timedelta(minutes=30), start + timedelta(minutes=60), 1)
     with pytest.raises(ValidationError):
-        import_observations(
+        enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -367,7 +369,7 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
             observations=[second, conflict],
         )
     assert ProductionObservation.objects.count() == 1
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -400,7 +402,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     past = ObservationInput(start, start + timedelta(hours=1), 26)
     future = ObservationInput(NOW, NOW + timedelta(hours=1), 26)
     with pytest.raises(ValidationError, match="already ended"):
-        import_observations(
+        enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -411,7 +413,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
         )
     assert not ProductionObservation.objects.exists()
     assert not PlantEvent.objects.filter(action="observations_imported").exists()
-    result = import_observations(
+    result = enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -475,7 +477,7 @@ def test_invalid_observations(monkeypatch: pytest.MonkeyPatch, case: str) -> Non
     elif case == "large":
         records *= 2001
     with pytest.raises(ValidationError):
-        import_observations(
+        enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -525,7 +527,7 @@ def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatc
         close_old_connections()
         try:
             barrier.wait(timeout=10)
-            return import_observations(
+            return enter_observations(
                 Member(system.member),
                 system.tenant.pk,
                 system.region.pk,
@@ -559,7 +561,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
     assert old_id is not None
     observation = ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), 0)
     saved_actuals(system, (NOW - timedelta(days=1)).date())
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -578,7 +580,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
             name="Revised",
         ),
     )
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -591,7 +593,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
     assert saved.configuration_id == old_id
     assert saved.created_at == NOW
     assert revised.current_configuration_id is not None
-    reimported = import_observations(
+    reimported = enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -601,15 +603,17 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         observations=[observation],
     )
     assert reimported == {"created": 0, "existing": 1, "count": 1, "ids": [saved.pk]}
-    with pytest.raises(ValidationError, match="overlap in time"):
-        import_observations(
+    with raises_code("production_revision_changed"):
+        change_production(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
             configuration_id=revised.current_configuration_id,
             unit="MWh",
-            observations=[ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), 1)],
+            changes=[
+                ProductionChange(NOW - timedelta(days=1), NOW - timedelta(hours=23), None, "set", 1)
+            ],
         )
 
 

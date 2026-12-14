@@ -15,12 +15,13 @@ from pyracast.plants.measurements import select_measurements, selection_fingerpr
 from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.numerics import POLICY_VERSION
 from pyracast.plants.preparation import prepare_calibration
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.training import run_calibration
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
+from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
@@ -55,7 +56,7 @@ def import_day(
 ) -> None:
     start, _ = local_day_bounds(day, system.binding.timezone)
     assert plant.current_configuration_id is not None
-    import_observations(
+    enter_observations(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,

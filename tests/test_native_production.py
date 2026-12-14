@@ -15,12 +15,13 @@ from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
     ObservationInput,
     ProductionAction,
-    import_observations,
-    preview_production,
+    prepare_production_changes,
+    production_change_warnings,
 )
 from tests.support.domain import declared_start
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, revert_token, write
+from tests.support.production_files import enter_observations
 from tests.support.provisional_measurements import DAY, acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -113,39 +114,45 @@ def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     slot = start + timedelta(hours=10)
 
-    def preview(observations: list[ObservationInput]) -> dict[str, Any]:
-        return preview_production(
-            Member(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            plant.pk,
-            configuration_id=config.pk,
-            unit="MWh",
-            observations=observations,
+    def preview(observations: list[ObservationInput]) -> list[dict[str, Any]]:
+        prepared = prepare_production_changes(
+            config,
+            "MWh",
+            [
+                edit(
+                    o.starts_at,
+                    o.energy,
+                    minutes=int((o.ends_at - o.starts_at).total_seconds() / 60),
+                )
+                for o in observations
+            ],
+            capture_revisions=True,
         )
+        return production_change_warnings(config, prepared)
 
     first = ObservationInput(slot, slot + timedelta(minutes=30), 1)
     second = ObservationInput(slot + timedelta(minutes=30), slot + timedelta(hours=1), 2)
-    assert preview([first])["warnings"] == [
+    assert preview([first]) == [
         {
             "code": "provider_hour_incomplete",
             "starts_at": slot,
             "ends_at": slot + timedelta(hours=1),
         }
     ]
-    assert preview([first, second])["warnings"] == []
+    assert preview([first, second]) == []
     following_hour = ObservationInput(slot + timedelta(hours=1), slot + timedelta(hours=2), 3)
-    assert preview([first, second, following_hour])["warnings"] == []
+    assert preview([first, second, following_hour]) == []
     saved = write(system, plant, [edit(slot - timedelta(minutes=30), 3)])["ids"][0]
     # The existing shifted hour covers the start of this provider hour, even
     # though its native start precedes the preview's first input.
     complete = preview([second])
-    assert complete["warnings"] == []
-    correction = preview(
-        [ObservationInput(slot - timedelta(minutes=30), slot + timedelta(minutes=30), 4)]
-    )
-    assert correction["changes"][0]["expected_revision_id"] == saved
-    assert correction["preview"][0]["corrected"]
+    assert complete == []
+    correction = prepare_production_changes(
+        config, "MWh", [edit(slot - timedelta(minutes=30), 4)], capture_revisions=True
+    )[0]
+    assert correction.previous is not None
+    assert correction.previous.pk == saved
+    assert correction.writes
 
 
 def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_after_revert(
@@ -245,28 +252,18 @@ def test_native_api_preview_roundtrip_and_scope_errors(monkeypatch: pytest.Monke
     client = Client()
     client.force_login(system.member)
     config = plant.current_configuration_id
-    preview = client.post(
-        base + "preview/",
-        {
-            "configuration_id": config,
-            "unit": "kWh",
-            "observations": [
-                {
-                    "starts_at": start.isoformat(),
-                    "ends_at": (start + timedelta(minutes=30)).isoformat(),
-                    "energy": 1250,
-                    "source": "csv",
-                }
-            ],
-        },
-        content_type="application/json",
-    )
-    assert preview.status_code == 200
-    assert preview.json()["preview"][0]["new_energy_mwh"] == 1.25
+    change = {
+        "starts_at": start.isoformat(),
+        "ends_at": (start + timedelta(minutes=30)).isoformat(),
+        "action": "set",
+        "expected_revision_id": None,
+        "energy": 1250,
+        "source": "csv",
+    }
     assert (
         client.post(
             base + "changes/",
-            {"configuration_id": config, "unit": "kWh", "changes": preview.json()["changes"]},
+            {"configuration_id": config, "unit": "kWh", "changes": [change]},
             content_type="application/json",
         ).status_code
         == 200
@@ -316,7 +313,7 @@ def test_huge_finite_energy_does_not_publish_infinite_totals(
     assert result["intervals"][0]["effective"] is None
 
 
-def test_legacy_import_reads_only_live_head_and_rejects_withdrawal_cleanly(
+def test_reentry_reads_only_the_live_head_and_can_replace_a_withdrawal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -325,8 +322,8 @@ def test_legacy_import_reads_only_live_head_and_rejects_withdrawal_cleanly(
     original = write(system, plant, [edit(start, 2)])["ids"][0]
     replacement = write(system, plant, [edit(start, 3, revision_id=original)])["ids"][0]
 
-    def legacy(energy: float) -> Any:
-        return import_observations(
+    def enter(energy: float) -> Any:
+        return enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -338,9 +335,9 @@ def test_legacy_import_reads_only_live_head_and_rejects_withdrawal_cleanly(
             ],
         )
 
-    assert legacy(3)["ids"] == [replacement]
+    assert enter(3)["ids"] == [replacement]
     with pytest.raises(ValidationError, match="overlap in time"):
-        legacy(2)
+        write(system, plant, [edit(start, 2, minutes=30)])
     write(
         system,
         plant,
@@ -353,5 +350,4 @@ def test_legacy_import_reads_only_live_head_and_rejects_withdrawal_cleanly(
             )
         ],
     )
-    with pytest.raises(ValidationError, match="overlap in time"):
-        legacy(3)
+    assert enter(3)["created"] == 1

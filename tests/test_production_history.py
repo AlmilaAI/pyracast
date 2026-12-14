@@ -24,19 +24,20 @@ from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
-from pyracast.plants.production_changes import ObservationInput, import_observations
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
+from tests.support.production_files import enter_observations
 from tests.support.production_history import upload
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
 
 
-def test_seven_saved_days_do_not_enable_ten_and_batch_rolls_back(
+def test_reference_coverage_does_not_restrict_entered_days(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -52,16 +53,15 @@ def test_seven_saved_days_do_not_enable_ten_and_batch_rolls_back(
     assert sum(day["available_count"] for day in days) == 168
     valid, _ = local_day_bounds(DAY, system.binding.timezone)
     invalid, _ = local_day_bounds(older, system.binding.timezone)
-    with raises_code("estimated_actuals_unavailable"):
+    assert (
         upload(
             system,
             plant,
-            [
-                ObservationInput(valid, valid + timedelta(hours=1), 1),
-                ObservationInput(invalid, invalid + timedelta(hours=1), 1),
-            ],
-        )
-    assert not ProductionObservation.objects.exists()
+            [ObservationInput(stamp, stamp + timedelta(hours=1), 1) for stamp in [valid, invalid]],
+        )["created"]
+        == 2
+    )
+    assert ProductionObservation.objects.count() == 2
 
 
 # A point in the open Pacific, kept in Lima's zone: Astral finds no sunset for the UTC date
@@ -113,8 +113,10 @@ def test_reference_holes_disable_only_affected_slots(
     half = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
     assert half["days"][0]["available_count"] == 47
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    with raises_code("estimated_actuals_unavailable"):
-        upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), 0)])
+    assert (
+        upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), 0)])["created"]
+        == 1
+    )
 
 
 @pytest.mark.parametrize("power", [True, "bad", 10**400], ids=["boolean", "text", "beyond-a-float"])
@@ -181,7 +183,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     # Same-basis re-approval keeps original_id compatible and writes under current configuration.
     saved_actuals(system, DAY)
     assert (
-        import_observations(
+        enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -212,7 +214,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     assert switched["intervals"][0]["edit_unavailable_reason"] is None
     assert [row["id"] for row in switched["intervals"][0]["other_basis_observations"]] == [saved]
     with pytest.raises(ValidationError, match="changed after these values were entered"):
-        import_observations(
+        enter_observations(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
@@ -320,7 +322,7 @@ def test_a_damaged_saved_day_refuses_the_production_read_with_one_warning(
 
 def test_configless_history_and_source_interval_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    plant.current_configuration = None
+    plant.current_configuration_id = None
     plant.save()
     result = production_history(plant)
     assert result["configuration_id"] is None

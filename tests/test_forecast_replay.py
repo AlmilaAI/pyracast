@@ -213,7 +213,7 @@ def test_a_changed_meter_policy_is_an_input_mismatch(replay: ReplayPlant) -> Non
         )
     replay.morning()
     issue = replay.issue_on(FIRST)
-    assert issue.inputs["meter_policy"] == "whole_utc_hours_and_complete_pairs_v2"
+    assert issue.inputs["meter_policy"] == "complete_utc_hours_v3"
     rewrite(issue, inputs=without(issue.inputs, "meter_policy"))
     replay.at(READ_AT)
 

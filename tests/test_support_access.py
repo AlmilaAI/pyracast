@@ -471,6 +471,7 @@ def foreign_ids(screens: WorkspaceScreens) -> dict[str, int]:
         "user_id": screens.viewer.pk,
         "incident_id": screens.outage.pk,
         "candidate_id": screens.candidate.pk,
+        "job_id": 1,
     }
 
 
@@ -529,7 +530,10 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (PLANT + "production-plan/", "POST"): NOT_FOUND,
     (PLANT + "production/changes/", "POST"): NOT_FOUND,
     (PLANT + "production/changes/preview/", "POST"): NOT_FOUND,
-    (PLANT + "production/preview/", "POST"): NOT_FOUND,
+    (PLANT + "production/imports/", "POST"): NOT_FOUND,
+    (PLANT + "production/imports/<int:job_id>/answers/", "POST"): NOT_FOUND,
+    (PLANT + "production/imports/<int:job_id>/confirm/", "POST"): NOT_FOUND,
+    (PLANT + "production/imports/<int:job_id>/cancel/", "POST"): NOT_FOUND,
     (PLANT + "regime/", "POST"): NOT_FOUND,
 }
 

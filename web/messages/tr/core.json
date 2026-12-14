@@ -265,19 +265,6 @@
         "working": "İşleniyor…",
         "changedField": "{field}: {before} → {after}"
     },
-    "ProductionCsv": {
-        "size": "En fazla 2 MB boyutunda bir CSV dosyası seçin.",
-        "header": "Gerçekleşen üretim bölümünden indirilen dosyanın sütunlarını kullanın: Başlangıç, Bitiş, Gerçekleşen (MWh) veya Gerçekleşen (kWh), Durum ve Kaynak.",
-        "parse": "Dosya CSV olarak okunamadı. Virgülleri ve tırnak işaretlerini kontrol edin.",
-        "count": "1 ile 2.000 arasında satır içeren bir dosya kullanın.",
-        "interval": "Satır {row, number}: {start} ve {end} sütunlarına saatleri örnekteki gibi saat farkıyla, aralarında 30 veya 60 dakika olacak şekilde yazın.",
-        "future": "Satır {row, number}: bitiş zamanı gelecekte. Satırı kaldırın veya saatini düzeltin.",
-        "energy": "Satır {row, number}: {column} sütununa sıfır veya pozitif bir sayı yazın.",
-        "quality": "Satır {row, number}: {status} sütununa Normal, Kesinti, Üretim kısıldı veya Geçersiz değer; {source} sütununa en fazla 200 karakter yazın.",
-        "mixed": "Satır {row, number}: bu saatin yarım saatlerinin durumu farklı. Her yarım saati ayrı düzeltin.",
-        "overlap": "Satır {first, number} ile satır {second, number} aynı saati kapsıyor. Birini kaldırın veya saatini düzeltin.",
-        "names": "Diğer dildeki adlar yüklenemedi. Tekrar deneyin."
-    },
     "CsvFile": {
         "columns": {
             "plant": "Santral",

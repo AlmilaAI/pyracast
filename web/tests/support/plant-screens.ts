@@ -524,126 +524,87 @@ export async function serveSplitSlot(page: Page, next: () => Answering) {
     };
 }
 
-type Observation = {
-    starts_at: string;
-    ends_at: string;
-    energy: number;
-    quality?: ChangeRow["quality"];
-    source?: string;
-};
-type Head = {
-    id: number;
-    supersedes: number | null;
-    energy: number;
-    quality: string;
-    source: string;
-};
-type Warning = Schemas["ProductionPreviewWarningOutput"];
-
-// Heads in the file's unit, valid meter readings unless named; a confirmed batch applies whole, is replayed whole or
-// is refused whole.
 export async function serveImport(
     page: Page,
-    next: () => Answering,
-    heads: Record<
-        string,
-        number | { energy: number; quality?: string; source?: string }
-    >,
-    warnings: Warning[] = [],
+    next: () => Answering = answers(),
+    options: {
+        written?: number;
+        unchanged?: number;
+        confirmed?: (body: Record<string, unknown>) => void;
+        units?: Schemas["DisplayUnitsOutput"];
+    } = {},
 ) {
-    let ids = 0;
-    const current = new Map<string, Head>(
-        Object.entries(heads).map(([start, head]) => [
-            start,
-            {
-                id: ++ids,
-                supersedes: null,
-                quality: "valid",
-                source: "meter",
-                ...(typeof head === "number" ? { energy: head } : head),
-            },
-        ]),
-    );
     const requests: unknown[] = [];
-    let applied = 0;
-    await page.route("**/production/preview/", (route) => {
-        const body = route.request().postDataJSON() as {
-            observations: Observation[];
-        };
-        return route.fulfill({
-            json: answer("ProductionPreviewOutput", {
-                warnings,
-                changes: body.observations.map((row) => ({
-                    ...row,
-                    action: "set",
-                    expected_revision_id:
-                        current.get(row.starts_at)?.id ?? null,
-                })),
-                preview: body.observations.map((row) => {
-                    const head = current.get(row.starts_at);
-                    return {
-                        starts_at: row.starts_at,
-                        ends_at: row.ends_at,
-                        current_energy_mwh: head ? head.energy / 1000 : null,
-                        new_energy_mwh: row.energy / 1000,
-                        corrected: false,
-                    };
-                }),
-            }),
-        });
+    const written = options.written ?? 1;
+    const unchanged = options.unchanged ?? 0;
+    let status: "idle" | "review" | "succeeded" | "cancelled" = "idle";
+    const job = () => ({
+        id: 61,
+        review_version: 1,
+        status,
+        file_name: "meter.csv",
+        measurement_basis: "net_export",
+        timezone: "Europe/Istanbul",
+        display_units: options.units ?? defaultDisplayUnits,
+        file_unit: "kWh",
+        interval_minutes: 30,
+        has_refused_csv: false,
+        progress: { written: status === "succeeded" ? written : 0, unchanged },
+        review: {
+            column_options: [
+                {
+                    column: "Production",
+                    inferred_unit: "kWh",
+                    unit_choices: [],
+                },
+            ],
+            questions: [],
+            warnings: [],
+            writable: written,
+            unchanged,
+            capacity_min_mw: 1.2,
+            capacity_max_mw: 1.2,
+            samples: [
+                { start: "08:00", end: "08:30", raw: "250", energy_mwh: 0.25 },
+                { start: "08:30", end: "09:00", raw: "2400", energy_mwh: 2.4 },
+            ],
+        },
     });
-    await page.route("**/production/changes/", (route) => {
-        const body = route.request().postDataJSON() as {
-            changes: (Observation & { expected_revision_id: number | null })[];
-        };
+    await page.route("**/production/imports/**", (route) => {
+        const request = route.request();
+        if (request.method() === "GET")
+            return route.fulfill({
+                json: {
+                    active: status === "review" ? job() : null,
+                    latest:
+                        status === "succeeded" || status === "cancelled"
+                            ? job()
+                            : null,
+                },
+            });
+        if (request.url().endsWith("/imports/")) {
+            expect(request.headers()["content-type"]).toContain(
+                "multipart/form-data",
+            );
+            status = "review";
+            return route.fulfill({ status: 201, json: job() });
+        }
+        if (request.url().endsWith("/cancel/")) {
+            status = "cancelled";
+            return route.fulfill({ json: job() });
+        }
+        expect(request.url()).toMatch(/\/imports\/61\/confirm\/$/);
+        const body = request.postDataJSON();
+        expect(body).toEqual({ review_version: 1 });
         requests.push(body);
         const answering = next();
         const early = refusedEarly(route, answering);
         if (early) return early;
-        const rows = body.changes.map((change) => {
-            const head = current.get(change.starts_at);
-            const expected = (head?.id ?? null) === change.expected_revision_id;
-            const same =
-                head?.energy === change.energy &&
-                head.quality === (change.quality ?? "valid") &&
-                head.source === (change.source ?? "operator");
-            return {
-                change,
-                head,
-                expected,
-                replayed:
-                    !expected &&
-                    head?.supersedes === change.expected_revision_id &&
-                    same,
-                unchanged: expected && same,
-            };
-        });
-        if (
-            rows.some((row) => !row.expected && !row.replayed) ||
-            (rows.some((row) => row.replayed) &&
-                rows.some((row) => row.expected && !row.unchanged))
-        )
-            return route.fulfill({ status: 409, json: conflict() });
-        for (const row of rows)
-            if (row.expected && !row.unchanged) {
-                current.set(row.change.starts_at, {
-                    id: ++ids,
-                    supersedes: row.head?.id ?? null,
-                    energy: row.change.energy,
-                    quality: row.change.quality ?? "valid",
-                    source: row.change.source ?? "operator",
-                });
-                applied++;
-            }
-        const unchanged = rows.filter((row) => row.unchanged).length;
-        return fulfil(route, answering, {
-            created: rows.length - unchanged,
-            existing: unchanged,
-            count: rows.length,
-            ids: rows.map((row) => current.get(row.change.starts_at)!.id),
-        });
+        status = "succeeded";
+        options.confirmed?.(body);
+        return fulfil(route, answering, job());
     });
-    return { requests, applied: () => applied };
+    return { requests, applied: () => (status === "succeeded" ? written : 0) };
 }
 
 type Status = Schemas["ChangeRequestStatusEnum"];

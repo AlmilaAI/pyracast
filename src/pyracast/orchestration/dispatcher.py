@@ -43,6 +43,7 @@ from pyracast.orchestration.kinds import (
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
     OUTBOUND_MAIL,
+    PRODUCTION_IMPORT,
     REMINDER,
     RETROSPECTIVE_UNIT,
     REVALIDATION,
@@ -212,6 +213,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                 partial(
                     dispatch_background,
                     {
+                        BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
                         BackgroundKind.WEATHER: actors[WEATHER_HISTORY.actor],
                         BackgroundKind.PRODUCTION: actors[METERING.actor],
                         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],

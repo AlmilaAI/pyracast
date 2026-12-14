@@ -15,13 +15,18 @@ from pyracast.metering.official_schedule_discovery import (
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
 from pyracast.metering.settlement_directory import deliver_settlement_directory
-from pyracast.method_forecasts.background_admission import admit_production
+from pyracast.method_forecasts.background_admission import (
+    admit_production,
+    admit_production_import,
+    mark_background_served,
+)
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_history
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
+from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.plants.publication import PUBLICATION
 from pyracast.plants.runtime import deliver_calibration
 
@@ -64,6 +69,15 @@ METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit", "retrospective", deliver_retrospective_unit
 )
+PRODUCTION_IMPORT = JobKind(
+    "import_production_history",
+    "retrospective",
+    partial(
+        deliver_production_import,
+        admit_background=admit_production_import,
+        mark_served=mark_background_served,
+    ),
+)
 WEATHER_HISTORY = JobKind("load_weather_history", "retrospective", deliver_weather_history)
 OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection)
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
@@ -84,6 +98,7 @@ KINDS = (
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
     WEATHER_HISTORY,
+    PRODUCTION_IMPORT,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
 )
