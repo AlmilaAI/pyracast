@@ -3389,7 +3389,7 @@ def test_code_wait_does_not_block_on_platform_activation_or_lose_a_confirmation(
     assert not changed
     _bin_applicant(b)
     _, reconciled = behind_open_transaction(
-        lambda: purge_expired(NOW + timedelta(days=31)), lambda: reconcile_production()
+        lambda: purge_expired(NOW + timedelta(days=31)), reconcile_production
     )
     assert reconciled == []
     assert _decision(a.plant) == decision

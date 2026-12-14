@@ -645,7 +645,8 @@ def test_code_wait_keeps_operator_restrictions_through_the_bin(
         assert not meter.enabled
         assert meter.reconnect_required is not removed
         assert meter.disconnected_by_id == (None if removed else system.admin.pk)
-        assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+        has_open_proposal = PlantCodeProposal.objects.open().filter(plant=plant).exists()
+        assert not has_open_proposal
         if not removed:
             release_code = meter.eic
             from pyracast.accounts.authorization import Platform
