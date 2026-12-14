@@ -20,6 +20,8 @@ from pyracast.plants.availability import (
     interval_is_covered,
     reference_intervals,
 )
+from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, sum_tiled_energy
+from pyracast.plants.intervals import aligned as interval_aligned
 from pyracast.plants.measurements import (
     Measurement,
     RevertPreviewIndex,
@@ -83,10 +85,13 @@ def _total(
 ) -> float | None:
     if not all(_coverage(rows, begin, finish) for begin, finish in required):
         return None
-    try:
-        return fsum(row.energy_mwh for row in rows if row.quality != "invalid")
-    except OverflowError:
-        return None
+    return sum_tiled_energy(row.energy_mwh for row in rows if row.quality != "invalid")
+
+
+def _day_values(
+    rows: list[Measurement], start: datetime, end: datetime, windows: TimeWindows
+) -> tuple[float | None, bool]:
+    return _total(rows, windows or ((start, end),)), _coverage(rows, start, end)
 
 
 def _provider(row: Measurement) -> dict[str, Any]:
@@ -213,12 +218,13 @@ def native_production_days(
             row for row in rows_by_day.get(day, ()) if row.starts_at >= start and row.ends_at <= end
         ]
         daylight = daylight_window(day, zone, location.latitude, location.longitude)
+        total, complete = _day_values(rows, start, end, daylight.windows)
         days.append(
             NativeProductionDay(
                 date=day,
                 daylight_windows=daylight.windows,
-                total_mwh=_total(rows, daylight.windows or ((start, end),)),
-                complete=_coverage(rows, start, end),
+                total_mwh=total,
+                complete=complete,
                 provisional_production=_provisional_production(rows),
                 slots=tuple(
                     NativeSlot(begin, finish, slot_value(rows, begin, finish))
@@ -314,9 +320,7 @@ def production_history(
             ]
             if row.ends_at <= day_end
         ]
-        complete = _coverage(day_rows, cursor, day_end)
-        required = daylight.windows or ((cursor, day_end),)
-        total = _total(day_rows, required)
+        total, complete = _day_values(day_rows, cursor, day_end, daylight.windows)
         available_count = recorded_count = missing_count = 0
         slots = _slots(day_rows, cursor, day_end, resolution_minutes, native_intervals)
         for cursor, end in slots:
@@ -332,11 +336,7 @@ def production_history(
             originals = providers[
                 bisect_right(provider_ends, cursor) : bisect_left(provider_starts, end)
             ]
-            aligned = end - cursor in {timedelta(minutes=30), timedelta(minutes=60)} and all(
-                stamp.astimezone(ZoneInfo(zone)).minute in {0, 30}
-                and not (stamp.second or stamp.microsecond)
-                for stamp in (cursor, end)
-            )
+            aligned = interval_aligned(cursor, end, ZoneInfo(zone), EDITABLE_INTERVAL_MINUTES)
             technical_reason = (
                 "configuration_unavailable"
                 if configuration is None

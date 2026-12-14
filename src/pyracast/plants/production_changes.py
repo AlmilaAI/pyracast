@@ -1,7 +1,7 @@
 import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from math import isfinite
@@ -23,6 +23,7 @@ from pyracast.plants.availability import interval_is_covered, reference_interval
 from pyracast.plants.capacity import capacity_rows, current_capacity, in_force, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
+from pyracast.plants.intervals import validate_interval_bounds
 from pyracast.plants.measurements import (
     Measurement,
     combine_with_incidents,
@@ -151,23 +152,7 @@ def validate_batch(unit: str, count: int) -> None:
 def normalize_observation(
     observation: ObservationInput, unit: str, zone: ZoneInfo, now: datetime
 ) -> tuple[datetime, datetime, float, str, str]:
-    start, end = observation.starts_at, observation.ends_at
-    if start.utcoffset() is None or end.utcoffset() is None:
-        raise ValidationError(UNEXPECTED)
-    start, end = start.astimezone(UTC), end.astimezone(UTC)
-    if end - start not in {timedelta(minutes=30), timedelta(minutes=60)} or end > now:
-        raise ValidationError(
-            gettext("Enter values only for half hours or hours that have already ended.")
-        )
-    local = start.astimezone(zone)
-    for stamp in (local, end.astimezone(zone)):
-        if stamp.minute not in (0, 30) or stamp.second or stamp.microsecond:
-            raise ValidationError(
-                gettext("Start and end each value on the hour or half hour in plant time.")
-            )
-    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), zone)
-    if end > midnight.astimezone(UTC):
-        raise ValidationError(gettext("A value cannot run past midnight in plant time."))
+    start, end = validate_interval_bounds(observation.starts_at, observation.ends_at, zone, now=now)
     value = observation.energy
     if isinstance(value, bool) or not isfinite(value) or value < 0:
         raise ValidationError(gettext("Enter zero or a positive number."))
