@@ -42,7 +42,7 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   reach addresses outside the workspace. Without the morning forecast it uses the newest issued one or says none
   is available.
 - The selected forecast names the plant state it assumes before any full outage. Each kind of open
-  partial loss known at composition gets one generic question, even without a forecast. Recipients
+  partial loss known at composition gets one return reminder, even without a forecast. Recipients
   outside the workspace see no record details. One Outages link requires ordinary sign-in and access.
   Damaged evidence logs a fault and omits the affected text. Both additions freeze in
   `prepared_message["report_context"]`. The workbook and emergency fallback stay unchanged.

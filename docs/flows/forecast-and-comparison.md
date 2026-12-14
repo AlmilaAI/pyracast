@@ -17,11 +17,11 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   full outages and outages of unknown effect recomputed from current reports; a partial outage is already in
   the figures of issues made after it was entered, from its first day. The pair names the full outage when
   only full outages are declared and keeps its general labels when an effect is unknown.
-- The main figure names the stations and panel capacity in service from the selected issue's pinned
-  capacity and outage revisions. On full-outage days this describes the figure before the full outage.
-  The start of the uninterrupted state appears only when the records establish it within coverage.
-  Earlier issues without pins omit the line. Damage or a mismatch with the issue's facts digest logs
-  a fault and omits the line. Changes to capacity calculations must preserve that digest for past issues.
+- The selected issue's pinned capacity and outage revisions show stations and panel capacity in service
+  before any full outage. When records establish the uninterrupted state's start within coverage, the
+  assumed-state line keeps that date for the whole plant. With losses, the date appears only if every
+  open loss in that state began that day. Issues without pins omit the line. Damage or a facts digest mismatch
+  logs a fault and omits the line. Capacity calculations must preserve past issues' digests.
 - Today and later, [open loss questions](outage-management.md) follow current records independently.
   A failed check leaves the forecast visible.
 - Past days before the first live issue day of the current measurement basis show estimates of the current
