@@ -109,8 +109,10 @@ METER_PERIODS = ("metering", "0015_meter_periods")
 METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
 CODE_RUNS = ("metering", "0018_plant_code_proposal")
 OBSERVATION_CODE_RUNS = ("plants", "0029_plant_code_run")
-# A stored rule over a column a later migration adds holds from that migration on.
+IMPORT_JOBS = "plants_productionimportjob"
+# A stored rule holds from the migration that adds its table or column.
 RULE_MIGRATIONS = {
+    (IMPORT_JOBS, LEASE_RULES[IMPORT_JOBS]): ("plants", "0034_production_import_job"),
     (REVISIONS, METER_PERIOD_RULE): METER_PERIODS,
     (REVISIONS, CODE_RUN_RULE): CODE_RUNS,
     ("plants_productionobservation", OBSERVATION_CODE_RUN_LINEAGE_RULE): OBSERVATION_CODE_RUNS,
