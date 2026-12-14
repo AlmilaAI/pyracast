@@ -1,9 +1,10 @@
 import csv
 import hashlib
 import json
-import resource
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from io import BytesIO, StringIO
+from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import django
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import get_commands
@@ -120,12 +122,32 @@ def year_file(size: int, excel: bool) -> bytes:
     return buffer.getvalue() if excel else output.getvalue().encode()
 
 
+@pytest.mark.subprocess
 @pytest.mark.parametrize(("size", "excel"), [(35040, False), (67200, True)])
 def test_full_history_is_one_import(
     monkeypatch: pytest.MonkeyPatch,
     size: int,
     excel: bool,
 ) -> None:
+    data = year_file(size, excel)
+    monkeypatch.setenv("PGDATABASE", connection.settings_dict["NAME"])
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=get_context("spawn"), initializer=django.setup
+    ) as worker:
+        rss = worker.submit(
+            import_history, data, "history.xlsx" if excel else "history.csv", size
+        ).result()
+    assert rss < 768
+    batch = ProductionImport.objects.get()
+    assert (batch.unit, batch.interval_minutes) == ("kW", 15)
+    assert batch.observations.count() == size
+    assert batch.observations.filter(energy_mwh=1).count() == size // 24
+    assert PlantEvent.objects.get(action="production_imported").details["written"] == size
+    assert not OutboundMail.objects.exists()
+
+
+def import_history(data: bytes, name: str, size: int) -> float:
+    monkeypatch = pytest.MonkeyPatch()
     screen = Screen(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=730))
     # Authentication markers and database expiry must follow the same plant clock.
@@ -133,9 +155,8 @@ def test_full_history_is_one_import(
     monkeypatch.setattr("pyracast.accounts.sessions.time", session_clock)
     monkeypatch.setattr("pyracast.accounts.middleware.time", session_clock)
     screen.client.force_login(screen.system.member)
-    data = year_file(size, excel)
     started = perf_counter()
-    screen.upload(data, "history.xlsx" if excel else "history.csv")
+    screen.upload(data, name)
     job = screen.deliver()
     assert job.status == "review"
     assert not ProductionObservation.objects.exists()
@@ -156,17 +177,17 @@ def test_full_history_is_one_import(
     with connection.execute_wrapper(measure):
         job = screen.finish(2)
     assert job.progress["written"] == size
-    batch = ProductionImport.objects.get()
-    assert (batch.unit, batch.interval_minutes) == ("kW", 15)
-    assert batch.observations.count() == size
-    assert batch.observations.filter(energy_mwh=1).count() == size // 24
-    assert PlantEvent.objects.get(action="production_imported").details["written"] == size
-    assert not OutboundMail.objects.exists()
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    # Linux preserves getrusage peaks across exec. VmHWM belongs to this address space.
+    peak = next(
+        line
+        for line in Path("/proc/self/status").read_text().splitlines()
+        if line.startswith("VmHWM:")
+    )
+    rss = int(peak.split()[1]) / 1024
     print(size, "rows", perf_counter() - started, "seconds", max(locks), "max lock", rss, "MiB")
     assert len(locks) >= size // (7 * 96)
     assert max(locks) < 5
-    assert rss < 768
+    return rss
 
 
 def test_later_files_change_only_differences_and_finished_hash_is_final(

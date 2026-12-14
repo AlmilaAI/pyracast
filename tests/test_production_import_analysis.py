@@ -101,6 +101,16 @@ def test_sun_alignment_precedes_cleaning_and_removes_a_positive_baseline() -> No
     )
 
 
+def test_short_bursts_do_not_establish_a_daylight_offset() -> None:
+    rows = ["time,kW"]
+    for day in range(1, 4):
+        for minute, power in zip((0, 15, 30, 45), (8000, 9000, 9500, 8500), strict=True):
+            rows.append(f"2026-05-{day:02d} 09:{minute:02d},{power}")
+    result = analyse("\n".join(rows), timestamp_edge="start")
+    assert result.review["warnings"] == ["sun_check_skipped"]
+    assert len(result.rows) == 12
+
+
 def test_only_solar_nights_are_zero_and_only_daylight_can_freeze() -> None:
     rows = ["time,kW"]
     for i in range(96):
