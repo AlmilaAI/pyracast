@@ -5,7 +5,7 @@ from typing import Any
 
 from django.db.models import OuterRef, Q, QuerySet, Subquery
 
-from pyracast.forecasts.faults import decoding
+from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.models import IncidentRevision, OutageEffect
 
 
@@ -154,6 +154,32 @@ def newest_incident_intervals(
         for revision in _newest_revisions(plant_id, known_at)
         if (interval := _active_interval(revision, start)) is not None
     )
+
+
+def historical_incident_intervals(
+    plant_id: int, cutoffs: set[datetime], start: datetime
+) -> dict[datetime, tuple[IncidentInterval, ...] | None]:
+    if not cutoffs:
+        return {}
+    revisions = IncidentRevision.objects.filter(
+        incident__plant_id=plant_id, created_at__lte=max(cutoffs)
+    ).order_by("-revision")
+    history: dict[datetime, tuple[IncidentInterval, ...] | None] = {}
+    for cutoff in cutoffs:
+        latest: dict[int, IncidentRevision] = {}
+        for revision in revisions:
+            if revision.created_at <= cutoff:
+                latest.setdefault(revision.incident_id, revision)
+        try:
+            history[cutoff] = tuple(
+                interval
+                for row in latest.values()
+                if (interval := _active_interval(row, start)) is not None
+            )
+        except DamagedStoredDataError:
+            # An unreadable former snapshot cannot prove a pre-pin estimate is current.
+            history[cutoff] = None
+    return history
 
 
 def pinned_incidents(plant_id: int, revision_ids: list[int]) -> tuple[IncidentEvidence, ...]:

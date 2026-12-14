@@ -16,7 +16,14 @@ from pyracast.update_clock import in_update_window, update_windows
 
 from .background_candidates import past_day_candidates
 from .gate import DAY
-from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
+from .models import (
+    RequestStatus,
+    RetrospectiveRefusalReason,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+    UnitOutcome,
+    UnitStatus,
+)
 from .retrospective import (
     RESULT_PAGE,
     RequestProgress,
@@ -40,6 +47,7 @@ FAILURE_ORDER = (
     MethodIssueStatus.UNSUPPORTED_SITE_EQUIPMENT,
     MethodIssueStatus.METHOD_ERROR,
     MethodIssueStatus.ATTEMPTS_EXHAUSTED,
+    *RetrospectiveRefusalReason,
 )
 FINISH_GAPS = 20
 MIN_GAPS = 10
@@ -204,7 +212,7 @@ def _run_state(
 def _estimate(
     request: RetrospectiveRequest, progress: RequestProgress, state: RunState, now: datetime
 ) -> int | None:
-    if progress.computed + progress.not_computed_count < MIN_GAPS + 1:
+    if progress.computed + progress.replaced + progress.not_computed_count < MIN_GAPS + 1:
         return None
     if state != RunState.CALCULATING and not (
         state == RunState.PAUSED and in_update_window(now) and not live_work_open(now)

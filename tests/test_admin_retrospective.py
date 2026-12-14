@@ -45,7 +45,15 @@ from tests.support.method_issues import (
     pending_slot,
 )
 from tests.support.plant_operations import set_plant_mounting
-from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
+from tests.support.retrospective import (
+    DAY,
+    NOW,
+    SLOT,
+    TIMES,
+    held_inputs,
+    held_issue,
+    retrospective_plant,
+)
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import sibling_plant
 from tests.support.workspaces import verified_account
@@ -71,6 +79,15 @@ REASONS = {
     "unsupported_site_equipment": (
         "Storage or other generation on site not supported",
         "Sahada depolama veya başka üretim desteklenmiyor",
+    ),
+    "delivery_protected": (
+        "Used by a forecast email",
+        "Tahmin e-postas\u0131nda kullan\u0131l\u0131yor",
+    ),
+    "superseded_inputs": ("Plant records changed", "Santral kay\u0131tlar\u0131 değişti"),
+    "invalid_evidence": (
+        "Stored outage records invalid",
+        "Kay\u0131tl\u0131 kesinti verisi geçersiz",
     ),
     "method_error": ("Calculation error", "Hesaplama hatas\u0131"),
     "attempts_exhausted": ("Failed after 3 tries", "3 denemede hesaplanamad\u0131"),
@@ -643,7 +660,7 @@ def test_results_are_ordered_by_newest_day_and_latest_reference_time(
     system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     fragment = progress_url(system.region.pk)
-    held_issue(facts, inputs={"energy_mwh": 86243.125})
+    held_issue(facts, inputs={**held_inputs(), "energy_mwh": 86243.125})
     clocks = ("08:50", "09:50", "10:50")
     first = DAY - timedelta(days=14)
     request = RetrospectiveRequest.objects.create(

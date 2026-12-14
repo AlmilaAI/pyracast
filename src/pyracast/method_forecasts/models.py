@@ -113,6 +113,11 @@ class MethodCheck(models.Model):
         )
 
 
+class RequestOrigin(models.TextChoices):
+    MANUAL = "manual", "Manual"
+    AUTOMATIC = "automatic", "Automatic"
+
+
 class RequestStatus(models.TextChoices):
     OPEN = "open", "Open"
     FINISHED = "finished", "Finished"
@@ -127,6 +132,7 @@ class UnitStatus(models.TextChoices):
 
 class UnitOutcome(models.TextChoices):
     COMPUTED = "computed", "Computed"
+    REPLACED = "replaced", "Replaced"
     ALREADY_THERE = "already_there", "Already there"
     NOT_COMPUTED = "not_computed", "Not computed"
 
@@ -135,7 +141,13 @@ class RetrospectiveRequest(models.Model):
     capacity = models.ForeignKey("plants.PlantCapacity", on_delete=models.PROTECT)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     facts = models.ForeignKey("plants.PlantMethodFacts", on_delete=models.PROTECT)
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
+    origin = models.CharField(
+        max_length=9,
+        choices=RequestOrigin,
+        default=RequestOrigin.MANUAL,
+        db_default=RequestOrigin.MANUAL,
+    )
     first_day = models.DateField()
     last_day = models.DateField()
     times = models.JSONField()
@@ -154,6 +166,12 @@ class RetrospectiveRequest(models.Model):
                 condition=Q(first_day__lte=F("last_day")), name="retrospectiverequest_days_chk"
             ),
             choices_check("status", RequestStatus),
+            choices_check("origin", RequestOrigin),
+            models.CheckConstraint(
+                condition=~Q(origin=RequestOrigin.MANUAL, actor__isnull=True)
+                & ~Q(origin=RequestOrigin.AUTOMATIC, actor__isnull=False),
+                name="retrospectiverequest_origin_actor_chk",
+            ),
             json_shape_check("times", "array", TIME_ITEMS),
             models.CheckConstraint(
                 condition=Q(status=RequestStatus.OPEN, finished_at__isnull=True)
@@ -163,9 +181,15 @@ class RetrospectiveRequest(models.Model):
         )
 
 
+class RetrospectiveRefusalReason(models.TextChoices):
+    DELIVERY_PROTECTED = "delivery_protected", "Used by a forecast email"
+    SUPERSEDED_INPUTS = "superseded_inputs", "Plant records changed"
+    INVALID_EVIDENCE = "invalid_evidence", "Stored outage records invalid"
+
+
 REFUSALS = tuple(
     choice for choice in MethodIssueStatus.choices if choice[0] != MethodIssueStatus.ISSUED
-)
+) + tuple(RetrospectiveRefusalReason.choices)
 
 
 class RetrospectiveUnit(models.Model):
@@ -175,6 +199,8 @@ class RetrospectiveUnit(models.Model):
     target_date = models.DateField()
     slot_at = models.DateTimeField()
     status = models.CharField(max_length=7, choices=UnitStatus, default=UnitStatus.PENDING)
+    replaces_issue_id = models.BigIntegerField(null=True)
+    replacement_key = models.CharField(max_length=64, blank=True, default="", db_default="")
     outcome = models.CharField(max_length=13, choices=UnitOutcome, blank=True, default="")
     reason = models.CharField(max_length=30, choices=REFUSALS, blank=True, default="")
     attempts = models.PositiveSmallIntegerField(default=0)
@@ -187,6 +213,11 @@ class RetrospectiveUnit(models.Model):
     class Meta:
         indexes = (
             models.Index(fields=("status", "available_at"), name="retrospectiveunit_due_idx"),
+            models.Index(
+                fields=("replacement_key",),
+                condition=Q(outcome=UnitOutcome.NOT_COMPUTED) & ~Q(replacement_key=""),
+                name="retrospectiveunit_refused_idx",
+            ),
         )
         constraints = (
             models.UniqueConstraint(
@@ -194,6 +225,20 @@ class RetrospectiveUnit(models.Model):
             ),
             choices_check("status", UnitStatus),
             choices_check("outcome", UnitOutcome, blank=True),
+            models.CheckConstraint(
+                condition=Q(replaces_issue_id__isnull=True, replacement_key="")
+                | Q(
+                    replaces_issue_id__isnull=False,
+                    replaces_issue_id__gt=0,
+                    replacement_key__regex="^[0-9a-f]{64}$",
+                ),
+                name="retrospectiveunit_replacement_chk",
+            ),
+            models.CheckConstraint(
+                condition=~Q(outcome=UnitOutcome.REPLACED, replaces_issue_id__isnull=True)
+                & ~Q(outcome=UnitOutcome.COMPUTED, replaces_issue_id__isnull=False),
+                name="retrospectiveunit_outcome_kind_chk",
+            ),
             lease_check((UnitStatus.RUNNING,)),
             models.CheckConstraint(
                 condition=Q(dispatched_at__isnull=True) | ~Q(status=UnitStatus.DONE),
