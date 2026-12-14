@@ -109,3 +109,31 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
         + "\n"
     )
     assert actual == GOLDEN.read_text(encoding="utf-8")
+
+
+def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) -> None:
+    from pyracast.notifications.mail import render_message
+    from pyracast.notifications.preparation import compose
+
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK)
+    when = REFERENCE + 20 * MINUTE
+    morning.cycle(when)
+    delivery = NotificationDelivery.objects.get(
+        schedule__region_id=morning.system.region.pk, scheduled_for=when
+    )
+    context = compose(delivery, when).context
+    for language, line in (
+        ("en", "Assumes: whole plant in service (100 MWp of panel capacity), since 30 Nov 2026"),
+        (
+            "tr",
+            "Varsay\u0131m: santralin tamam\u0131 devrede (100 MWp panel gücü), 30 Kas\u0131m "
+            "2026 tarihinden beri",
+        ),
+    ):
+        delivery.language = language
+        message = render_message(delivery, context, prepared_at=when, stale=False)
+        assert line in message.body
+        assert line.replace(" MWp", "\xa0MWp") in str(message.alternatives[0][0])
+        assert "/outages/" not in message.body

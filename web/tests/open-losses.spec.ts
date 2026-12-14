@@ -1,0 +1,550 @@
+import { accessibilityViolations } from "./support/accessibility";
+import {
+    missingForecast,
+    plantPath,
+    publishedForecast,
+} from "./support/forecast-series";
+import { sessionAnswer } from "./support/session";
+import { expect, test, type Page } from "./support/test";
+import {
+    accountWith,
+    adminUser,
+    firstAccount,
+    mockApi,
+    paged,
+    plant,
+    region,
+    tenantRow,
+    unlicensed800KwUnits,
+} from "./support/workspace";
+
+const forecast = plantPath + "/forecast/";
+const assumed = {
+    stations_in_service: 28,
+    station_count: 28,
+    panels_mwp: 122,
+    since: "2026-12-14",
+    whole_plant: false,
+};
+const panel = {
+    id: 51,
+    kind: "inverter",
+    title: "Panel repair",
+    notes: "",
+    effect: "reduced_capacity",
+    revision: 1,
+    status: "active",
+    starts_at: "2026-12-06T21:00:00Z",
+    ends_at: null,
+    declared_configuration_id: 31,
+    available_dc_mw: 122,
+    stations_out: [],
+    pending_request_id: null,
+    created_at: "2026-12-14T04:00:00Z",
+    updated_at: "2026-12-14T04:00:00Z",
+};
+const englishLine =
+    "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service, since 14 Dec 2026";
+const question = "Recorded as out of service";
+const group = (page: Page, name = question) =>
+    page.getByRole("region", { name, exact: true });
+type Role = "admin" | "viewer" | "observing" | "editing";
+type State = Omit<
+    typeof assumed,
+    "station_count" | "stations_in_service" | "since"
+> & {
+    station_count: number | null;
+    stations_in_service: number | null;
+    since: string | null;
+};
+async function site(
+    page: Page,
+    role: Role = "admin",
+    language: "en" | "tr" = "en",
+    small = false,
+) {
+    await page.clock.setFixedTime(new Date("2026-12-14T12:00:00Z"));
+    const visit = role === "observing" || role === "editing";
+    const current = visit ? accountWith(adminUser) : firstAccount;
+    await mockApi(page, { account: { current } });
+    const tenant = tenantRow({
+        id: 1,
+        name: "Sunfield Energy",
+        role: role === "viewer" ? "viewer" : "admin",
+    });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionAnswer(current, null),
+                language,
+                support: visit
+                    ? {
+                          visit_id: 71,
+                          tenant_id: 1,
+                          workspace: tenant.name,
+                          editing: role === "editing",
+                          ends_at: "2026-12-14T12:30:00Z",
+                      }
+                    : null,
+            },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({ json: paged([tenant]) }),
+    );
+    const pv = {
+        ...plant,
+        display_units: small ? unlicensed800KwUnits : plant.display_units,
+        capacity: {
+            ...plant.capacity,
+            rows: [
+                {
+                    ...plant.capacity.rows[0],
+                    dc_capacity_mw: small ? 0.5 : 130.48,
+                    inverter_station_count: small ? null : 28,
+                },
+            ],
+        },
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([{ ...region, plant: pv, reminder: null }]),
+        }),
+    );
+    await page.route("**/regions/11/plants/", (route) =>
+        route.fulfill({ json: paged([pv]) }),
+    );
+    const data = {
+        state: assumed as State | null,
+        stopped: false,
+        missing: false,
+        today: false,
+        closed: false,
+        pending: false,
+        limit: false,
+        failed: 0,
+        block: Promise.resolve(),
+        reads: 0,
+        forecasts: 0,
+        writes: [] as { path: string; body: Record<string, unknown> }[],
+        response: "ok" as "ok" | "lost" | "conflict",
+    };
+    await page.route("**/plants/21/forecast/**", (route) => {
+        data.forecasts++;
+        const date = new URL(route.request().url()).searchParams.get("date")!;
+        const result = publishedForecast(60);
+        return route.fulfill({
+            json: data.missing
+                ? missingForecast(date)
+                : {
+                      ...result,
+                      date,
+                      assumed_state: data.state,
+                      outage_scenario: data.stopped
+                          ? {
+                                status: "estimated",
+                                result: { ...result.result, energy_mwh: 0 },
+                                incidents: [],
+                            }
+                          : null,
+                  },
+        });
+    });
+    await page.route("**/plants/21/outages/**", async (route) => {
+        const url = new URL(route.request().url());
+        if (route.request().method() !== "GET") return route.fallback();
+        data.reads++;
+        await data.block;
+        if (data.failed)
+            return route.fulfill({
+                status: data.failed,
+                json: {
+                    message: "Outage read failed",
+                    code:
+                        data.failed === 403
+                            ? "permission_denied"
+                            : "server_error",
+                },
+            });
+        const scoped = url.searchParams.get("scope") === "open_partial";
+        const row = {
+            ...panel,
+            available_dc_mw: small ? 0.4505 : 122,
+            pending_request_id: data.pending ? 9 : null,
+            ...(data.today
+                ? {
+                      starts_at: "2026-12-13T21:00:00Z",
+                      effect: "stations_out",
+                      stations_out: [4, 10],
+                      available_dc_mw: null,
+                  }
+                : {}),
+            ...(data.closed
+                ? {
+                      status: "resolved",
+                      ends_at: "2026-12-13T21:00:00Z",
+                      revision: 2,
+                  }
+                : {}),
+        };
+        return route.fulfill({
+            json: {
+                ...paged(data.closed && scoped ? [] : [row]),
+                can_propose: role === "viewer" && !data.limit,
+                proposal_unavailable_reason: data.limit
+                    ? "pending_request_limit"
+                    : null,
+                morning_update: "08:40",
+            },
+        });
+    });
+    await page.route(
+        /\/plants\/21\/(outages\/51\/resolve|change-requests\/incidents)\/$/,
+        async (route) => {
+            const request = route.request();
+            expect(request.method()).toBe("POST");
+            data.writes.push({
+                path: new URL(request.url()).pathname,
+                body: request.postDataJSON(),
+            });
+            if (visit) expect(request.headers()["x-support-visit"]).toBe("71");
+            if (role === "observing")
+                return route.fulfill({
+                    status: 403,
+                    json: {
+                        code: "support_read_only",
+                        message: "Read-only visit",
+                    },
+                });
+            if (data.response === "lost") {
+                data.response = "ok";
+                return route.abort("failed");
+            }
+            if (role === "viewer") {
+                data.pending = true;
+                return route.fulfill({
+                    status: 201,
+                    json: { id: 9, status: "pending", kind: "incident" },
+                });
+            }
+            data.closed = true;
+            const saved = {
+                ...panel,
+                status: "resolved",
+                revision: 2,
+                ends_at: "2026-12-13T21:00:00Z",
+            };
+            if (data.response === "conflict")
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "incident_revision_changed",
+                        message: "Changed",
+                        current: saved,
+                    },
+                });
+            return route.fulfill({ json: saved });
+        },
+    );
+    return data;
+}
+
+for (const [language, width, role] of [
+    ["en", 390, "admin"],
+    ["tr", 390, "viewer"],
+    ["en", 1280, "viewer"],
+    ["tr", 1280, "admin"],
+] as const) {
+    test(`forecast and outage answers in ${language} at ${width}px for ${role}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 850 });
+        const data = await site(page, role, language);
+        const en = language === "en";
+        const admin = role === "admin";
+        const line = en
+            ? englishLine
+            : "Varsayım: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede, 14 Aralık 2026 tarihinden beri";
+        await page.goto(forecast);
+        await expect(page.getByText(line, { exact: true })).toBeVisible();
+        const region = group(page, en ? question : "Devre dışı olarak kayıtlı");
+        const still = region.getByRole("button", {
+            name: en ? "Still so" : "Hâlâ geçerli",
+        });
+        const back = region.getByRole("button", {
+            name: admin
+                ? en
+                    ? "Back in service"
+                    : "Yeniden devrede"
+                : en
+                  ? "Propose return"
+                  : "Dönüş öner",
+            exact: true,
+        });
+        for (const screen of ["forecast", "outages"]) {
+            if (screen === "outages") await page.goto(plantPath + "/outages/");
+            await expect(still).toBeVisible();
+            await expect(region).toContainText(
+                en
+                    ? "122 MWp of panel capacity in service since 7 Dec 2026. Still reduced?"
+                    : "7 Aralık 2026 tarihinden beri 122 MWp panel gücü devrede. Hâlâ düşüş sürüyor mu?",
+            );
+            await expect(region).toContainText(
+                en
+                    ? "Changes recorded by 08:40"
+                    : "08.40'a kadar kaydedilen değişiklikler",
+            );
+            const reads = data.reads;
+            await still.click();
+            await expect(
+                region
+                    .getByRole("status")
+                    .filter({
+                        hasText: en
+                            ? "Still recorded as open. We keep asking until it is back in service."
+                            : "Kayıt açık kalmaya devam ediyor. Yeniden devreye girene kadar sormaya devam edeceğiz.",
+                    }),
+            ).toBeFocused();
+            expect(data.reads).toBeGreaterThan(reads);
+            expect(data.writes).toEqual([]);
+            await expect(still).toHaveCount(0);
+            await back.click();
+            const day = region.getByLabel(
+                en ? "Back in service on" : "Yeniden devrede olduğu gün",
+            );
+            await expect(day).toBeFocused();
+            await expect(day).toHaveValue("2026-12-14");
+            await expect(day).toHaveAttribute("min", "2026-12-08");
+            await expect(day).toHaveAttribute("max", "2026-12-14");
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBe(0);
+            expect(
+                await region
+                    .locator("button,input,textarea")
+                    .evaluateAll((nodes) =>
+                        nodes.every(
+                            (n) => n.getBoundingClientRect().height >= 44,
+                        ),
+                    ),
+            ).toBe(true);
+            expect(await accessibilityViolations(page)).toEqual([]);
+            await region
+                .getByRole("button", {
+                    name: en ? "Close" : "Kapat",
+                    exact: true,
+                })
+                .click();
+            await expect(back).toBeFocused();
+        }
+        await back.click();
+        await region
+            .getByRole("button", {
+                name: admin
+                    ? en
+                        ? "Save return"
+                        : "Dönüşü kaydet"
+                    : en
+                      ? "Send proposal"
+                      : "Öneriyi gönder",
+            })
+            .click();
+        if (admin) {
+            await expect(
+                page.getByText(en ? "Return recorded." : "Dönüş kaydedildi."),
+            ).toBeFocused();
+            await expect(region).toHaveCount(0);
+        } else {
+            await expect(region.getByRole("link")).toBeVisible();
+            await expect(back).toHaveCount(0);
+        }
+        expect(data.writes).toHaveLength(1);
+        const { path, body } = data.writes[0]!;
+        expect(
+            path.endsWith(
+                admin ? "/outages/51/resolve/" : "/change-requests/incidents/",
+            ),
+        ).toBe(true);
+        expect(Date.parse(String(body.ends_at))).toBe(
+            Date.parse("2026-12-13T21:00:00Z"),
+        );
+        expect(body.expected_revision).toBe(1);
+        if (!admin)
+            expect(body).toMatchObject({
+                action: "resolve",
+                incident_id: 51,
+                idempotency_key: expect.any(String),
+            });
+        await page.goto(forecast);
+        await expect(page.getByText(line, { exact: true })).toBeVisible();
+        if (admin) await expect(region).toHaveCount(0);
+        else await expect(region.getByRole("link")).toBeVisible();
+    });
+}
+
+test("forecast state follows the displayed figure, date and plant units", async ({
+    page,
+}) => {
+    const data = await site(page, "admin", "en", true);
+    data.state = {
+        ...assumed,
+        stations_in_service: null,
+        station_count: null,
+        panels_mwp: 0.4505,
+        since: null,
+    };
+    await page.goto(forecast);
+    await expect(
+        page.getByText("Assumes: 450.5 kWp of panel capacity in service", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(group(page)).toContainText("450.5 kWp");
+    data.state = { ...data.state, panels_mwp: 0.5, whole_plant: true };
+    await page.reload();
+    await expect(
+        page.getByText(
+            "Assumes: whole plant in service (500 kWp of panel capacity)",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    data.state = {
+        ...data.state,
+        station_count: 1,
+        stations_in_service: 1,
+        since: "2026-12-14",
+    };
+    await page.reload();
+    await expect(
+        page.getByText(
+            "Assumes: whole plant in service (1 inverter station, 500 kWp of panel capacity), since 14 Dec 2026",
+        ),
+    ).toBeVisible();
+    data.stopped = true;
+    await page.reload();
+    await expect(
+        page.getByText(
+            "Apart from the recorded full outage: 1 of 1 inverter station and 500 kWp of panel capacity in service, since 14 Dec 2026",
+        ),
+    ).toBeVisible();
+    await expect(page.getByText(/whole plant in service/)).toHaveCount(0);
+    data.stopped = false;
+    data.state = null;
+    await page.reload();
+    await expect(group(page)).toBeVisible();
+    await expect(page.getByText(/Assumes:|unavailable assumption/)).toHaveCount(
+        0,
+    );
+    data.today = true;
+    data.missing = true;
+    await page.goto(forecast + "?date=2026-12-14");
+    await expect(group(page)).toContainText(
+        "Inverter stations 4, 10 out since 14 Dec 2026. Still out?",
+    );
+    await expect(group(page)).toContainText(
+        "Recorded from today. You can report its return from tomorrow.",
+    );
+    await expect(group(page).getByRole("button")).toHaveCount(1);
+    await page.goto(forecast + "?date=2026-12-13");
+    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-12-13");
+    await expect(group(page)).toHaveCount(0);
+});
+
+test("the forecast stays visible while the open record loads or is refused", async ({
+    page,
+}) => {
+    const data = await site(page);
+    const gate = Promise.withResolvers<void>();
+    data.block = gate.promise;
+    await page.goto(forecast, { waitUntil: "domcontentloaded" });
+    const line = page.getByText(englishLine);
+    await expect(line).toBeVisible();
+    const stat = page.locator(".panel .stat").first();
+    const position = await stat.boundingBox();
+    await expect(group(page)).toHaveCount(0);
+    await expect(page.getByText("Loading section…")).toHaveCount(0);
+    gate.resolve();
+    await expect(group(page)).toBeVisible();
+    expect(await stat.boundingBox()).toEqual(position);
+    const top = (await group(page).boundingBox())!.y;
+    expect(top).toBeGreaterThan(position!.y);
+    expect(top).toBeLessThan(
+        (await page.getByText("Show full day").boundingBox())!.y,
+    );
+    for (const status of [500, 403]) {
+        data.failed = status;
+        const response = page.waitForResponse(
+            (r) =>
+                r.url().includes("/outages/?scope=open_partial") &&
+                r.status() === status,
+        );
+        await page.reload();
+        await response;
+        await expect(line).toBeVisible();
+        await expect(group(page)).toHaveCount(0);
+        await expect(page.getByText("Outage read failed")).toHaveCount(0);
+    }
+});
+
+test("stale answers and uncertain proposals reconcile with live records", async ({
+    page,
+}) => {
+    const data = await site(page, "viewer");
+    await page.goto(forecast);
+    await expect(group(page)).toBeVisible();
+    data.limit = true;
+    await page.reload();
+    await expect(group(page)).toContainText("Too many of your change requests");
+    await expect(group(page).getByText("Propose return")).toHaveCount(0);
+    data.limit = false;
+    await page.reload();
+    await group(page).getByText("Propose return").click();
+    data.response = "lost";
+    await group(page).getByText("Send proposal").click();
+    await expect(page.getByText("Outcome unknown")).toBeVisible();
+    await group(page).getByText("Send proposal").click();
+    await expect(group(page).getByRole("link")).toBeVisible();
+    expect(data.writes[1]!.body.idempotency_key).toBe(
+        data.writes[0]!.body.idempotency_key,
+    );
+    data.closed = true;
+    await group(page).getByText("Still so").click();
+    await expect(
+        page.getByText("This record was already updated."),
+    ).toBeFocused();
+    await expect(group(page)).toHaveCount(0);
+});
+
+test("a return checks the current revision and respects support editing", async ({
+    page,
+}) => {
+    for (const role of ["observing", "editing", "admin"] as const) {
+        const data = await site(page, role);
+        await page.goto(forecast);
+        await expect(group(page)).toBeVisible();
+        await group(page).getByText("Still so").click();
+        await expect(group(page)).toContainText("Still recorded as open.");
+        await group(page).getByText("Back in service", { exact: true }).click();
+        if (role === "admin") data.response = "conflict";
+        await group(page).getByText("Save return").click();
+        if (role === "observing")
+            await expect(page.getByText("Read-only visit")).toBeVisible();
+        else {
+            await expect(
+                page.getByText(
+                    role === "admin"
+                        ? "This record was already updated."
+                        : "Return recorded.",
+                ),
+            ).toBeFocused();
+            await expect(group(page)).toHaveCount(0);
+            await expect(page.getByText(englishLine)).toBeVisible();
+        }
+        expect(data.writes).toHaveLength(1);
+        await page.unrouteAll({ behavior: "wait" });
+    }
+});

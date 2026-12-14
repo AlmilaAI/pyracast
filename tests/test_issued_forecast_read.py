@@ -492,3 +492,8 @@ def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
         for record in caplog.records
         if "forecast_read_fault" in record.getMessage()
     ] == [f"incident_revision:{revision.pk} error=KeyError"]
+
+
+def test_an_older_forecast_has_no_assumed_state(series_reads: SeriesReads) -> None:
+    series_reads.issue(1)
+    assert series_reads.forecast(1)["assumed_state"] is None

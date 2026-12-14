@@ -1,0 +1,403 @@
+from datetime import date, datetime
+from html import unescape
+from uuid import uuid4
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.change_requests.operations import submit_incident
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.evidence import pinned_incidents
+from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.operations import finish_incident, save_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.assemble import facts_digest
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.mail import render_message
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.preparation import compose
+from pyracast.plants.capacity import Row, capacity_rows
+from pyracast.plants.models import MethodIssue, Plant
+from tests.support.change_request_boundaries import approve, make_request_case
+from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import NOW, System
+from tests.support.invariants import stored_again
+from tests.support.method_issues import HISTORY_FROM, enrol_capacity, neutral_plant
+from tests.support.morning import (
+    DAY,
+    MINUTE,
+    REFERENCE,
+    TICK,
+    TODAY,
+    TOMORROW,
+    Morning,
+    morning_version,
+)
+from tests.support.morning import morning as morning
+from tests.support.series_reads import SeriesReads
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.support_visits import changes, editing_on, operator_in_visit, support_headers
+
+pytestmark = pytest.mark.django_db(transaction=True)
+ZONE = "Europe/Istanbul"
+
+
+def midnight(day: date) -> datetime:
+    return local_day_bounds(day, ZONE)[0]
+
+
+def loss(
+    system: System,
+    plant: Plant,
+    day: date,
+    *,
+    station: int | None = None,
+    panels: float | None = None,
+    end: date | None = None,
+) -> PlantIncident:
+    return save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Fault",
+        notes="",
+        starts_at=midnight(day),
+        ends_at=midnight(end) if end else None,
+        effect="stations_out" if station else "reduced_capacity" if panels else "plant_stopped",
+        stations_out=[station] if station else [],
+        available_dc_mw=panels,
+    )
+
+
+def test_unchanged_return_validation_viewer_proposal_and_support_visit_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    system, plant = case.system, case.plant
+    today = midnight(NOW.date())
+    started = loss(system, plant, NOW.date(), panels=100)
+    with pytest.raises(DomainError) as refused:
+        finish_incident(
+            *case.scope(system.member), incident_id=started.pk, expected_revision=1, ends_at=today
+        )
+    assert refused.value.code == ErrorCode.INCIDENT_ENDS_BEFORE_START
+    started.refresh_from_db()
+    assert started.ends_at is None
+    assert started.cancelled_at is None
+    previous = loss(system, plant, NOW.date() - DAY, panels=90)
+    proposed = submit_incident(
+        *case.scope(case.proposer),
+        action="resolve",
+        idempotency_key=uuid4(),
+        incident_id=previous.pk,
+        expected_revision=1,
+        ends_at=today,
+    )
+    previous.refresh_from_db()
+    assert proposed.status == "pending"
+    assert previous.ends_at is None
+    approve(case, proposed)
+    previous.refresh_from_db()
+    assert previous.ends_at == today
+    other = loss(system, plant, NOW.date() - 2 * DAY, panels=80)
+    client, visit = operator_in_visit(system.tenant)
+    path = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/outages/{other.pk}/resolve/"
+    )
+    body = {"expected_revision": 1, "ends_at": today.isoformat()}
+    denied = client.post(
+        path, body, content_type="application/json", headers=support_headers(client, visit)
+    )
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "support_read_only"
+    other.refresh_from_db()
+    assert other.ends_at is None
+    assert not changes().objects.exists()
+    editing_on(client, visit)
+    saved = client.post(
+        path, body, content_type="application/json", headers=support_headers(client, visit)
+    )
+    assert saved.status_code == 200
+    other.refresh_from_db()
+    assert other.ends_at == today
+    assert changes().objects.get().visit_id == visit.pk
+
+
+def pinned(row: MethodIssue, *records: PlantIncident) -> MethodIssue:
+    ids = [record.revisions.get(revision=record.revision).pk for record in records]
+    partial = partial_outages(pinned_incidents(row.plant_id, ids))
+    assert row.configuration
+    facts = dated_facts_in_service(
+        capacity_rows(row.capacity), partial, ZONE, row.configuration.measurement_basis
+    )
+    return stored_again(
+        row,
+        inputs={
+            "site": {"timezone": ZONE},
+            "incident_revision_ids": ids,
+            "facts_sha256": facts_digest(facts),
+        },
+    )
+
+
+def scheduled(system: System, at: datetime) -> NotificationDelivery:
+    return NotificationDelivery(
+        schedule=ReminderSchedule.objects.create(
+            region=system.region, times=["10:00"], effective_from=at - DAY
+        ),
+        scheduled_for=at,
+        preparation_deadline=at + MINUTE,
+        language="en",
+    )
+
+
+def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    at = REFERENCE.replace(day=14, hour=7, minute=0)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    read.client.force_login(system.member)
+    enrol_capacity(plant, system.admin, at - DAY, (Row(1, date(2026, 3, 8), 100, 130.48, 28),))
+    records = [
+        loss(system, plant, date(2026, 7, 18), station=4, end=date(2026, 12, 14)),
+        loss(system, plant, date(2026, 10, 25), station=10, end=date(2026, 12, 10)),
+        loss(system, plant, date(2026, 10, 25), station=12, end=date(2026, 12, 12)),
+        loss(system, plant, date(2026, 12, 7), panels=122),
+    ]
+    offset = (date(2026, 12, 15) - NOW.date()).days
+    tomorrow = pinned(read.issue(offset, issued_at=at), *records)
+    expected = {
+        "stations_in_service": 28,
+        "station_count": 28,
+        "panels_mwp": 122.0,
+        "since": "2026-12-14",
+        "whole_plant": False,
+    }
+    assert read.forecast(offset)["assumed_state"] == expected
+    from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+
+    for day, count, panels in ((10, 26, 121.16), (12, 27, 122.0)):
+        tomorrow.target_date = date(2026, 12, day)
+        state = assumed_state_for_issue(tomorrow)
+        assert state
+        assert state.stations_in_service == count
+        assert state.panels_mwp == pytest.approx(panels)
+        assert state.since == tomorrow.target_date
+    delivery = scheduled(system, at)
+    context = compose(delivery, at).context
+    assert context["assumed_state"] == expected
+    assert context["open_losses"] == ["reduced_capacity"]
+    for language, line, prompt in (
+        (
+            "en",
+            "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service, "
+            "since 14 Dec 2026",
+            "Less panel capacity in service is recorded.",
+        ),
+        (
+            "tr",
+            "Varsay\u0131m: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü "
+            "devrede, 14 Aral\u0131k 2026 tarihinden beri",
+            "Devrede daha az panel gücü kayd\u0131 aç\u0131k.",
+        ),
+    ):
+        delivery.language = language
+        message = render_message(delivery, context, prepared_at=at, stale=False)
+        for body in (message.body, unescape(str(message.alternatives[0][0])).replace("\xa0", " ")):
+            assert line in body
+            assert body.count(prompt) == 1
+            assert body.count(f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/") == 1
+
+
+def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) -> None:
+    from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+
+    read = series_reads
+    plant, system = read.plant, read.system
+    original = pinned(read.issue(1, issued_at=NOW - 3 * MINUTE))
+    whole = read.forecast(1)["assumed_state"]
+    assert whole == {
+        "stations_in_service": None,
+        "station_count": None,
+        "whole_plant": True,
+        "panels_mwp": 92,
+        "since": HISTORY_FROM.isoformat(),
+    }
+    original.facts.history_from = NOW.date()
+    state = assumed_state_for_issue(original)
+    assert state
+    assert state.since is None
+    for days, since in ((30, None), (1, None), (0, NOW.date())):
+        record = loss(system, plant, NOW.date() - days * DAY, panels=80)
+        state = assumed_state_for_issue(pinned(original, record))
+        assert state
+        assert state.since == since
+        assert not state.whole_plant
+        finish_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=record.pk,
+            expected_revision=1,
+            cancel=True,
+        )
+    pinned(original)
+    enrol_capacity(plant, system.admin, NOW - MINUTE, (Row(1, HISTORY_FROM, 76, 130.48, 28),))
+    closed = loss(system, plant, NOW.date() - 3 * DAY, station=5, end=NOW.date() - DAY)
+    latest = pinned(read.issue(1, issued_at=NOW - MINUTE), closed)
+    assert read.forecast(1)["assumed_state"]["whole_plant"] is True
+    stop = loss(system, plant, NOW.date())
+    shown = read.forecast(1)
+    assert shown["outage_scenario"]["status"] == "estimated"
+    assert shown["assumed_state"]["whole_plant"]
+    delivery = scheduled(system, NOW)
+    for language, prefix, forbidden in (
+        ("en", "Apart from the recorded full outage:", "whole plant in service"),
+        ("tr", "Kay\u0131tl\u0131 tam kesinti d\u0131ş\u0131nda:", "santralin tamam\u0131 devrede"),
+    ):
+        delivery.language = language
+        text = render_message(
+            delivery, compose(delivery, NOW).context, prepared_at=NOW, stale=False
+        ).body
+        assert prefix in text
+        assert forbidden not in text
+    assert read.forecast(1, forecast_id=original.pk)["assumed_state"] == whole
+    records = [
+        loss(system, plant, NOW.date() - 2 * DAY, panels=110),
+        loss(system, plant, NOW.date() - DAY, panels=100),
+        loss(system, plant, NOW.date(), station=4),
+        loss(system, plant, NOW.date(), station=4),
+    ]
+    pinned(latest, stop, closed, *records)
+    before = read.forecast(1)["assumed_state"]
+    assert before == {
+        "stations_in_service": 27,
+        "station_count": 28,
+        "panels_mwp": 100,
+        "since": NOW.date().isoformat(),
+        "whole_plant": False,
+    }
+    finish_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=records[1].pk,
+        expected_revision=1,
+        cancel=True,
+    )
+    assert read.forecast(1)["assumed_state"] == before
+
+
+def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
+    series_reads: SeriesReads,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = series_reads
+    row = read.issue(1)
+    caplog.clear()
+    assert read.forecast(1)["assumed_state"] is None
+    assert "forecast_read_fault" not in caplog.text
+    record = loss(read.system, read.plant, NOW.date() - DAY, panels=75)
+    pinned(row, record)
+    inputs = row.inputs
+    first = record.revisions.get()
+    finish_incident(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=record.pk,
+        expected_revision=1,
+        cancel=True,
+    )
+    second = record.revisions.get(revision=2)
+    other, plant = neutral_plant(monkeypatch, label="other")
+    foreign = loss(other, plant, NOW.date(), panels=80).revisions.get()
+    delivery = scheduled(read.system, NOW)
+    for damage in (
+        [],
+        {"incident_revision_ids": []},
+        {"facts_sha256": "bad"},
+        *(
+            {**inputs, "incident_revision_ids": ids}
+            for ids in ([True], ["1"], [first.pk] * 2, [foreign.pk], [first.pk, second.pk])
+        ),
+        {**inputs, "site": {"timezone": "bad/zone"}},
+        {**inputs, "facts_sha256": "changed"},
+        inputs,
+    ):
+        if damage is inputs:
+            stored_again(first, snapshot={**first.snapshot, "available_dc_mw": 62})
+        stored_again(row, inputs=damage)
+        caplog.clear()
+        shown = read.forecast(1)
+        assert shown["result"]
+        assert shown["assumed_state"] is None
+        assert caplog.text.count("forecast_read_fault") == 1
+        assert f"record=method_issue:{row.pk}" in caplog.text
+        caplog.clear()
+        context = compose(delivery, NOW).context
+        assert context["assumed_state"] is None
+        message = render_message(delivery, context, prepared_at=NOW, stale=False)
+        assert message.attachments
+        assert "Assumes:" not in message.body
+        assert "assumption unavailable" not in message.body
+        assert caplog.text.count("forecast_read_fault") == 1
+        assert f"record=method_issue:{row.pk}" in caplog.text
+
+
+def test_return_and_concurrent_morning_claim_pin_assumed_state(morning: Morning) -> None:
+    from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+
+    system, plant = morning.system, morning.plant
+    morning.now = REFERENCE - 2 * MINUTE
+    record = loss(system, plant, TODAY - DAY, panels=80)
+    read = SeriesReads(system, plant, morning.facts, Client())
+    previous = pinned(read.issue((TOMORROW - NOW.date()).days, issued_at=morning.now), record)
+    before = assumed_state_for_issue(previous)
+    assert before
+    assert before.panels_mwp == 80
+    assert not before.whole_plant
+    morning.hold_previous()
+    morning_version(morning)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    job = morning.job().pk
+    morning.now = REFERENCE - MINUTE
+
+    def finish() -> int:
+        closed = finish_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=record.pk,
+            expected_revision=1,
+            ends_at=midnight(TODAY),
+        )
+        return closed.revisions.get(revision=2).pk
+
+    def claim() -> None:
+        morning.now = REFERENCE + TICK
+        deliver_method_issue(job)
+
+    revision, _ = behind_open_transaction(finish, claim)
+    current = morning.rows().exclude(pk=previous.pk).get(target_date=TOMORROW)
+    assert current.inputs["incident_revision_ids"] == [revision]
+    after = assumed_state_for_issue(current)
+    assert after
+    assert after.whole_plant
+    assert after.since == TODAY
+    assert after.panels_mwp == 100
+    assert assumed_state_for_issue(previous) == before
