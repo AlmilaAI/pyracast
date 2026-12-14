@@ -225,8 +225,8 @@ for (const language of ["en", "tr"] as const)
                     const action =
                         remedy === "market_code_connect"
                             ? tr
-                                ? "Bağla"
-                                : "Connect"
+                                ? "Onayla"
+                                : "Confirm"
                             : tr
                               ? "Değiştir"
                               : "Change";
@@ -307,6 +307,12 @@ for (const language of ["en", "tr"] as const)
         }) => {
             await page.setViewportSize({ width, height: 844 });
             const show = await workspace(page, language, false, "viewer");
+            await show(
+                [production("market_code_connect")],
+                tr
+                    ? "Piyasa (EIC) kodu bulundu. Çalışma alanı yöneticisinin kodu onaylaması gerekiyor."
+                    : "Market (EIC) code found. The workspace administrator needs to confirm it.",
+            );
             await show(
                 [production("market_code_held")],
                 tr

@@ -17,6 +17,7 @@ import {
     UnconfirmedTitle,
     useWriteErrorMessage,
 } from "@/ui/form";
+import { useAnnounce } from "@/ui/live-region";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { ContactText } from "../contact-text";
@@ -91,6 +92,7 @@ function conflictState(error: unknown): PlantCodeOutput | null {
 export function PlantCode({ scope }: { scope: PlantScope }) {
     const t = useTranslations("PlantCode");
     const common = useTranslations("Common");
+    const announce = useAnnounce();
     const writeErrorMessage = useWriteErrorMessage();
     const client = useQueryClient();
     const owner = useContext(QueryOwner);
@@ -111,7 +113,10 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const [write, setWrite] = useState<WriteState>(WRITE_IDLE);
     const runningRef = useRef(false);
     const attemptRef = useRef(0);
-    const previousVersion = useRef<string | undefined>(undefined);
+    const previousState = useRef<{ key: string; revision?: number } | null>(
+        null,
+    );
+    const statusLine = useRef<HTMLParagraphElement>(null);
     const returnFocusRef = useRef<FocusTarget | null>(null);
     const panelFocused = useRef(false);
     const panelRef = useRef<HTMLElement>(null);
@@ -139,18 +144,35 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     const stateKey = data
         ? `${data.version}:${data.proposal.state === "accepted" && data.proposal.awaits_approval}`
         : undefined;
+    const revision =
+        data?.connection.state === "connected"
+            ? data.connection.revision
+            : undefined;
+    const waiting = shouldPoll(data);
     useEffect(() => {
         if (stateKey === undefined) return;
-        const previous = previousVersion.current;
-        previousVersion.current = stateKey;
-        if (previous !== undefined && previous !== stateKey) {
+        const previous = previousState.current;
+        previousState.current = { key: stateKey, revision };
+        if (previous && previous.key !== stateKey) {
+            const message = statusLine.current?.textContent;
+            if (message && (waiting || previous.revision !== revision))
+                announce(message);
             const key = keys.request(owner, CODE_PATH, { path: scope });
             void client.invalidateQueries({
                 queryKey: keys.workspace(owner, scope.tenant_id),
                 predicate: (query) => !partialMatchKey(query.queryKey, key),
             });
         }
-    }, [client, stateKey, owner, scope]);
+    }, [announce, client, stateKey, owner, revision, scope, waiting]);
+
+    useEffect(() => {
+        function outside(event: PointerEvent) {
+            if (!panelRef.current?.contains(event.target as Node))
+                panelFocused.current = false;
+        }
+        document.addEventListener("pointerdown", outside, true);
+        return () => document.removeEventListener("pointerdown", outside, true);
+    }, []);
 
     useEffect(() => {
         if (effectiveMode.kind === "confirmingRemove") {
@@ -169,17 +191,23 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         if (!panel || effectiveMode.kind !== "idle" || submitting) return;
         const target = returnFocusRef.current;
         returnFocusRef.current = null;
-        if (!panelFocused.current || document.activeElement !== document.body)
-            return;
         const find = (selector: string) =>
             panel.querySelector<HTMLElement>(selector);
+        const heading = find("h2");
+        if (
+            !panelFocused.current ||
+            (document.activeElement !== document.body &&
+                document.activeElement !== heading)
+        )
+            return;
         (
             (target && find(`[data-focus="${target}"]`)) ??
+            (waiting ? heading : null) ??
             find('[data-focus="correct"],[data-focus="change"]') ??
             find(":is(button,input):enabled") ??
-            find("h2")
+            heading
         )?.focus();
-    }, [effectiveMode.kind, stateKey, submitting]);
+    }, [effectiveMode.kind, stateKey, submitting, waiting]);
 
     function enterMode(next: LocalMode) {
         setMode(next);
@@ -231,10 +259,17 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
     }
 
     const line = (text: ReactNode, status?: boolean) => (
-        <p className={styles.line} role={status ? "status" : undefined}>
+        <p className={styles.line} ref={status ? statusLine : undefined}>
             {text}
         </p>
     );
+
+    function contact(
+        key: "held" | "checkWithUs" | "needsReview" | "acceptedApproved",
+        code = "",
+    ) {
+        return <ContactText text={t(key, { code, contact: contactEmail })} />;
+    }
 
     function renderProposeForm(
         version: string,
@@ -322,12 +357,13 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                     }),
                     connected && proposal.state === "none",
                 )}
+                {connected &&
+                    proposal.state === "accepted" &&
+                    line(t("staysOn"))}
                 {held && (
                     <Notice>
                         <p className={styles.noticeText}>
-                            <ContactText
-                                text={t("held", { contact: contactEmail })}
-                            />
+                            {showCurrent ? t("stopped") : contact("held")}
                         </p>
                     </Notice>
                 )}
@@ -362,40 +398,38 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                     );
                     break;
                 case "not_found":
-                    message = line(
-                        t(connected ? "notFoundConnected" : "notFoundEmpty", {
-                            code,
-                        }),
+                    message = (
+                        <>
+                            {line(
+                                t(
+                                    connected
+                                        ? "notFoundConnected"
+                                        : "notFoundEmpty",
+                                    { code },
+                                ),
+                            )}
+                            {line(contact("checkWithUs"))}
+                        </>
                     );
                     break;
                 case "needs_review":
-                    message = line(
-                        <ContactText
-                            text={t("needsReview", {
-                                code,
-                                contact: contactEmail,
-                            })}
-                        />,
-                    );
+                    message = line(contact("needsReview", code));
                     break;
                 case "accepted":
                     message = line(
-                        proposal.awaits_approval ? (
-                            t("acceptedPending")
-                        ) : (
-                            <ContactText
-                                text={t("acceptedApproved", {
-                                    contact: contactEmail,
-                                })}
-                            />
-                        ),
+                        proposal.awaits_approval
+                            ? t("acceptedPending")
+                            : contact("acceptedApproved"),
                         true,
                     );
                     break;
             }
+            const progressFirst =
+                proposal.state === "accepted" && !connected && !held;
             return (
                 <>
                     {current}
+                    {progressFirst && message}
                     {matched &&
                         line(
                             t(
@@ -412,7 +446,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                 },
                             ),
                         )}
-                    {message}
+                    {!progressFirst && message}
                     <div className="button-group">
                         {found &&
                             actionButton(
@@ -438,10 +472,12 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                                         version,
                                     }),
                                 "correct",
-                                found ? "button secondary" : "button",
+                                proposal.state === "not_found"
+                                    ? "button"
+                                    : "button secondary",
                             )}
                         {actionButton(
-                            t("cancel"),
+                            t("withdraw"),
                             () => void decide("withdraw"),
                         )}
                     </div>

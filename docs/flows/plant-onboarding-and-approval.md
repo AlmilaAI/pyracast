@@ -30,8 +30,9 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - Only the console decides; the customer can only resubmit a rejected plant, which returns it to review.
 - A changed Solcast site or a moved location returns an approved plant to review; changed technical details
   take effect at once ([plant-details](plant-details.md)). Settings lets the administrator confirm, correct or
-  withdraw a code while approval is pending. After approval the dispatcher attempts connection while the
-  confirmed local evidence still matches. An existing connection continues until a switch succeeds.
+  withdraw a code before or after approval. Cancelling a correction keeps the proposal and any confirmation.
+  After approval the dispatcher attempts connection while the confirmed local evidence still matches.
+  An existing connection continues until a switch succeeds.
 - Approval activates exactly the technical declaration and licence-and-sales declaration (including consumption
   sites) the operator saw; a change since the page opened refuses it. Approval leaves open EIC proposals
   untouched.
