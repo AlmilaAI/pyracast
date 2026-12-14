@@ -1625,7 +1625,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
     await page.goto("/app/w/1/plants/11/production/");
     const result = page.locator("#production-import");
     await expect(result).toContainText("Imported 1,200 values");
-    await expect(result).toContainText("1 unreadable value");
+    await expect(result).toContainText("1 refused: Unreadable value (1)");
     await expect(result).not.toContainText("unchanged");
     const download = page.waitForEvent("download");
     await result

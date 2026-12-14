@@ -18,6 +18,10 @@ for (const language of ["en", "tr"] as const) {
             let version = 1;
             const answers: unknown[] = [];
             const confirms: unknown[] = [];
+            const refusals = {
+                refused: 5,
+                refused_by_reason: { exceeds_capacity: 2, unreadable_value: 3 },
+            };
             const job = () => ({
                 id: 42,
                 status,
@@ -34,8 +38,7 @@ for (const language of ["en", "tr"] as const) {
                     days_done: 1,
                     days_total: 365,
                     written: 96,
-                    refused: 2,
-                    refused_by_reason: { exceeds_capacity: 2 },
+                    ...refusals,
                 },
                 review: {
                     questions:
@@ -59,7 +62,7 @@ for (const language of ["en", "tr"] as const) {
                     unchanged: 0,
                     displaced_meter: 2,
                     displaced_earlier_entered: 1,
-                    refused_by_reason: { exceeds_capacity: 2 },
+                    ...refusals,
                     samples: [
                         {
                             raw: "400",
@@ -162,6 +165,10 @@ for (const language of ["en", "tr"] as const) {
                 name: tr ? "İçe aktarmayı incele" : "Review import",
             });
             await expect(review).toContainText(width === 390 ? "kWh" : "MWh");
+            const reasons = tr
+                ? "Santral kapasitesinin üstünde (2), Okunamayan değer (3)"
+                : "Above plant capacity (2), Unreadable value (3)";
+            await expect(review).toContainText(reasons);
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),
             ).toBeLessThanOrEqual(width);
@@ -191,6 +198,9 @@ for (const language of ["en", "tr"] as const) {
                         : /above plant capacity/i,
                 ),
             ).toBeVisible();
+            await expect(page.locator("#production-import")).toContainText(
+                (tr ? "5 reddedildi: " : "5 refused: ") + reasons,
+            );
             await expect(
                 page.getByText(
                     tr

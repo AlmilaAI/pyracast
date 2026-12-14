@@ -49,23 +49,7 @@ const counts = [
     "refused",
     "gap_intervals",
 ] as const;
-const reasons = [
-    "unreadable_timestamp",
-    "unreadable_value",
-    "formula_cell",
-    "mixed_status",
-    "invalid_status_or_source",
-    "off_grid_timestamp",
-    "timezone_mismatch",
-    "ambiguous_local_time",
-    "conflicting_duplicate",
-    "interval_not_ended",
-    "uncovered_capacity_date",
-    "below_zero",
-    "exceeds_capacity",
-    "partial_interval_overlap",
-] as const;
-type Refusals = Partial<Record<(typeof reasons)[number], number>>;
+type Refusals = Record<string, number>;
 type Progress = {
     days_done: number;
     days_total: number;
@@ -102,11 +86,10 @@ function useReasons() {
     const locale = useLocale();
     const t = useTranslations("ProductionImport.reasons");
     return (totals: Refusals = {}) =>
-        reasons
-            .filter((key) => totals[key])
+        Object.entries(totals)
+            .filter(([key, count]) => count > 0 && t.has(key))
             .map(
-                (key) =>
-                    `${totals[key]?.toLocaleString(locale)} ${t(key).toLocaleLowerCase(locale)}`,
+                ([key, count]) => `${t(key)} (${count.toLocaleString(locale)})`,
             )
             .join(", ");
 }
