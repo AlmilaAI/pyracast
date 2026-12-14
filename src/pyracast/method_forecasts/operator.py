@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
@@ -25,6 +26,9 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
+from pyracast.hosted_weather.selection import admissible_runs
+from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import local_day
 from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import MethodFactsOrigin, Plant, PlantMethodFacts
@@ -103,11 +107,17 @@ def latest_recorded_facts(plant: Plant) -> PlantMethodFacts | None:
     return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
 
 
-def _facts_sources() -> QuerySet[HostedRun]:
-    return HostedRun.objects.order_by("fetched_at", "pk")
+def _facts_sources(as_of: datetime, mode: Mode | None = None) -> QuerySet[HostedRun]:
+    try:
+        access = mode or (configured_access().mode if settings.DEBUG else Mode.PAID)
+    except OpenMeteoError:
+        return HostedRun.objects.none()
+    return admissible_runs(access, as_of).order_by("availability__available_at", "pk")
 
 
-def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
+def proposed_facts(
+    plant: Plant, today: date, *, as_of: datetime | None = None, mode: Mode | None = None
+) -> ProposedFacts:
     region = plant.region
     last = latest_recorded_facts(plant)
     current = (
@@ -130,7 +140,7 @@ def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
         )
     latitude, longitude = _cell(region.latitude, region.longitude)
     source = (
-        _facts_sources()
+        _facts_sources(as_of or timezone.now(), mode)
         .filter(latitude=latitude, longitude=longitude)
         .values_list("pk", "elevation_m")
         .first()
@@ -292,7 +302,7 @@ class _FactsCandidate:
 
 
 def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
-    held_run = _facts_sources().filter(
+    held_run = _facts_sources(now).filter(
         latitude=OuterRef("cell_latitude"),
         longitude=OuterRef("cell_longitude"),
     )
@@ -358,7 +368,7 @@ def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantM
                 return None
             recorded_at = timezone.now()
             today = local_day(recorded_at, region.timezone)
-            proposal = proposed_facts(plant, today)
+            proposal = proposed_facts(plant, today, as_of=recorded_at)
             if (
                 proposal.altitude_recorded_here
                 or proposal.source_run_id is None

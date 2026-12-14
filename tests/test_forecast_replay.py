@@ -49,6 +49,7 @@ from tests.support.forecast_replay import (
     rewrite,
     without,
 )
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import FACTS, HISTORY_FROM, LIVE_SLOT, VERSION
 from tests.support.morning import hold_run
 
@@ -1423,7 +1424,7 @@ def _seed_real_history_for_replay(
                 sha256=sha256(f"gate-{member.value}".encode()).hexdigest(),
             )
         )
-    HostedRun.objects.bulk_create(hist_runs)
+    seed_hosted_runs(hist_runs)
 
     replay.at(LIVE_SLOT - 2 * DAY)
     scale = dc_mw / 16.0

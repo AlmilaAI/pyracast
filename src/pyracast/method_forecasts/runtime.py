@@ -61,7 +61,7 @@ from .inputs import (
     prepare,
     recorded_in_cell,
     undated_plant_facts,
-    visible_weather_ids,
+    visible_weather_snapshot,
 )
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .slots import WAITING
@@ -764,10 +764,12 @@ def _remember_misses(job: MethodSlotJob, runs: tuple[RunCheck, ...]) -> tuple[Ru
 
 def _observe(lease: Lease, fetches: Fetches, needed: dict[date, set[Member]]) -> CheckAttempt:
     runs = fetches.run(needed)
+    snapshot_at = max(timezone.now(), lease.started_at)
+    snapshot = visible_weather_snapshot(fetches.site, as_of=snapshot_at)
+    weather_ids = tuple(row.id for row in snapshot)
+    runs = fetches.align(runs, snapshot, snapshot_at)
     if not lease.paid_check:
         runs = _remember_misses(lease.job, runs)
-    weather_ids = visible_weather_ids(fetches.site)
-    snapshot_at = max(timezone.now(), lease.started_at)
     return CheckAttempt(
         lease.check_at, lease.started_at, snapshot_at, weather_ids, runs, fetches.outcomes
     )

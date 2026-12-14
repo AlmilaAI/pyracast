@@ -10,10 +10,27 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   string and is scrubbed from client logs; an answer that echoes it is refused.
 - Open-Meteo bills one call per 10 variables and two weeks of hours
   ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
-- Stored runs are immutable; a refetch adds a version. Runs belong to a grid point, not a plant: plants in one
-  cell (`src/pyracast/hosted_weather/points.py`) share them, and a move out of the cell needs new history. A
-  cell's earliest-fetched held run supplies a plant's automatic altitude and is protected (`PROTECT`) while
-  referenced by `PlantMethodFacts`.
+
+## Which weather is held
+- Validate the site and derive its zone at six decimal places. Round that location to hundredths for
+  the request point. Both steps round ties away from zero and discard the sign of zero.
+- Reuse requires the same request point, access mode and versioned contract. The contract covers the
+  product, model and applicable domains, endpoint, initialisation or lead, UTC interval, variables,
+  units and time conventions, cell selection, elevation treatment and processing generation. Nearby
+  sites and matching returned cells alone confer no access. A multi-domain response carries no claim
+  about the domain of individual hours.
+- Immutable runs keep their numerical digests. Separate immutable evidence binds the returned cell,
+  height, receipt and contract to that digest. The earliest available compatible run supplies automatic
+  altitude and remains protected while referenced.
+- Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
+  then records availability no earlier than receipt. Dispatch recovers missing publications.
+  An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
+  Existing runs retain their recorded requests, original compatibility and historical request times.
+- Per-variable bit masks record finite values. For each named run and required local day, choose
+  the newest available version covering every daylight hour with all three radiation components
+  and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
+  Repairs use the request point and returned height. Forecasts use the actual site and altitude,
+  keeping any additional gaps. Fixed leads retain their partial hours in private history.
 
 ## History loads
 - Approving a plant admitted by `pyracast.plants.layout.layout_refusal` in a supported time zone opens a
@@ -31,4 +48,10 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - An empty answer is not final: a young run is tried again once a grace period after its expected publication
   has passed (`src/pyracast/method_forecasts/weather_history_delivery.py`), other keys later.
 - Repeated first-time no-data answers for one plant raise an operator alarm and slow it to trial calls until
-  data arrives. An access refusal stops all history until a platform administrator chooses Retry.
+  usable daylight radiation and temperature arrive. An access refusal stops all history until a platform administrator chooses Retry.
+
+- A valid response with missing daylight inputs can be stored without counting as ready. Empty,
+  all-null and wind-only responses cannot clear a no-data alarm. Permanent gaps never count as
+  ready. The administrator sees partial data when buying ends with gaps. Occupied fixed slots are final, including incompatible
+  slots. A stored, settled named run without usable daylight data can be retried only on its
+  contract’s recorded recheck schedule. Young runs can recover fillable gaps on uncovered days.

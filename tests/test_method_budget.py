@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.irradiance import local_day_bounds
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import (
     HISTORY_FROM,
     enroll,
@@ -113,7 +114,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
                         sha256="0" * 64,
                     )
                 )
-        HostedRun.objects.bulk_create(runs, batch_size=150)
+        seed_hosted_runs(runs, batch_size=150)
 
     monkeypatch.setattr(timezone, "now", lambda: slot)
     job = pending_slot(plant, slot)

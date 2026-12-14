@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -7,7 +7,7 @@ from django.db import connection
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.selection import pending_items
+from pyracast.hosted_weather.selection import evaluate_held_weather
 from pyracast.hosted_weather.store import store_series
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -15,6 +15,20 @@ from tests.support.hosted_weather import FIXED_DAY, POINT, RUN, recorded_history
 from tests.support.openmeteo import DEMO_KEY
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def pending_items(
+    plan: tuple[HistoryItem, ...], point: Point, mode: Mode, before: datetime
+) -> list[tuple[HistoryItem, int]]:
+    required = {
+        item: tuple(
+            item.window.start.date() + i * timedelta(days=1)
+            for i in range((item.window.end - item.window.start) // timedelta(days=1))
+        )
+        for item in plan
+    }
+    held = evaluate_held_weather(point, mode, required, cutoff=before, zone="UTC")
+    return [(item, state.next_version) for item, state in held.items() if state.buyable(before)]
 
 
 def test_paid_history_preserves_values_and_omits_credentials_from_its_archive() -> None:
@@ -79,7 +93,7 @@ def test_history_selects_only_unsettled_daylight_gaps_at_the_requested_point_and
         now=lambda: fetched_at,
         transport=httpx.MockTransport(reply),
     )
-    assert store_series(source, series, POINT) == "stored"
+    assert store_series(source, series, POINT, clock=lambda: fetched_at) == "stored"
     after = RUN + timedelta(days=4)
     assert pending_items((target,), POINT, Mode.PAID, after) == (
         [] if next_version is None else [(target, next_version)]

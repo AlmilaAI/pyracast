@@ -1148,6 +1148,22 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             """,
         ("hosted_weather", "0001_initial"),
     ),
+    *(
+        RowTrigger(
+            f"{table}_immutable",
+            f"hosted_weather_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Stored weather evidence and availability are immutable'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+            ("hosted_weather", "0005_hosted_weather_contracts_and_availability"),
+        )
+        for table in ("hostedrunevidence", "hostedrunavailability")
+    ),
     RowTrigger(
         "supportvisit_close_once",
         "accounts_supportvisit",

@@ -72,6 +72,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.delivery_health import answering_broker
+from tests.support.hosted_weather import seed_hosted_run
 from tests.support.method_issues import capacity_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -116,10 +117,12 @@ def _seed_run(
     first_hour: datetime = datetime(2026, 12, 9, 0, 0, tzinfo=UTC),
     model: str = "icon_global",
     version: int = 1,
+    legacy: bool = False,
 ) -> HostedRun:
     lat = coordinate_decimal(latitude)
     lon = coordinate_decimal(longitude)
-    return HostedRun.objects.create(
+    return seed_hosted_run(
+        legacy=legacy,
         model=model,
         kind="fixed_24h",
         first_hour=first_hour,
@@ -625,7 +628,7 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
         pk=1, defaults={"calls_per_load": 2500, "calls_per_month": 10000}
     )
     _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="bad-elev")
-    bad_run = _seed_run(37.5, 30.5, elevation_m=50_000.0, fetched_at=now - HOUR)
+    bad_run = _seed_run(37.5, 30.5, elevation_m=50_000.0, fetched_at=now - HOUR, legacy=True)
     _, _, _, _, good_plant = _make_site(latitude=39.0, longitude=35.0, label="good-peer")
     history_calls = 0
     real_reconcile_history = weather_history_reconcile.reconcile_weather_history
@@ -832,6 +835,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
         clamp_plant.pk,
         PlantParameters(name=clamp_plant.name, production_start=later_start),
     )
+    _seed_run(*CELL_B, elevation_m=640.0, fetched_at=now, first_hour=now.replace(hour=0, minute=0))
     _move_and_reapprove(cm, ca, ct, cr, CELL_B[0], CELL_B[1], at=now + timedelta(minutes=2))
     _run_phase("reconcile", now + timedelta(minutes=5))
     clamped = PlantMethodFacts.objects.get(plant=clamp_plant, revision=2)

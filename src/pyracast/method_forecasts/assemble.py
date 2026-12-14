@@ -1,15 +1,13 @@
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
-from functools import cache, partial
+from datetime import UTC, date, datetime, timedelta
+from functools import cached_property
 from math import isfinite
 from typing import Literal
 from zoneinfo import ZoneInfo
-
-import numpy as np
 
 from pyracast.forecast_method.contract import (
     DatedFacts,
@@ -21,8 +19,17 @@ from pyracast.forecast_method.contract import (
     Site,
     WeatherHour,
 )
-from pyracast.forecast_method.sun import daylight_hours
-from pyracast.forecast_method.weather_selection import missing_daylight
+from pyracast.forecast_method.weather_selection import (
+    RunSummary,
+    daylight_by_day,
+    newest_complete,
+)
+from pyracast.forecast_method.weather_selection import (
+    daylight_starts as daylight_starts,
+)
+from pyracast.forecast_method.weather_selection import (
+    hours_on as hours_on,
+)
 from pyracast.method_forecasts.gate import (
     DAY,
     HOUR,
@@ -40,9 +47,27 @@ class StoredWeather:
     initialised_at: datetime | None
     hours: tuple[WeatherHour, ...]
     fetched_at: datetime
+    available_at: datetime
     sha256: str
     elevation_m: float
     version: int = 1
+
+    @cached_property
+    def summary(self) -> RunSummary:
+        mask = sum(1 << i for i, hour in enumerate(self.hours) if _weather_complete(hour))
+        return RunSummary(
+            self.id,
+            self.member,
+            self.kind,
+            self.hours[0].start,
+            len(self.hours),
+            self.version,
+            self.fetched_at,
+            self.available_at,
+            self.elevation_m,
+            self.sha256,
+            mask,
+        )
 
 
 def slot_day(slot: datetime, zone: str) -> date:
@@ -58,27 +83,6 @@ def horizons(slot: datetime, zone: str) -> tuple[date, date]:
     return today + DAY, today + 2 * DAY
 
 
-def hours_on(day: date, zone: str) -> tuple[datetime, ...]:
-    local = ZoneInfo(zone)
-    first = datetime.combine(day, time.min, local).astimezone(UTC)
-    end = datetime.combine(day + DAY, time.min, local).astimezone(UTC)
-    if first.minute or end.minute:
-        raise ValueError("Plant timezone must use whole-hour UTC offsets")
-    return tuple(first + i * HOUR for i in range((end - first) // HOUR))
-
-
-def daylight_starts(site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
-    epochs = np.array([int(start.timestamp()) for start in starts], dtype="datetime64[s]")
-    return frozenset(
-        start for start, sun_up in zip(starts, daylight_hours(site, epochs), strict=True) if sun_up
-    )
-
-
-def _daylight_check(site: Site, starts: tuple[datetime, ...]) -> Callable[[datetime], bool]:
-    daytime = cache(partial(daylight_starts, site, starts))
-    return lambda start: start in daytime()
-
-
 def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHour, ...]:
     first = row.hours[0].start
     return tuple(
@@ -89,20 +93,72 @@ def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[
     )
 
 
+class CoverageIndex:
+    def __init__(self, rows: Iterable[RunSummary]) -> None:
+        self.named: dict[tuple[Member, datetime], list[RunSummary]] = defaultdict(list)
+        self.fixed: dict[tuple[Member, datetime], RunSummary] = {}
+        for row in rows:
+            if row.kind == "single_run":
+                self.named[row.member, row.first_hour].append(row)
+            else:
+                self.fixed[row.member, row.first_hour] = row
+
+    def history_days(self, first: date, end: date, zone: str) -> tuple[date, ...]:
+        local = ZoneInfo(zone)
+        days: set[date] = set()
+        for _, start in self.named:
+            initial = start.astimezone(local).date()
+            days.update(initial + offset * DAY for offset in range(4))
+        for _, start in self.fixed:
+            days.update(
+                (start.astimezone(local).date(), (start + 23 * HOUR).astimezone(local).date())
+            )
+        return tuple(sorted(day for day in days if first <= day < end))
+
+    def complete(
+        self, member: Member, candidates: Iterable[datetime], daylight: frozenset[datetime]
+    ) -> Iterator[RunSummary]:
+        for run in candidates:
+            if row := newest_complete(self.named.get((member, run), ()), lambda _: daylight):
+                yield row
+
+    def overlapping(self, member: Member, starts: tuple[datetime, ...]) -> Iterator[RunSummary]:
+        for day in dict.fromkeys(start.date() for start in starts):
+            if row := self.fixed.get((member, cycle_at(day, 0))):
+                yield row
+
+
+def chosen_weather_ids(
+    plant: PlantFacts,
+    slot: datetime,
+    first: date,
+    days: tuple[date, ...],
+    rows: Iterable[RunSummary],
+) -> set[int]:
+    index = CoverageIndex(rows)
+    lead_day = horizons(slot, plant.timezone)[0]
+    history = index.history_days(first, min(days[0], lead_day), plant.timezone)
+    daylight = daylight_by_day(
+        plant.site, (*history, *days), plant.timezone, calculate=daylight_starts
+    )
+    chosen: set[int] = set()
+    for day in history:
+        starts = hours_on(day, plant.timezone)
+        for member in Member:
+            chosen.update(row.id for row in index.overlapping(member, starts))
+            candidates = history_candidates(member, slot, day, lead_day)
+            chosen.update(row.id for row in index.complete(member, candidates, daylight[day]))
+    for day in days:
+        for member in Member:
+            targets = target_candidates(member, slot, day).ordered
+            chosen.update(row.id for row in index.complete(member, targets, daylight[day]))
+    return chosen
+
+
 class WeatherIndex:
     def __init__(self, rows: Iterable[StoredWeather]) -> None:
-        self.named: dict[tuple[Member, datetime], list[StoredWeather]] = {}
-        self.fixed: dict[tuple[Member, datetime], StoredWeather] = {}
-        for row in rows:
-            self._add(row)
-        for versions in self.named.values():
-            versions.sort(key=lambda version: (version.version, version.id), reverse=True)
-
-    def _add(self, row: StoredWeather) -> None:
-        if row.initialised_at is None:
-            self.fixed[row.member, row.hours[0].start] = row
-        else:
-            self.named.setdefault((row.member, row.initialised_at), []).append(row)
+        self.rows = {row.id: row for row in rows}
+        self.coverage = CoverageIndex(row.summary for row in self.rows.values())
 
     def named_run(
         self,
@@ -110,23 +166,22 @@ class WeatherIndex:
         day: date,
         candidates: Iterable[datetime],
         starts: tuple[datetime, ...],
-        is_daylight: Callable[[datetime], bool],
+        daylight: frozenset[datetime],
     ) -> tuple[MemberRun, StoredWeather] | None:
-        for run in candidates:
-            for row in self.named.get((member, run), ()):
-                hours = weather_hours_on(row, starts)
-                if not missing_daylight(hours, is_daylight):
-                    return MemberRun(member, day, run, "single_run", hours), row
-        return None
+        selected = next(self.coverage.complete(member, candidates, daylight), None)
+        if selected is None:
+            return None
+        row = self.rows[selected.id]
+        return MemberRun(
+            member, day, selected.first_hour, "single_run", weather_hours_on(row, starts)
+        ), row
 
     def fixed_run(
         self, member: Member, day: date, starts: tuple[datetime, ...]
     ) -> MemberRun | None:
         held: dict[datetime, WeatherHour] = {}
-        for utc_day in dict.fromkeys(start.date() for start in starts):
-            row = self.fixed.get((member, cycle_at(utc_day, 0)))
-            if row is not None:
-                held.update((hour.start, hour) for hour in row.hours)
+        for summary in self.coverage.overlapping(member, starts):
+            held.update((hour.start, hour) for hour in self.rows[summary.id].hours)
         if not held:
             return None
         return MemberRun(
@@ -153,7 +208,7 @@ def target_rows(
                 day,
                 target_candidates(member, slot, day).ordered,
                 starts,
-                sun_up.__contains__,
+                sun_up,
             )
             if run is not None:
                 yield run
@@ -168,13 +223,15 @@ def select_targets(
 def _history(
     plant: PlantFacts, slot: datetime, first: date, end: date, lead_day: date, index: WeatherIndex
 ) -> Iterator[MemberRun]:
-    for offset in range((end - first).days):
-        day = first + offset * DAY
+    days = index.coverage.history_days(first, end, plant.timezone)
+    daylight = (
+        daylight_by_day(plant.site, days, plant.timezone, calculate=daylight_starts) if days else {}
+    )
+    for day in days:
         starts = hours_on(day, plant.timezone)
         candidates = {member: history_candidates(member, slot, day, lead_day) for member in Member}
-        is_daylight = _daylight_check(plant.site, starts)
         for member in Member:
-            named = index.named_run(member, day, candidates[member], starts, is_daylight)
+            named = index.named_run(member, day, candidates[member], starts, daylight[day])
             run = named[0] if named is not None else index.fixed_run(member, day, starts)
             if run is not None:
                 yield run
@@ -222,7 +279,7 @@ def history_refusal(
     plant: PlantFacts,
     slot: datetime,
     first: date,
-    rows: Iterable[StoredWeather],
+    rows: Iterable[RunSummary],
     meter_starts: Sequence[datetime],
     target_days: tuple[date, ...],
     thresholds: HistoryThresholds,
@@ -231,8 +288,7 @@ def history_refusal(
 ) -> dict[date, HistoryCoverageRefusal] | None:
     if not target_days:
         return None
-    unique_starts = tuple(sorted({start.astimezone(UTC) for start in meter_starts}))
-    daylight_meter = daylight_starts(plant.site, unique_starts) if unique_starts else frozenset()
+    meter_hours = frozenset(start.astimezone(UTC) for start in meter_starts)
     live_days = horizons(slot, plant.timezone)
     max_cutoff = max(target_days) - timedelta(days=thresholds.meter_lag_days)
     history_end = min(max_cutoff + DAY, live_days[0])
@@ -240,16 +296,26 @@ def history_refusal(
     covered_hours_by_day: dict[date, dict[datetime, set[Member]]] = defaultdict(
         lambda: defaultdict(set)
     )
-    if daylight_meter and first < history_end:
-        index = WeatherIndex(row for row in rows if row.fetched_at <= as_of)
-        for run in _history(plant, slot, first, history_end, live_days[0], index):
-            count = 0
-            for hour in run.hours:
-                if hour.start in daylight_meter and _weather_complete(hour):
-                    count += 1
-                    covered_hours_by_day[run.day][hour.start].add(run.member)
-            if count:
-                covered_by_member[run.member][run.day] = count
+    if meter_hours and first < history_end:
+        index = CoverageIndex(row for row in rows if row.available_at <= as_of)
+        days = index.history_days(first, history_end, plant.timezone)
+        daylight = daylight_by_day(plant.site, days, plant.timezone, calculate=daylight_starts)
+        for day in days:
+            measured = daylight[day] & meter_hours
+            if not measured:
+                continue
+            starts = hours_on(day, plant.timezone)
+            for member in Member:
+                candidates = history_candidates(member, slot, day, live_days[0])
+                if next(index.complete(member, candidates, daylight[day]), None):
+                    covered = measured
+                else:
+                    fixed = tuple(index.overlapping(member, starts))
+                    covered = frozenset(t for t in measured if any(row.usable(t) for row in fixed))
+                if covered:
+                    covered_by_member[member][day] = len(covered)
+                    for start in covered:
+                        covered_hours_by_day[day][start].add(member)
     refusals: dict[date, HistoryCoverageRefusal] = {}
     for day in target_days:
         cutoff = day - timedelta(days=thresholds.meter_lag_days)
@@ -309,7 +375,7 @@ def assemble_with_weather(
 ) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
     live_days = horizons(slot, plant.timezone)
     days = live_days if target_days is None else target_days
-    index = WeatherIndex(row for row in rows if row.fetched_at <= as_of)
+    index = WeatherIndex(row for row in rows if row.available_at <= as_of)
     chosen = tuple(target_rows(plant.site, plant.timezone, slot, days, index))
     inputs = MethodInput(
         plant,

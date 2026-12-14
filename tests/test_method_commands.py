@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
+from tests.support.hosted_weather import seed_hosted_run
 from tests.support.late_morning import LATE
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -98,7 +99,6 @@ def test_creating_a_plant_requires_both_capacity_options(
 def test_status_replays_the_same_inputs_after_another_run_is_stored(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from pyracast.hosted_weather.models import HostedRun
     from pyracast.method_forecasts.assemble import canonical_json
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
@@ -158,7 +158,7 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     before = export((True, True))
     later = SLOT + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: later)
-    HostedRun.objects.create(
+    seed_hosted_run(
         model="icon_global",
         kind="fixed_24h",
         first_hour=datetime.combine(HISTORY_FROM, time.min, UTC),

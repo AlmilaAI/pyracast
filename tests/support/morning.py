@@ -92,7 +92,13 @@ def hold_run(
         transport=httpx.MockTransport(lambda request: weather(request, missing=missing)),
     )
     assert (
-        store_series(HistoryItem(model, "single_run", run, window), series, POINT, version=version)
+        store_series(
+            HistoryItem(model, "single_run", run, window),
+            series,
+            POINT,
+            version=version,
+            clock=lambda: fetched,
+        )
         == "stored"
     )
     from pyracast.hosted_weather.models import HostedRun

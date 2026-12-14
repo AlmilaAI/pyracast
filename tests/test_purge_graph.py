@@ -18,7 +18,13 @@ from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
-from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunAvailability,
+    HostedRunEvidence,
+    HostedRunRecheck,
+)
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
@@ -465,7 +471,7 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
-OBSERVATIONS = (HostedRun, HostedRunRecheck)
+OBSERVATIONS = (HostedRun, HostedRunRecheck, HostedRunEvidence, HostedRunAvailability)
 
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
@@ -473,7 +479,10 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     for model in OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
-            assert not field.is_relation
+            if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
+                assert field.related_model is HostedRun
+            else:
+                assert not field.is_relation
             assert not set(field.name.split("_")) & {
                 "tenant",
                 "workspace",
@@ -513,6 +522,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
     run = HostedRun.objects.get()
     HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(run.mode, run.model, run.kind),
         latitude=run.latitude,
         longitude=run.longitude,
         mode=run.mode,
@@ -532,6 +542,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         source_run=run,
         origin="system",
     )
+    access = Member(system.member)
+    trash_region(access, system.tenant.pk, plant.region_id)
+    trash.restore_region(access, system.tenant.pk, plant.region_id)
     markers = (
         "removed-site-347",
         "removed-array-241",
@@ -541,6 +554,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         "removed-incident-935",
         "removed-note-489",
         "removed-message-123",
+        "39.001347",
     )
     Region.objects.filter(pk=plant.region_id).update(name=markers[0])
     Plant.objects.filter(pk=plant.pk).update(name=markers[1])
@@ -583,6 +597,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     actor.send(delivery_id)
     queued = broker.queues[REMINDER.queue]
     assert queued.qsize() == 1
+    Region.objects.filter(pk=plant.region_id).update(latitude=float(markers[-1]))
     before = _retained_data()
     for marker in markers:
         assert marker in before
@@ -614,5 +629,10 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         assert message.kwargs == {}
         for marker in markers:
             assert marker.encode() not in data
+    from django.core import mail
+
     for marker in markers:
         assert marker not in stored
+        for outgoing in mail.outbox:
+            assert marker.encode() not in outgoing.message().as_bytes()
+            assert marker not in str(outgoing.attachments)

@@ -26,6 +26,7 @@ from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.plants.plan_source import day_ahead_decision_cutoff
 from tests.support.domain import System
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import (
     FACTS,
     LIVE_SLOT,
@@ -316,7 +317,7 @@ def replay_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Rep
 
 
 def fixed_history(first: date, days: int) -> None:
-    HostedRun.objects.bulk_create(
+    seed_hosted_runs(
         HostedRun(
             model=member.value,
             kind="fixed_24h",

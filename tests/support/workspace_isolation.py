@@ -40,7 +40,13 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
 from pyracast.epias import AUTH_URL, TIMEZONE
 from pyracast.forecasts.models import RequestAttempt
-from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunAvailability,
+    HostedRunEvidence,
+    HostedRunRecheck,
+)
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
@@ -55,6 +61,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import weather_history_reconcile
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -85,13 +92,14 @@ from pyracast.regions.operations import submit_region
 from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import CODE, OTHER_CODE
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
 from tests.support.production_changes import edit
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
-from tests.support.weather_loads import Clock, complete_horizon
+from tests.support.weather_loads import Clock, complete_horizon, request_key, weather_answer
 from tests.support.workspace_screens import (
     DISTRIBUTION,
     WorkspaceScreens,
@@ -1975,9 +1983,10 @@ def held_weather() -> None:
                 ).hexdigest(),
             )
         )
-    HostedRun.objects.bulk_create(rows)
+    seed_hosted_runs(rows)
     sample = rows[0]
     HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
         latitude=sample.latitude,
         longitude=sample.longitude,
         model=sample.model,
@@ -1986,6 +1995,37 @@ def held_weather() -> None:
         first_hour=sample.first_hour,
         recorded_at=sample.fetched_at,
     )
+
+
+def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[object, ...]]:
+    from pyracast.openmeteo import fetch
+    from pyracast.openmeteo.client import HOSTS, open_client
+
+    calls: list[tuple[object, ...]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        key = request_key(request)
+        mode = next(mode for (mode, _), host in HOSTS.items() if request.url.host == host)
+        params = request.url.params
+        point = (params["latitude"], params["longitude"])
+        purpose = (
+            "morning" if MethodSlotJob.objects.filter(status="running").exists() else "history"
+        )
+        calls.append(
+            (
+                point,
+                mode,
+                contract_sha256(mode, key.model, key.kind),
+                key.model,
+                key.first_hour,
+                purpose,
+                clock.now,
+            )
+        )
+        return weather_answer(request)
+
+    patch.setattr(fetch, "open_client", lambda transport: open_client(httpx.MockTransport(answer)))
+    return calls
 
 
 def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
@@ -2236,6 +2276,38 @@ class Applicant:
             now=timezone.now(),
         )
 
+    def report_outage(self) -> None:
+        create_incident(
+            Member(self.member),
+            self.tenant.pk,
+            self.plant.region_id,
+            self.plant.pk,
+            idempotency_key=uuid4(),
+            kind="inverter",
+            title="South inverter stopped",
+            notes="Check cable",
+            starts_at=timezone.now() - timedelta(hours=1),
+            ends_at=None,
+            effect="unknown",
+            stations_out=[],
+            available_dc_mw=None,
+        )
+
+    def responses_for_day(self, day: date) -> dict[str, bytes]:
+        period = {"start_date": day.isoformat(), "end_date": day.isoformat()}
+        routes: dict[str, dict[str, str | int]] = {
+            "code/": {},
+            "production/": dict(period),
+            "performance/": dict(period),
+            "forecast/": {"date": day.isoformat(), "resolution_minutes": 60},
+        }
+        serialized = {}
+        for path, query_values in routes.items():
+            response = self.client.get(self.url + path, query_values)
+            assert response.status_code == 200, response.content
+            serialized[path] = response.content
+        return serialized
+
     def correct(self) -> None:
         start = CONNECTION_TIME.replace(minute=0, hour=10) - timedelta(days=2)
         configuration = self.plant.current_configuration_id
@@ -2306,7 +2378,10 @@ type Rows = dict[Table, list[Record]]
 
 
 def observation_digests() -> dict[tuple[str, str], str]:
-    shared = {HostedRun._meta.db_table, HostedRunRecheck._meta.db_table}
+    shared = {
+        model._meta.db_table
+        for model in (HostedRun, HostedRunRecheck, HostedRunEvidence, HostedRunAvailability)
+    }
     return {key: digest for key, digest in database_fingerprint().items() if key[0] in shared}
 
 
@@ -2383,6 +2458,22 @@ class Comparison:
     def rank(self, model: Table, key: int) -> int:
         assert key in self.ranks.get(model, {}), (model, key)
         return self.ranks[model][key]
+
+    def response(self, body: bytes) -> bytes:
+        tables: dict[bytes, Table] = {
+            b'"plant_id":': Plant,
+            b'"configuration_id":': PlantConfiguration,
+            b'"configuration":{"id":': PlantConfiguration,
+            b'"forecast_id":': MethodIssue,
+            b'"snapshot_id":': EpiasSnapshot,
+        }
+
+        def identifier(match: re.Match[bytes]) -> bytes:
+            prefix = match[1]
+            return prefix + str(self.rank(tables[prefix], int(match[2]))).encode()
+
+        fields = b"|".join(map(re.escape, tables))
+        return re.sub(rb"(" + fields + rb")(\d+)", identifier, body)
 
     def text(self, text: str) -> str:
         def identifier(match: re.Match[str]) -> str:

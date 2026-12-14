@@ -34,6 +34,7 @@ STATES = {
     "waiting": gettext_lazy("Waiting for production data"),
     "load_limit": gettext_lazy("Load limit reached"),
     "ready": gettext_lazy("Ready"),
+    "partial": gettext_lazy("Partial data"),
     "not_needed": gettext_lazy("Not needed"),
 }
 PREPARATION_TONES = {"stopped": "attention", "load_limit": "review", "month_limit": "review"}

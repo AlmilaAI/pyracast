@@ -14,6 +14,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRun, WeatherHistoryLoad
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
@@ -390,6 +391,7 @@ def test_short_claims_across_days_trip_before_buying_the_next_key(
 def _due_named_receipts(plant: Plant, keys: list[WeatherKey], now: datetime) -> None:
     for key in keys:
         history_rows("HostedRunRecheck").create(
+            contract_sha256=contract_sha256("paid", key.model, key.kind),
             latitude=plant.region.latitude,
             longitude=plant.region.longitude,
             mode="paid",
@@ -910,6 +912,7 @@ def test_contended_history_response_requires_a_current_lease(
 
     def create_receipt(at: datetime) -> None:
         rows.create(
+            contract_sha256=contract_sha256("paid", key.model, key.kind),
             latitude=plant.region.latitude,
             longitude=plant.region.longitude,
             mode="paid",
@@ -1278,3 +1281,78 @@ def test_late_lower_weather_id_invalidates_an_idle_history_plan(weather: Weather
     assert _held_for(plant, lower).get().pk < _held_for(plant, higher).get().pk
     planner.reconcile_weather_history(AS_OF)
     assert planner._planner.no_work[plant.pk] != cached
+
+
+@pytest.mark.parametrize("case", ["night", "altitude", "zeros"])
+def test_only_usable_daylight_closes_a_young_trial(weather: WeatherScenario, case: str) -> None:
+    now = weather.clock.now
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY))
+    plant = _plant(weather, [key])
+    history_load(plant, "finished", no_data_count=20, next_trial_at=now)
+    load = _load(weather, plant)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        data = weather_answer(request).json()
+        if case == "altitude":
+            data["elevation"] = 50000
+        for name, values in data["hourly"].items():
+            if name != "time":
+                data["hourly"][name] = [
+                    0.0 if case != "night" or i % 24 == 1 else None for i in range(len(values))
+                ]
+        return httpx.Response(200, json=data)
+
+    weather.answer = answer
+    weather.slice(load.pk)
+    assert _sent(weather) == [key]
+    row = _held_for(plant, key).get()
+    assert row.ghi[0] == 0.0
+    assert not _receipt_rows(plant).exists()
+    load.refresh_from_db()
+    if case == "zeros":
+        assert _breaker(load) == (0, None)
+        assert not load.set_aside
+    else:
+        assert _breaker(load) == (20, now + HOUR)
+        assert list(load.set_aside.values()) == [
+            {"deferred_until": (key.first_hour + DAY + 5 * HOUR).isoformat()}
+        ]
+
+
+def test_a_held_run_after_the_cutoff_cannot_trigger_a_duplicate_purchase(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.method_forecasts.weather_history_planning import quote_weather_history
+
+    (key,) = _keys(1)
+    plant = _plant(weather, [key])
+    now = weather.clock.now
+    seed_held(plant, [key], fetched_at=now + SECOND)
+    planner.reconcile_weather_history(now)
+    assert not weather.loads(plant).exists()
+    assert planner._planner.no_work[plant.pk].reconsider_at == now
+    pending = quote_weather_history(plant, now)
+    assert pending.ready + 1 == pending.total
+    assert not pending.keys
+    weather.clock.advance(SECOND)
+    planner.reconcile_weather_history(weather.clock.now)
+    assert planner._planner.no_work[plant.pk].reconsider_at > weather.clock.now
+    assert quote_weather_history(plant, weather.clock.now).ready == pending.total
+    assert not weather.requests
+
+
+def test_a_stored_unusable_recheck_renews_the_receipt_without_another_miss(
+    weather: WeatherScenario,
+) -> None:
+    keys = _keys(1)
+    plant = _plant(weather, keys)
+    now = weather.clock.now
+    _due_named_receipts(plant, keys, now)
+    load = _load(weather, plant)
+    weather.answer = lambda request: _irradiance_gap(request, wind=True)
+    weather.slice(load.pk)
+    assert _sent(weather) == keys
+    assert _breaker(load) == (0, None)
+    assert _receipt_rows(plant).get().recorded_at == now
+    assert _held_for(plant, keys[0]).get().version == 1
+    assert not _pinned(load, weather)

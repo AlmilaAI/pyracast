@@ -1,92 +1,258 @@
-from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import TypedDict
 
-import numpy as np
+from django.db.models import Q, QuerySet
 
-from pyracast.forecast_method.contract import Site
-from pyracast.forecast_method.sun import daylight_hours
+from pyracast.forecast_method.contract import Member, Site
+from pyracast.forecast_method.weather_selection import (
+    RunSummary,
+    daylight_by_day,
+    daylight_starts,
+    newest_complete,
+)
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Model, Point
 
-from .completeness import awaits_completion, recovery_window_open
+from .completeness import can_complete
+from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256
 from .models import HostedRun
-from .plan import HistoryItem
+from .plan import KINDS, HistoryItem
 from .points import coordinate_decimal
 
+type ItemKey = tuple[str, str, datetime]
 
-def _missing_daylight(row: HostedRun, point: Point) -> Iterator[datetime]:
-    missing = tuple(
-        row.first_hour + timedelta(hours=index)
-        for index, values in enumerate(
-            zip(row.ghi, row.dni, row.dhi, row.temperature_2m, strict=True)
-        )
-        if None in values
+
+def active_contracts(mode: Mode, prefix: str = "evidence__") -> Q:
+    match = Q()
+    for model in Model:
+        for kind in KINDS:
+            match |= Q(
+                model=model,
+                kind=kind,
+                **{prefix + "contract_sha256": contract_sha256(mode, model, kind)},
+            )
+    return match
+
+
+MIN_ELEVATION_M = -12000
+MAX_ELEVATION_M = 44331
+
+
+def admissible_runs(mode: Mode, cutoff: datetime) -> QuerySet[HostedRun]:
+    return HostedRun.objects.filter(
+        active_contracts(mode),
+        Q(evidence__legacy=True)
+        | Q(
+            cell_latitude__range=(-90, 90),
+            cell_longitude__range=(-180, 180),
+            elevation_m__gte=MIN_ELEVATION_M,
+            elevation_m__lt=MAX_ELEVATION_M,
+        ),
+        mode=mode,
+        evidence__contract_version=CONTRACT_VERSION,
+        availability__available_at__lte=cutoff,
     )
-    if missing:
-        site = Site(point.latitude, point.longitude, row.elevation_m)
-        epochs = np.array([int(hour.timestamp()) for hour in missing], dtype="datetime64[s]")
-        for hour, sun_up in zip(missing, daylight_hours(site, epochs), strict=True):
-            if sun_up:
-                yield hour
 
 
-def _next_version(row: HostedRun, point: Point, before: datetime) -> int | None:
-    if row.run_time is not None and awaits_completion(
-        Model(row.model), row.run_time, row.fetched_at, _missing_daylight(row, point), before=before
-    ):
-        return row.version + 1
-    return None
+def at_point(rows: QuerySet[HostedRun], point: Point) -> QuerySet[HostedRun]:
+    return rows.filter(
+        latitude=coordinate_decimal(point.latitude), longitude=coordinate_decimal(point.longitude)
+    )
 
 
-def pending_items(
-    plan: tuple[HistoryItem, ...], point: Point, mode: Mode, before: datetime
-) -> list[tuple[HistoryItem, int]]:
-    if not plan:
-        return []
+def summaries(rows: QuerySet[HostedRun]) -> QuerySet[HostedRun]:
+    return rows.select_related("availability", "evidence").only(
+        "id",
+        "mode",
+        "model",
+        "kind",
+        "first_hour",
+        "hour_count",
+        "version",
+        "fetched_at",
+        "elevation_m",
+        "sha256",
+        "latitude",
+        "longitude",
+        "availability__available_at",
+        "evidence__contract_sha256",
+        "evidence__contract_version",
+        "evidence__legacy",
+        "cell_latitude",
+        "cell_longitude",
+        *(f"evidence__{field}_mask" for field in VALUE_ARRAYS),
+    )
+
+
+def summary(row: HostedRun) -> RunSummary:
+    evidence = row.evidence
+    mask = (
+        int(evidence.ghi_mask, 16)
+        & int(evidence.dni_mask, 16)
+        & int(evidence.dhi_mask, 16)
+        & int(evidence.temperature_2m_mask, 16)
+    )
+    return RunSummary(
+        row.pk,
+        Member(row.model),
+        row.kind,
+        row.first_hour,
+        row.hour_count,
+        row.version,
+        row.fetched_at,
+        row.availability.available_at,
+        row.elevation_m,
+        row.sha256,
+        mask,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class DaySelection:
+    selected: RunSummary | None
+    repairable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class HeldItem:
+    versions: tuple[RunSummary, ...]
+    days: dict[date, DaySelection]
+    next_version: int
+    awaiting_publication: bool
+    slot_blocked: bool
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.days) and all(d.selected for d in self.days.values())
+
+    @property
+    def latest(self) -> RunSummary | None:
+        return max(self.versions, key=lambda row: row.version, default=None)
+
+    def buyable(self, before: datetime) -> bool:
+        if self.awaiting_publication or self.slot_blocked:
+            return False
+        latest = self.latest
+        return latest is None or (
+            latest.fetched_at < before and any(d.repairable for d in self.days.values())
+        )
+
+
+@dataclass(frozen=True)
+class WeatherInventory:
+    versions: dict[ItemKey, list[RunSummary]]
+    physical: dict[ItemKey, int]
+    pending: set[ItemKey]
+    blocked: set[ItemKey]
+
+
+def _inventory(
+    point: Point, mode: Mode, plan: tuple[HistoryItem, ...], cutoff: datetime
+) -> WeatherInventory:
     keys = {(item.model, item.kind, item.window.start) for item in plan}
     hours = [item.window.start for item in plan]
-    run_key = ("model", "kind", "first_hour")
-    rows = (
-        HostedRun.objects.filter(
-            latitude=coordinate_decimal(point.latitude),
-            longitude=coordinate_decimal(point.longitude),
-            mode=mode,
-            first_hour__range=(min(hours), max(hours)),
-        )
-        .order_by(*run_key, "-version")
-        .distinct(*run_key)
-        .only(*run_key, "version", "run_time", "fetched_at")
+    rows = at_point(
+        HostedRun.objects.filter(mode=mode, first_hour__range=(min(hours), max(hours))), point
     )
-    held: dict[tuple[str, str, datetime], int | None] = {}
-    eligible_ids: list[int] = []
-    for row in rows.iterator(chunk_size=100):
+    inventory = WeatherInventory(defaultdict(list), {}, set(), set())
+    for row in summaries(rows):
         key = (row.model, row.kind, row.first_hour)
         if key not in keys:
             continue
-        held[key] = None
-        if row.run_time is not None and recovery_window_open(
-            row.run_time, row.fetched_at, before=before
+        inventory.physical[key] = max(row.version, inventory.physical.get(key, 0))
+        evidence = getattr(row, "evidence", None)
+        if (
+            evidence is None
+            or evidence.contract_version != CONTRACT_VERSION
+            or evidence.contract_sha256 != contract_sha256(mode, row.model, row.kind)
         ):
-            eligible_ids.append(row.pk)
-    eligible = HostedRun.objects.filter(pk__in=eligible_ids).only(
-        *run_key,
-        "version",
-        "run_time",
-        "fetched_at",
-        "elevation_m",
-        "ghi",
-        "dni",
-        "dhi",
-        "temperature_2m",
+            if row.kind != "single_run":
+                inventory.blocked.add(key)
+            continue
+        if not hasattr(row, "availability") or row.availability.available_at > cutoff:
+            inventory.pending.add(key)
+            continue
+        if not evidence.legacy and not metadata_valid(
+            row.cell_latitude, row.cell_longitude, row.elevation_m
+        ):
+            inventory.blocked.add(key)
+            continue
+        inventory.versions[key].append(summary(row))
+    return inventory
+
+
+def metadata_valid(latitude: float, longitude: float, elevation_m: float) -> bool:
+    return (
+        -90 <= latitude <= 90
+        and -180 <= longitude <= 180
+        and MIN_ELEVATION_M <= elevation_m < MAX_ELEVATION_M
     )
-    for row in eligible.iterator(chunk_size=100):
-        held[row.model, row.kind, row.first_hour] = _next_version(row, point, before)
-    return [
-        (item, version)
-        for item in plan
-        if (version := held.get((item.model, item.kind, item.window.start), 1)) is not None
-    ]
+
+
+def _day_selection(
+    item: HistoryItem,
+    rows: tuple[RunSummary, ...],
+    day: date,
+    light: dict[float, dict[date, frozenset[datetime]]],
+) -> DaySelection:
+    def needed(row: RunSummary) -> frozenset[datetime]:
+        hours = light[row.elevation_m][day]
+        if item.run_time is None:
+            return frozenset(t for t in hours if item.window.start <= t < item.window.end)
+        return hours
+
+    selected = newest_complete(rows, needed)
+    if selected or not rows or item.run_time is None:
+        return DaySelection(selected, False)
+    latest = max(rows, key=lambda row: row.version)
+    missing = latest.missing(needed(latest))
+    return DaySelection(None, can_complete(item.model, item.run_time, latest.fetched_at, missing))
+
+
+def evaluate_held_weather(
+    point: Point,
+    mode: Mode,
+    required: dict[HistoryItem, tuple[date, ...]],
+    *,
+    cutoff: datetime,
+    zone: str,
+    calculate: Callable[[Site, tuple[datetime, ...]], frozenset[datetime]] = daylight_starts,
+    snapshot: Iterable[RunSummary] | None = None,
+) -> dict[HistoryItem, HeldItem]:
+    if not required:
+        return {}
+    if snapshot is None:
+        inventory = _inventory(point, mode, tuple(required), cutoff)
+    else:
+        inventory = WeatherInventory(defaultdict(list), {}, set(), set())
+        for row in snapshot:
+            inventory.versions[row.member.value, row.kind, row.first_hour].append(row)
+    groups = {item: (item.model, item.kind, item.window.start) for item in required}
+    geometries: dict[float, set[date]] = defaultdict(set)
+    for item, key in groups.items():
+        for row in inventory.versions[key]:
+            geometries[row.elevation_m].update(required[item])
+    light = {
+        altitude: daylight_by_day(
+            Site(point.latitude, point.longitude, altitude), days, zone, calculate=calculate
+        )
+        for altitude, days in geometries.items()
+    }
+    held = {}
+    for item, key in groups.items():
+        versions = tuple(inventory.versions[key])
+        days = {day: _day_selection(item, versions, day, light) for day in required[item]}
+        held[item] = HeldItem(
+            versions,
+            days,
+            inventory.physical.get(key, 0) + 1,
+            key in inventory.pending,
+            key in inventory.blocked,
+        )
+    return held
 
 
 class SetAsideEntry(TypedDict, total=False):

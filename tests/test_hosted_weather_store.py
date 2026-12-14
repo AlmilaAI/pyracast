@@ -55,7 +55,7 @@ def single_run() -> tuple[HistoryItem, ModelSeries]:
     return item, series
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_named_run_stores_exact_values_grid_and_canonical_digest(
     single_run: tuple[HistoryItem, ModelSeries],
 ) -> None:
@@ -139,7 +139,7 @@ def test_row_digest_rejects_naive_timestamps(
         row_sha256(values)
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(("lead", "kind"), [(1, "fixed_24h"), (2, "fixed_48h")])
 def test_fixed_lead_stores_a_utc_day_without_an_initialization(
     lead: int,
@@ -171,7 +171,7 @@ def test_fixed_lead_stores_a_utc_day_without_an_initialization(
     assert row.wind_speed_10m == answer["hourly"][f"wind_speed_10m_previous_day{lead}"]
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("mismatch", ["window", "run", "model", "lead", "mode", "point", "newest"])
 def test_storage_refuses_a_series_from_a_different_request(
     single_run: tuple[HistoryItem, ModelSeries],
@@ -212,7 +212,7 @@ def test_storage_refuses_a_series_from_a_different_request(
     assert not HostedRun.objects.exists()
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("override", "constraint"),
     [
@@ -299,7 +299,7 @@ def test_postgresql_rejects_invalid_inserted_rows(
     assert HostedRun.objects.count() == 1
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_stored_runs_cannot_be_updated_or_deleted(
     single_run: tuple[HistoryItem, ModelSeries],
 ) -> None:
@@ -339,7 +339,9 @@ def test_named_run_versions_are_stored_as_distinct_immutable_rows(
     original = (first.pk, first.sha256, first.fetched_at)
     acquired = first.fetched_at + timedelta(hours=1)
     (request,) = series.requests
-    refreshed = replace(series, requests=(replace(request, fetched_at=acquired),))
+    refreshed = replace(
+        series, requests=(replace(request, fetched_at=acquired, received_at=acquired),)
+    )
 
     assert store_series(item, refreshed, POINT, version=2) == "stored"
 
@@ -351,7 +353,7 @@ def test_named_run_versions_are_stored_as_distinct_immutable_rows(
     assert second.fetched_at == acquired
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_the_same_run_version_cannot_be_inserted_twice(
     single_run: tuple[HistoryItem, ModelSeries],
 ) -> None:
@@ -400,7 +402,7 @@ def test_concurrent_inserts_report_one_stored_and_one_held(
     assert HostedRun.objects.count() == version
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("latitude", ["bad", "39.001"])
 def test_storage_refuses_invalid_or_unrounded_request_coordinates(
     single_run: tuple[HistoryItem, ModelSeries], latitude: str
@@ -418,7 +420,7 @@ def test_storage_refuses_invalid_or_unrounded_request_coordinates(
     assert not HostedRun.objects.exists()
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_storage_propagates_other_database_constraint_failures(
     single_run: tuple[HistoryItem, ModelSeries],
 ) -> None:
@@ -430,7 +432,20 @@ def test_storage_propagates_other_database_constraint_failures(
     with pytest.raises(IntegrityError, match="hostedrun_shape_chk"):
         store_series(
             replace(item, window=window),
-            replace(series, window=window, hours=series.hours[:24]),
+            replace(
+                series,
+                window=window,
+                hours=series.hours[:24],
+                requests=(
+                    replace(
+                        series.requests[0],
+                        params=tuple(
+                            (k, "25" if k == "forecast_hours" else v)
+                            for k, v in series.requests[0].params
+                        ),
+                    ),
+                ),
+            ),
             POINT,
         )
     assert not HostedRun.objects.exists()

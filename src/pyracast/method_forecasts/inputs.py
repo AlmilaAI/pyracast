@@ -15,12 +15,14 @@ from pyracast.forecast_method.contract import (
     Site,
     WeatherHour,
 )
+from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import (
     coordinate_decimal,
     coordinate_decimal_sql,
     rounded_point,
 )
+from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
@@ -47,6 +49,7 @@ from .assemble import (
     HistoryThresholds,
     StoredWeather,
     assemble_with_weather,
+    chosen_weather_ids,
     facts_digest,
     history_digest,
     horizons,
@@ -153,21 +156,16 @@ def read_weather(row: HostedRun) -> StoredWeather:
             )
         ),
         row.fetched_at,
+        row.availability.available_at,
         row.sha256,
         row.elevation_m,
         row.version,
     )
 
 
-def held_weather(point: Point, mode: Mode) -> QuerySet[HostedRun]:
-    return HostedRun.objects.filter(
-        latitude=coordinate_decimal(point.latitude),
-        longitude=coordinate_decimal(point.longitude),
-        mode=mode,
-    )
-
-
-def _held_rows(site: WeatherSite) -> QuerySet[HostedRun]:
+def visible_weather_snapshot(
+    site: WeatherSite, *, as_of: datetime, weather_ids: list[int] | None = None
+) -> tuple[RunSummary, ...]:
     first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, site.plant.timezone)
     days = horizons(site.slot, site.plant.timezone)
@@ -179,28 +177,15 @@ def _held_rows(site: WeatherSite) -> QuerySet[HostedRun]:
             for run in history_candidates(member, site.slot, first, days[0])
         ),
     )
-    return held_weather(site.point, site.mode).filter(
+    rows = at_point(admissible_runs(site.mode, as_of), site.point).filter(
         kind__in=("single_run", "fixed_24h"),
         first_hour__gte=oldest,
         first_hour__lte=site.slot,
     )
 
-
-def visible_weather_ids(site: WeatherSite) -> tuple[int, ...]:
-    return tuple(_held_rows(site).order_by("pk").values_list("pk", flat=True))
-
-
-def _weather(
-    site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
-) -> Iterable[StoredWeather]:
-    rows = (
-        _held_rows(site)
-        .filter(fetched_at__lte=as_of)
-        .defer("request", "cell_latitude", "cell_longitude")
-    )
     if weather_ids is not None:
         rows = rows.filter(pk__in=weather_ids)
-    return map(read_weather, rows.iterator(chunk_size=100))
+    return tuple(map(summary, summaries(rows.order_by("pk"))))
 
 
 @dataclass(frozen=True)
@@ -264,7 +249,7 @@ def history_refusal(
         policy=MEASUREMENT_POLICY,
     )
     meter_starts = tuple(row.starts_at for row in rows)
-    weather: Iterable[StoredWeather] = _weather(site, as_of, None) if meter_starts else ()
+    weather = visible_weather_snapshot(site, as_of=as_of) if meter_starts else ()
     return assemble_history_refusal(
         site.plant, site.slot, first, weather, meter_starts, target_days, thresholds, as_of=as_of
     )
@@ -308,7 +293,15 @@ def prepare(
         policy=measurement_selection_policy,
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
-    weather = tuple(_weather(site, as_of, weather_ids))
+    snapshot = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
+    chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
+    weather = map(
+        read_weather,
+        HostedRun.objects.filter(pk__in=chosen_ids)
+        .select_related("availability")
+        .defer("request")
+        .iterator(chunk_size=100),
+    )
     inputs, chosen = assemble_with_weather(
         plant, slot, first, weather, meter, as_of=as_of, target_days=target_days
     )
@@ -334,7 +327,7 @@ def prepare(
             "timezone": plant.timezone,
         },
         "history_sha256": history_digest(inputs.history),
-        "weather_ids": sorted(row.id for row in weather),
+        "weather_ids": [row.id for row in snapshot],
         "meter_sha256": meter_digest(inputs.meter),
         "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
         "incident_revision_ids": revision_ids,
@@ -467,6 +460,10 @@ def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
     if "layout_sha256" in row.inputs:
         digests.append("layout_sha256")
     return (
-        all(replay.manifest[key] == row.inputs[key] for key in digests)
+        replay.manifest["weather_ids"] == sorted(_pinned_ids(row.inputs["weather_ids"]))
+        and all(
+            run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
+        )
+        and all(replay.manifest[key] == row.inputs[key] for key in digests)
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
     )

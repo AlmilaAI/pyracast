@@ -8,9 +8,9 @@ from django.utils import timezone
 
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
-from pyracast.forecast_method.weather_selection import missing_daylight
-from pyracast.hosted_weather.completeness import can_complete
+from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.hosted_weather.store import store_series
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -19,9 +19,9 @@ from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.provider_retry import MAX_RETRY_AT
 from pyracast.update_clock import window_checks
 
-from .assemble import StoredWeather, daylight_starts, hours_on, weather_hours_on
+from .assemble import daylight_starts
 from .gate import DAY, gate_run, previous_run, target_candidates
-from .inputs import WeatherSite, held_weather, read_weather
+from .inputs import WeatherSite
 
 COMPUTE_RESERVE = timedelta(seconds=120)
 COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()
@@ -92,13 +92,31 @@ class RunCheck:
         )
 
 
-@dataclass(frozen=True)
-class Coverage:
-    starts: tuple[datetime, ...]
-    daylight: frozenset[datetime]
+def _item(member: Member, run: datetime) -> HistoryItem:
+    return HistoryItem(Model(member.value), "single_run", run, HourWindow(run, run + 3 * DAY))
 
-    def missing(self, row: StoredWeather) -> tuple[datetime, ...]:
-        return missing_daylight(weather_hours_on(row, self.starts), self.daylight.__contains__)
+
+def _check(
+    member: Member,
+    run: datetime,
+    day: date,
+    held: HeldItem,
+    *,
+    requested: bool = False,
+    requested_version: int | None = None,
+    fault: RunOutcome | None = None,
+) -> RunCheck:
+    status = held.days[day]
+    version: int | None
+    if complete := status.selected:
+        outcome = RunOutcome.COMPLETE if complete.version == requested_version else RunOutcome.HELD
+        version = complete.version
+    else:
+        latest = held.latest
+        permanent = latest is not None and not status.repairable
+        outcome = RunOutcome.PERMANENT_GAP if permanent else fault or RunOutcome.PARTIAL
+        version = latest.version if latest else None
+    return RunCheck(member, run, day, outcome, version, requested)
 
 
 @dataclass
@@ -114,13 +132,45 @@ class Fetches:
     paid_check: bool
     outcomes: dict[str, str] = field(default_factory=dict)
 
-    def _versions(self, model: Model, run: datetime) -> tuple[StoredWeather, ...]:
-        rows = (
-            held_weather(self.site.point, self.access.mode)
-            .filter(model=model, kind="single_run", first_hour=run, fetched_at__lte=timezone.now())
-            .order_by("-version")
+    def _held(self, item: HistoryItem, days: tuple[date, ...]) -> HeldItem:
+        return evaluate_held_weather(
+            self.site.point,
+            self.access.mode,
+            {item: days},
+            cutoff=timezone.now(),
+            zone=self.site.plant.timezone,
+            calculate=daylight_starts,
+        )[item]
+
+    def align(
+        self, checks: tuple[RunCheck, ...], snapshot: tuple[RunSummary, ...], as_of: datetime
+    ) -> tuple[RunCheck, ...]:
+        required: dict[HistoryItem, tuple[date, ...]] = {}
+        for check in checks:
+            item = _item(check.member, check.run)
+            required[item] = (*required.get(item, ()), check.day)
+        held = evaluate_held_weather(
+            self.site.point,
+            self.access.mode,
+            required,
+            cutoff=as_of,
+            zone=self.site.plant.timezone,
+            calculate=daylight_starts,
+            snapshot=snapshot,
         )
-        return tuple(map(read_weather, rows))
+        return tuple(
+            _check(
+                check.member,
+                check.run,
+                check.day,
+                held[_item(check.member, check.run)],
+                requested=check.requested,
+                requested_version=check.version if check.outcome == RunOutcome.COMPLETE else None,
+            )
+            if check.outcome in (*SETTLED, RunOutcome.PARTIAL)
+            else check
+            for check in checks
+        )
 
     def _request(self, model: Model, run: datetime, version: int) -> RunOutcome | None:
         window = HourWindow(run, run + 3 * DAY)
@@ -147,86 +197,48 @@ class Fetches:
         return None
 
     def _member(
-        self, member: Member, run: datetime, days: dict[date, Coverage]
+        self, member: Member, run: datetime, days: tuple[date, ...]
     ) -> tuple[RunCheck, ...]:
-        model = Model(member.value)
-        versions = self._versions(model, run)
-        initial = self._coverage(member, run, days, versions)
-        needed = any(row.outcome == RunOutcome.PARTIAL for row in initial)
-        latest = versions[0] if versions else None
-        if not needed:
+        item = _item(member, run)
+        held = self._held(item, days)
+        initial = tuple(_check(member, run, day, held) for day in days)
+        missing = {row.day for row in initial if row.outcome == RunOutcome.PARTIAL}
+        if not missing or held.awaiting_publication or held.slot_blocked:
             return initial
         fault: RunOutcome | None
+        version = None
         if self.key_refused:
             fault = RunOutcome.KEY_REFUSED
         elif self.blocked:
             fault = RunOutcome.BLOCKED
-        elif self.paid_check and (latest is None or latest.fetched_at < self.check_at):
+        elif self.paid_check and held.buyable(self.check_at):
             if self.elapsed() >= LAST_REQUEST_START:
-                return self._coverage(member, run, days, versions, fault=RunOutcome.TRANSIENT)
-            version = 1 if latest is None else latest.version + 1
-            fault = self._request(model, run, version)
-            versions = self._versions(model, run) if fault is None else versions
-            requested = frozenset(row.day for row in initial if row.outcome == RunOutcome.PARTIAL)
-            return self._coverage(
-                member,
-                run,
-                days,
-                versions,
-                fault=fault,
-                requested=requested,
-                requested_version=version,
-            )
+                fault = RunOutcome.TRANSIENT
+            else:
+                version = held.next_version
+                fault = self._request(item.model, run, version)
+                if fault is None:
+                    held = self._held(item, days)
         else:
             return initial
-        return self._coverage(member, run, days, versions, fault=fault)
-
-    @staticmethod
-    def _coverage(
-        member: Member,
-        run: datetime,
-        days: dict[date, Coverage],
-        versions: tuple[StoredWeather, ...],
-        *,
-        fault: RunOutcome | None = None,
-        requested: frozenset[date] = frozenset(),
-        requested_version: int | None = None,
-    ) -> tuple[RunCheck, ...]:
-        records = []
-        latest = versions[0] if versions else None
-        model = Model(member.value)
-        for day, coverage in days.items():
-            complete = next((row for row in versions if not coverage.missing(row)), None)
-            version: int | None
-            if complete is not None:
-                outcome = (
-                    RunOutcome.COMPLETE
-                    if complete.version == requested_version
-                    else RunOutcome.HELD
-                )
-                version = complete.version
-            else:
-                permanent = latest is not None and not can_complete(
-                    model, run, latest.fetched_at, coverage.missing(latest)
-                )
-                outcome = RunOutcome.PERMANENT_GAP if permanent else fault or RunOutcome.PARTIAL
-                version = latest.version if latest is not None else None
-            records.append(RunCheck(member, run, day, outcome, version, day in requested))
-        return tuple(records)
+        return tuple(
+            _check(
+                member,
+                run,
+                day,
+                held,
+                requested=version is not None and day in missing,
+                requested_version=version,
+                fault=fault,
+            )
+            for day in days
+        )
 
     def run(self, needed: dict[date, set[Member]]) -> tuple[RunCheck, ...]:
-        location = self.site.plant
-        coverage = {
-            day: Coverage(starts, daylight_starts(location.site, starts))
-            for day in needed
-            for starts in (hours_on(day, location.timezone),)
-        }
         gates = tuple(
             row
             for member in Member
-            if (
-                days := {day: coverage[day] for day, members in needed.items() if member in members}
-            )
+            if (days := tuple(day for day, members in needed.items() if member in members))
             for row in self._member(member, gate_run(member, self.site.slot), days)
         )
         if not (
@@ -244,7 +256,5 @@ class Fetches:
                 previous is not None
                 and previous in target_candidates(gate.member, self.site.slot, gate.day).fallbacks
             ):
-                previous_checks.extend(
-                    self._member(gate.member, previous, {gate.day: coverage[gate.day]})
-                )
+                previous_checks.extend(self._member(gate.member, previous, (gate.day,)))
         return gates + tuple(previous_checks)

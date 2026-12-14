@@ -57,6 +57,7 @@ from pyracast.regions.operations import (
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import paused_in
+from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -99,7 +100,7 @@ def _make_site(
 
 def _seed_run(latitude: float, longitude: float, *, elevation_m: float = 812.0) -> HostedRun:
     lat, lon = coordinate_decimal(latitude), coordinate_decimal(longitude)
-    return HostedRun.objects.create(
+    return seed_hosted_run(
         model="icon_global",
         kind="fixed_24h",
         first_hour=datetime(2026, 12, 9, 0, 0, tzinfo=UTC),
@@ -195,7 +196,7 @@ def test_reconcile_method_facts_defensive_rechecks_and_errors(
         patch.setattr(
             operator,
             "proposed_facts",
-            lambda _plant, _today: ProposedFacts(0, None, START, False, None, None),
+            lambda _plant, _today, **_kwargs: ProposedFacts(0, None, START, False, None, None),
         )
         assert _record_candidate_facts(candidate, now) is None
 
@@ -214,7 +215,9 @@ def test_reconcile_method_facts_defensive_rechecks_and_errors(
         patch.setattr(
             operator,
             "proposed_facts",
-            lambda _plant, _today: ProposedFacts(0, 812.0, START - timedelta(days=1), False, 1),
+            lambda _plant, _today, **_kwargs: ProposedFacts(
+                0, 812.0, START - timedelta(days=1), False, 1
+            ),
         )
         with pytest.raises(ItemsFailedError) as raised:
             reconcile_method_facts(now)

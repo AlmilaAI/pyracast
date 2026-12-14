@@ -20,6 +20,7 @@ from django.utils.html import strip_tags
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
 from pyracast.hosted_weather.plan import HistoryItem, Kind
 from pyracast.metering.models import (
@@ -1410,6 +1411,7 @@ def _observe_missing_run(
     plant: Plant, key: WeatherKey, recorded_at: datetime, *, mode: str = "paid"
 ) -> None:
     HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(mode, key.model, key.kind),
         latitude=plant.region.latitude,
         longitude=plant.region.longitude,
         mode=mode,
@@ -2421,6 +2423,7 @@ def test_pinned_weather_continues_after_the_horizon_and_purge_preserves_shared_e
     keeper = weather.plant("Other tenant on the same cell", first=JUNE)
     weather.connect(keeper)
     observation = HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256("paid", Model.GFS_GLOBAL, "single_run"),
         latitude=39,
         longitude=35,
         mode="paid",
