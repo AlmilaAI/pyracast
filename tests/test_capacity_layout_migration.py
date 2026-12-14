@@ -857,6 +857,7 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         expected_body = (
             "Plant a: generation forecast\n\n"
             "Tomorrow (Fri 4 Dec 2026): 600.00 MWh\n"
+            "Assumes: whole plant in service (130.48 MWp of panel capacity), since 1 Nov 2025\n"
             "Today (Thu 3 Dec 2026): 600.00 MWh\n\n"
             "Forecast data: 3 Dec 2026, 08:40 (UTC+3)\n"
             "Hourly values are in the attached Excel file.\n\n"

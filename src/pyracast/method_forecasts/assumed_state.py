@@ -17,7 +17,8 @@ from pyracast.incidents.models import OutageEffect
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads
 from pyracast.plants.capacity import Row, covering
-from pyracast.plants.issued_forecasts import capacity_rows_for_issue
+from pyracast.plants.issue_choice import Chosen
+from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_issue
 from pyracast.plants.models import MethodIssue
 
 
@@ -121,6 +122,8 @@ def safe_assumed_state(issue: MethodIssue) -> AssumedState | None:
         return None
 
 
-def assumed_state_payload(issue: MethodIssue) -> dict[str, object] | None:
-    state = safe_assumed_state(issue)
+def assumed_state_payload(forecast: Chosen | Issued) -> dict[str, object] | None:
+    if forecast.issue is None:
+        return None
+    state = safe_assumed_state(forecast.issue)
     return state.as_dict() if state else None

@@ -28,6 +28,7 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 FORECAST_KEYS = {
+    "assumed_state",
     "forecast_reasons",
     "plant_id",
     "date",
@@ -400,6 +401,7 @@ def test_forecast_projects_the_public_figure_and_outage(
     assert outlook["result"] is not None
     assert datetime.fromisoformat(outlook["issue"]["issued_at"]) == issue.issued_at
     assert set(outlook) == FORECAST_KEYS
+    assert outlook["assumed_state"] is None
     assert outlook["forecast_reasons"] == []
     assert outlook["retrospective"] is None
     assert set(outlook["issue"]) == {"slot_at", "issued_at"}

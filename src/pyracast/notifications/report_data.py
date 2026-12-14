@@ -135,7 +135,7 @@ def report_context(
         except DamagedStoredDataError as damage:
             log_fault("plant", plant.pk, tomorrow, "open_losses", damage)
     context = ReportContext(
-        assumed_state=assumed_state_payload(issued.issue) if issued else None,
+        assumed_state=assumed_state_payload(issued) if issued else None,
         open_losses=losses,
         plant_id=plant.pk if plant is not None else None,
         plant_name=plant.name if plant is not None else delivery.schedule.region.name,
