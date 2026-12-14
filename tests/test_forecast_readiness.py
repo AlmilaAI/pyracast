@@ -507,11 +507,14 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
         "meter_hours": 250,
         "daylight_hours": 212,
     }
-    console, _ = verified_admin()
+    console, operator = verified_admin()
     listing = "/admin/plants/?issue=plants_not_forecast_yet"
     assert (
         b"7 of 7 days, 212 of 400 daylight hours, as of 9 November." in console.get(listing).content
     )
+    UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "tr"})
+    assert "212 / 400 gündüz saati." in console.get(listing).content.decode()
+    UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "en"})
     check(20, "short_meter_history", sparse)
     monkeypatch.setattr(blend, "MIN_MEMBERS", 1)
     assert _forecast(client, plant)[0]["progress"] == expected | {

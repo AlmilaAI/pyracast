@@ -19,19 +19,12 @@ function progressText(
     p: NonNullable<ForecastReason["progress"]>,
     { locale }: Options,
 ) {
-    const preliminary = p.basis === "preliminary";
     const suffix =
         p.meter_hours < p.required_meter_hours
-            ? preliminary
-                ? "gathering_history_preliminary_hours"
-                : "gathering_history_meter_hours"
+            ? "gathering_history_meter_hours"
             : p.daylight_hours !== null
-              ? preliminary
-                  ? "gathering_history_preliminary_daylight"
-                  : "gathering_history_progress"
-              : preliminary
-                ? "gathering_history_preliminary_days"
-                : "gathering_history_meter_days";
+              ? "gathering_history_progress"
+              : "gathering_history_meter_days";
     return config(`forecastNotice.${suffix}`, {
         days: Math.min(p.meter_days, p.required_meter_days),
         requiredDays: p.required_meter_days,
@@ -92,7 +85,7 @@ function reasonText(
     const registration = surface === "pending" || surface === "registration";
     switch (reason.code) {
         case "gathering_history":
-            return reason.progress
+            return reason.progress?.basis === "measured"
                 ? progressText(config, reason.progress, options)
                 : config("forecastNotice.gathering_history");
         case "no_production_data": {
@@ -118,6 +111,7 @@ function reasonText(
                 case "market_code":
                 case "market_code_connect":
                 case "market_code_correct":
+                case "market_code_held":
                     return config(
                         `forecastNotice.no_production_data_${remedy}${canWrite ? "" : "_readonly"}`,
                     );

@@ -445,9 +445,13 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
             UserLanguagePreference.objects.update_or_create(
                 user=operator, defaults={"language": language}
             )
-            assert (
-                text in console.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
-            )
+            listing = console.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
+            assert text in listing
+            if meter_days == 10:
+                hours = (
+                    "110 / 400 gündüz saati" if language == "tr" else "110 of 400 daylight hours"
+                )
+                assert hours in listing
     else:
         assert reasons[0]["code"] == "no_production_data"
     for day in (TODAY - DAY, TODAY, TOMORROW, AFTER):

@@ -1559,8 +1559,8 @@ msgid ""
 "%(required_hours)s daylight hours (%(days)s of %(required_days)s days)."
 msgstr ""
 "Geçmiş veriler toplanıyor (ön kontrol, %(date)s itibarıyla): en fazla "
-"%(hours)s / %(required_hours)s gün ışığı saati (%(days)s / %(required_days)s"
-" gün)."
+"%(hours)s / %(required_hours)s gündüz saati (%(days)s / %(required_days)s "
+"gün)."
 
 #, python-format
 msgid ""
@@ -1568,7 +1568,7 @@ msgid ""
 "%(required_hours)s daylight hours, as of %(date)s."
 msgstr ""
 "Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
-"%(required_days)s gün, %(hours)s / %(required_hours)s gün ışığı saati."
+"%(required_days)s gün, %(hours)s / %(required_hours)s gündüz saati."
 
 #, python-format
 msgid ""

@@ -634,6 +634,7 @@ test("readiness maps server actions without deriving them from capacity", () => 
         "market_code",
         "market_code_connect",
         "market_code_correct",
+        "market_code_held",
         "production_file",
         "production_file_or_market_code",
     ] as const) {

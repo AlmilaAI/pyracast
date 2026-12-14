@@ -209,6 +209,7 @@
             "no_production_data_market_code_correct_readonly": "Girilen piyasa (EIC) koduyla kayıtlı santral bulunamadı. Çalışma alanı yöneticisinin kontrol etmesi gerekiyor.",
             "no_production_data_market_code_review": "Pyracast piyasa (EIC) kodunu inceliyor.",
             "no_production_data_market_code_held": "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Yeniden bağlamak için Pyracast'e yazın.",
+            "no_production_data_market_code_held_readonly": "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Çalışma alanı yöneticisinin yeniden bağlamak için Pyracast'e yazması gerekiyor.",
             "no_production_data_market_code_checking": "Piyasa (EIC) kodu kontrol ediliyor.",
             "no_production_data_market_code_connecting": "Piyasa (EIC) kodu bağlanıyor.",
             "no_production_data_awaiting_market_readings": "Bağlı piyasa sayacından üretim verileri bekleniyor.",
@@ -220,12 +221,9 @@
             "waiting_for_weather_data": "Santralin konumu için hava verileri bekleniyor.",
             "downloading_weather_history": "Santralin konumu için geçmiş hava verileri indiriliyor.",
             "gathering_history": "İlk tahmin için geçmiş veriler toplanıyor.",
-            "gathering_history_progress": "Geçmiş veriler toplanıyor ({date} itibarıyla): {days, number} / {requiredDays, number} gün, {daylightHours, number} / {requiredDaylightHours, number} gün ışığı saati.",
-            "gathering_history_meter_hours": "Geçmiş veriler toplanıyor ({date} itibarıyla): {days, number} / {requiredDays, number} gün, {meterHours, number} / {requiredMeterHours, number} saat.",
-            "gathering_history_meter_days": "Geçmiş veriler toplanıyor ({date} itibarıyla): {days, number} / {requiredDays, number} gün.",
-            "gathering_history_preliminary_daylight": "Geçmiş veriler toplanıyor (ön kontrol, {date} itibarıyla): eşleşen hava ve üretim verisiyle en fazla {daylightHours, number} / {requiredDaylightHours, number} gün ışığı saati ({days, number} / {requiredDays, number} gün).",
-            "gathering_history_preliminary_hours": "Geçmiş veriler toplanıyor (ön kontrol, {date} itibarıyla): eşleşen hava ve üretim verisiyle en fazla {days, number} / {requiredDays, number} gün, {meterHours, number} / {requiredMeterHours, number} saat.",
-            "gathering_history_preliminary_days": "Geçmiş veriler toplanıyor (ön kontrol, {date} itibarıyla): eşleşen hava ve üretim verisiyle en fazla {days, number} / {requiredDays, number} gün."
+            "gathering_history_progress": "Geçmiş veriler toplanıyor ({date} itibarıyla): {days, number}/{requiredDays, number} gün, {daylightHours, number}/{requiredDaylightHours, number} gündüz saati.",
+            "gathering_history_meter_hours": "Geçmiş veriler toplanıyor ({date} itibarıyla): {days, number}/{requiredDays, number} gün, {meterHours, number}/{requiredMeterHours, number} saat.",
+            "gathering_history_meter_days": "Geçmiş veriler toplanıyor ({date} itibarıyla): {days, number}/{requiredDays, number} gün."
         },
         "exportLimitSetByPyracast": "Pyracast belirledi. Değişmesi gerekiyorsa Pyracast'e yazın: {contact}",
         "exportLimitUnknownHint": "Bilinmiyor — boş bırakın ya da 0'dan büyük bir değer girin.",

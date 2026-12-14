@@ -15,7 +15,7 @@ const production = (remedy: string, after_approval = false) => ({
     code: "no_production_data",
     remedy,
     after_approval,
-    actor: "workspace_admin",
+    actor: remedy === "market_code_held" ? "platform_admin" : "workspace_admin",
 });
 const heldNotice = (tr: boolean) =>
     tr
@@ -31,6 +31,18 @@ const progress = {
     daylight_hours: 212,
     required_daylight_hours: 400,
     as_of: "2026-12-14",
+};
+const meterHours = {
+    ...progress,
+    meter_days: 7,
+    meter_hours: 24,
+    daylight_hours: null,
+};
+const meterDays = {
+    ...progress,
+    meter_days: 6,
+    meter_hours: 42,
+    daylight_hours: null,
 };
 async function workspace(
     page: Page,
@@ -270,6 +282,38 @@ for (const language of ["en", "tr"] as const)
             await expect(notices.getByRole("button")).toHaveCount(2);
             expect(await accessibilityViolations(page, "main")).toEqual([]);
         });
+        test(`forecast omits preliminary figures in ${language} at ${width}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 844 });
+            const show = await workspace(page, language, false);
+            const plain = tr
+                ? "İlk tahmin için geçmiş veriler toplanıyor."
+                : "Gathering history before the first forecast.";
+            const history = { code: "gathering_history", actor: "none" };
+            for (const counts of [null, progress, meterHours, meterDays]) {
+                const preliminary = counts && {
+                    ...counts,
+                    basis: "preliminary",
+                };
+                await show([{ ...history, progress: preliminary }], plain);
+                await expect(
+                    page.locator("section.panel .section-heading p:not(.fine)"),
+                ).not.toContainText(/\d/);
+            }
+        });
+        test(`viewers see who can reconnect a stopped code in ${language} at ${width}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 844 });
+            const show = await workspace(page, language, false, "viewer");
+            await show(
+                [production("market_code_held")],
+                tr
+                    ? "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Çalışma alanı yöneticisinin yeniden bağlamak için Pyracast'e yazması gerekiyor."
+                    : "Pyracast stopped the market (EIC) code connection. The workspace administrator needs to write to Pyracast to connect it again.",
+            );
+        });
         test(`forecast reports dated history in ${language} at ${width}`, async ({
             page,
         }) => {
@@ -283,41 +327,21 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [history],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7 / 7 gün, 212 / 400 gün ışığı saati."
+                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7/7 gün, 212/400 gündüz saati."
                     : "Gathering history: 7 of 7 days, 212 of 400 daylight hours, as of 14 December.",
             );
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show(
-                [
-                    {
-                        ...history,
-                        progress: {
-                            ...progress,
-                            daylight_hours: null,
-                            meter_hours: 24,
-                        },
-                    },
-                ],
+                [{ ...history, progress: meterHours }],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7 / 7 gün, 24 / 40 saat."
+                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7/7 gün, 24/40 saat."
                     : "Gathering history: 7 of 7 days, 24 of 40 hours, as of 14 December.",
             );
             await show(
-                [{ ...history, progress: null }],
+                [{ ...history, progress: meterDays }],
                 tr
-                    ? "İlk tahmin için geçmiş veriler toplanıyor."
-                    : "Gathering history before the first forecast.",
-            );
-            await show(
-                [
-                    {
-                        ...history,
-                        progress: { ...progress, basis: "preliminary" },
-                    },
-                ],
-                tr
-                    ? "Geçmiş veriler toplanıyor (ön kontrol, 14 Aralık itibarıyla): eşleşen hava ve üretim verisiyle en fazla 212 / 400 gün ışığı saati (7 / 7 gün)."
-                    : "Gathering history (preliminary check, as of 14 December): up to 212 of 400 daylight hours with matched weather and production data (7 of 7 days).",
+                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 6/7 gün."
+                    : "Gathering history: 6 of 7 days, as of 14 December.",
             );
             await show(
                 [

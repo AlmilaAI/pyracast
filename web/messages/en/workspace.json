@@ -209,6 +209,7 @@
             "no_production_data_market_code_correct_readonly": "No registered plant was found for the entered market (EIC) code. The workspace administrator needs to check it.",
             "no_production_data_market_code_review": "Pyracast is reviewing the market (EIC) code.",
             "no_production_data_market_code_held": "Pyracast stopped the market (EIC) code connection. Write to Pyracast to connect it again.",
+            "no_production_data_market_code_held_readonly": "Pyracast stopped the market (EIC) code connection. The workspace administrator needs to write to Pyracast to connect it again.",
             "no_production_data_market_code_checking": "Checking the market (EIC) code.",
             "no_production_data_market_code_connecting": "Connecting the market (EIC) code.",
             "no_production_data_awaiting_market_readings": "Waiting for production readings from the connected market meter.",
@@ -222,10 +223,7 @@
             "gathering_history": "Gathering history before the first forecast.",
             "gathering_history_progress": "Gathering history: {days, number} of {requiredDays, plural, one {# day} other {# days}}, {daylightHours, number} of {requiredDaylightHours, plural, one {# daylight hour} other {# daylight hours}}, as of {date}.",
             "gathering_history_meter_hours": "Gathering history: {days, number} of {requiredDays, plural, one {# day} other {# days}}, {meterHours, number} of {requiredMeterHours, plural, one {# hour} other {# hours}}, as of {date}.",
-            "gathering_history_meter_days": "Gathering history: {days, number} of {requiredDays, plural, one {# day} other {# days}}, as of {date}.",
-            "gathering_history_preliminary_daylight": "Gathering history (preliminary check, as of {date}): up to {daylightHours, number} of {requiredDaylightHours, plural, one {# daylight hour} other {# daylight hours}} with matched weather and production data ({days, number} of {requiredDays, plural, one {# day} other {# days}}).",
-            "gathering_history_preliminary_hours": "Gathering history (preliminary check, as of {date}): up to {days, number} of {requiredDays, plural, one {# day} other {# days}}, {meterHours, number} of {requiredMeterHours, plural, one {# hour} other {# hours}} with matched weather and production data.",
-            "gathering_history_preliminary_days": "Gathering history (preliminary check, as of {date}): up to {days, number} of {requiredDays, plural, one {# day} other {# days}} with matched weather and production data."
+            "gathering_history_meter_days": "Gathering history: {days, number} of {requiredDays, plural, one {# day} other {# days}}, as of {date}."
         },
         "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
         "exportLimitUnknownHint": "Not known — leave empty or enter a value above 0.",
