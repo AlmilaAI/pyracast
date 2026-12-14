@@ -1,3 +1,4 @@
+from abc import abstractmethod
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from math import isfinite
@@ -39,7 +40,9 @@ SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
 class MeterPoint(Protocol):
     @property
-    def measurement_basis(self) -> str: ...
+    @abstractmethod
+    def measurement_basis(self) -> str:
+        """The meter point that determines whether the export limit applies."""
 
 
 def power_limit(configuration: MeterPoint, capacity: Row) -> float | None:

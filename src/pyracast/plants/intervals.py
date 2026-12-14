@@ -1,3 +1,4 @@
+from abc import abstractmethod
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from math import fsum, isfinite
@@ -15,9 +16,14 @@ EDITABLE_INTERVAL_MINUTES = (30, 60)
 
 class Interval(Protocol):
     @property
-    def starts_at(self) -> datetime: ...
+    @abstractmethod
+    def starts_at(self) -> datetime:
+        """Inclusive start of the interval."""
+
     @property
-    def ends_at(self) -> datetime: ...
+    @abstractmethod
+    def ends_at(self) -> datetime:
+        """Exclusive end of the interval."""
 
 
 def aligned(start: datetime, end: datetime, zone: ZoneInfo, allowed: tuple[int, ...]) -> bool:
