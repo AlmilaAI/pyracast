@@ -757,6 +757,13 @@ def test_issue_pins_equal_time_withdrawals_and_exports_replay_evidence(
         assert proof["meter_withdrawal_ids"] == expected
         assert proof["editions"][0]["energy_unit"] == "MWh"
         assert proof["editions"][0]["readings"][0]["total_present"]
+        (snapshot,) = proof["snapshots"]
+        assert snapshot["complete"]
+        assert len(snapshot["readings"]) == 24
+        assert snapshot["target_date"] == day.isoformat()
+        for row in proof["intervals"]:
+            assert row["snapshot_id"] == snapshot["snapshot_id"]
+            assert not {"target_date", "complete", "readings"} & row.keys()
         assert len(proof["intervals"]) == (24 if after_issue else 23)
         assert [row["energy_mwh"] for row in proof["intervals"]] == [1.5] * len(
             call["inputs"]["meter"]
