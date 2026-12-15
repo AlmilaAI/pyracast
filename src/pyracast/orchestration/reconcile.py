@@ -1,6 +1,8 @@
 from datetime import datetime
 
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
+from pyracast.metering.jobs import reconcile_completed_meter_jobs
+from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
 from pyracast.method_forecasts.weather_history_reconcile import (
@@ -11,6 +13,8 @@ from pyracast.method_forecasts.weather_history_reconcile import (
 
 
 def reconcile(now: datetime) -> PhaseOutcome:
+    reconcile_pending_meter_publications(now)
+    reconcile_completed_meter_jobs(now)
     reconcile_weather_availability()
     sweep_expired_weather_claims()
     failures = 0

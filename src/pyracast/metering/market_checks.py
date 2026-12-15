@@ -37,6 +37,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
     MarketAccount,
+    MeterWithdrawal,
     OfficialScheduleHour,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -73,7 +74,7 @@ def _json_type(value: object) -> str:
         return "null"
     if isinstance(value, bool):
         return "boolean"
-    if isinstance(value, int | float):
+    if isinstance(value, int | float | Decimal):
         return "number"
     if isinstance(value, str):
         return "string"
@@ -347,19 +348,26 @@ def stored_meter_hours(
     last: date,
     before: datetime | None,
 ) -> Hours:
-    newest: dict[date, EpiasSnapshot] = {}
-    for snapshot in EpiasSnapshot.objects.filter(
-        meter_period_jobs(connection, prefix="job__"),
-        stored_earlier("collected_at", before),
-        source_kind=kind,
-        provider_plant__id=provider_plant(connection, kind)["id"],
-        target_date__range=(first, last),
-        complete=True,
-    ).order_by("collected_at", "pk"):
-        newest[snapshot.target_date] = snapshot
+    snapshots = list(
+        EpiasSnapshot.objects.filter(
+            meter_period_jobs(connection, prefix="job__"),
+            stored_earlier("collected_at", before),
+            source_kind=kind,
+            provider_plant__id=provider_plant(connection, kind)["id"],
+            target_date__range=(first, last),
+            complete=True,
+        ).order_by("collected_at", "pk")
+    )
+    notices = MeterWithdrawal.by_publication(
+        {s.meter_publication_id for s in snapshots if s.meter_publication_id is not None},
+        before or timezone.now(),
+    )
     hours: Hours = {}
-    for snapshot in newest.values():
-        hours |= reading_hours(snapshot)
+    for snapshot in snapshots:
+        excluded = notices.get(snapshot.meter_publication_id or 0, [])
+        for hour, value in reading_hours(snapshot).items():
+            if not any(w.starts_at <= hour < w.ends_at for w in excluded):
+                hours[hour] = value
     return hours
 
 

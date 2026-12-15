@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterWithdrawal,
 )
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
@@ -185,7 +186,9 @@ def _snapshot_filter(link: EpiasConnection, window: MeterEvidenceWindow, period_
 
 
 def _job_days(
-    windows: Mapping[int, MeterEvidenceWindow], links: Mapping[int, tuple[EpiasConnection, int]]
+    windows: Mapping[int, MeterEvidenceWindow],
+    links: Mapping[int, tuple[EpiasConnection, int]],
+    now: datetime,
 ) -> dict[int, set[date]]:
     measured = Q()
     collecting = Q()
@@ -205,12 +208,15 @@ def _job_days(
         )
     if not days:
         return days
-    for connection_id, day in (
+    complete = list(
         EpiasSnapshot.objects.filter(measured, complete=True)
-        .values_list("job__connection_id", "target_date")
+        .values_list("job__connection_id", "target_date", "meter_publication_id")
         .distinct()
-    ):
-        days[connection_id].add(day)
+    )
+    notices = MeterWithdrawal.by_publication({pk for _, _, pk in complete if pk is not None}, now)
+    for connection_id, day, publication in complete:
+        if not any(w.overlaps_day(day) for w in notices.get(publication or 0, [])):
+            days[connection_id].add(day)
     jobs = EpiasCollectionJob.objects.filter(
         collecting, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
     )
@@ -266,7 +272,7 @@ def batched_meter_evidence(
         link = getattr(plant, "epiasconnection", None)
         if link is not None and link.enabled:
             links[pk] = link, getattr(plant, "period_start", None) or link.revision
-    days = _job_days(windows, links)
+    days = _job_days(windows, links, now)
     result = {}
     for pk in windows:
         observation, live = observations.get(pk, (None, False))

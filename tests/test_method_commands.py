@@ -700,3 +700,72 @@ def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(
     assert issue.VERSIONS is method.VERSIONS
     assert tuple(issue.VERSIONS) == ("open-blend-v2", "open-blend-v3", "open-blend-v4")
     assert issue.forecast("open-blend-v2", inputs) == MethodOutput("open-blend-v2", ())
+
+
+@pytest.mark.parametrize("after_issue", [True, False])
+def test_issue_pins_equal_time_withdrawals_and_exports_replay_evidence(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, after_issue: bool
+) -> None:
+    from pyracast.metering.models import EpiasCollectionJob, MeterEdition
+    from pyracast.metering.periods import withdraw_meter_edition
+    from pyracast.metering.scheduler import provider_plant
+    from pyracast.method_forecasts.assemble import canonical_json
+    from pyracast.method_forecasts.status import export_inputs
+    from tests.support.forecast_replay import replay_plant
+    from tests.support.metering import day_data, run_admitted_epias_job
+    from tests.support.method_issues import LIVE_SLOT
+
+    fixture = replay_plant(monkeypatch, settings)
+    fixture.register()
+    day = LIVE_SLOT.date() - timedelta(days=2)
+    when = LIVE_SLOT - timedelta(hours=15)
+    fixture.at(when)
+    job = EpiasCollectionJob.objects.create(
+        plant=fixture.plant,
+        connection=fixture.connection,
+        configuration=fixture.configuration,
+        connection_revision=fixture.connection.revision,
+        provider_plant=provider_plant(fixture.connection, "realtime_generation"),
+        target_date=day,
+        scheduled_for=when,
+        available_at=when,
+        background=True,
+    )
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=when)
+    edition = MeterEdition.objects.get()
+    if after_issue:
+        fixture.morning()
+    notice = withdraw_meter_edition(
+        fixture.system.admin.pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=edition.period_start,
+        ends_at=edition.period_start + timedelta(hours=1),
+        notice_reference="confirmed",
+        notice_sha256="1" * 64,
+        reason="Cancelled",
+        now=LIVE_SLOT,
+    )
+    if not after_issue:
+        fixture.morning()
+    expected = [] if after_issue else [notice.pk]
+    assert fixture.issue_on(LIVE_SLOT.date()).inputs["meter_withdrawal_ids"] == expected
+    exported = json.loads(canonical_json(export_inputs(fixture.plant, LIVE_SLOT)))
+    assert exported["digests_equal"]
+    for call in exported["calls"]:
+        proof = call["meter_evidence"]
+        assert proof["meter_withdrawal_ids"] == expected
+        assert proof["editions"][0]["energy_unit"] == "MWh"
+        assert proof["editions"][0]["readings"][0]["total_present"]
+        assert len(proof["intervals"]) == (24 if after_issue else 23)
+        assert [row["energy_mwh"] for row in proof["intervals"]] == [1.5] * len(
+            call["inputs"]["meter"]
+        )
+        assert all(
+            row["receipt_id"] == edition.publication.receipt_id for row in proof["intervals"]
+        )
+        assert call["weather_availability"]
+        for weather in call["weather_availability"]:
+            assert weather["available_at"]
+            assert weather["units"]["ghi"] == "W/m²"
+            assert weather["missing"]["ghi"] == [v is None for v in weather["values"]["ghi"]]

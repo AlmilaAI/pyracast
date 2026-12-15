@@ -361,6 +361,29 @@ ALL_PERIODS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def read_only_archive() -> Iterator[None]:
+    from pyracast.metering.models import (
+        MeterEdition,
+        MeterPublication,
+        MeterReceipt,
+        MeterRequest,
+        MeterSend,
+        MeterWithdrawal,
+    )
+
+    yield
+    for model in (
+        MeterRequest,
+        MeterSend,
+        MeterReceipt,
+        MeterEdition,
+        MeterPublication,
+        MeterWithdrawal,
+    ):
+        assert not model.objects.exists()
+
+
 def test_every_call_through_the_production_path_matches_what_is_stored(site: Site) -> None:
     stored(site)
     jobs, snapshots = EpiasCollectionJob.objects.count(), EpiasSnapshot.objects.count()

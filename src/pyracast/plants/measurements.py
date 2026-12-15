@@ -3,7 +3,7 @@ import json
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from functools import reduce
@@ -28,6 +28,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterWithdrawal,
     carries_reading,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
@@ -66,6 +67,12 @@ def _source_kinds(policy: str) -> list[str]:
     raise ValueError("Unknown measurement selection policy")
 
 
+@dataclass
+class MeterEvidence:
+    snapshot_ids: set[int] = field(default_factory=set)
+    withdrawal_ids: set[int] = field(default_factory=set)
+
+
 @dataclass(frozen=True)
 class Measurement:
     starts_at: datetime
@@ -76,6 +83,7 @@ class Measurement:
     pk: int | None
     recorded_at: datetime
     snapshot: EpiasSnapshot | None = None
+    observation_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -403,6 +411,8 @@ def _select_sources(
     configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
     marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> dict[int, MeasurementSelection]:
@@ -484,6 +494,8 @@ def _select_sources(
             end,
             cutoff,
             production_snapshot_ids=production_snapshot_ids,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
             policy=policy,
         )
     incidents = (
@@ -703,6 +715,8 @@ def select_plant_meter(
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     return select_configuration_meter(
@@ -714,6 +728,8 @@ def select_plant_meter(
         snapshot_ids=snapshot_ids,
         incident_revision_ids=incident_revision_ids,
         meter_policy=meter_policy,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
         policy=policy,
     )
 
@@ -728,6 +744,8 @@ def select_configuration_meter(
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     _source_kinds(policy)
@@ -741,6 +759,8 @@ def select_configuration_meter(
             cutoff,
             production_snapshot_ids=snapshot_ids,
             incident_revision_ids=incident_revision_ids,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
             policy=policy,
             marks_outage=excludes_meter_hours,
         )
@@ -779,6 +799,8 @@ def select_configuration_meter(
                 end,
                 cutoff,
                 production_snapshot_ids=snapshot_ids,
+                meter_withdrawal_ids=meter_withdrawal_ids,
+                evidence=evidence,
                 policy=policy,
             )
             merged: dict[datetime, Measurement] = {}
@@ -851,6 +873,7 @@ def _combine_intervals(hour: datetime, rows: list[Measurement]) -> Measurement |
         rows[0].source if len(sources) == 1 else "multiple_manual",
         None,
         max(row.recorded_at for row in rows),
+        observation_ids=tuple(row.pk for row in rows if row.pk is not None),
     )
 
 
@@ -880,6 +903,8 @@ def _provider_selection(
     cutoff: datetime,
     *,
     production_snapshot_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
     kinds = _source_kinds(policy)
@@ -889,6 +914,8 @@ def _provider_selection(
         end,
         cutoff,
         production_snapshot_ids=production_snapshot_ids,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
         policy=policy,
     )
     return {
@@ -904,6 +931,8 @@ def _latest_meter_snapshots(
     cutoff: datetime,
     *,
     production_snapshot_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, list[EpiasSnapshot]]:
     kinds = _source_kinds(policy)
@@ -925,17 +954,22 @@ def _latest_meter_snapshots(
             collected_at__lte=cutoff,
             pk__in=production_snapshot_ids,
         )
-    for snapshot in _effective_snapshots(snapshots, start, end):
+    for snapshot in _effective_snapshots(
+        snapshots, start, end, cutoff, meter_withdrawal_ids, evidence
+    ):
         grouped[snapshot.configuration_id].append(snapshot)
     return grouped
 
 
 def _effective_snapshots(
-    snapshots: QuerySet[EpiasSnapshot], start: datetime, end: datetime
-) -> QuerySet[EpiasSnapshot]:
-    """Per configuration, market day and kind, the newest answer at or before the cutoff that
-    carries a reading counts; an answer without one never hides an earlier answer."""
-    return (
+    snapshots: QuerySet[EpiasSnapshot],
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    pinned_ids: list[int] | None,
+    evidence: MeterEvidence | None,
+) -> list[EpiasSnapshot]:
+    ranked = (
         snapshots.filter(
             carries_reading(),
             target_date__gte=start.astimezone(TIMEZONE).date(),
@@ -949,10 +983,66 @@ def _effective_snapshots(
             "-available_at",
             "-pk",
         )
-        .distinct("configuration_id", "target_date", "source_kind")
-        .select_related("job")
+        .select_related("job", "meter_publication")
         .defer("raw_payload")
     )
+    winners = list(ranked.distinct("configuration_id", "target_date", "source_kind"))
+    publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
+    if not publications:
+        return winners
+    notices = MeterWithdrawal.by_publication(publications, cutoff, pinned_ids)
+    if evidence is not None:
+        evidence.snapshot_ids.update(s.pk for s in winners)
+    affected = {}
+    for winner in winners:
+        if winner.meter_publication_id is None:
+            continue
+        windows = [
+            w
+            for w in notices.get(winner.meter_publication_id, [])
+            if w.overlaps_day(winner.target_date)
+        ]
+        if windows:
+            affected[(winner.configuration_id, winner.target_date, winner.source_kind)] = windows
+    if not affected:
+        return winners
+    scope = reduce(
+        or_,
+        (
+            Q(configuration_id=configuration, target_date=day, source_kind=kind)
+            for configuration, day, kind in affected
+        ),
+    )
+    candidates = list(ranked.filter(scope))
+    older = {
+        s.meter_publication_id for s in candidates if s.meter_publication_id is not None
+    } - publications
+    if older:
+        notices.update(MeterWithdrawal.by_publication(older, cutoff, pinned_ids))
+    result = [
+        s for s in winners if (s.configuration_id, s.target_date, s.source_kind) not in affected
+    ]
+    winning_ids = {s.pk for s in winners}
+    for snapshot in candidates:
+        windows = affected[(snapshot.configuration_id, snapshot.target_date, snapshot.source_kind)]
+        exclusions = notices.get(snapshot.meter_publication_id or 0, [])
+        if evidence is not None:
+            evidence.snapshot_ids.add(snapshot.pk)
+            evidence.withdrawal_ids.update(
+                w.pk for w in exclusions if w.overlaps_day(snapshot.target_date)
+            )
+        # Older snapshots may fill only explicitly withdrawn intervals, never ordinary gaps.
+        rows = []
+        for value in snapshot.readings:
+            hour = decode_provider_hour(value, snapshot.target_date, TIMEZONE)
+            if hour is None or any(w.overlaps(hour.start, hour.end) for w in exclusions):
+                continue
+            if snapshot.pk in winning_ids or any(w.overlaps(hour.start, hour.end) for w in windows):
+                rows.append(value)
+        if rows:
+            snapshot.readings = rows
+            result.append(snapshot)
+    return result
 
 
 def _readings_by_kind(

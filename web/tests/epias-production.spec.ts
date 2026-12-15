@@ -1414,6 +1414,61 @@ test("source details keep the cached source with a retry when its refresh fails"
     await expect(updateFailure).toHaveCount(0);
 });
 
+for (const language of ["en", "tr"] as const) {
+    for (const viewer of [false, true]) {
+        const role = viewer ? "viewer" : "administrator";
+        test(`production source clears a failed update after recovery for the ${role} in ${language}`, async ({
+            page,
+        }) => {
+            const state = await productionApi(page, viewer);
+            const turkish = language === "tr";
+            state.account.current = accountWith({
+                language_preference: language,
+            });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: {
+                        ...sessionIdentity(state.account.current),
+                        language,
+                    },
+                }),
+            );
+            const details = page.locator(".production-source");
+            const failure = details.getByText(
+                turkish
+                    ? "Üretim verileri güncellenemedi."
+                    : "Production readings couldn't be updated.",
+                { exact: true },
+            );
+            const connected = details.getByText(
+                turkish ? "Bağlı" : "Connected",
+                { exact: true },
+            );
+            for (const failed of [false, true, false]) {
+                state.updateFailed = failed;
+                await page.goto("/app/");
+                await page
+                    .getByRole("button", {
+                        name: /East array|Antalya solar park/,
+                    })
+                    .click();
+                await page
+                    .getByRole("button", {
+                        name: turkish ? "Üretim" : "Production",
+                        exact: true,
+                    })
+                    .click();
+                await expect(connected).toBeVisible();
+                if (failed) await expect(failure).toBeVisible();
+                else await expect(failure).toHaveCount(0);
+                await expect(details).not.toContainText(
+                    /EPİAŞ|epias|edition|publication/i,
+                );
+            }
+        });
+    }
+}
+
 test("Turkish source details distinguish a failed daily update from a disconnected meter", async ({
     page,
 }) => {

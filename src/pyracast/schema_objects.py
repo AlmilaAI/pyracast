@@ -1075,6 +1075,56 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             ),
         ),
     ),
+    CompositeForeignKey(
+        "meterpublication_receipt_edition_fk",
+        "metering_meterpublication",
+        ("receipt_id", "edition_id"),
+        "metering_meterreceipt",
+        ("id", "edition_id"),
+        ("metering", "0019_meter_editions"),
+    ),
+    RowTrigger(
+        "meterwithdrawal_period_guard",
+        "metering_meterwithdrawal",
+        "BEFORE INSERT",
+        "guard_meterwithdrawal_period",
+        """
+            BEGIN
+                IF date_trunc('hour', NEW.starts_at, 'UTC') <> NEW.starts_at
+                   OR date_trunc('hour', NEW.ends_at, 'UTC') <> NEW.ends_at
+                   OR NOT EXISTS (
+                       SELECT 1 FROM metering_meteredition WHERE id = NEW.edition_id
+                       AND period_start <= NEW.starts_at AND period_end >= NEW.ends_at
+                   ) THEN
+                    RAISE EXCEPTION 'Invalid meter withdrawal interval' USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("metering", "0019_meter_editions"),
+    ),
+    *(
+        RowTrigger(
+            f"{table}_immutable",
+            f"metering_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Meter evidence is immutable' USING ERRCODE = '23514';
+            END;
+            """,
+            ("metering", "0019_meter_editions"),
+        )
+        for table in (
+            "meterrequest",
+            "metersend",
+            "meteredition",
+            "meterreceipt",
+            "meterpublication",
+            "meterwithdrawal",
+        )
+    ),
     _immutable(
         "metering_epiassnapshot",
         "Stored EPIAS snapshots",

@@ -17,6 +17,9 @@ The plants application owns entered values and file imports.
 - For each meter day and kind, the newest answer carrying readings wins, including zeros.
   Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
   as outages.
+- From the time a withdrawal is recorded, affected hours use an earlier eligible answer of the same
+  kind, then real-time readings or a gap. Identical rereads cannot restore withdrawn hours.
+  Repair checks each withdrawal once per connection.
 - Production, calibration, outage detection and new forecasts share the v3 observation policy.
   Legacy forecast and calibration replay keeps the recorded policy.
 

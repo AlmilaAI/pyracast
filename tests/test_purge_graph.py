@@ -34,7 +34,15 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import (
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
+    MeterWithdrawal,
+    PlantCodeProposal,
+)
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
@@ -486,7 +494,10 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
+METER_OBSERVATIONS = (MeterRequest, MeterSend, MeterReceipt, MeterEdition, MeterPublication)
+
 OBSERVATIONS = (
+    *METER_OBSERVATIONS,
     HostedRun,
     HostedRunRecheck,
     HostedRunEvidence,
@@ -499,10 +510,20 @@ OBSERVATIONS = (
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     private = _dependants() | PURGED | DETACHED
+    from django.contrib.auth.models import User
+
+    assert MeterWithdrawal._meta.label not in private
+    assert {
+        field.name: field.related_model
+        for field in MeterWithdrawal._meta.concrete_fields
+        if field.is_relation
+    } == {"edition": MeterEdition, "recorded_by": User}
     for model in OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
-            if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
+            if model in METER_OBSERVATIONS and field.is_relation:
+                assert field.related_model in METER_OBSERVATIONS
+            elif model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
@@ -512,6 +533,9 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
                 assert field.related_model is WeatherPurchaseAttempt
             else:
                 assert not field.is_relation
+            if model is MeterRequest and field.name == "eic":
+                assert not field.is_relation
+                continue
             assert not set(field.name.split("_")) & {
                 "tenant",
                 "workspace",

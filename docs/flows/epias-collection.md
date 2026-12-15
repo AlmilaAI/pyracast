@@ -21,15 +21,16 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings
-- Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
-  is region-local. Settlement injection arrives the next month: an empty answer is unpublished, never zero.
-- The nightly window ends at 09:00 region-local. Jobs retry half-hourly, and a lost claim is retaken 30 minutes
-  later; any retry reaching 09:00 moves forward to 08:55, or to the end of a provider pause or lost lease if
-  later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch publishes one market
-  job per cycle (about ten in the final five minutes, in due order). Open jobs fail at 09:00; in-flight
-  requests still store.
-- A job pins connection revision, provider identity and configuration; any change supersedes it before it
-  writes.
+- Market hours follow Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)). Settlement arrives next month.
+  An empty answer means unpublished.
+- Nightly jobs retry half-hourly until 09:00 region-local. The final attempt starts at 08:55 or later
+  after a pause or lost lease, leaving one dispatch cycle. In-flight answers still store.
+- Ordinary collection records sends before transmission and commits the validated whole day or month
+  with permit settlement. A separate commit marks availability. Reconciliation recovers missing marks
+  and unfinished plant updates without another request. Binning, erasure or changed authority cannot
+  erase the answer. Projection requires the original configuration, connection revision and identity.
+- Identical answers share an edition. Conflicting revisions and losses of previously reported hours
+  stay quarantined. Only a confirmed notice recorded with `withdraw_meter_edition` withdraws hours.
 - A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
   meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
   gap, another EIC or realtime ID, a changed settlement ID or another plant holding that EIC starts a new period
@@ -40,12 +41,11 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);
   subsequent new code runs append a configuration, while a renumbered ID starts a new meter period and keeps
   the configuration, entered values and calibration.
-- An initial batch skips days and months already collected whole in the same meter period under the current IDs
-  and EIC.
-- Unusable decoded answers (missing energy key, broken type/interval/page rule, or >10x power ceiling in
-  `src/pyracast/metering/plausibility.py`) store nothing, fail the job and raise `market_response_changed` until
-  the period succeeds or for a day after the last failure; refusals, empty and non-JSON answers keep their own
-  outcomes. A resolved settlement ID is never cleared by a directory lookup.
+- Initial collection skips complete periods under matching IDs and EIC within this meter period.
+- Schema failures create no edition. Values above ten times the dated ceiling block the plant update.
+  Both raise `market_response_changed` until success or a day after failure. Transport errors,
+  unreadable JSON and unpublished periods keep their own retry rules.
+  A directory lookup never clears a resolved settlement ID.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;

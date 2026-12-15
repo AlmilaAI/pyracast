@@ -51,6 +51,10 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    MeterEdition,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
     OfficialScheduleJob,
     PlantCodeProposal,
     ProposalResolution,
@@ -339,6 +343,25 @@ def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _forecast_snapshot(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return snapshot_for(make_system(), NOW.date())
+
+
+def _meter_receipt(monkeypatch: pytest.MonkeyPatch) -> MeterReceipt:
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).earliest("pk")
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
+    return MeterReceipt.objects.get()
+
+
+def _meter_edition(monkeypatch: pytest.MonkeyPatch) -> MeterEdition:
+    receipt = _meter_receipt(monkeypatch)
+    assert receipt.edition is not None
+    return receipt.edition
+
+
+def _meter_send(monkeypatch: pytest.MonkeyPatch) -> MeterSend:
+    return MeterSend.objects.get(request=_meter_receipt(monkeypatch).request)
 
 
 def _epias_snapshot(monkeypatch: pytest.MonkeyPatch) -> EpiasSnapshot:
@@ -775,6 +798,19 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         EpiasCollectionJob, "last_error", _epias_job, published=False, retired=("upstream_error",)
     ),
+    *(
+        StoredVocabulary(
+            MeterRequest, field, lambda patch: _meter_receipt(patch).request, published=False
+        )
+        for field in ("provider", "product")
+    ),
+    *(
+        StoredVocabulary(MeterEdition, field, _meter_edition, published=False)
+        for field in ("provider", "product", "energy_unit")
+    ),
+    StoredVocabulary(MeterSend, "call_kind", _meter_send, published=False),
+    StoredVocabulary(MeterReceipt, "call_name", _meter_receipt, published=False),
+    StoredVocabulary(MeterReceipt, "outcome", _meter_receipt, published=False),
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot, published=False),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job, published=False),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job, published=False),
@@ -1243,6 +1279,25 @@ FREE_TEXT = frozenset(
         ("metering.EicVerification", "expected_eic"),
         ("metering.EicVerification", "last_call_status"),
         ("metering.EpiasCollectionJob", "last_call_status"),
+        ("metering.MeterRequest", "market_zone"),
+        ("metering.MeterRequest", "normalization_contract"),
+        ("metering.MeterRequest", "endpoint"),
+        ("metering.MeterRequest", "eic"),
+        ("metering.MeterRequest", "directory_edition_ref"),
+        ("metering.MeterEdition", "market_zone"),
+        ("metering.MeterEdition", "normalization_contract"),
+        ("metering.MeterEdition", "edition_key"),
+        ("metering.MeterEdition", "supplied_revision"),
+        ("metering.MeterEdition", "content_sha256"),
+        ("metering.MeterReceipt", "call_status"),
+        ("metering.MeterReceipt", "error_code"),
+        ("metering.MeterReceipt", "pages_sha256"),
+        ("metering.MeterReceipt", "supplied_revision"),
+        ("metering.MeterReceipt", "candidate_content_sha256"),
+        ("metering.MeterReceipt", "quarantine_reason"),
+        ("metering.MeterWithdrawal", "notice_reference"),
+        ("metering.MeterWithdrawal", "notice_sha256"),
+        ("metering.MeterWithdrawal", "reason"),
         ("metering.MarketAccount", "kind"),
         ("metering.MarketAccount", "last_call_status"),
         ("metering.ScheduleDiscoveryJob", "last_call_status"),

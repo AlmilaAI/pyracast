@@ -22,10 +22,11 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
-from pyracast.metering.jobs import expire_meter_jobs
+from pyracast.metering.jobs import expire_meter_jobs, reconcile_completed_meter_jobs
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
@@ -122,6 +123,8 @@ def _retention() -> PhaseOutcome:
 def _schedule_market(now: datetime) -> None:
     failed = 0
     for schedule in (
+        partial(reconcile_pending_meter_publications, now),
+        partial(reconcile_completed_meter_jobs, now),
         reconcile_production,
         partial(enqueue_due_epias_jobs, now=now),
         partial(enqueue_official_schedule_jobs, now),

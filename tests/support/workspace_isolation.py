@@ -63,6 +63,12 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
+    MeterWithdrawal,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
@@ -2229,6 +2235,7 @@ class Attempt:
     retry: bool
     at: datetime
     status: int
+    page: int | None = None
 
 
 @dataclass
@@ -2244,7 +2251,7 @@ class Market:
             return httpx.Response(201, text=TICKET)
         endpoint = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
-        identity = body.get("powerPlantId")
+        identity = body.get("powerPlantId", body.get("powerplantId"))
         period = (body["startDate"], body["endDate"]) if identity is not None else None
         answer = _market_answer(endpoint, identity, body, now)
         account = MarketAccount.objects.get(pk=1)
@@ -2267,15 +2274,46 @@ class Market:
             plant_id = job.plant_id
             retry = job.attempts > 1
         self.calls.append(
-            (plant_id, Attempt(endpoint, identity, period, retry, now, answer.status_code))
+            (
+                plant_id,
+                Attempt(
+                    endpoint,
+                    identity,
+                    period,
+                    retry,
+                    now,
+                    answer.status_code,
+                    body.get("page", {}).get("number"),
+                ),
+            )
         )
         return answer
+
+
+def _settlement_page(identity: int, body: dict[str, Any]) -> httpx.Response:
+    start = datetime.fromisoformat(body["startDate"])
+    end = datetime.fromisoformat(body["endDate"])
+    total = (end - start) // timedelta(hours=1) + 1
+    page = body["page"]
+    first = (page["number"] - 1) * page["size"]
+    rows = []
+    for index in range(first, min(first + page["size"], total)):
+        at = start + timedelta(hours=index)
+        rows.append(
+            {
+                "date": at.isoformat(),
+                "hour": at.hour,
+                "powerplantId": identity,
+                "total": round(_sun(at) * (59 if identity == 71 else 19), 3),
+            }
+        )
+    return httpx.Response(200, json={"items": rows, "page": {**page, "total": total}})
 
 
 def _market_answer(
     endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
 ) -> httpx.Response:
-    if endpoint == "powerplant-list":
+    if endpoint in ("powerplant-list", "injection-quantity-powerplant-list"):
         return httpx.Response(
             200,
             json={
@@ -2285,7 +2323,10 @@ def _market_answer(
                 ]
             },
         )
-    if endpoint in ("injection-quantity-powerplant-list", "power-plant-list-by-organization-id"):
+    if endpoint == "injection-quantity":
+        assert identity in DIRECTORY
+        return _settlement_page(identity, body)
+    if endpoint == "power-plant-list-by-organization-id":
         return httpx.Response(200, json={"items": []})
     assert endpoint == "realtime-generation"
     assert identity in DIRECTORY
@@ -2522,6 +2563,12 @@ def observation_digests() -> dict[tuple[str, str], str]:
             WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
             WeatherLiveFeedback,
+            MeterRequest,
+            MeterSend,
+            MeterReceipt,
+            MeterEdition,
+            MeterPublication,
+            MeterWithdrawal,
         )
     }
     return {key: digest for key, digest in database_fingerprint().items() if key[0] in shared}
@@ -2597,6 +2644,17 @@ class Comparison:
             for model, records in self.rows.items()
         }
 
+        publications = {
+            row["meter_publication_id"]
+            for row in self.rows.get(EpiasSnapshot, [])
+            if row["meter_publication_id"] is not None
+        }
+        self.ranks[MeterPublication] = {pk: i for i, pk in enumerate(sorted(publications), 1)}
+        notices = MeterWithdrawal.objects.filter(
+            edition__publication__pk__in=publications
+        ).order_by("pk")
+        self.ranks[MeterWithdrawal] = {row.pk: i for i, row in enumerate(notices, 1)}
+
     def rank(self, model: Table, key: int) -> int:
         assert key in self.ranks.get(model, {}), (model, key)
         return self.ranks[model][key]
@@ -2638,6 +2696,7 @@ class Comparison:
             manifest = row["inputs"]
             for key, target in (
                 ("meter_snapshot_ids", EpiasSnapshot),
+                ("meter_withdrawal_ids", MeterWithdrawal),
                 ("incident_revision_ids", IncidentRevision),
             ):
                 if key in manifest:
