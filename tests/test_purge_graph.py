@@ -2,7 +2,9 @@ import ast
 import inspect
 import json
 from collections.abc import Callable
-from datetime import timedelta
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -532,7 +534,11 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
 def _retained_data() -> str:
     # Django's administration log is operational audit metadata with independent retention.
     keys = frozenset(key for key in database_fingerprint() if key[0] != "django_admin_log")
-    return json.dumps(rows_as_json(keys), ensure_ascii=False)
+    rows = rows_as_json(keys)
+    for row in rows:
+        if row["table"] == "metering_meterrequest" and row["eic"] == CODE:
+            del row["eic"]
+    return json.dumps(rows, ensure_ascii=False)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -580,6 +586,38 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert set(
         ProductionObservation.objects.filter(plant=plant).values_list("starts_at", flat=True)
     ) == {start - hour, start}
+    from pyracast.epias import EpiasDay, EpiasPlant
+    from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    meter = attach(monkeypatch, plant, system.admin, NOW, Meter(7, code=CODE))
+    connected = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
+    assert connected.accepted_version
+    EpiasConnection.objects.filter(pk=meter.pk).update(name="private-meter-806")
+    job = EpiasCollectionJob.objects.get(
+        connection=meter, target_date=date(2026, 11, 8), source_kind="realtime_generation"
+    )
+
+    def answer(identity: EpiasPlant, day: date) -> EpiasDay:
+        data = day_data(identity, day)
+        readings = tuple(replace(row, total=Decimal("87.6543")) for row in data.readings)
+        return replace(
+            data,
+            readings=readings,
+            raw_payload=json.dumps(
+                {
+                    "items": [
+                        {"date": row.timestamp.isoformat(), "hour": row.hour, "total": 87.6543}
+                        for row in readings
+                    ]
+                }
+            ),
+        )
+
+    assert run_admitted_epias_job(job.pk, fetch=answer, now=NOW)
+    assert EpiasSnapshot.objects.get(job=job).complete
+    assert "87.6543" in _retained_data()
     access = Member(system.member)
     trash_region(access, system.tenant.pk, plant.region_id)
     trash.restore_region(access, system.tenant.pk, plant.region_id)
@@ -593,11 +631,13 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         "removed-note-489",
         "removed-message-123",
         "removed-meter-729.csv",
+        "private-meter-806",
+        connected.accepted_version,
         "39.001347",
     )
     Region.objects.filter(pk=plant.region_id).update(name=markers[0])
     Plant.objects.filter(pk=plant.pk).update(name=markers[1])
-    PlantCodeProposal.objects.filter(plant=plant).update(
+    PlantCodeProposal.objects.filter(plant=plant, resolution="replaced").update(
         candidates=[{"directory": "realtime", "id": 7, "name": markers[4]}], outcome="ambiguous"
     )
     access = Member(system.member)
@@ -677,6 +717,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         for outgoing in mail.outbox:
             assert marker.encode() not in outgoing.message().as_bytes()
             assert marker not in str(outgoing.attachments)
+    assert not EpiasCollectionJob.objects.exists()
+    assert not EpiasSnapshot.objects.exists()
+    assert "87.6543" in stored
 
 
 @pytest.mark.django_db(transaction=True)
