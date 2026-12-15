@@ -14,11 +14,12 @@ The plants application owns entered values and file imports.
 - Only `net_export` with an enabled EPİAŞ connection uses provider readings, including for training,
   scores and eligibility. Only the current meter period counts. Settlement (UEVM) outranks real-time.
   Renumbering the same code hides older provider readings until backfill, preserving entered values.
-- For each meter day and kind, the newest answer carrying readings wins, including zeros.
-  Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
-  as outages.
-- Production, calibration, outage detection and new forecasts share the v3 observation policy.
-  Legacy forecast and calibration replay keeps the recorded policy.
+- Within each configuration, meter period, product and market day, the latest complete publication
+  available by the cutoff stands until another complete one arrives. With no complete day, use the
+  latest partial answer carrying readings, including zeros. Never combine editions of one product.
+  All attempts stay on record. An outage marks overlapping valid readings as outages.
+- Production, calibration, outage detection and new forecasts share the v4 observation policy.
+  Forecast and calibration replay keeps the pinned publications and recorded policy, including v2 and v3.
 
 ## Entering and correcting values
 

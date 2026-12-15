@@ -2769,6 +2769,7 @@ def test_weather_worker_observes_the_morning_boundary_after_a_slow_database_step
 ) -> None:
     from pyracast.method_forecasts import weather_history_delivery as delivery
 
+    weather.clock.now = AS_OF.replace(hour=5, minute=24, second=59)
     load = _new_load(weather, _annual_plant(weather))
     assert len(weather.publish()) == 1
     weather.clock.now = AS_OF.replace(hour=5, minute=29, second=59)

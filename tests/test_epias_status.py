@@ -282,3 +282,25 @@ def test_console_shows_collected_days_in_both_languages_for_each_basis(
         page = admin.get(url, headers={"Accept-Language": language})
         assert page.status_code == 200
         assert summary in page.content.decode()
+
+
+def test_console_counts_only_local_days_since_production_began() -> None:
+    from pyracast.plants.models import PlantConfiguration
+    from tests.support.provisional_measurements import hourly_readings
+
+    source = Source()
+    link = source.connect()
+    config = source.plant.current_configuration
+    assert config is not None
+    PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
+    config.refresh_from_db()
+    first = config.production_start
+    cutoff = datetime.combine(first, time(12), UTC)
+    source.job(
+        first,
+        "succeeded",
+        cutoff,
+        complete=False,
+        readings=[*hourly_readings(["0"] * 4, first)],
+    )
+    assert connection_reading_days(link, cutoff) == {first}
