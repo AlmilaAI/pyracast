@@ -186,7 +186,8 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         read.path("performance/export"), query, headers={"Accept-Language": "en"}
     )
     assert response.status_code == 200
-    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    daily, hourly, basis = load_workbook(BytesIO(response.content)).worksheets
+    assert basis.title == "Forecast basis"
     daily_header, *daily_rows = daily.values
     hourly_header, *hourly_rows = hourly.values
     day_column = daily_header.index("Date")
@@ -277,7 +278,8 @@ def test_comparison_scores_paired_hours_and_whole_day_totals(series_reads: Serie
             headers={"Accept-Language": language},
         )
         assert response.status_code == 200
-        daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+        daily, hourly, basis = load_workbook(BytesIO(response.content)).worksheets
+        assert basis.title == ("Forecast basis" if language == "en" else "Tahmin temeli")
         assert [daily.cell(2, col).value for col in range(2, 11)] == [
             168.75,
             66.48,
@@ -436,7 +438,8 @@ def test_overlapping_forecast_hours_are_absent_from_both_readers_and_excel(
     assert all(hour["forecast_energy_mwh"] is None for hour in plan["hours"])
     response = read.client.get(read.path("performance/export"), {"plan_mode": "automatic"})
     assert response.status_code == 200
-    _, hourly = load_workbook(BytesIO(response.content)).worksheets
+    _, hourly, basis = load_workbook(BytesIO(response.content)).worksheets
+    assert basis.title == "Forecast basis"
     rows = list(hourly.iter_rows(min_row=2, values_only=True))
     assert len(rows) == len(plan["hours"])
     assert all(row[3] is None for row in rows)
@@ -561,7 +564,8 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
         headers={"Accept-Language": language},
     )
     assert response.status_code == 200
-    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    daily, hourly, basis = load_workbook(BytesIO(response.content)).worksheets
+    assert basis.title == ("Forecast basis" if language == "en" else "Tahmin temeli")
     assert [daily.cell(row, 7).value for row in range(2, 6)] == [yes, yes, None, yes]
     rows = list(hourly.iter_rows(min_row=2, values_only=True))
     assert len(rows) == sum(len(day["hours"]) for day in days)

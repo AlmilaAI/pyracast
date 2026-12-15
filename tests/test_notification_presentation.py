@@ -630,8 +630,13 @@ def test_each_report_names_its_workspace_and_preserves_the_days_assumptions() ->
                 assert f"{limit}: 70 MW" in normalized
 
 
-@pytest.mark.parametrize("first", [None, "2026-11-15"])
-def test_a_shared_basis_omits_unrecorded_limits_and_history(first: str | None) -> None:
+@pytest.mark.parametrize(
+    ("first", "through"),
+    [(None, None), ("2026-11-15", None), ("2026-11-01", "2026-11-12")],
+)
+def test_a_shared_basis_omits_unrecorded_limits_and_history(
+    first: str | None, through: str | None
+) -> None:
     source = context(payload())
     for day in cast(list[dict[str, object]], source["days"]):
         day["forecast_basis"] = dict(
@@ -640,7 +645,7 @@ def test_a_shared_basis_omits_unrecorded_limits_and_history(first: str | None) -
             limit_kind=None,
             measurement_basis="ac_generation",
             history_from=first,
-            history_through=None,
+            history_through=through,
             meter_days=None,
             simulated=False,
             configuration_assumed=None,
@@ -648,7 +653,12 @@ def test_a_shared_basis_omits_unrecorded_limits_and_history(first: str | None) -
     message = rendered(source)
     for text, count in [(message["body"], 2), (workbook_text(message), 1)]:
         assert text.count("Meter point: Inverter output") == count
-        assert text.count("History from: 15 Nov 2026") == (count if first else 0)
         assert "Grid export limit" not in text
         assert "Inverter capacity" not in text
-        assert "History used" not in text
+        assert "measured day" not in text
+        if through:
+            assert text.count("History used: 1 Nov 2026 \u2013 12 Nov 2026") == count
+            assert "History from" not in text
+        else:
+            assert text.count("History from: 15 Nov 2026") == (count if first else 0)
+            assert "History used" not in text

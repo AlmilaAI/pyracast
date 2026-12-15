@@ -693,7 +693,9 @@ def _measured_in_report(body: Any) -> MeasuredDays:
 
 
 def _measured_in_workbook(workbook: Any) -> MeasuredDays:
-    daily, hourly = workbook["sheets"]
+    daily, hourly, basis = workbook["sheets"]
+    assert basis[0][1]
+    assert basis[1][1]
     return _by_day(
         ((row[0].date().isoformat(), row[1]) for row in daily[1:]),
         ((row[0].date().isoformat(), row[2]) for row in hourly[1:]),
