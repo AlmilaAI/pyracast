@@ -1997,10 +1997,90 @@ def _sun(at: datetime) -> float:
     )
 
 
-def held_weather() -> None:
+def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
+    from pyracast.method_forecasts.capacity_save import save_capacity
+    from pyracast.method_forecasts.operator import reconcile_method_facts, store_facts
+    from pyracast.method_forecasts.retrospective import computable_period, start_retrospective
+    from pyracast.plants.capacity import Correct
+    from pyracast.plants.capacity import Values as CapacityValues
+    from pyracast.plants.operations import create_plant
+    from pyracast.plants.parameters import PlantParameters
+    from pyracast.plants.production_changes import ObservationInput
+    from tests.support.domain import make_system
+    from tests.support.method_issues import capacity_of
+    from tests.support.production_files import import_file
+
+    system = make_system(label="South")
+    access = Member(system.member)
+    region = submit_region(
+        access, system.tenant.pk, name="South", latitude=POINT[0], longitude=POINT[1]
+    )
+    first = MORNING.date() - timedelta(days=67)
+    plant = create_plant(
+        access,
+        system.tenant.pk,
+        region.pk,
+        PlantParameters(production_start=first - timedelta(days=5), name="South"),
+        CapacityValues(30, 40, first - timedelta(days=5), mounting_type="tracking"),
+    )
+    approve_region(operator, region.pk, None, clock.now, verified_market_code=False)
+    plant.refresh_from_db()
+    boundary = datetime.combine(first, datetime.min.time(), TIMEZONE).astimezone(UTC)
+    hour = timedelta(hours=1)
+    import_file(
+        system,
+        plant,
+        [
+            ObservationInput(at, at + hour, round(20 * _sun(at), 3))
+            for at in (boundary + i * hour for i in range(-24, 68 * 24))
+        ],
+    )
+    assert ProductionObservation.objects.filter(plant=plant, starts_at__lt=boundary).count() == 24
+    plant = save_capacity(
+        access, system.tenant.pk, region.pk, plant.pk, 1, Correct(Row(1, first, 30, 40))
+    )
+    (automatic,) = reconcile_method_facts(clock.now)
+    assert (automatic.plant_id, automatic.history_from, automatic.altitude_m) == (
+        plant.pk,
+        first,
+        1000,
+    )
+    facts = store_facts(
+        operator,
+        plant,
+        1150,
+        first,
+        "Survey",
+        expected_revision=1,
+        region_revision=plant.region.revision,
+    )
+    period = computable_period(plant, clock.now)
+    assert period is not None
+    assert period.first == first + timedelta(days=60)
+    start_retrospective(
+        operator,
+        region.pk,
+        period.first,
+        period.first,
+        period.times,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(plant).pk,
+        now=clock.now,
+    )
+    drain(clock)
+    assert MethodIssue.objects.filter(plant=plant, origin="retrospective", status="issued").exists()
+    assert decide_review(operator, region.pk, "suspend", reason="Check readings")
+    approve_region(operator, region.pk, None, clock.now, verified_market_code=False)
+    trash_region(access, system.tenant.pk, region.pk)
+    restore_region(access, system.tenant.pk, region.pk)
+    plant.refresh_from_db()
+    return plant, system.member
+
+
+def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
     rows = []
     for key in sorted(
-        complete_horizon(FIRST_DAY, MORNING.date() + timedelta(days=2)),
+        complete_horizon(first, final or MORNING.date() + timedelta(days=2)),
         key=lambda k: (k.first_hour, k.model.value),
     ):
         samples = [_sun(key.first_hour + timedelta(hours=i)) for i in range(72)]

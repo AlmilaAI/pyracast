@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
+from django.conf import LazySettings
 from django.db import connection, models
 from django.db.models import QuerySet
 from dramatiq import Message
@@ -18,6 +19,7 @@ from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
+from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -29,21 +31,25 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.incidents.operations import create_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
+from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
 from pyracast.orchestration.kinds import REMINDER, register_actors
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
-from tests.support.domain import NOW
+from tests.support.domain import NOW, provider_key
 from tests.support.meter_periods import CODE
 from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.production_files import import_file
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
 from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import WeatherKey, midnight, seed_held
@@ -533,13 +539,17 @@ def _retained_data() -> str:
 @pytest.mark.parametrize("keep_neighbor", [False, True])
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_purge_erases_plant_details_and_preserves_shared_weather(
-    monkeypatch: pytest.MonkeyPatch, keep_neighbor: bool, interrupted: bool
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, keep_neighbor: bool, interrupted: bool
 ) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
     if keep_neighbor:
         neighbor, remaining = make_plant(monkeypatch, label="retained")
+        CollectionJob.objects.filter(binding=neighbor.binding).update(
+            status=CollectionJobStatus.SUCCEEDED
+        )
         revised_observation(neighbor, remaining, 2)
     preserved = database_fingerprint()
-    system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE)
+    system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE, mounting_type="tracking")
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
     run = HostedRun.objects.get()
     HostedRunRecheck.objects.create(
@@ -552,18 +562,24 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         first_hour=run.first_hour,
         recorded_at=NOW,
     )
-    platform_observations(Point(float(run.latitude), float(run.longitude)))
-    PlantMethodFacts.objects.create(
-        plant=plant,
-        revision=1,
-        latitude=plant.region.latitude,
-        longitude=plant.region.longitude,
-        altitude_m=run.elevation_m,
-        history_from=NOW.date(),
-        recorded_at=NOW,
-        source_run=run,
-        origin="system",
+    CollectionJob.objects.filter(binding=system.binding).update(
+        status=CollectionJobStatus.SUCCEEDED
     )
+    (facts,) = reconcile_method_facts(NOW)
+    assert (facts.plant_id, facts.origin, facts.source_run_id) == (plant.pk, "system", run.pk)
+    assert facts.history_from == NOW.date() - timedelta(days=365)
+    platform_observations(Point(float(run.latitude), float(run.longitude)))
+    start, _ = local_day_bounds(facts.history_from, system.binding.timezone)
+    hour = timedelta(hours=1)
+    import_file(
+        system,
+        plant,
+        [ObservationInput(start - hour, start, 0.0), ObservationInput(start, start + hour, 0.0)],
+        name="removed-meter-729.csv",
+    )
+    assert set(
+        ProductionObservation.objects.filter(plant=plant).values_list("starts_at", flat=True)
+    ) == {start - hour, start}
     access = Member(system.member)
     trash_region(access, system.tenant.pk, plant.region_id)
     trash.restore_region(access, system.tenant.pk, plant.region_id)
@@ -576,6 +592,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         "removed-incident-935",
         "removed-note-489",
         "removed-message-123",
+        "removed-meter-729.csv",
         "39.001347",
     )
     Region.objects.filter(pk=plant.region_id).update(name=markers[0])
@@ -641,6 +658,8 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
     assert Plant.objects.count() == int(keep_neighbor)
     assert Region.objects.count() == int(keep_neighbor)
+    assert not PlantMethodFacts.objects.filter(plant_id=plant.pk).exists()
+    assert not ProductionObservation.objects.filter(plant_id=plant.pk).exists()
     after = database_fingerprint()
     assert protected.items() <= after.items()
     assert after.keys() <= baseline.keys()

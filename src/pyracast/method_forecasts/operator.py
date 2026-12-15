@@ -1,8 +1,7 @@
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from decimal import Decimal
+from datetime import date, datetime
 from math import isfinite
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
@@ -10,7 +9,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
-from django.db.models import Exists, F, OuterRef, QuerySet, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -23,11 +22,23 @@ from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.weather_selection import HOUR, RunSummary, daylight_starts
+from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
-from pyracast.hosted_weather.selection import admissible_runs
+from pyracast.hosted_weather.points import coordinate_decimal_sql, rounded_point
+from pyracast.hosted_weather.selection import (
+    MAX_ELEVATION_M,
+    MIN_ELEVATION_M,
+    admissible_runs,
+    at_point,
+    metadata_valid,
+    summaries,
+    summary,
+)
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import local_day
 from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import MethodFactsOrigin, Plant, PlantMethodFacts
@@ -38,7 +49,11 @@ from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .background_admission import quiet_for_planning
 from .inputs import facts_in_cell_queryset, latest_facts_in_cell, recorded_in_cell
-from .weather_history_eligibility import method_served_at_approved_location
+from .weather_history_eligibility import (
+    ANNUAL_WINDOW,
+    history_capacity,
+    method_served_at_approved_location,
+)
 
 logger = logging.getLogger(__name__)
 FACTS_DEFERRED = Deferrals(BACK_OFF)
@@ -76,10 +91,19 @@ def require_past_days(last: date, plant: Plant, now: datetime) -> None:
 class ProposedFacts:
     revision: int
     altitude_m: float | None
-    history_from: date
+    history_from: date | None
     altitude_recorded_here: bool
     source_run_id: int | None = None
     current_facts: PlantMethodFacts | None = None
+
+    @property
+    def pending_recording(self) -> bool:
+        return (
+            not self.altitude_recorded_here
+            and self.source_run_id is not None
+            and self.altitude_m is not None
+            and self.history_from is not None
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,15 +122,11 @@ class FactsProvenance:
     history_from: ValueOrigin
 
 
-def _cell(latitude: float, longitude: float) -> tuple[Decimal, Decimal]:
-    return coordinate_decimal(latitude), coordinate_decimal(longitude)
-
-
 def latest_recorded_facts(plant: Plant) -> PlantMethodFacts | None:
     return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
 
 
-def _configured_facts_mode() -> Mode | None:
+def configured_facts_mode() -> Mode | None:
     try:
         return configured_access().mode
     except OpenMeteoError:
@@ -116,11 +136,64 @@ def _configured_facts_mode() -> Mode | None:
 def _facts_sources(as_of: datetime, mode: Mode | None) -> QuerySet[HostedRun]:
     if mode is None:
         return HostedRun.objects.none()
-    return admissible_runs(mode, as_of).order_by("availability__available_at", "pk")
+    # Legacy metadata is allowed on replay but must pass validation for new altitudes.
+    return (
+        admissible_runs(mode, as_of)
+        .filter(
+            ~Q(evidence__ghi_mask__regex=r"^0+$"),
+            ~Q(evidence__dni_mask__regex=r"^0+$"),
+            ~Q(evidence__dhi_mask__regex=r"^0+$"),
+            ~Q(evidence__temperature_2m_mask__regex=r"^0+$"),
+            cell_latitude__range=(-90, 90),
+            cell_longitude__range=(-180, 180),
+            elevation_m__gte=MIN_ELEVATION_M,
+            elevation_m__lt=MAX_ELEVATION_M,
+        )
+        .order_by("availability__available_at", "pk")
+    )
+
+
+def _usable_for_altitude(point: Point, run: RunSummary) -> bool:
+    if not run.usable_mask:
+        return False
+    starts = tuple(run.first_hour + index * HOUR for index in range(run.hour_count))
+    daylight = daylight_starts(Site(point.latitude, point.longitude, run.elevation_m), starts)
+    return not daylight or any(map(run.usable, daylight))
+
+
+def _select_facts_source(
+    point: Point, *, as_of: datetime, mode: Mode | None
+) -> tuple[int, float] | None:
+    rows = summaries(at_point(_facts_sources(as_of, mode), point))
+    for row in rows.iterator(chunk_size=32):
+        if metadata_valid(
+            row.cell_latitude, row.cell_longitude, row.elevation_m
+        ) and _usable_for_altitude(point, summary(row)):
+            return row.pk, row.elevation_m
+    return None
+
+
+def _initial_history_from(plant: Plant, today: date) -> date | None:
+    region = plant.region
+    start = update_start(region)
+    record = plant.current_configuration
+    if (
+        start is None
+        or record is None
+        or record.region_revision != region.revision
+        or record.timezone != region.timezone
+    ):
+        return None
+    capacity = history_capacity(plant, today, record)
+    if capacity is None:
+        return None
+    _, rows = capacity
+    approved = local_day(max(start, plant.created_at), region.timezone)
+    return max(approved - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
 
 
 def proposed_facts(
-    plant: Plant, today: date, *, as_of: datetime | None = None, mode: Mode | None = None
+    plant: Plant, today: date, *, as_of: datetime, mode: Mode | None
 ) -> ProposedFacts:
     region = plant.region
     last = latest_recorded_facts(plant)
@@ -142,12 +215,10 @@ def proposed_facts(
             current.source_run_id,
             current,
         )
-    latitude, longitude = _cell(region.latitude, region.longitude)
-    source = (
-        _facts_sources(as_of or timezone.now(), mode or _configured_facts_mode())
-        .filter(latitude=latitude, longitude=longitude)
-        .values_list("pk", "elevation_m")
-        .first()
+    source = _select_facts_source(
+        rounded_point(region.latitude, region.longitude),
+        as_of=as_of,
+        mode=mode,
     )
     source_run_id = None if source is None else source[0]
     altitude = None if source is None else source[1]
@@ -160,7 +231,7 @@ def proposed_facts(
     return ProposedFacts(
         0,
         altitude,
-        max(record.production_start, today - timedelta(days=365)),
+        _initial_history_from(plant, today),
         False,
         source_run_id,
         None,
@@ -212,7 +283,7 @@ def facts_provenance(plant: Plant, region: Region, details: ProposedFacts) -> Fa
 
 
 def _valid_altitude(altitude_m: float) -> bool:
-    return isfinite(altitude_m) and -12_000 <= altitude_m < 44_331
+    return isfinite(altitude_m) and MIN_ELEVATION_M <= altitude_m < MAX_ELEVATION_M
 
 
 def _lock_facts_plant(tenant_id: int, region_id: int, plant_id: int) -> Plant:
@@ -307,7 +378,7 @@ class _FactsCandidate:
 
 
 def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
-    mode = _configured_facts_mode()
+    mode = configured_facts_mode()
     if mode is None:
         return []
     held_run = _facts_sources(now, mode).filter(
@@ -381,6 +452,7 @@ def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantM
                 proposal.altitude_recorded_here
                 or proposal.source_run_id is None
                 or proposal.altitude_m is None
+                or proposal.history_from is None
             ):
                 return None
             if not _valid_altitude(proposal.altitude_m):
