@@ -330,3 +330,31 @@ def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan(
     with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
         collect_official_schedule(mapping.pk, RECONNECT_DAY, publication=publication)
     assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()
+
+
+def test_revoke_during_failed_second_unit_prevents_partial_receipt_publication(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    from tests.support.plan_link import ORGANIZATION, PLANT_CODE, SECOND_UNIT, UNIT
+
+    world = plan_link_world
+    world.server.plant_units(PLANT_CODE, (ORGANIZATION, *UNIT), (ORGANIZATION, *SECOND_UNIT))
+    world.connect()
+    world.discover()
+    mapping = OfficialScheduleMapping.objects.get(plant=world.plant)
+
+    def revoke_after_first_unit() -> None:
+        if world.server.calls.count("dpp-first-version") == 2:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                assert pool.submit(
+                    _in_thread(lambda: revoke_official_schedule(mapping.pk, actor=world.operator))
+                ).result()
+            raise EpiasError("epias_request_failed")
+
+    world.clock.at(market_time(RECONNECT_DAY))
+    world.server.before_plan = revoke_after_first_unit
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(mapping.pk, RECONNECT_DAY)
+    assert world.server.calls.count("dpp-first-version") == 2
+    assert not mapping.receipts.exists()
+    assert not OfficialScheduleSnapshot.objects.filter(mapping=mapping).exists()

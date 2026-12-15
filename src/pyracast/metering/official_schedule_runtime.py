@@ -39,9 +39,9 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
-    OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_schedule_knowledge import complete_receipts
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
     PUBLICATION_GAPS,
@@ -79,11 +79,12 @@ def _available(job: OfficialScheduleJob) -> bool:
 
 
 def _stored(job: OfficialScheduleJob) -> bool:
-    snapshots = OfficialScheduleSnapshot.objects.filter(
-        mapping_id=job.mapping_id, target_date=job.target_date
-    )
+    snapshots = complete_receipts().filter(mapping_id=job.mapping_id, target_date=job.target_date)
     if job.recheck_requested_at is not None:
-        snapshots = snapshots.filter(retrieved_at__gte=job.recheck_requested_at)
+        snapshots = snapshots.filter(
+            Q(retrieved_at__gte=job.recheck_requested_at)
+            | Q(recheck_requested_at=job.recheck_requested_at)
+        )
     return snapshots.exists()
 
 
@@ -327,6 +328,7 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
                         lease.token,
                         clock,
                         lambda checked_at: _lease_row(lease, checked_at) is not None,
+                        lease.job.recheck_requested_at,
                     ),
                 )
                 is not None
@@ -358,7 +360,7 @@ def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
 
 def actionable_official_collection(now: datetime) -> bool:
     mappings = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
-    archived = OfficialScheduleSnapshot.objects.filter(
+    archived = complete_receipts().filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
     )
     due_jobs = (
@@ -369,7 +371,12 @@ def actionable_official_collection(now: datetime) -> bool:
     return due_jobs.exclude(
         Q(recheck_requested_at__isnull=True) & Exists(archived)
         | Q(recheck_requested_at__isnull=False)
-        & Exists(archived.filter(retrieved_at__gte=OuterRef("recheck_requested_at")))
+        & Exists(
+            archived.filter(
+                Q(retrieved_at__gte=OuterRef("recheck_requested_at"))
+                | Q(recheck_requested_at=OuterRef("recheck_requested_at"))
+            )
+        )
     ).exists()
 
 

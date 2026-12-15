@@ -1,6 +1,6 @@
 # EPİAŞ meter and plan data
 
-Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyracast/metering/` owns them, and
+`src/pyracast/metering/` owns market collection.
 [production-values.md](production-values.md) says which reading counts.
 
 ## Connecting a plant
@@ -48,23 +48,23 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   outcomes. A resolved settlement ID is never cleared by a directory lookup.
 
 ## Production plans
-- A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
-  a reconnect keeps the link only while that identity holds. A manual mapping wins on its dates.
-- A manual link is checked against the dated plant catalogue at save and on each read: missing evidence
-  allows it, an ambiguous or failed check refuses it, and a contradiction refuses the save or marks the
-  link contradicted so covered days keep failing, supply no official plan hours, and keep masking
-  shadowed automatic links until revoked.
-- A saved hour sums the verified units' solar plan; a partial or non-solar reply is refused, an empty one
-  ignored.
-- A changed market response (including a wrong-typed plant-list EIC) stores nothing; the job records it,
-  keeps its automatic returns and stays counted in `market_response_changed` — even while a retry, backfill
-  or recheck runs — until that day stores, another link takes over, or a day passes.
+- Plant and unit EICs identify a link across renumbering and reconnection. Manual links take precedence
+  on their dates. Saving or reading one checks the dated catalogue. Missing entries are allowed,
+  ambiguity or failure blocks the operation, and a contradiction blocks saving or masks all covered
+  days until revocation, including shadowed automatic links.
+- First-version production plan (KGÜP) totals require a single response or proof of one edition across all units and pages.
+  Without proof, complete days count as received and allow rechecks but supply no total. Empty
+  responses remain unpublished. On partial failure the job retains validated siblings separately.
+- Invalid responses raise `market_response_changed` across retries and rechecks until a complete day
+  arrives, the link changes or a day passes.
+- `src/pyracast/metering/official_schedule_knowledge.py` orders decisions per plant. The dispatcher
+  publishes any availability stamps missed after commit.
 
 ## Checks
 - Platform administrators run read-only checks through collection, one logical call per console permit.
   Checks yield to due work and print only counts and fixed outcomes.
 - `check_market_responses` compares the given realtime day, plan day and settlement month against what
-  the current meter period and plan link stored (newest copy, or newest before `--stored-before DAY`, so
-  a change the nightly re-read already stored is still seen). `check_settlement_corrections` bounds
+  the current meter period and plan link stored (latest eligible copy before any `--stored-before DAY`
+  cutoff). A withheld receipt blocks older totals. `check_settlement_corrections` bounds
   changes in stored settlement hours between reads and re-reads the three months nightly collection no
   longer revisits; a month without stored hours is not re-read and leaves the run incomplete.

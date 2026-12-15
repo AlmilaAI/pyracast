@@ -5,8 +5,8 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.metering.models import (
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    ScheduleReceipt,
 )
 
 
@@ -37,9 +37,9 @@ def preferred_schedule_mappings(
     )
 
 
-def preferred_schedule_snapshots(
-    candidates: QuerySet[OfficialScheduleSnapshot],
-) -> QuerySet[OfficialScheduleSnapshot]:
+def preferred_schedule_receipts(
+    candidates: QuerySet[ScheduleReceipt],
+) -> QuerySet[ScheduleReceipt]:
     return candidates.filter(
         Q(mapping__ends_before__isnull=True) | Q(mapping__ends_before__gt=F("target_date")),
         Q(mapping__source=OfficialScheduleSource.MANUAL)

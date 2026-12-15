@@ -24,6 +24,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge as record_knowledge
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.plants.models import PlantConfiguration, active_plant
 from pyracast.plants.operations import configuration_is_current

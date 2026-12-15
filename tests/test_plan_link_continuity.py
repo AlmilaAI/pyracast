@@ -38,7 +38,12 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
-from tests.support.official_schedule import stored_snapshot, verified_schedule
+from tests.support.official_schedule import (
+    record_basis,
+    record_link,
+    stored_snapshot,
+    verified_schedule,
+)
 from tests.support.plan_link import (
     DAYS,
     DISCOVERY,
@@ -371,6 +376,12 @@ def _store_other_code_configuration_disconnected(world: PlanLinkWorld) -> None:
     Plant.objects.filter(pk=world.plant.pk).update(current_configuration=other_cfg)
     world.plant.refresh_from_db()
     EpiasConnection.objects.filter(plant=world.plant).update(enabled=False)
+    from django.db import transaction
+
+    from pyracast.metering.official_schedule_knowledge import record_knowledge
+
+    with transaction.atomic():
+        record_knowledge(world.plant.pk)
 
 
 def _reading_under_current_configuration(world: PlanLinkWorld, day: date) -> None:
@@ -443,6 +454,7 @@ def test_a_manual_plan_whose_plant_code_was_never_recorded_is_not_compared(
         configured_by=world.operator,
     )
     legacy.units.create(organization_id=ORGANIZATION, uevcb_id=UNIT[0], uevcb_eic=UNIT[1])
+    record_link(legacy)
     world.collect(FIRST_DAY)
     world.meter_readings((FIRST_DAY,))
 
@@ -944,13 +956,16 @@ def _live_shape(world: PlanLinkWorld) -> tuple[OfficialScheduleMapping, Official
             pms_plant_id=71,
         )
         mapping.units.create(organization_id=ORGANIZATION, uevcb_id=UNIT[0], uevcb_eic=UNIT[1])
-        OfficialScheduleBasis.objects.create(
-            mapping=mapping,
-            starts_on=starts_on,
-            measurement_basis=MeasurementBasis.NET_EXPORT,
-            confirmed_by=world.operator,
-            confirmed_at=market_time(FIRST_DAY, 9),
+        record_basis(
+            OfficialScheduleBasis.objects.create(
+                mapping=mapping,
+                starts_on=starts_on,
+                measurement_basis=MeasurementBasis.NET_EXPORT,
+                confirmed_by=world.operator,
+                confirmed_at=market_time(FIRST_DAY, 9),
+            )
         )
+        record_link(mapping)
         mappings.append(mapping)
     return mappings[0], mappings[1]
 

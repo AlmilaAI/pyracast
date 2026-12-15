@@ -46,6 +46,7 @@ from pyracast.metering.code_state import (
     workspace_code_state,
 )
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.operations import (
     NoConnectionWrite,
     SettlementEnrichmentWrite,
@@ -520,6 +521,7 @@ def remove_code(
         by = ActedBy.of(access)
         now = timezone.now()
         connection.release_declaration(by=by, cause=DisconnectCause.CODE_REMOVED)
+        record_knowledge(plant.pk)
         if open_proposal is not None:
             _retire_proposal(open_proposal, ProposalResolution.SUPERSEDED, now)
         record_plant_event(

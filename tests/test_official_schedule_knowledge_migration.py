@@ -86,3 +86,95 @@ def test_migration_preserves_identities_and_withholds_uncertain_history_and_mult
         assert "metering_scheduleknowledge" not in connection.introspection.table_names()
     finally:
         forward()
+
+
+def test_migration_replays_dated_closure_reverification_and_veto_but_marks_incomplete_events(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.official_schedules import (
+        OfficialScheduleUnitInput,
+        configure_official_schedule,
+        record_plan_link_event,
+        revoke_official_schedule,
+    )
+    from pyracast.plants.models import PlantEventAction
+    from pyracast.plants.operations import activate_configuration
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.plan_link import ORGANIZATION, RECONNECT_DAY, UNIT, market_time
+
+    world = plan_link_world
+    plant = world.plant
+    auto = world.confirmed_link()
+    original = world.clock.now
+    world.operator_reconnect()
+    world.discover()
+    auto.refresh_from_db()
+    assert auto.verified_revision_id != auto.connection_revision_id
+    verified = world.clock.now
+    world.clock.at(market_time(RECONNECT_DAY, 12))
+    plant.refresh_from_db()
+    config = plant.current_configuration
+    assert config is not None
+    with transaction.atomic():
+        activate_configuration(
+            world.system.member, plant, plant.region, PlantParameters.of(plant.name, config)
+        )
+    separate = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=FIRST_DAY - timedelta(days=5),
+        ends_before=FIRST_DAY - timedelta(days=3),
+    )
+    before = OfficialScheduleMapping.objects.create(
+        plant=plant, starts_on=FIRST_DAY - timedelta(days=1), ends_before=FIRST_DAY
+    )
+
+    def manual(offset: int) -> OfficialScheduleMapping:
+        return configure_official_schedule(
+            plant.pk,
+            actor=world.operator,
+            starts_on=FIRST_DAY + timedelta(days=offset),
+            ends_before=None,
+            units=[OfficialScheduleUnitInput(ORGANIZATION, *UNIT)],
+        )
+
+    first = manual(0)
+    world.clock.at(market_time(RECONNECT_DAY, 13))
+    second = manual(1)
+    record_plan_link_event(
+        PlantEventAction.PLAN_LINK_REVERIFIED,
+        second,
+        world.operator,
+        previous_revision=998,
+        revision=999,
+    )
+    assert revoke_official_schedule(auto.pk, actor=world.operator)
+    world.remove_code()
+    world.clock.at(NOW)
+    try:
+        migrate(PREVIOUS)
+        migrate(KNOWLEDGE)
+        states = auto.states.order_by("knowledge__sequence")
+        assert list(states.values_list("verified_revision_id", "vetoed")) == [
+            (auto.connection_revision_id, False),
+            (auto.verified_revision_id, False),
+            (auto.verified_revision_id, True),
+        ]
+        assert (
+            states.get(knowledge__available_at=verified).verified_revision_id
+            == auto.verified_revision_id
+        )
+        assert list(
+            first.states.order_by("knowledge__sequence").values_list("ends_before", flat=True)
+        ) == [None, RECONNECT_DAY]
+        period = separate.states.get()
+        assert period.uncertain_before is None
+        assert period.ends_before == separate.ends_before
+        for uncertain in (before, second):
+            assert uncertain.states.get(uncertain_before__isnull=False).uncertain_before == NOW
+        bounds = kgup_day_bounds(FIRST_DAY)
+        assert len(official_schedule_hours(plant, *bounds, known_by=original)) == 24
+        assert not official_schedule_hours(plant, *bounds, known_by=NOW)
+    finally:
+        forward()

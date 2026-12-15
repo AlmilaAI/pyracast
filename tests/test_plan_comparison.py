@@ -41,6 +41,7 @@ from pyracast.plants.models import (
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.metering import connect
+from tests.support.official_schedule import single_page_kgup_day
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -112,7 +113,7 @@ class _SolarScheduleProvider(EpiasClient):
         assert (organization_id, uevcb_id) == (31, self.unit.id)
         self.collected.append(target_date)
         midnight = datetime.combine(target_date, time.min, MARKET_ZONE).astimezone(UTC)
-        return OfficialKgupDay(
+        return single_page_kgup_day(
             organization_id,
             uevcb_id,
             target_date,

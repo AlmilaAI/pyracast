@@ -16,7 +16,6 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleUnit,
 )
 from pyracast.metering.official_schedules import production_plant_code
@@ -26,6 +25,7 @@ from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
 from tests.support.method_issues import FACTS, enrol_capacity
+from tests.support.official_schedule import stored_snapshot
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -155,9 +155,7 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
     OfficialScheduleUnit.objects.create(
         mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"
     )
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping, target_date=target, retrieved_at=NOW, content_sha256="a" * 64
-    )
+    snapshot = stored_snapshot(mapping, target, NOW, digest="a" * 64)
     noon = datetime.combine(target, time(12))
     OfficialScheduleHour.objects.create(
         snapshot=snapshot, interval_start=noon.replace(tzinfo=ZONE), planned_mwh=planned_hour_mwh

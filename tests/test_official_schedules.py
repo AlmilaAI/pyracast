@@ -18,6 +18,7 @@ from pyracast.epias import (
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
+    PublicationProof,
 )
 from pyracast.errors import ForbiddenError
 from pyracast.metering import official_schedules
@@ -41,7 +42,7 @@ from pyracast.trash import purge_expired
 from tests.support.account_sessions import elsewhere
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
-from tests.support.official_schedule import permit_without_job_lease
+from tests.support.official_schedule import permit_without_job_lease, single_page_kgup_day
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -58,6 +59,7 @@ REPLACEMENT = OfficialScheduleUnitInput(35, 941, FIRST.uevcb_eic)
 class ScheduleProvider(EpiasClient):
     def __init__(self, units: tuple[OfficialScheduleUnitInput, ...] = (FIRST, SECOND)) -> None:
         self.units = units
+        self.proof: PublicationProof | None = None
         self.values = {FIRST.uevcb_id: Decimal("1.375"), SECOND.uevcb_id: Decimal("2.750")}
         self.requests: list[tuple[int, int, date]] = []
         self.catalogs: list[tuple[int, date]] = []
@@ -99,8 +101,13 @@ class ScheduleProvider(EpiasClient):
             for i in range(count)
             if self.present is None or uevcb_id in self.present
         )
-        return OfficialKgupDay(
-            organization_id, self.response_unit or uevcb_id, target_date, self.retrieved_at, hours
+        return single_page_kgup_day(
+            organization_id,
+            self.response_unit or uevcb_id,
+            target_date,
+            self.retrieved_at,
+            hours,
+            proof=self.proof,
         )
 
 
@@ -315,6 +322,9 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
     ):
         collect_official_schedule(mapping.pk, DAY, client=provider, publication=publication)
     assert OfficialScheduleSnapshot.objects.count() == 0
+    provider.proof = PublicationProof(
+        "dpp_first_version", DAY, "baseline", ((31, 841, 1), (31, 842, 1))
+    )
     assert collect_official_schedule(mapping.pk, DAY, client=provider)
     provider.present = set()
     assert collect_official_schedule(mapping.pk, DAY, client=provider) is None
@@ -362,7 +372,9 @@ def test_concurrent_reads_publish_the_same_snapshot_once(site: tuple[System, Pla
                 fetched.wait(timeout=15)
 
             provider.arrive = wait_for_peer
-            snapshot = collect_official_schedule(mapping.pk, DAY, client=provider)
+            receipt = collect_official_schedule(mapping.pk, DAY, client=provider)
+            assert receipt is not None
+            snapshot = receipt.snapshot
             assert snapshot is not None
             return snapshot.pk
         finally:
@@ -381,7 +393,9 @@ def test_postgres_scope_constraints_and_erasure_preserve_unrelated_history(
     system, plant = site
     provider = ScheduleProvider()
     mapping = configure(site, provider)
-    snapshot = collect_official_schedule(mapping.pk, DAY, client=provider)
+    receipt = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert receipt is not None
+    snapshot = receipt.snapshot
     assert snapshot is not None
     with pytest.raises(IntegrityError, match="officialschedulemapping_plant_period_excl"):
         OfficialScheduleMapping.objects.create(plant=plant, starts_on=DAY)
@@ -557,6 +571,9 @@ def test_absurd_unit_metadata_and_aggregate_energy_do_not_publish(
     assert OfficialScheduleMapping.objects.count() == 0
     provider.name = "Confirmed unit"
     mapping = configure(site, provider, units=(FIRST, SECOND))
+    provider.proof = PublicationProof(
+        "dpp_first_version", DAY, "unbounded", ((31, 841, 1), (31, 842, 1))
+    )
     provider.values = {FIRST.uevcb_id: Decimal("500000000"), SECOND.uevcb_id: Decimal("500000000")}
     with pytest.raises(EpiasError, match="invalid_epias_energy"):
         collect_official_schedule(mapping.pk, DAY, client=provider)

@@ -302,3 +302,107 @@ def test_withheld_day_recheck_upgrade_and_newer_withheld_override(
     assert OfficialScheduleSnapshot.objects.count() == 1
     for i, n in enumerate((0, 0, 24, 0)):
         assert len(official_schedule_hours(plant, *bounds, known_by=NOW + i * HOUR)) == n
+
+
+def test_published_evidence_is_immutable_and_hidden_while_availability_is_pending(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    from django.db import IntegrityError
+
+    from pyracast.metering.models import ScheduleKnowledge
+    from pyracast.metering.official_schedule_knowledge import (
+        publish_official_schedule_availability,
+        reconcile_official_schedule_availability,
+        record_knowledge,
+    )
+
+    world = plan_link_world
+    link = world.confirmed_link()
+    receipt = link.receipts.get()
+    bounds = kgup_day_bounds(FIRST_DAY)
+    original = official_schedule_hours(world.plant, *bounds)
+    assert len(original) == 24
+    with pytest.raises(IntegrityError, match="immutable"):
+        ScheduleKnowledge.objects.filter(pk=receipt.knowledge_id).update(available_at=NOW)
+    with pytest.raises(IntegrityError):
+        link.states.update(verified_units=[])
+    with pytest.raises(IntegrityError):
+        link.receipts.update(unit_evidence=[])
+    with transaction.atomic():
+        pending = record_knowledge(world.plant.pk)
+        assert pending.available_at is None
+        assert publish_official_schedule_availability(world.plant.pk) == 0
+        assert reconcile_official_schedule_availability() == 0
+        assert not official_schedule_hours(world.plant, *bounds)
+        assert official_schedule_hours(world.plant, *bounds, known_by=world.clock.now) == original
+    pending.refresh_from_db()
+    assert pending.available_at == world.clock.now
+    assert official_schedule_hours(world.plant, *bounds) == original
+    assert publish_official_schedule_availability(world.plant.pk) == 0
+    assert publish_official_schedule_availability(-1) == 0
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_attestation_must_name_this_product_date_and_every_page(
+    setup: tuple[System, Plant, JobProvider],
+    configured: bool,
+) -> None:
+    from pyracast.epias import PublicationProof, kgup_page_digest
+    from pyracast.metering.official_schedule_publication import (
+        CoherentPlan,
+        PlanPublication,
+        WithheldPlan,
+        validated_plan_publication,
+    )
+    from pyracast.metering.official_schedules import read_official_schedule
+
+    system, plant, provider = setup
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY,
+        ends_before=None,
+        units=[UNIT],
+        client=provider,
+    )
+    read = read_official_schedule(mapping, TODAY, provider, None)
+    (day,) = read.days
+    (first,) = day.pages
+    pages = tuple(
+        replace(first, number=i + 1, size=12, hours=hours, content_sha256=kgup_page_digest(hours))
+        for i, hours in enumerate((day.hours[:12], day.hours[12:]))
+    )
+    proof = PublicationProof("dpp_first_version", TODAY, "edition", ((31, 841, 2),))
+    complete = replace(day, pages=pages, publication_proof=proof)
+
+    def validate(*days: OfficialKgupDay) -> PlanPublication:
+        return validated_plan_publication(
+            replace(read, days=days), plant.current_configuration if configured else None
+        )
+
+    assert isinstance(validate(complete), CoherentPlan)
+    for invalid in (
+        replace(proof, edition=" "),
+        replace(proof, edition="x" * 129),
+        replace(proof, product="other"),
+        replace(proof, target_date=TODAY - timedelta(days=1)),
+        replace(proof, unit_pages=((31, 841, 1),)),
+    ):
+        assert isinstance(validate(replace(complete, publication_proof=invalid)), WithheldPlan)
+    for malformed in (
+        replace(complete, pages=()),
+        replace(complete, pages=pages[::-1]),
+        replace(complete, pages=(replace(pages[0], content_sha256="f" * 64), pages[1])),
+        replace(complete, pages=(replace(pages[0], size=16), pages[1])),
+        replace(complete, retrieved_at=NOW + HOUR),
+        replace(
+            complete, pages=(replace(pages[0], retrieved_at=NOW.replace(tzinfo=None)), pages[1])
+        ),
+    ):
+        with pytest.raises(EpiasError, match="invalid_epias_pagination"):
+            validate(malformed)
+    for missing in ((), (replace(complete, hours=()),)):
+        with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+            validate(*missing)
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_mapping"):
+        validated_plan_publication(replace(read, dated_units=()), None)

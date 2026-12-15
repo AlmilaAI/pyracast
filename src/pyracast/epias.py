@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from hashlib import sha256
 from math import isfinite
 from threading import Lock
 from typing import Literal, NoReturn, Protocol
@@ -234,12 +235,40 @@ class OfficialKgupHour:
 
 
 @dataclass(frozen=True)
+class OfficialKgupPage:
+    number: int
+    size: int
+    total: int
+    retrieved_at: datetime
+    hours: tuple[OfficialKgupHour, ...]
+    content_sha256: str
+
+
+def kgup_items(hours: tuple[OfficialKgupHour, ...]) -> list[list[str]]:
+    return [[hour.interval_start.isoformat(), format(hour.planned_mwh, ".6f")] for hour in hours]
+
+
+def kgup_page_digest(hours: tuple[OfficialKgupHour, ...]) -> str:
+    return sha256(json.dumps(kgup_items(hours), separators=(",", ":")).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class PublicationProof:
+    product: str
+    target_date: date
+    edition: str
+    unit_pages: tuple[tuple[int, int, int], ...]
+
+
+@dataclass(frozen=True)
 class OfficialKgupDay:
     organization_id: int
     uevcb_id: int
     target_date: date
     retrieved_at: datetime
     hours: tuple[OfficialKgupHour, ...]
+    pages: tuple[OfficialKgupPage, ...]
+    publication_proof: PublicationProof | None = None
 
 
 def kgup_day_bounds(target_date: date) -> tuple[datetime, datetime]:
@@ -434,13 +463,18 @@ def _hours_between(start: datetime, stop: datetime) -> int:
 
 
 def _kgup_day(
-    pages: Iterable[list[object]], organization_id: int, uevcb_id: int, target_date: date
+    pages: Iterable[tuple[int, int, int, datetime, list[object]]],
+    organization_id: int,
+    uevcb_id: int,
+    target_date: date,
 ) -> OfficialKgupDay:
     expected = _hours_between(*kgup_day_bounds(target_date))
     hours: dict[datetime, OfficialKgupHour] = {}
     presence = _TolerantKeyPresence(EpiasCall.PLAN)
     seen = 0
-    for items in pages:
+    evidence = []
+    for number, size, total, received, items in pages:
+        members = []
         with _answer(EpiasCall.PLAN):
             for item in items:
                 row = _object(item)
@@ -450,6 +484,11 @@ def _kgup_day(
                     if hour.interval_start in hours:
                         raise EpiasError("duplicate_epias_timestamps")
                     hours[hour.interval_start] = hour
+                    members.append(hour)
+        ordered = tuple(sorted(members, key=lambda row: row.interval_start))
+        evidence.append(
+            OfficialKgupPage(number, size, total, received, ordered, kgup_page_digest(ordered))
+        )
         seen += len(items)
     with _answer(EpiasCall.PLAN):
         presence.require_each_key()
@@ -459,8 +498,9 @@ def _kgup_day(
         organization_id,
         uevcb_id,
         target_date,
-        datetime.now(UTC),
+        max(page.retrieved_at for page in evidence) if evidence else datetime.now(UTC),
         tuple(hours[stamp] for stamp in sorted(hours)),
+        tuple(evidence),
     )
 
 
@@ -750,7 +790,7 @@ class EpiasClient:
 
     def _plan_pages(
         self, body: dict[str, object], expected: int, deadline: float | None
-    ) -> Iterator[list[object]]:
+    ) -> Iterator[tuple[int, int, int, datetime, list[object]]]:
         seen = 0
         number = 1
         total: int | None = None
@@ -776,7 +816,7 @@ class EpiasClient:
                 ):
                     raise EpiasError("invalid_epias_pagination")
             total = count
-            yield items
+            yield number, self._page_size, count, datetime.now(UTC), items
             seen += len(items)
             if seen == total:
                 return

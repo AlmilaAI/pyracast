@@ -33,7 +33,7 @@ from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.official_schedule import automatic_mapping
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import manual_mapping
 from tests.support.plant_operations import make_plant
 
@@ -268,9 +268,7 @@ def store_realtime_day(connection: EpiasConnection, day: date, value: str = VALU
 
 
 def store_plan_day(mapping: OfficialScheduleMapping, day: date) -> None:
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping, target_date=day, retrieved_at=NOW, content_sha256="0" * 64
-    )
+    snapshot = stored_snapshot(mapping, day, NOW, digest="0" * 64)
     OfficialScheduleHour.objects.bulk_create(
         OfficialScheduleHour(snapshot=snapshot, interval_start=stamp, planned_mwh=Decimal(VALUE))
         for stamp in day_hours(day)
