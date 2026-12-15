@@ -24,7 +24,8 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Market hours follow Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)). Settlement arrives next month.
   An empty answer means unpublished.
 - Nightly jobs retry half-hourly until 09:00 region-local. The final attempt starts at 08:55 or later
-  after a pause or lost lease, leaving one dispatch cycle. In-flight answers still store.
+  after a pause or lost lease. Losing a lease before sending keeps the scheduled retry.
+  In-flight answers still store.
 - Ordinary collection records sends before transmission and commits the validated whole day or month
   with permit settlement. A separate commit marks availability. Reconciliation recovers missing marks
   and unfinished plant updates without another request. Binning, erasure or changed authority cannot
@@ -45,7 +46,7 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Schema failures create no edition. Values above ten times the dated ceiling block the plant update.
   Both raise `market_response_changed` until success or a day after failure. Transport errors,
   unreadable JSON and unpublished periods keep their own retry rules.
-  A directory lookup never clears a resolved settlement ID.
+  Only a matching verified proposal attests the code on a request. Directory retries cannot date a match.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;

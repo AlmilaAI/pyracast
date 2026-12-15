@@ -16,7 +16,7 @@ from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, log_failure
+from pyracast.background.failures import BACK_OFF, isolate, log_failure
 from pyracast.background.lease import RELEASED, held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
@@ -216,9 +216,21 @@ def _owns(job: EpiasCollectionJob, lease: EpiasLease, now: datetime) -> bool:
     return owns(job, lease.token, EpiasJobStatus.RUNNING, now)
 
 
-def _fail_private_job(job: EpiasCollectionJob, receipt: MeterReceipt) -> None:
+def _fail_private_job(
+    job: EpiasCollectionJob, receipt: MeterReceipt, completed_at: datetime
+) -> None:
     now = receipt.recorded_at
     job.last_call, job.last_call_status = receipt.call_name, receipt.call_status
+    if receipt.error_code == "market_request_cancelled":
+        # Claim already reserved the next start, including the last turn before cutoff.
+        _schedule_retry(job, completed_at, max(job.available_at, completed_at))
+        if job.status == EpiasJobStatus.FAILED:
+            job.last_error = (
+                EpiasJobError.RETRY_WINDOW_EXPIRED
+                if job.retry_until is not None and job.available_at >= job.retry_until
+                else EpiasJobError.ATTEMPTS_EXHAUSTED
+            )
+        return
     job.last_error = EpiasJobError.PROVIDER_FAILURE
     cause = EpiasError(
         receipt.error_code,
@@ -378,7 +390,7 @@ def _complete(lease: EpiasLease, receipt: MeterReceipt, now: datetime) -> bool:
 
                     request_preparation([job.plant_id], now)
         else:
-            _fail_private_job(job, receipt)
+            _fail_private_job(job, receipt, now)
         job.active_meter_request = None
         release(job)
         job.save()
@@ -403,9 +415,19 @@ def _claim_private_recovery(job_id: int, now: datetime) -> tuple[EpiasLease, Met
 
 def reconcile_completed_meter_jobs(now: datetime) -> None:
     pending = EpiasCollectionJob.objects.filter(pending_completion(now)).order_by("pk")
-    for job_id in pending.values_list("pk", flat=True):
+
+    def recover(job_id: int) -> None:
         if recovery := _claim_private_recovery(job_id, now):
             _complete(*recovery, now)
+
+    isolate(
+        pending.values_list("pk", flat=True),
+        recover,
+        logger=logger,
+        event="meter_job_recovery_failed",
+        name=str,
+        back_off=lambda _: None,
+    )
 
 
 def _apply_private_projection(

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import re
 import uuid
 from collections import Counter
@@ -14,6 +15,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import lock_platform_operator
 from pyracast.background.clock import Clock
+from pyracast.background.failures import isolate
 from pyracast.epias import (
     BASE_URL,
     READ_KEYS,
@@ -55,6 +57,7 @@ from pyracast.metering.models import (
 from pyracast.plants.models import Plant
 from pyracast.plants.preparation import request_preparation
 
+logger = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
 INVALID_ANSWERS = (
     "invalid_epias_json",
@@ -78,7 +81,7 @@ RECEIPT_CODES = frozenset(
 
 def _directory_match(job: EpiasCollectionJob) -> datetime | None:
     link = job.connection
-    proposal = PlantCodeProposal.objects.filter(
+    matches = PlantCodeProposal.objects.filter(
         plant_id=job.plant_id,
         resolution=ProposalResolution.CONNECTED,
         connected_revision=job.connection_revision,
@@ -86,15 +89,11 @@ def _directory_match(job: EpiasCollectionJob) -> datetime | None:
         eic=link.eic,
         provider_plant_id=link.provider_plant_id,
         looked_up_at__isnull=False,
-    ).first()
-    if job.source_kind == EpiasSourceKind.REALTIME_GENERATION:
-        return proposal.looked_up_at if proposal else None
-    if proposal and proposal.settlement_plant_id == link.settlement_plant_id:
-        return proposal.looked_up_at
-    # Connecting stamps settlement_checked_at even for a carried identifier.
-    if link.settlement_checked_at and link.settlement_checked_at > link.updated_at:
-        return link.settlement_checked_at
-    return None
+    )
+    if job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
+        # A failed lookup also writes settlement_checked_at to schedule the next check.
+        matches = matches.filter(settlement_plant_id=link.settlement_plant_id)
+    return matches.order_by("-looked_up_at").values_list("looked_up_at", flat=True).first()
 
 
 def bind_request(job: EpiasCollectionJob, now: datetime) -> MeterRequest:
@@ -344,8 +343,14 @@ def reconcile_pending_meter_publications(now: datetime) -> None:
         .order_by("edition_id", "pk")
         .distinct("edition_id")
     )
-    for edition_id, receipt_id in pending.values_list("edition_id", "pk"):
-        publish_meter_edition(edition_id, receipt_id, now)
+    isolate(
+        pending.values_list("edition_id", "pk"),
+        lambda row: publish_meter_edition(row[0], row[1], now),
+        logger=logger,
+        event="meter_publication_failed",
+        name=lambda row: str(row[0]),
+        back_off=lambda _: None,
+    )
 
 
 def period_data(receipt: MeterReceipt, plant: EpiasPlant) -> EpiasDay:

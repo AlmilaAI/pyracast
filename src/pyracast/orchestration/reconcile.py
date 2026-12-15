@@ -13,12 +13,16 @@ from pyracast.method_forecasts.weather_history_reconcile import (
 
 
 def reconcile(now: datetime) -> PhaseOutcome:
-    reconcile_pending_meter_publications(now)
-    reconcile_completed_meter_jobs(now)
     reconcile_weather_availability()
     sweep_expired_weather_claims()
     failures = 0
-    for step in (reconcile_method_facts, reconcile_weather_history, reconcile_retrospective):
+    for step in (
+        reconcile_pending_meter_publications,
+        reconcile_completed_meter_jobs,
+        reconcile_method_facts,
+        reconcile_weather_history,
+        reconcile_retrospective,
+    ):
         try:
             step(now)
         except ItemsFailedError as error:
