@@ -4,6 +4,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { useCodeLabel } from "@/ui/vocabulary";
 import { headToHead, type ComparisonDayData } from "./comparison-figures";
 import { DayScores } from "./comparison-scores";
+import { ForecastBasisLine } from "./panel/forecast-basis";
 import { HourlyComparison } from "./hourly-comparison";
 
 type DayNavigation = {
@@ -102,6 +103,12 @@ export function ComparisonDay({
                     </time>
                 )}
             </div>
+            <ForecastBasisLine basis={day.forecast_basis} />
+            {plan?.forecast_basis &&
+                JSON.stringify(plan.forecast_basis) !==
+                    JSON.stringify(day.forecast_basis) && (
+                    <ForecastBasisLine basis={plan.forecast_basis} plan />
+                )}
             {productionNotice && <p className="fine">{productionNotice}</p>}
             {showScores &&
                 plan?.measurement_basis_matches &&

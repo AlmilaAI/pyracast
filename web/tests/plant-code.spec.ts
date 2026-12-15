@@ -1061,11 +1061,13 @@ test("background refresh from code A to code B closes remove confirmation and re
     }
 
     await removeButton.click();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
 
     await refresh();
     await expect(confirmText).toBeVisible();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
 
     mock.setState(connectedB);
     await refresh();
@@ -1144,7 +1146,8 @@ test("background refresh restores panel focus only when dismissed remove confirm
     }
 
     await removeButton.click();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
     await outsideButton.focus();
     await expect(outsideButton).toBeFocused();
 
@@ -1154,7 +1157,8 @@ test("background refresh restores panel focus only when dismissed remove confirm
     await expect(outsideButton).toBeFocused();
 
     await removeButton.click();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
     mock.setState(codeState("v3"));
     await refresh();
     await expect(confirmText).toHaveCount(0);

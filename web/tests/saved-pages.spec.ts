@@ -1882,6 +1882,9 @@ if (workerState === "figures")
 
             test("shows the days of a days-read answer as the backend emits them", async () => {
                 const answer: DaysAnswer = {
+                    workspace_name: "Solar Co",
+                    tenant_id: KEY.tenant,
+                    region_id: KEY.site,
                     plant_id: KEY.plant,
                     name: "North field",
                     today: "2026-11-11",
@@ -1896,6 +1899,8 @@ if (workerState === "figures")
                             unavailable_reason: null,
                             issue: forecastIssue,
                             rule: "latest",
+                            forecast_basis: null,
+                            assumed_state: null,
                             total_mwh: 1.5,
                             partial: false,
                             affected: null,
@@ -2827,4 +2832,41 @@ test("a saved forecast names the workspace and its measured history", async () =
         );
         expect(body.match(/90(?:\s|&nbsp;)*MWp/g)).toHaveLength(1);
     }
+});
+
+test("a saved partial outage distinguishes working panels and omits unknown history", async () => {
+    const date = "2026-11-11";
+    const day = forecastDay(date, {
+        assumed_state: {
+            panels_mwp: 0.4,
+            whole_plant: false,
+            station_count: 2,
+            stations_in_service: 1,
+            since: "2026-11-01",
+        },
+        forecast_basis: {
+            panel_capacity_mwp: 0.8,
+            limit_mw: 0.6,
+            limit_kind: "export_limit",
+            measurement_basis: "net_export",
+            history_from: "2026-11-10",
+            history_through: null,
+            meter_days: null,
+        },
+    });
+    const body = await savedPage(
+        plantAddress("forecast", date),
+        copy({
+            plants: [plant({ displayUnits: unlicensed800KwUnits })],
+            days: [day],
+        }),
+    );
+    expect(body).toContain("400 kWp of panel capacity in service");
+    expect(body).toContain(
+        "1 of 2 inverter stations in service since November 1, 2026",
+    );
+    expect(body).toContain("Panel capacity: 800 kWp");
+    expect(body).toContain("Grid export limit: 600 kW");
+    expect(body).toContain("History from: November 10, 2026");
+    expect(body).not.toContain("measured days");
 });

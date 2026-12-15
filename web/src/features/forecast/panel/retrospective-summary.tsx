@@ -4,6 +4,7 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
+import { ForecastBasisLine } from "./forecast-basis";
 import { DayFigureNotice, DayTotal } from "./day-total";
 import { dayFigure, type RetrospectiveValue } from "./model";
 
@@ -27,6 +28,10 @@ export function RetrospectiveSummary({
                     <h2>{t("model_forecast")}</h2>
                     <p className="fine">{format.day(date)}</p>
                     <p className="fine">{t("model_forecast_basis")}</p>
+                    <ForecastBasisLine
+                        basis={value.forecast_basis}
+                        state={value.assumed_state}
+                    />
                 </div>
                 <div className="button-group">
                     <CsvDownload
@@ -37,6 +42,7 @@ export function RetrospectiveSummary({
                                 date,
                                 rows,
                                 t("model_forecast_file"),
+                                value.forecast_basis,
                             )
                         }
                     />

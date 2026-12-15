@@ -1,6 +1,13 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+    createContext,
+    useContext,
+    useEffect,
+    useState,
+    type ReactNode,
+} from "react";
+import { BinEntry, useTrash } from "./bin";
 import { api } from "@/lib/api/client";
 import { useRefresh } from "@/lib/api/query";
 import { AsyncButton } from "@/ui/form";
@@ -53,7 +60,22 @@ export function DeletedNotice({ tenant }: { tenant: number }) {
     const t = useTranslations("RecycleBin");
     const refresh = useRefresh();
     const { outcome, set } = useContext(RecentDeletion);
-    if (outcome.kind === "none" || outcome.tenant !== tenant) return null;
+    const deleted = outcome.kind === "deleted" && outcome.tenant === tenant;
+    const { regions: trash, workspace, plantLabel } = useTrash(tenant, deleted);
+    const rows = trash.data?.results;
+    const row = deleted
+        ? rows?.find((item) => item.id === outcome.region)
+        : undefined;
+    const gone = deleted && trash.answered && !!rows && !trash.error && !row;
+    useEffect(() => {
+        if (gone) set({ kind: "none" });
+    }, [gone, set]);
+    if (outcome.kind === "none" || outcome.tenant !== tenant || gone)
+        return null;
+    const plant = plantLabel(
+        rows ?? [],
+        row ?? { id: outcome.region, plant_name: outcome.name },
+    );
     const dismiss = (
         <button
             className="text-button"
@@ -65,30 +87,43 @@ export function DeletedNotice({ tenant }: { tenant: number }) {
     );
     if (outcome.kind === "restored")
         return (
-            <div className="notice">
-                <p role="status">{t("restored", { name: outcome.name })}</p>
+            <div className="notice" style={{ overflowWrap: "anywhere" }}>
+                <p role="status">{t("restored", { plant, workspace })}</p>
                 {dismiss}
             </div>
         );
     // The status holds only the sentence, so the Undo button's failure alert is not inside it.
     return (
-        <div className="notice">
-            <p role="status">{t("movedToBin", { name: outcome.name })}</p>
+        <div className="notice" style={{ overflowWrap: "anywhere" }}>
+            <BinEntry
+                plant={plant}
+                workspace={workspace}
+                deadline={row?.purge_after}
+            />
+            {row?.restore_blocker && (
+                <p role="alert">{t(`blockers.${row.restore_blocker}`)}</p>
+            )}
+            {trash.error && <p role="alert">{trash.error}</p>}
             <div className="button-group">
                 <AsyncButton
+                    key={row?.restore_blocker ?? "undo"}
                     variant="secondary"
+                    disabled={!row || !!row.restore_blocker || !!trash.error}
                     onClick={async () => {
-                        await api.post(
-                            "/api/tenants/{tenant_id}/regions/{region_id}/restore/",
-                            {
-                                path: {
-                                    tenant_id: tenant,
-                                    region_id: outcome.region,
+                        try {
+                            await api.post(
+                                "/api/tenants/{tenant_id}/regions/{region_id}/restore/",
+                                {
+                                    path: {
+                                        tenant_id: tenant,
+                                        region_id: outcome.region,
+                                    },
                                 },
-                            },
-                        );
-                        await refresh.workspace(tenant);
-                        set({ ...outcome, kind: "restored" });
+                            );
+                            set({ ...outcome, kind: "restored", name: plant });
+                        } finally {
+                            await refresh.workspace(tenant);
+                        }
                     }}
                 >
                     {t("undo")}

@@ -1448,3 +1448,73 @@ test("forecast and comparison explain the issued basis and identify a fallback d
         }
     }
 });
+
+test("a stopped whole plant shows capacity once and the earlier plan has its own limit", async ({
+    page,
+}) => {
+    const { routeHourlyForecast } = await import("./support/forecast-series");
+    const basis = {
+        panel_capacity_mwp: 90,
+        limit_mw: 70,
+        limit_kind: "inverter_capacity" as const,
+        measurement_basis: "ac_generation" as const,
+        history_from: "2025-01-01",
+        history_through: null,
+        meter_days: null,
+        simulated: false,
+        configuration_assumed: null,
+    };
+    const data = comparisonWithPlan(1);
+    await mockHourlyComparison(page, "en", "admin", () => ({
+        ...data,
+        days: data.days.map((day) => ({
+            ...day,
+            forecast_basis: basis,
+            plan_comparison: day.plan_comparison && {
+                ...day.plan_comparison,
+                forecast_basis: { ...basis, limit_mw: 65 },
+            },
+        })),
+    }));
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
+    );
+    await expect(
+        page.getByText(/Plan comparison forecast:.*Inverter capacity: 65\s*MW/),
+    ).toBeVisible();
+    const forecast = publishedForecast(60);
+    await routeHourlyForecast(page, () => ({
+        ...forecast,
+        forecast_basis: basis,
+        assumed_state: {
+            panels_mwp: 90,
+            whole_plant: true,
+            station_count: 1,
+            stations_in_service: 1,
+            since: "2026-09-01",
+        },
+        outage_scenario: {
+            status: "estimated",
+            incidents: [],
+            result: {
+                ...forecast.result,
+                energy_mwh: 0,
+                intervals: forecast.result!.intervals!.map((row) => ({
+                    ...row,
+                    mean_power_mw: 0,
+                    energy_mwh: 0,
+                })),
+            },
+        },
+    }));
+    await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+    await expect(
+        page.getByText(/Apart from the recorded full outage:.*90\s*MWp/),
+    ).toBeVisible();
+    await expect(
+        page.getByText(/Inverter capacity: 70\s*MW.*History from:/),
+    ).toBeVisible();
+    expect(
+        (await page.locator("main").innerText()).match(/90\s*MWp/g),
+    ).toHaveLength(1);
+});

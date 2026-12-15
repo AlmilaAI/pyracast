@@ -242,18 +242,26 @@ test("an issued forecast uses its update time in the CSV filename", async ({
         .click();
     const file = await download;
     expect(file.suggestedFilename()).toBe(
-        "pyracast-east-array-2026-11-14-20261113T2100-generation.csv",
+        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-14-20261113T2100-generation.csv",
     );
     const records = Papa.parse<Record<string, string>>(
         await readFile(await file.path(), "utf8"),
         { header: true, skipEmptyLines: true },
     );
     expect(records.meta.fields).toEqual([
+        "Workspace",
         "Plant",
         "Start",
         "End",
         "Forecast (MWh)",
         "Average power (MW)",
+        "Panel capacity (MWp)",
+        "Power limit (MW)",
+        "Limit basis",
+        "Meter point",
+        "History from",
+        "History through",
+        "Measured history days",
     ]);
     expect(records.data.map((row) => row["Forecast (MWh)"])).toEqual([
         "2",
@@ -384,6 +392,7 @@ for (const scenario of ["outage"] as const) {
             { header: true, skipEmptyLines: true },
         );
         expect(records.meta.fields).toEqual([
+            "Workspace",
             "Plant",
             "Start",
             "End",
@@ -391,6 +400,13 @@ for (const scenario of ["outage"] as const) {
             "With full outage (MWh)",
             "Average power without full outage (MW)",
             "Average power with full outage (MW)",
+            "Panel capacity (MWp)",
+            "Power limit (MW)",
+            "Limit basis",
+            "Meter point",
+            "History from",
+            "History through",
+            "Measured history days",
         ]);
         expect(records.data[0]).toMatchObject({
             "Without full outage (MWh)": "2",

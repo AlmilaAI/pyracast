@@ -89,10 +89,10 @@ test("a customer manages one plant site through the real API", async ({
         current_configuration: { id: number; revision: number };
     };
     expect(createdPlant.current_configuration.revision).toBe(1);
-    const tenantId = await page.evaluate(async () => {
+    const { id: tenantId, name: workspace } = await page.evaluate(async () => {
         const response = await fetch("/api/tenants/");
         const tenants = await response.json();
-        return tenants.results[0].id as number;
+        return tenants.results[0] as { id: number; name: string };
     });
     const plantUrl = `/api/tenants/${tenantId}/regions/${createdPlant.region_id}/plants/${createdPlant.id}/`;
     await expect(
@@ -641,7 +641,12 @@ test("a customer manages one plant site through the real API", async ({
         fullPage: true,
     });
     await page.getByRole("button", { name: "Restore Browser plant" }).click();
-    await expect(page.getByText("Browser plant restored.")).toBeVisible();
+    await expect(
+        page.getByText(
+            `Browser plant in ${workspace} (#${tenantId}) restored.`,
+            { exact: true },
+        ),
+    ).toBeVisible();
     await page
         .getByRole("navigation", { name: "Main navigation" })
         .getByRole("button", { name: "Plants", exact: true })

@@ -37,6 +37,9 @@ type Schemas = components["schemas"];
 
 const plant = {
     id: 21,
+    tenantId: 1,
+    workspaceName: "Delta",
+    regionId: 11,
     name: "Doğu: array",
     timezone: "Europe/Istanbul",
     displayUnits: defaultDisplayUnits,
@@ -88,25 +91,47 @@ for (const language of ["en", "tr"] as const) {
             expect(rows[0]).toEqual(
                 tr
                     ? [
+                          "Çalışma alanı",
                           "Santral",
                           "Başlangıç",
                           "Bitiş",
                           "Model tahmini (MWh)",
                           "Ortalama güç (MW)",
+                          "Panel kurulu gücü (MWp)",
+                          "Güç sınırı (MW)",
+                          "Sınır kaynağı",
+                          "Ölçüm noktası",
+                          "Geçmiş başlangıcı",
+                          "Geçmiş sonu",
+                          "Ölçümlü geçmiş günü",
+                          "Ayarlar varsayıldı",
                       ]
                     : [
+                          "Workspace",
                           "Plant",
                           "Start",
                           "End",
                           "Model forecast (MWh)",
                           "Average power (MW)",
+                          "Panel capacity (MWp)",
+                          "Power limit (MW)",
+                          "Limit basis",
+                          "Meter point",
+                          "History from",
+                          "History through",
+                          "Measured history days",
+                          "Settings assumed",
                       ],
             );
             expect(rows).toHaveLength(4);
-            expect(rows[1]!.slice(3)).toEqual(["10", "10"]);
-            expect(rows[2]!.slice(3)).toEqual(["", ""]);
+            expect(rows[1]!.slice(4)).toEqual([
+                "10",
+                "10",
+                ...Array(8).fill(""),
+            ]);
+            expect(rows[2]!.slice(4)).toEqual(Array(10).fill(""));
             expect(file.suggestedFilename()).toBe(
-                `pyracast-east-array-${retrospectiveDate}-${tr ? "model-tahmini" : "model-forecast"}.csv`,
+                `pyracast-w1-sunfield-energy-p11-east-array-${retrospectiveDate}-${tr ? "model-tahmini" : "model-forecast"}.csv`,
             );
         },
     );
@@ -134,29 +159,47 @@ for (const language of ["en", "tr"] as const) {
             expect(rows).toEqual([
                 tr
                     ? [
+                          "Çalışma alanı",
                           "Santral",
                           "Başlangıç",
                           "Bitiş",
                           "Tahmin (MWh)",
                           "Ortalama güç (MW)",
+                          "Panel kurulu gücü (MWp)",
+                          "Güç sınırı (MW)",
+                          "Sınır kaynağı",
+                          "Ölçüm noktası",
+                          "Geçmiş başlangıcı",
+                          "Geçmiş sonu",
+                          "Ölçümlü geçmiş günü",
                       ]
                     : [
+                          "Workspace",
                           "Plant",
                           "Start",
                           "End",
                           "Forecast (MWh)",
                           "Average power (MW)",
+                          "Panel capacity (MWp)",
+                          "Power limit (MW)",
+                          "Limit basis",
+                          "Meter point",
+                          "History from",
+                          "History through",
+                          "Measured history days",
                       ],
                 [
-                    "East array",
+                    "Sunfield Energy (#1)",
+                    "East array (#11)",
                     "2026-11-11T09:00:00+03:00",
                     "2026-11-11T10:00:00+03:00",
                     "12",
                     "12",
+                    ...Array(7).fill(""),
                 ],
             ]);
             expect(file.suggestedFilename()).toBe(
-                `pyracast-east-array-2026-11-11-20261110T0900-${tr ? "uretim" : "generation"}.csv`,
+                `pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0900-${tr ? "uretim" : "generation"}.csv`,
             );
         },
     );
@@ -592,21 +635,25 @@ test("the generation file names its columns as the values table does, without qu
         scenario: null,
         file: "generation",
     });
-    expect(file.filename).toBe("pyracast-dogu-array-2026-11-12-generation.csv");
+    expect(file.filename).toBe(
+        "pyracast-w1-delta-p11-dogu-array-2026-11-12-generation.csv",
+    );
     expect
         .soft(lines(file).slice(0, 2))
         .toEqual([
-            '"Plant","Start","End","Forecast (MWh)","Average power (MW)"',
-            '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
+            '"Workspace","Plant","Start","End","Forecast (MWh)","Average power (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
+            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2,,,,,,,',
         ]);
     const turkish = forecastExport(plant, forecast, [forecastRow], {
         scenario: null,
         file: "uretim",
     });
-    expect(turkish.filename).toBe("pyracast-dogu-array-2026-11-12-uretim.csv");
+    expect(turkish.filename).toBe(
+        "pyracast-w1-delta-p11-dogu-array-2026-11-12-uretim.csv",
+    );
     expect(lines(turkish, "tr").slice(0, 2)).toEqual([
-        '"Santral","Başlangıç","Bitiş","Tahmin (MWh)","Ortalama güç (MW)"',
-        '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2',
+        '"Çalışma alanı","Santral","Başlangıç","Bitiş","Tahmin (MWh)","Ortalama güç (MW)","Panel kurulu gücü (MWp)","Güç sınırı (MW)","Sınır kaynağı","Ölçüm noktası","Geçmiş başlangıcı","Geçmiş sonu","Ölçümlü geçmiş günü"',
+        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2,,,,,,,',
     ]);
 });
 
@@ -634,12 +681,12 @@ test("the generation file with an outage of unknown effect holds both figures wi
     expect
         .soft(outageFile("en"))
         .toEqual([
-            '"Plant","Start","End","Without outage (MWh)","With outage (MWh)","Average power without outage (MW)","Average power with outage (MW)"',
-            '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+            '"Workspace","Plant","Start","End","Without outage (MWh)","With outage (MWh)","Average power without outage (MW)","Average power with outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
+            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
         ]);
     expect(outageFile("tr")).toEqual([
-        '"Santral","Başlangıç","Bitiş","Kesinti olmadan (MWh)","Kesinti dahil (MWh)","Kesinti olmadan ortalama güç (MW)","Kesinti dahil ortalama güç (MW)"',
-        '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+        '"Çalışma alanı","Santral","Başlangıç","Bitiş","Kesinti olmadan (MWh)","Kesinti dahil (MWh)","Kesinti olmadan ortalama güç (MW)","Kesinti dahil ortalama güç (MW)","Panel kurulu gücü (MWp)","Güç sınırı (MW)","Sınır kaynağı","Ölçüm noktası","Geçmiş başlangıcı","Geçmiş sonu","Ölçümlü geçmiş günü"',
+        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
     ]);
 });
 
@@ -654,12 +701,12 @@ test("the generation file with a declared full outage names the full outage in i
     expect
         .soft(outageFile("en"))
         .toEqual([
-            '"Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)"',
-            '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+            '"Workspace","Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
+            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
         ]);
     expect(outageFile("tr")).toEqual([
-        '"Santral","Başlangıç","Bitiş","Tam kesinti olmadan (MWh)","Tam kesinti dahil (MWh)","Tam kesinti olmadan ortalama güç (MW)","Tam kesinti dahil ortalama güç (MW)"',
-        '"Doğu: array","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0',
+        '"Çalışma alanı","Santral","Başlangıç","Bitiş","Tam kesinti olmadan (MWh)","Tam kesinti dahil (MWh)","Tam kesinti olmadan ortalama güç (MW)","Tam kesinti dahil ortalama güç (MW)","Panel kurulu gücü (MWp)","Güç sınırı (MW)","Sınır kaynağı","Ölçüm noktası","Geçmiş başlangıcı","Geçmiş sonu","Ölçümlü geçmiş günü"',
+        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
     ]);
 });
 
@@ -672,10 +719,12 @@ test("forecast file names keep the date and kind for the longest plant name and 
         }).filename;
     const generation = file(longest);
     expect(generation).toMatch(
-        /^pyracast-gunes[a-z-]*[a-z]-2026-11-14-generation\.csv$/,
+        /^pyracast-w1-delta-p11-gunes-gunes-gunes-gunes-2026-11-14-generation\.csv$/,
     );
-    expect(generation).toHaveLength(154);
-    expect(file("東京")).toBe("pyracast-plant-2026-11-14-generation.csv");
+    expect(generation).toHaveLength(71);
+    expect(file("東京")).toBe(
+        "pyracast-w1-delta-p11-plant-2026-11-14-generation.csv",
+    );
 });
 
 test("the technical details file names the location and technical details as the screens do", () => {
@@ -862,4 +911,43 @@ test("both forecast downloads distinguish equal and unsafe names across language
             }
         }
     }
+});
+
+test("a small forecast uses local fallback names and scales its limit and panels", () => {
+    const file = forecastExport(
+        {
+            ...plant,
+            workspaceName: "\u202e",
+            name: "\u0001",
+            displayUnits: unlicensed800KwUnits,
+        },
+        {
+            date: methodDate,
+            forecast_basis: {
+                panel_capacity_mwp: 0.8,
+                limit_mw: 0.6,
+                limit_kind: "inverter_capacity",
+                measurement_basis: "ac_generation",
+                history_from: null,
+                history_through: null,
+                meter_days: null,
+                simulated: false,
+                configuration_assumed: null,
+            },
+        },
+        [forecastRow],
+        { scenario: null, file: "uretim" },
+    );
+    const [header, row] = Papa.parse<string[]>(written(file, "tr")).data;
+    expect(header).toContain("Güç sınırı (kW)");
+    expect(row?.slice(0, 2)).toEqual(["Çalışma alanı (#1)", "Santral (#11)"]);
+    expect(row?.slice(-7)).toEqual([
+        "800",
+        "600",
+        "İnverter gücü",
+        "İnverter çıkışındaki üretim",
+        "",
+        "",
+        "",
+    ]);
 });

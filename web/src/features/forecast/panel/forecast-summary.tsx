@@ -5,7 +5,7 @@ import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { usePlantUnits } from "@/ui/plant-units";
+import { ForecastBasisLine } from "./forecast-basis";
 import { Notice } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
@@ -39,40 +39,6 @@ export function ForecastHeading({
             </div>
             {actions}
         </div>
-    );
-}
-
-function AssumedPlantState({
-    state,
-    stopped,
-}: {
-    state: NonNullable<Forecast["assumed_state"]>;
-    stopped: boolean;
-}) {
-    const format = useFormat();
-    const t = useTranslations("Forecast");
-    const panels = format.panelPower(state.panels_mwp, usePlantUnits());
-    const count = state.station_count;
-    const working = state.stations_in_service;
-    const whole = state.whole_plant && !stopped;
-    const detail =
-        count == null || working == null
-            ? t(whole ? "wholePanels" : "panelsInService", { panels })
-            : t(whole ? "wholeWithStations" : "inServiceWithStations", {
-                  count,
-                  working,
-                  panels,
-              });
-    const description = state.since
-        ? t("stateSince", {
-              state: detail,
-              day: format.day(state.since).replaceAll(" ", "\u00a0"),
-          })
-        : detail;
-    return (
-        <p className="fine">
-            {t(stopped ? "apartFromOutage" : "assumes", { state: description })}
-        </p>
     );
 }
 
@@ -127,12 +93,11 @@ export function ForecastSummary({
                         })}
                     </p>
                 )}
-                {forecast.assumed_state && (
-                    <AssumedPlantState
-                        state={forecast.assumed_state}
-                        stopped={scenario?.status === "estimated"}
-                    />
-                )}
+                <ForecastBasisLine
+                    basis={forecast.forecast_basis}
+                    state={forecast.assumed_state}
+                    stopped={scenario?.status === "estimated"}
+                />
             </ForecastHeading>
             {scenario?.status === "unknown_impact" && (
                 <Notice>

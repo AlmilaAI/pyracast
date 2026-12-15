@@ -32,7 +32,14 @@
         "wholeWithStations": "santralin tamamı devrede ({count} inverter istasyonu, {panels} panel gücü)",
         "wholePanels": "santralin tamamı devrede ({panels} panel gücü)",
         "inServiceWithStations": "{count} inverter istasyonundan {working} tanesi ve {panels} panel gücü devrede",
-        "panelsInService": "{panels} panel gücü devrede"
+        "panelsInService": "{panels} panel gücü devrede",
+        "basis": {
+            "panelCapacity": "Panel gücü: {panels}",
+            "settingsAssumed": "Tahmin saatinden sonra onaylanan santral ayarlarını kullanır.",
+            "planForecast": "Plan karşılaştırma tahmini: {basis}",
+            "history": "Kullanılan geçmiş",
+            "measured": "{count} ölçümlü gün"
+        }
     },
     "ForecastIntervals": {
         "model_forecast": "Model tahmini",

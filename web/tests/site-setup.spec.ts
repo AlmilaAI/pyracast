@@ -863,9 +863,11 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Old plant is in the recycle bin",
+        name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
     });
-    await expect(offer).toContainText("Restore it to keep its saved data");
+    await expect(offer).toContainText(
+        "Restore it to keep its settings, production history and forecast history",
+    );
     await expect(
         offer.getByRole("button", { name: "Restore Old plant" }),
     ).toBeFocused();
@@ -874,7 +876,9 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page
-        .getByRole("group", { name: "Old plant is in the recycle bin" })
+        .getByRole("group", {
+            name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
+        })
         .getByRole("button", { name: "Restore Old plant" })
         .click();
     await expect(page).toHaveURL("/app/w/1/plants/15/forecast/");
@@ -1205,7 +1209,7 @@ test("the bin offer names the most recently deleted plant at the place and says 
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Newer plant is in the recycle bin",
+        name: "Newer plant in Sunfield Energy (#1) is in the recycle bin",
     });
     await expect(offer).toContainText(
         "1 more plant from this location is in the recycle bin.",
@@ -1832,7 +1836,7 @@ test("a failed restore in the wizard returns focus to the restore button", async
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Old plant is in the recycle bin",
+        name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
     });
     const restore = offer.getByRole("button", { name: "Restore Old plant" });
     await restore.click();

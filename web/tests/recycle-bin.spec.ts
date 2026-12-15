@@ -47,7 +47,7 @@ test("bin rows are titled with the plant name and a restored plant opens from th
     ).toBeVisible();
     await row.getByRole("button", { name: `Restore ${plant.name}` }).click();
     const notice = page.getByRole("status").filter({
-        hasText: `${plant.name} restored.`,
+        hasText: `${plant.name} in Sunfield Energy (#1) restored.`,
     });
     await expect(notice).toBeVisible();
     await notice.getByRole("button", { name: "Open plant" }).click();
@@ -96,7 +96,7 @@ test("a restored plant's row leaves the focus on the notice that opens it", asyn
         .getByRole("button", { name: `Restore ${plant.name}` })
         .press("Enter");
     const notice = page.getByRole("status").filter({
-        hasText: `${plant.name} restored.`,
+        hasText: `${plant.name} in Sunfield Energy (#1) restored.`,
     });
     await expect(notice).toBeFocused();
     await expect(
@@ -118,7 +118,7 @@ test("a failed move to the recycle bin moves the focus to its reason", async ({
         .getByRole("button", { name: "Delete plant", exact: true })
         .press("Enter");
     const confirmation = page.getByRole("region", {
-        name: "Delete plant",
+        name: "Delete East array?",
     });
     await confirmation.getByRole("button", { name: "Delete" }).press("Enter");
     await expect(confirmation.getByRole("alert")).toBeFocused();
@@ -135,7 +135,7 @@ test("cancelling the move to the recycle bin returns the focus to Delete plant",
     });
     await deletePlant.press("Enter");
     await page
-        .getByRole("region", { name: "Delete plant" })
+        .getByRole("region", { name: "Delete East array?" })
         .getByRole("button", { name: "Cancel" })
         .press("Enter");
     await expect(deletePlant).toBeFocused();
@@ -162,7 +162,7 @@ test("a failed delete keeps the confirmation open with the reason and lets the p
         .getByRole("button", { name: "Delete plant", exact: true })
         .click();
     const confirmation = page.getByRole("region", {
-        name: "Delete plant",
+        name: "Delete East array?",
     });
     const move = confirmation.getByRole("button", {
         name: "Delete",
@@ -188,14 +188,16 @@ test("undo after a delete restores the plant on the portfolio", async ({
         .click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     const notice = page.getByRole("status").filter({
-        hasText: `${plant.name} is in the recycle bin.`,
+        hasText: `${plant.name} in Sunfield Energy (#1) is in the recycle bin.`,
     });
     await expect(notice).toBeVisible();
     await expect(page.locator(".region-card")).toHaveCount(0);
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.locator(".region-card")).toHaveCount(1);
     await expect(
-        page.getByRole("status").filter({ hasText: `${plant.name} restored.` }),
+        page.getByRole("status").filter({
+            hasText: `${plant.name} in Sunfield Energy (#1) restored.`,
+        }),
     ).toBeVisible();
     expect(state.deleted).toBe(false);
 });
@@ -210,7 +212,7 @@ async function deleteFromSettings(page: Page) {
 
 const deletionNotice = (page: Page) =>
     page.getByRole("status").filter({
-        hasText: `${plant.name} is in the recycle bin.`,
+        hasText: `${plant.name} in Sunfield Energy (#1) is in the recycle bin.`,
     });
 
 test("a failed undo shows its alert outside the deletion's status", async ({

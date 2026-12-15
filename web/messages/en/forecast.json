@@ -32,7 +32,14 @@
         "wholeWithStations": "whole plant in service ({count, plural, one {# inverter station} other {# inverter stations}}, {panels} of panel capacity)",
         "wholePanels": "whole plant in service ({panels} of panel capacity)",
         "inServiceWithStations": "{working} of {count, plural, one {# inverter station} other {# inverter stations}} and {panels} of panel capacity in service",
-        "panelsInService": "{panels} of panel capacity in service"
+        "panelsInService": "{panels} of panel capacity in service",
+        "basis": {
+            "panelCapacity": "Panel capacity: {panels}",
+            "settingsAssumed": "Uses plant settings approved after the forecast time.",
+            "planForecast": "Plan comparison forecast: {basis}",
+            "history": "History used",
+            "measured": "{count, plural, one {# measured day} other {# measured days}}"
+        }
     },
     "ForecastIntervals": {
         "model_forecast": "Model forecast",
