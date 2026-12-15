@@ -8,16 +8,13 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
     BooleanField,
-    DateTimeField,
     Exists,
-    Expression,
     ExpressionWrapper,
     F,
     OuterRef,
     Q,
     QuerySet,
 )
-from django.db.models.functions import Greatest
 from django.db.models.lookups import GreaterThan, LessThan, LessThanOrEqual
 from django.utils import timezone
 
@@ -109,6 +106,12 @@ from pyracast.plants.models import (
 from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import (
+    PURGE_WARNING_LEAD as PURGE_WARNING_LEAD,
+)
+from pyracast.regions.models import (
+    RETENTION as RETENTION,
+)
+from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
     Region,
@@ -116,9 +119,13 @@ from pyracast.regions.models import (
     RegionStatus,
     location_coordinate,
 )
+from pyracast.regions.models import (
+    purge_due as purge_due,
+)
+from pyracast.regions.models import (
+    purge_due_of as purge_due_of,
+)
 
-RETENTION = timedelta(days=30)
-PURGE_WARNING_LEAD = timedelta(days=7)
 PURGE_BATCH_SIZE = 100
 PURGE_CHUNK_SIZE = 500
 PURGE_STATEMENT_BUDGET = 200
@@ -148,21 +155,6 @@ def with_restore_facts(regions: QuerySet[Region]) -> QuerySet[Region]:
         )
     )
     return located.annotate(location_taken=Exists(occupants))
-
-
-def purge_due() -> Expression:
-    """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
-    ignores a null `purge_not_before`."""
-    return Greatest(
-        ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField()),
-        F("purge_not_before"),
-        output_field=DateTimeField(),
-    )
-
-
-def purge_due_of(region: Region) -> datetime:
-    due = cast(datetime, region.deleted_at) + RETENTION
-    return due if region.purge_not_before is None else max(due, region.purge_not_before)
 
 
 def postpone_purges(now: datetime) -> list[int]:
