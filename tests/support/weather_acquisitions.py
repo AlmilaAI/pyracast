@@ -13,8 +13,8 @@ from pyracast.hosted_weather.coordination import (
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     AttemptPurpose,
-    WeatherAcquisitionAttempt,
     WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
@@ -34,7 +34,7 @@ LATER = AT + timedelta(minutes=2)
 @transaction.atomic
 def purchase(
     item: HistoryItem, at: datetime, *, point: Point = POINT, arm: bool = True, version: int = 1
-) -> WeatherAcquisitionAttempt:
+) -> WeatherPurchaseAttempt:
     month = at.date().replace(day=1)
     allowance = lock_allowance(month)
     allowance.calls += 1

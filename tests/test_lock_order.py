@@ -1106,7 +1106,7 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
             2,
         ),
         **dict.fromkeys(
-            ("hosted_weather_hostedrunrecheck", "hosted_weather_weatheracquisitionattempt"), 3
+            ("hosted_weather_hostedrunrecheck", "hosted_weather_weatherpurchaseattempt"), 3
         ),
     }
     locks: list[int] = []

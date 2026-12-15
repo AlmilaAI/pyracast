@@ -42,7 +42,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   Expiry permits replacement. The monthly cap reserves a fifth for live work.
 - Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
   or changing past availability. A late named reply competing with a newer acquisition must preserve
-  all known values and grid provenance and add complete daylight coverage. Other conflicts stay outside
+  all known values and grid provenance and add usable daylight hours. Other conflicts stay outside
   selection. Fixed slots remain final, including incompatible ones.
 
 ## History loads
@@ -56,9 +56,11 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Only explicit emptiness or a verified missing named run establishes absence. Young misses wait
   until 24 hours after expected publication. Mature misses and settled unusable named runs wait
   30 days. Uncorroborated old negatives become eligible once. Invalid metadata alone cannot
-  authorize spending. Only validated recovery suppresses another repair.
+  authorize spending. A validated repair counts even when it adds no usable hours.
+  A repair for another day never hides published coverage.
 - Repeated first misses raise an alarm and slow the load to trials until usable daylight inputs arrive.
   Empty, all-null and wind-only answers cannot clear it. Access refusal stops history until a platform
   administrator retries. Unsupported requests stop their load. Rate limits hold history across loads,
-  while service delays follow the item. Fulfilled loads can close during a hold. The administrator
-  still sees partial coverage when gaps remain.
+  while service delays follow the item. Neither history hold blocks live forecasts.
+  Trials and ordinary loads wait for pending publication or a busy item independently of recheck dates.
+  Fulfilled loads can close during a hold. The administrator still sees partial coverage when gaps remain.

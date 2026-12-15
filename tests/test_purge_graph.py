@@ -24,9 +24,9 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
-    WeatherAcquisitionAttempt,
     WeatherAcquisitionConflict,
     WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.models import PlantCodeProposal
@@ -483,7 +483,7 @@ OBSERVATIONS = (
     HostedRunRecheck,
     HostedRunEvidence,
     HostedRunAvailability,
-    WeatherAcquisitionAttempt,
+    WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
     WeatherLiveFeedback,
 )
@@ -496,12 +496,12 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
         for field in model._meta.concrete_fields:
             if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
-            elif model is WeatherAcquisitionAttempt and field.name in {"item", "stored_run"}:
+            elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
                     HostedRunRecheck if field.name == "item" else HostedRun
                 )
             elif model is WeatherAcquisitionConflict and field.name == "attempt":
-                assert field.related_model is WeatherAcquisitionAttempt
+                assert field.related_model is WeatherPurchaseAttempt
             else:
                 assert not field.is_relation
             assert not set(field.name.split("_")) & {

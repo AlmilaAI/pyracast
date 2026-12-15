@@ -10,10 +10,10 @@ from pyracast.hosted_weather.models import (
     HISTORY_NO_DATA_THRESHOLD,
     UNSENT,
     AttemptOutcome,
-    WeatherAcquisitionAttempt,
     WeatherHistoryLoad,
     WeatherHistoryStatus,
     WeatherHistoryStop,
+    WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.rechecks import ABSENCE, grace_end
 from pyracast.provider_retry import MAX_RETRY_AT
@@ -75,16 +75,16 @@ def _count_first_miss(load: WeatherHistoryLoad, observed: datetime) -> None:
         load.next_trial_at = max(load.next_trial_at or due, due)
 
 
-def pending_attempt(load: WeatherHistoryLoad) -> WeatherAcquisitionAttempt | None:
+def pending_attempt(load: WeatherHistoryLoad) -> WeatherPurchaseAttempt | None:
     if load.pending_attempt_token is None:
         return None
-    return WeatherAcquisitionAttempt.objects.select_related("item", "stored_run__evidence").get(
+    return WeatherPurchaseAttempt.objects.select_related("item", "stored_run__evidence").get(
         token=load.pending_attempt_token
     )
 
 
 def reconcile_pending_load_attempt(
-    load: WeatherHistoryLoad, attempt: WeatherAcquisitionAttempt
+    load: WeatherHistoryLoad, attempt: WeatherPurchaseAttempt
 ) -> DeliveryOutcome:
     if attempt.token != load.pending_attempt_token or attempt.status in ACTIVE_CLAIMS:
         return DeliveryOutcome.NEUTRAL

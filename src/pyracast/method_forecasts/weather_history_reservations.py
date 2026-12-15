@@ -19,11 +19,11 @@ from pyracast.hosted_weather.coordination import (
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptPurpose,
-    WeatherAcquisitionAttempt,
     WeatherHistoryHold,
     WeatherHistoryLoad,
     WeatherHistorySettings,
     WeatherHistoryStatus,
+    WeatherPurchaseAttempt,
     monthly_history_limit,
 )
 from pyracast.hosted_weather.plan import HistoryItem
@@ -159,7 +159,7 @@ def reserve_weather_call(
                 result = _reserve(identity, token, item, now, within_actor_time, validated_response)
         except MonthChangedError:
             continue
-        if not isinstance(result, WeatherAcquisitionAttempt):
+        if not isinstance(result, WeatherPurchaseAttempt):
             return result
         expire_weather_claim(result.pk, clock=now)
     return ReservationDecision.PAUSE
@@ -172,7 +172,7 @@ def _reserve(
     now: Callable[[], datetime],
     within_actor_time: Callable[[], bool],
     validated_response: bool,
-) -> ReservedCall | BusyItem | ReservationDecision | WeatherAcquisitionAttempt:
+) -> ReservedCall | BusyItem | ReservationDecision | WeatherPurchaseAttempt:
     locked = identity.lock()
     if locked is None:
         return ReservationDecision.LOST
@@ -204,12 +204,12 @@ def _reserve(
     month = month_start(sampled)
     allowance = lock_allowance(month)
     receipt = lock_item(scope.site.point, load.mode, item)
-    if receipt.active_claim_token:
-        active = WeatherAcquisitionAttempt.objects.get(token=receipt.active_claim_token)
-        return active if active.claim_expires_at <= now() else BusyItem(active.claim_expires_at)
-    purchase = pending_purchase(scope, load, item, now())
+    purchase = pending_purchase(scope, load, item, now(), own=receipt.active_claim_token)
     if purchase is None:
         return ReservationDecision.SKIP
+    if receipt.active_claim_token:
+        active = WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token)
+        return active if active.claim_expires_at <= now() else BusyItem(active.claim_expires_at)
     if live_priority(now()):
         return ReservationDecision.PAUSE
     sampled = now()

@@ -308,13 +308,7 @@ def _close_fulfilled(load_id: int, identity: _PlantIdentity, now: datetime) -> i
         return None
     if scope.days:
         work = remaining_work(scope, load, now, load.first_day)
-        if not (
-            work.deliverable
-            or work.busy_count
-            or work.retry_after_count
-            or work.deferred_count
-            or work.pending_publication_count
-        ):
+        if not work.outstanding and not work.deferred_count:
             release(load)
             load.status = WeatherHistoryStatus.FINISHED
             load.stop_reason = ""
@@ -327,8 +321,13 @@ def _close_fulfilled(load_id: int, identity: _PlantIdentity, now: datetime) -> i
 
 
 def _reconcile_open_loads(now: datetime, failed: set[int]) -> None:
+    point = {field: OuterRef(field) for field in ("latitude", "longitude", "mode")}
     candidates = (
         _open_loads()
+        .filter(
+            Exists(HostedRun.objects.filter(**point))
+            | Exists(HostedRunRecheck.objects.filter(**point))
+        )
         .exclude(pk__in=failed)
         .exclude(holding(WeatherHistoryStatus.LOADING, now))
         .order_by("pk")

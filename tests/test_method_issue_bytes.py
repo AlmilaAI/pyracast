@@ -90,7 +90,10 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
     assert sum('INSERT INTO "hosted_weather_hostedrunevidence"' in q for q in sql) == 4
     assert sum('FROM "hosted_weather_hostedrunevidence"' in q for q in sql) == 4
     assert sum('INSERT INTO "hosted_weather_hostedrunavailability"' in q for q in sql) == 4
-    assert sum('MAX("hosted_weather_hostedrun"."version")' in q for q in sql) == 4
+    assert sum('MAX("hosted_weather_hostedrun"."version")' in q for q in sql) == 0
+    assert sum('ORDER BY "hosted_weather_hostedrun"."version" DESC' in q for q in sql) == 4
+    assert sum('INSERT INTO "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 4
+    assert sum('UPDATE "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 8
     assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 2
     rows = list(morning.rows())
     assert len(rows) == 3

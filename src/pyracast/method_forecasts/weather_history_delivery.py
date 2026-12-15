@@ -20,11 +20,11 @@ from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
-    WeatherAcquisitionAttempt,
     WeatherHistoryHold,
     WeatherHistoryLoad,
     WeatherHistoryStatus,
     WeatherHistoryStop,
+    WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
@@ -72,7 +72,7 @@ def _claim_after_expiry(
 ) -> DeliveryLease | None:
     for _ in range(3):
         result = _claim(identity, now)
-        if not isinstance(result, WeatherAcquisitionAttempt):
+        if not isinstance(result, WeatherPurchaseAttempt):
             return result
         expire_weather_claim(result.pk, clock=now)
     return None
@@ -80,7 +80,7 @@ def _claim_after_expiry(
 
 def _claim(
     identity: LoadIdentity, now: Callable[[], datetime]
-) -> DeliveryLease | WeatherAcquisitionAttempt | None:
+) -> DeliveryLease | WeatherPurchaseAttempt | None:
     with transaction.atomic():
         lock_admission()
         locked = identity.lock()
@@ -239,33 +239,41 @@ def _checked_response_at(
 
 
 def _finish_load(
-    load: WeatherHistoryLoad, sampled: datetime, outcome: DeliveryOutcome, *, more: bool
-) -> None:
-    if not more or outcome is not DeliveryOutcome.NEUTRAL:
-        load.failures = 0
-    status = WeatherHistoryStatus.QUEUED if more else WeatherHistoryStatus.FINISHED
-    _complete(load, sampled, status=status)
-
-
-def _end_trial_claim(
     lease: DeliveryLease,
     load: WeatherHistoryLoad,
     now: Callable[[], datetime],
-    outcome: DeliveryOutcome = DeliveryOutcome.NEUTRAL,
+    outcome: DeliveryOutcome,
+    *,
+    more: bool = False,
+    busy_until: datetime | None = None,
 ) -> None:
-    more = bool(delivery_items(load, load.plant, now()))
+    sampled = now()
+    retry_at = busy_until
+    if not more:
+        scope = delivery_scope(load, load.plant, sampled)
+        if scope and scope.days:
+            work = remaining_work(scope, load, sampled, load.first_day)
+            more = work.outstanding
+            if work.deliverable or work.pending_publication_count:
+                retry_at = None
+            elif work.retry_at:
+                retry_at = min(work.retry_at, retry_at or work.retry_at)
     sampled = now()
     if not owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled):
         transaction.set_rollback(True)
         return
-    _finish_load(load, sampled, outcome, more=more)
+    more = more or busy_until is not None
+    if not more or outcome is not DeliveryOutcome.NEUTRAL:
+        load.failures = 0
+    status = WeatherHistoryStatus.QUEUED if more else WeatherHistoryStatus.FINISHED
+    _complete(load, sampled, status=status, retry_at=retry_at)
 
 
 def _apply_response(
     lease: DeliveryLease,
     now: Callable[[], datetime],
     item: HistoryItem,
-    attempt: WeatherAcquisitionAttempt,
+    attempt: WeatherPurchaseAttempt,
     previous: DeliveryOutcome,
 ) -> DeliveryOutcome | None:
     with _leased_load(lease, now) as locked:
@@ -303,7 +311,7 @@ def _apply_response(
                 )
             return None
         if trial or load.next_trial_at is not None:
-            _end_trial_claim(lease, load, now, accepted)
+            _finish_load(lease, load, now, accepted)
             return None
         return accepted
 
@@ -327,29 +335,7 @@ def _finish_slice(
                     return
                 if not skipped.isdisjoint(pending):
                     raise RuntimeError("Weather history skipped a still-deliverable item.")
-            if busy_until is not None:
-                _complete(load, sampled, status=WeatherHistoryStatus.QUEUED, retry_at=busy_until)
-                return
-            if not more:
-                scope = delivery_scope(load, load.plant, sampled)
-                if scope and scope.days:
-                    work = remaining_work(scope, load, sampled, load.first_day)
-                    sampled = now()
-                    if not owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled):
-                        return
-                    if work.deliverable:
-                        more = True
-                    elif (
-                        work.busy_count or work.pending_publication_count or work.retry_after_count
-                    ):
-                        _complete(
-                            load,
-                            sampled,
-                            status=WeatherHistoryStatus.QUEUED,
-                            retry_at=work.deferred_until,
-                        )
-                        return
-            _finish_load(load, sampled, outcome, more=more)
+            _finish_load(lease, load, now, outcome, more=more, busy_until=busy_until)
 
 
 def _run_slice(

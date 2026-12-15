@@ -57,6 +57,18 @@ def test_migration_preserves_confirmed_dates_and_reopens_only_unverified_history
     null_run = _named(midnight - 8 * DAY)
     repair = _named(midnight - 5 * DAY)
     observed = now - DAY
+    covered = _named(midnight - 7 * DAY)
+    for version, variant in enumerate(("unusable", ""), 1):
+        assert (
+            store_series(
+                covered,
+                series(covered, observed, variant),
+                POINT,
+                version=version,
+                clock=lambda: observed,
+            )
+            == "stored"
+        )
     assert (
         store_series(
             null_run, series(null_run, observed, "unusable"), POINT, clock=lambda: observed
@@ -78,7 +90,7 @@ def test_migration_preserves_confirmed_dates_and_reopens_only_unverified_history
     expired = _named(midnight - 3 * DAY)
     try:
         apps = migrate_schema(("hosted_weather", "0005_hosted_weather_contracts_and_availability"))
-        for item in (null_run, repair):
+        for item in (null_run, repair, covered):
             historical_rows(apps, HostedRunRecheck).create(
                 latitude=39,
                 longitude=35,
@@ -122,6 +134,7 @@ def test_migration_preserves_confirmed_dates_and_reopens_only_unverified_history
         ).exists()
     assert "set_aside" not in table_columns(WeatherHistoryLoad._meta.db_table)
     for item, cause, deadline in [
+        (covered, "", None),
         (null_run, "mature_unusable_stored", observed + 30 * DAY),
         (young, "young_deferral", due),
         (FIXED, "legacy_ambiguous_recheck", now),

@@ -677,7 +677,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "weatherhistoryallowance",
         "weatherhistoryload",
         "hostedrunrecheck",
-        "weatheracquisitionattempt",
+        "weatherpurchaseattempt",
         "weatheracquisitionconflict",
         "weatherlivefeedback",
         "hostedrunevidence",

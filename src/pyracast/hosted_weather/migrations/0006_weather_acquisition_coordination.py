@@ -107,8 +107,10 @@ def classify_history(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> Non
     evidence = stored_rows(apps, schema_editor, "hosted_weather.HostedRunEvidence")
     now = timezone.now()
     for item in items.order_by("pk").iterator(chunk_size=500):
-        matches = _matching(evidence, item).filter(run__fetched_at__gte=item.first_hour + DAY)
-        if any(not _usable(row) for row in matches):
+        matches = _matching(evidence, item)
+        if any(_usable(row) for row in matches):
+            continue
+        if any(row.run.fetched_at >= item.first_hour + DAY for row in matches):
             item.cause = "mature_unusable_stored"
             item.due_at = item.recorded_at + 30 * DAY
             item.last_validated_outcome = "stored_unusable"
@@ -127,7 +129,7 @@ class Migration(migrations.Migration):
 
     operations: ClassVar[list[Operation]] = [
         migrations.CreateModel(
-            name="WeatherAcquisitionAttempt",
+            name="WeatherPurchaseAttempt",
             fields=[
                 (
                     "id",
@@ -384,7 +386,8 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="hostedrunrecheck",
             index=models.Index(
-                fields=["latitude", "longitude", "mode", "due_at"], name="weather_point_due_idx"
+                fields=["latitude", "longitude", "mode", "due_at"],
+                name="hostedrunrecheck_point_due_idx",
             ),
         ),
         migrations.AddConstraint(
@@ -546,7 +549,7 @@ class Migration(migrations.Migration):
                         primary_key=True,
                         related_name="conflict",
                         serialize=False,
-                        to="hosted_weather.weatheracquisitionattempt",
+                        to="hosted_weather.weatherpurchaseattempt",
                     ),
                 ),
                 (
@@ -603,7 +606,7 @@ class Migration(migrations.Migration):
             ],
         ),
         migrations.AddField(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             name="item",
             field=models.ForeignKey(
                 on_delete=django.db.models.deletion.DO_NOTHING,
@@ -612,7 +615,7 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddField(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             name="stored_run",
             field=models.ForeignKey(
                 null=True,
@@ -857,43 +860,43 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddIndex(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             index=models.Index(
                 condition=models.Q(("status__in", ("reserved", "armed"))),
                 fields=["claim_expires_at", "id"],
-                name="weather_active_expiry_idx",
+                name="weatherpurchaseattempt_due_idx",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.UniqueConstraint(
                 condition=models.Q(("status__in", ("reserved", "armed"))),
                 fields=("item",),
-                name="weatheracquisitionattempt_one_active_uniq",
+                name="weatherpurchaseattempt_one_active_uniq",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.UniqueConstraint(
-                fields=("item", "generation"), name="weatheracquisitionattempt_item_gen_uniq"
+                fields=("item", "generation"), name="weatherpurchaseattempt_item_gen_uniq"
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(("buyer__in", ["history", "morning"])),
-                name="weatheracquisitionattempt_buyer_chk",
+                name="weatherpurchaseattempt_buyer_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(("purpose__in", ["initial", "repair", "recheck", "fallback"])),
-                name="weatheracquisitionattempt_purpose_chk",
+                name="weatherpurchaseattempt_purpose_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     (
@@ -908,11 +911,11 @@ class Migration(migrations.Migration):
                         ],
                     )
                 ),
-                name="weatheracquisitionattempt_status_chk",
+                name="weatherpurchaseattempt_status_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     (
@@ -935,11 +938,11 @@ class Migration(migrations.Migration):
                         ],
                     )
                 ),
-                name="weatheracquisitionattempt_outcome_chk",
+                name="weatherpurchaseattempt_outcome_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     (
@@ -955,11 +958,11 @@ class Migration(migrations.Migration):
                         ],
                     )
                 ),
-                name="weatheracquisitionattempt_quality_decision_chk",
+                name="weatherpurchaseattempt_quality_decision_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     (
@@ -975,11 +978,11 @@ class Migration(migrations.Migration):
                         ],
                     )
                 ),
-                name="weatheracquisitionattempt_refusal_reason_class_chk",
+                name="weatherpurchaseattempt_refusal_reason_class_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     models.Q(
@@ -992,18 +995,18 @@ class Migration(migrations.Migration):
                     ),
                     _connector="OR",
                 ),
-                name="weatheracquisitionattempt_refusal_chk",
+                name="weatherpurchaseattempt_refusal_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(("generation__gte", 1), ("target_version__gte", 1)),
-                name="weatheracquisitionattempt_generation_chk",
+                name="weatherpurchaseattempt_generation_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     models.Q(
@@ -1019,11 +1022,11 @@ class Migration(migrations.Migration):
                     ),
                     _connector="OR",
                 ),
-                name="weatheracquisitionattempt_scope_chk",
+                name="weatherpurchaseattempt_scope_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     models.Q(
@@ -1036,11 +1039,11 @@ class Migration(migrations.Migration):
                     ),
                     _connector="OR",
                 ),
-                name="weatheracquisitionattempt_armed_chk",
+                name="weatherpurchaseattempt_armed_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     models.Q(
@@ -1060,11 +1063,11 @@ class Migration(migrations.Migration):
                     ),
                     _connector="OR",
                 ),
-                name="weatheracquisitionattempt_settlement_chk",
+                name="weatherpurchaseattempt_settlement_chk",
             ),
         ),
         migrations.AddConstraint(
-            model_name="weatheracquisitionattempt",
+            model_name="weatherpurchaseattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
                     models.Q(
@@ -1082,7 +1085,7 @@ class Migration(migrations.Migration):
                     ),
                     _connector="OR",
                 ),
-                name="weatheracquisitionattempt_refund_chk",
+                name="weatherpurchaseattempt_refund_chk",
             ),
         ),
         migrations.RunPython(classify_history, migrations.RunPython.noop),

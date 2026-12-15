@@ -1167,7 +1167,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     RowTrigger(
         "weatheracquisitionconflict_immutable",
         "hosted_weather_weatheracquisitionconflict",
-        "BEFORE UPDATE OR DELETE",
+        "BEFORE DELETE OR UPDATE",
         "refuse_weather_conflict_change",
         """
         BEGIN
@@ -1177,9 +1177,9 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("hosted_weather", "0006_weather_acquisition_coordination"),
     ),
     RowTrigger(
-        "weatheracquisitionattempt_lifecycle",
-        "hosted_weather_weatheracquisitionattempt",
-        "BEFORE UPDATE OR DELETE",
+        "weatherpurchaseattempt_lifecycle",
+        "hosted_weather_weatherpurchaseattempt",
+        "BEFORE DELETE OR UPDATE",
         "guard_weather_acquisition",
         """
         BEGIN

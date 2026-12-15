@@ -8,8 +8,8 @@ from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunAvailability,
-    WeatherAcquisitionAttempt,
     WeatherAcquisitionConflict,
+    WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import reconcile_pending_availability
@@ -85,7 +85,7 @@ def test_replacement_answers_preserve_every_conflicting_value(
 def test_late_absence_cannot_hide_a_replacement_or_change_its_charge() -> None:
     first = purchase(NAMED, AT)
     with pytest.raises(DatabaseError), transaction.atomic():
-        WeatherAcquisitionAttempt.objects.update(charge_refunded_at=AT)
+        WeatherPurchaseAttempt.objects.update(charge_refunded_at=AT)
     assert expire_weather_claim(first.pk, clock=lambda: LATER)
     second = purchase(NAMED, LATER)
     settle_acquisition_attempt(second.token, series(NAMED, LATER), clock=lambda: LATER)
@@ -97,9 +97,9 @@ def test_late_absence_cannot_hide_a_replacement_or_change_its_charge() -> None:
     assert result.item.due_at is None
     assert result.item.last_validated_generation == 2
     with pytest.raises(DatabaseError), transaction.atomic():
-        WeatherAcquisitionAttempt.objects.update(target_version=9)
+        WeatherPurchaseAttempt.objects.update(target_version=9)
     with pytest.raises(DatabaseError), transaction.atomic():
-        WeatherAcquisitionAttempt.objects.all().delete()
+        WeatherPurchaseAttempt.objects.all().delete()
 
 
 def test_mismatched_and_corrupt_answers_never_generate_absence() -> None:
@@ -157,3 +157,21 @@ def test_late_unusable_data_cannot_override_a_newer_negative() -> None:
     assert result.item.due_at == confirmed.item.due_at
     assert result.item.cause == "mature_confirmed_absence"
     assert result.item.last_validated_generation == second.generation
+
+
+def test_an_unsupported_repair_preserves_the_last_usable_observation() -> None:
+    from datetime import timedelta
+
+    started = NAMED.window.start + timedelta(hours=6)
+    first = purchase(NAMED, started)
+    settle_acquisition_attempt(first.token, series(NAMED, started, "gap"), clock=lambda: started)
+    repair = purchase(NAMED, AT, version=2)
+    result = settle_acquisition_attempt(
+        repair.token,
+        OpenMeteoError("provider_refused", retryable=False, status_code=400),
+        clock=lambda: AT,
+    )
+    assert result.outcome == "unsupported_request"
+    assert result.item.last_validated_outcome == "stored_usable"
+    assert result.item.last_validated_generation == first.generation
+    assert result.item.recovery_observed_at is None

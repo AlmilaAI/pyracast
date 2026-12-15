@@ -444,7 +444,8 @@ class HostedRunRecheck(models.Model):
     class Meta:
         indexes: ClassVar[list[models.Index]] = [
             models.Index(
-                fields=("latitude", "longitude", "mode", "due_at"), name="weather_point_due_idx"
+                fields=("latitude", "longitude", "mode", "due_at"),
+                name="hostedrunrecheck_point_due_idx",
             )
         ]
         constraints = (
@@ -543,7 +544,7 @@ class WeatherHistorySettings(models.Model):
         )
 
 
-class WeatherAcquisitionAttempt(models.Model):
+class WeatherPurchaseAttempt(models.Model):
     token = models.UUIDField(unique=True)
     item = models.ForeignKey(HostedRunRecheck, on_delete=models.DO_NOTHING, related_name="attempts")
     generation = models.PositiveIntegerField()
@@ -581,7 +582,7 @@ class WeatherAcquisitionAttempt(models.Model):
             models.Index(
                 fields=("claim_expires_at", "id"),
                 condition=models.Q(status__in=ACTIVE_CLAIMS),
-                name="weather_active_expiry_idx",
+                name="weatherpurchaseattempt_due_idx",
             )
         ]
         constraints = (
@@ -659,7 +660,7 @@ class WeatherAcquisitionAttempt(models.Model):
 
 class WeatherAcquisitionConflict(models.Model):
     attempt = models.OneToOneField(
-        WeatherAcquisitionAttempt,
+        WeatherPurchaseAttempt,
         primary_key=True,
         on_delete=models.DO_NOTHING,
         related_name="conflict",

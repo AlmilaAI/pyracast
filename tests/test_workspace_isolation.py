@@ -1040,7 +1040,7 @@ def _twin(history: str) -> dict[str, Any]:
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
         assert {table for table, _ in observations} >= {
-            "hosted_weather_weatheracquisitionattempt",
+            "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
             "hosted_weather_weatherlivefeedback",
         }

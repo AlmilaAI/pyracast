@@ -145,6 +145,14 @@ def verified_absence(request: httpx.Request) -> httpx.Response:
     )
 
 
+def missing_weather(request: httpx.Request) -> httpx.Response:
+    return (
+        verified_absence(request)
+        if "run" in request.url.params
+        else weather_answer(request, empty=True)
+    )
+
+
 def store_answer(request: httpx.Request, at: datetime) -> None:
     from pyracast.hosted_weather.fetching import fetch_history_item
     from pyracast.hosted_weather.plan import HistoryItem, Kind

@@ -76,12 +76,15 @@ class PendingPurchase:
 class _PendingSelection:
     deliverable: list[PendingPurchase]
     ready: int
-    busy_count: int
-    retry_after_count: int
+    retry_at: datetime | None
     deferred_count: int
     pending_publication_count: int
     awaiting_recheck: int = 0
     deferred_until: datetime | None = None
+
+    @property
+    def outstanding(self) -> bool:
+        return bool(self.deliverable or self.pending_publication_count or self.retry_at)
 
 
 def _eligible_items(
@@ -171,10 +174,14 @@ def _select_pending(
     required = {item: _required_days(scope, item, through_latest) for item in plan}
     held = evaluate_held_weather(point, mode, required, cutoff=now, zone=scope.site.zone.key)
     deliverable = []
-    ready = busy = waiting = young = publishing = awaiting = 0
+    ready = young = publishing = awaiting = 0
+    retries: list[datetime] = []
     deferred: list[datetime] = []
     today = now.astimezone(scope.site.zone).date()
     for item, status in held.items():
+        if status.ready:
+            ready += 1
+            continue
         receipt = status.coordination
         if (
             receipt
@@ -182,11 +189,7 @@ def _select_pending(
             and receipt.active_claim_expires_at
             and receipt.active_claim_expires_at > now
         ):
-            busy += 1
-            deferred.append(receipt.active_claim_expires_at)
-            continue
-        if status.ready:
-            ready += 1
+            retries.append(receipt.active_claim_expires_at)
             continue
         if status.awaiting_publication:
             publishing += 1
@@ -196,8 +199,7 @@ def _select_pending(
         recheck = False
         if receipt:
             if receipt.retry_after_until and receipt.retry_after_until > now:
-                waiting += 1
-                deferred.append(receipt.retry_after_until)
+                retries.append(receipt.retry_after_until)
                 continue
             recheck = bool(receipt.cause and receipt.cause != RecheckCause.YOUNG_DEFERRAL)
             if receipt.due_at and receipt.due_at > now:
@@ -219,7 +221,13 @@ def _select_pending(
                 continue
         deliverable.append(PendingPurchase(item, status.next_version, recheck))
     return _PendingSelection(
-        deliverable, ready, busy, waiting, young, publishing, awaiting, min(deferred, default=None)
+        deliverable=deliverable,
+        ready=ready,
+        retry_at=min(retries, default=None),
+        deferred_count=young,
+        pending_publication_count=publishing,
+        awaiting_recheck=awaiting,
+        deferred_until=min((*deferred, *retries), default=None),
     )
 
 

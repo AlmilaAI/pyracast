@@ -49,9 +49,9 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
-    WeatherAcquisitionAttempt,
     WeatherAcquisitionConflict,
     WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
@@ -2439,7 +2439,7 @@ def observation_digests() -> dict[tuple[str, str], str]:
             HostedRunRecheck,
             HostedRunEvidence,
             HostedRunAvailability,
-            WeatherAcquisitionAttempt,
+            WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
             WeatherLiveFeedback,
         )

@@ -13,13 +13,14 @@ from .coordination import Clock
 from .models import (
     RUN_UNIQUE,
     AttemptOutcome,
+    AttemptStatus,
     ConflictKind,
     HostedRun,
     HostedRunEvidence,
     HostedRunRecheck,
     QualityDecision,
-    WeatherAcquisitionAttempt,
     WeatherAcquisitionConflict,
+    WeatherPurchaseAttempt,
 )
 from .plan import DAY, HistoryItem, Kind
 from .rows import SeriesMismatchError, row_sha256, row_values
@@ -27,7 +28,7 @@ from .selection import metadata_valid, usable_response
 from .store import insert_run
 
 
-def physical_runs(item: HostedRunRecheck) -> list[HostedRun]:
+def physical_runs(item: HostedRunRecheck, *, compare_values: bool = False) -> list[HostedRun]:
     return list(
         HostedRun.objects.filter(
             latitude=item.latitude,
@@ -38,6 +39,7 @@ def physical_runs(item: HostedRunRecheck) -> list[HostedRun]:
             first_hour=item.first_hour,
         )
         .select_related("evidence")
+        .defer("request", *(() if compare_values else VALUE_ARRAYS))
         .order_by("-version")
     )
 
@@ -115,7 +117,7 @@ def _candidate(item: HostedRunRecheck, series: ModelSeries, version: int) -> Hos
     return candidate
 
 
-def _retain(attempt: WeatherAcquisitionAttempt, row: HostedRun, kind: ConflictKind) -> None:
+def _retain(attempt: WeatherPurchaseAttempt, row: HostedRun, kind: ConflictKind) -> None:
     WeatherAcquisitionConflict.objects.create(
         attempt=attempt,
         conflict_kind=kind,
@@ -134,9 +136,7 @@ def _retain(attempt: WeatherAcquisitionAttempt, row: HostedRun, kind: ConflictKi
     )
 
 
-def admit_answer(
-    attempt: WeatherAcquisitionAttempt, series: ModelSeries, clock: Clock
-) -> bool | None:
+def admit_answer(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -> bool | None:
     # A direct import can fill the physical slot without owning a purchase.
     retries = 2
     while True:
@@ -149,10 +149,11 @@ def admit_answer(
             retries -= 1
 
 
-def _admit(attempt: WeatherAcquisitionAttempt, series: ModelSeries, clock: Clock) -> bool | None:
+def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -> bool | None:
     item = attempt.item
-    rows = physical_runs(item)
     named = item.kind == "single_run"
+    late = named and attempt.status == AttemptStatus.EXPIRED_IN_FLIGHT
+    rows = physical_runs(item, compare_values=late)
     candidate = _candidate(item, series, rows[0].version + 1 if named and rows else 1)
     usable = usable_response(Point(float(item.latitude), float(item.longitude)), series)
     matching = [row for row in rows if compatible(row, item)]
@@ -171,12 +172,14 @@ def _admit(attempt: WeatherAcquisitionAttempt, series: ModelSeries, clock: Clock
             attempt.quality_decision = QualityDecision.SLOT_BLOCKED
             attempt.outcome = AttemptOutcome.SLOT_BLOCKED
         return None
-    newer = set(
-        item.attempts.filter(
-            generation__gt=attempt.generation, stored_run__isnull=False
-        ).values_list("stored_run_id", flat=True)
-    )
-    incumbents = [r for r in matching if r.pk in newer]
+    incumbents = []
+    if late and matching:
+        newer = set(
+            item.attempts.filter(
+                generation__gt=attempt.generation, stored_run__isnull=False
+            ).values_list("stored_run_id", flat=True)
+        )
+        incumbents = [r for r in matching if r.pk in newer]
     if any(not _strict_gain(candidate, row) for row in incumbents):
         _retain(attempt, candidate, ConflictKind.UNORDERED_NAMED_CONFLICT)
         attempt.quality_decision = QualityDecision.WITHHELD_CONFLICT

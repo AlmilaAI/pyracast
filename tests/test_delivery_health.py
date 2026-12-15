@@ -47,6 +47,7 @@ from tests.support.weather_loads import (
     TODAY,
     WeatherScenario,
     complete_horizon,
+    missing_weather,
     request_key,
     seed_held,
     weather_answer,
@@ -353,14 +354,14 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     issue = f"/admin/plants/?issue={key}"
     filtered_before_trip: list[list[int]] = []
 
-    def refuse(_: httpx.Request) -> httpx.Response:
+    def refuse(request: httpx.Request) -> httpx.Response:
         if len(weather.requests) == 20:
             report = delivery_health(weather.clock.now)
             assert report.healthy
             assert report.counts.get(key, 0) == 0
             filtered = weather.client.get(issue)
             filtered_before_trip.append([item.id for item in filtered.context["plants"]])
-        return httpx.Response(400, json={"error": True, "reason": "No archived run"})
+        return missing_weather(request)
 
     weather.answer = refuse
     healthy_dispatch()

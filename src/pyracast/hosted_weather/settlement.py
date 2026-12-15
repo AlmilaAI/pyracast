@@ -13,9 +13,9 @@ from .coordination import Clock, lock_attempt, lock_feedback, release_claim
 from .models import (
     AttemptOutcome,
     AttemptStatus,
-    WeatherAcquisitionAttempt,
     WeatherHistoryHold,
     WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
 )
 from .rechecks import ABSENCE, observe
 from .rows import SeriesMismatchError
@@ -42,14 +42,14 @@ def classify_fault(error: OpenMeteoError) -> AttemptOutcome:
 
 
 def _feedback(token: UUID) -> WeatherHistoryHold | WeatherLiveFeedback:
-    current = WeatherAcquisitionAttempt.objects.select_related("item").get(token=token)
+    current = WeatherPurchaseAttempt.objects.select_related("item").get(token=token)
     if current.slot_at is None:
         return WeatherHistoryHold.objects.select_for_update().get(pk=1)
     return lock_feedback(current.item.mode, current.slot_at)
 
 
 def _fault(
-    attempt: WeatherAcquisitionAttempt,
+    attempt: WeatherPurchaseAttempt,
     now: datetime,
     error: OpenMeteoError,
     feedback: WeatherHistoryHold | WeatherLiveFeedback | None,
@@ -92,7 +92,7 @@ def settle_acquisition_attempt(
     *,
     clock: Clock | None = None,
     backoff: datetime | None = None,
-) -> WeatherAcquisitionAttempt:
+) -> WeatherPurchaseAttempt:
     sample = clock or timezone.now
     feedback = None
     if isinstance(response, OpenMeteoError) and classify_fault(response) in (

@@ -19,13 +19,14 @@ from pyracast.hosted_weather.coordination import (
 )
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
+    AttemptBuyer,
     AttemptOutcome,
     AttemptPurpose,
     AttemptStatus,
     HostedRunRecheck,
     RecheckCause,
-    WeatherAcquisitionAttempt,
     WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
@@ -241,7 +242,7 @@ class Fetches:
     @transaction.atomic(durable=True)
     def _claim(
         self, item: HistoryItem, days: tuple[date, ...]
-    ) -> Observation | tuple[WeatherAcquisitionAttempt, bool]:
+    ) -> Observation | tuple[WeatherPurchaseAttempt, bool]:
         deadline = self.lease_deadline()
         if deadline is None:
             return Observation(lost=True)
@@ -254,7 +255,7 @@ class Fetches:
         if veto:
             return veto
         if receipt.active_claim_token:
-            return WeatherAcquisitionAttempt.objects.get(token=receipt.active_claim_token), False
+            return WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token), False
         version = held.next_version
         purpose = AttemptPurpose.REPAIR if version > 1 else AttemptPurpose.INITIAL
         if item.run_time != gate_run(Member(item.model), self.site.slot):
@@ -270,7 +271,7 @@ class Fetches:
 
     @transaction.atomic(durable=True)
     def _arm(
-        self, item: HistoryItem, days: tuple[date, ...], claim: WeatherAcquisitionAttempt
+        self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
     ) -> Observation | None:
         deadline = self.lease_deadline()
         feedback = lock_feedback(self.access.mode, self.site.slot)
@@ -283,7 +284,7 @@ class Fetches:
             return None
         return veto or Observation(RunOutcome.TRANSIENT, yielded=True)
 
-    def _response(self, result: WeatherAcquisitionAttempt, *, sent: bool) -> Observation:
+    def _response(self, result: WeatherPurchaseAttempt, *, sent: bool) -> Observation:
         if result.stored_run_id:
             if not sent:
                 publish_availability(result.stored_run_id, clock=self.clock)
@@ -291,6 +292,11 @@ class Fetches:
                 requested=sent,
                 version=result.stored_run.version if sent and result.stored_run else None,
             )
+        if result.buyer == AttemptBuyer.HISTORY and result.outcome in (
+            AttemptOutcome.ACCESS_REFUSED,
+            AttemptOutcome.RATE_LIMITED,
+        ):
+            return Observation(RunOutcome.TRANSIENT, yielded=True)
         fault = {
             AttemptOutcome.EXPLICIT_EMPTY: RunOutcome.EMPTY,
             AttemptOutcome.VERIFIED_ABSENCE: RunOutcome.REFUSED,
@@ -310,7 +316,7 @@ class Fetches:
         )
 
     def _request(
-        self, item: HistoryItem, days: tuple[date, ...], claim: WeatherAcquisitionAttempt
+        self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
     ) -> Observation:
         veto = None
 

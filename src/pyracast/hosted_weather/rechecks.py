@@ -4,7 +4,7 @@ from pyracast.openmeteo.series import Model
 
 from .answers import compatible, physical_runs, usable_run
 from .completeness import SETTLED_AFTER
-from .models import AttemptOutcome, RecheckCause, WeatherAcquisitionAttempt
+from .models import AttemptOutcome, RecheckCause, WeatherPurchaseAttempt
 from .plan import DAY, run_published_at
 
 HISTORY_RECHECK_INTERVAL = timedelta(days=30)
@@ -16,7 +16,7 @@ def grace_end(model: str, start: datetime) -> datetime:
 
 
 def observe(
-    attempt: WeatherAcquisitionAttempt,
+    attempt: WeatherPurchaseAttempt,
     now: datetime,
     *,
     usable: bool | None = None,
@@ -27,12 +27,14 @@ def observe(
         item.last_confirmed_fetched_at = max(
             fetched_at, item.last_confirmed_fetched_at or fetched_at
         )
-    if not usable and (
-        attempt.generation < item.last_validated_generation
-        or any(compatible(row, item) and usable_run(row) for row in physical_runs(item))
-    ):
+    if not usable and attempt.generation < item.last_validated_generation:
         if fetched_at is not None:
             item.save(update_fields=("last_confirmed_fetched_at",))
+        return
+    covered = usable or any(
+        compatible(row, item) and usable_run(row) for row in physical_runs(item)
+    )
+    if covered and attempt.outcome == AttemptOutcome.UNSUPPORTED_REQUEST:
         return
     item.last_validated_generation = max(attempt.generation, item.last_validated_generation)
     item.last_validated_outcome = attempt.outcome
@@ -42,7 +44,7 @@ def observe(
     item.recorded_at = now
     if attempt.target_version > 1:
         item.recovery_observed_at = max(now, item.recovery_observed_at or now)
-    if usable or (fetched_at and item.kind != "single_run"):
+    if covered or (fetched_at and item.kind != "single_run"):
         item.cause = ""
         item.due_at = None
         item.retry_after_until = None

@@ -29,6 +29,7 @@ from pyracast.method_forecasts.weather_history_planning import (
     WeatherScope,
     delivery_items,
     quote_scope,
+    remaining_work,
 )
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 from pyracast.method_forecasts.weather_history_reservations import (
@@ -58,10 +59,10 @@ from tests.support.weather_loads import (
     history_load,
     history_rows,
     midnight,
+    missing_weather,
     request_key,
     seed_held,
     store_answer,
-    verified_absence,
     weather_answer,
 )
 from tests.support.weather_loads import weather as weather
@@ -76,14 +77,6 @@ RECEIPT_TABLE = '"hosted_weather_hostedrunrecheck"'
 
 class InterruptedWorker(BaseException):
     pass
-
-
-def _deny(request: httpx.Request) -> httpx.Response:
-    return (
-        verified_absence(request)
-        if "run" in request.url.params
-        else weather_answer(request, empty=True)
-    )
 
 
 def _keys(count: int) -> list[WeatherKey]:
@@ -219,7 +212,7 @@ def _first_misses(
     plant = _plant(weather, keys, measured=measured)
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
-    weather.answer = _deny
+    weather.answer = missing_weather
     _short_claim(weather, monkeypatch, load.pk, count)
     assert _sent(weather) == keys[:count]
     _assert_charges(weather, load, total=count)
@@ -242,7 +235,7 @@ def test_weather_history_trials_limit_spending_until_data_returns(weather: Weath
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
     ready_before = weather_history_progress(plant, weather.clock.now).ready
-    weather.answer = _deny
+    weather.answer = missing_weather
     weather.slice(load.pk)
 
     assert _sent(weather) == keys[:20]
@@ -264,7 +257,7 @@ def test_weather_history_trials_limit_spending_until_data_returns(weather: Weath
     _assert_charges(weather, load, neighbor_load, total=21)
 
     weather.clock.now = first_trial
-    weather.answer = _deny
+    weather.answer = missing_weather
     weather.slice(load.pk)
     assert _sent(weather)[21:] == keys[20:21]
     _assert_charges(weather, load, neighbor_load, total=22)
@@ -303,7 +296,7 @@ def test_finished_twentieth_miss_delays_the_next_load(weather: WeatherScenario) 
         _record_production(plant, day)
     load = _load(weather, plant)
     assert _pinned(load, weather) == initial
-    weather.answer = _deny
+    weather.answer = missing_weather
     weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.status, load.attempts, load.calls, load.failures) == ("finished", 1, 20, 0)
@@ -359,7 +352,7 @@ def test_single_key_loads_share_the_weather_history_response_count(
         elif index % 2 == 0:
             weather.answer = lambda request: weather_answer(request, empty=True)
         else:
-            weather.answer = _deny
+            weather.answer = missing_weather
         if index == 21 and not positive_after_nineteen:
             assert weather.publish() == []
             break
@@ -382,7 +375,7 @@ def test_short_claims_across_days_trip_before_buying_the_next_key(
     plant = _plant(weather, keys)
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
-    weather.answer = _deny
+    weather.answer = missing_weather
 
     for sent in (6, 12, 18, 19):
         _short_claim(weather, monkeypatch, load.pk, 1 if sent == 19 else 6)
@@ -421,7 +414,7 @@ def test_due_rechecks_that_miss_leave_the_response_count_alone(weather: WeatherS
     _due_named_receipts(plant, keys, weather.clock.now)
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
-    weather.answer = _deny
+    weather.answer = missing_weather
 
     weather.slice(load.pk)
     assert _sent(weather) == keys[:20]
@@ -446,7 +439,7 @@ def test_recheck_misses_between_first_misses_neither_add_nor_reset(
     _due_named_receipts(plant, keys[19:22], weather.clock.now)
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
-    weather.answer = _deny
+    weather.answer = missing_weather
 
     weather.slice(load.pk)
     assert _sent(weather) == keys[:20]
@@ -476,7 +469,7 @@ def test_first_load_after_the_upgrade_does_not_trip_on_converted_fixed_markers(
     load = _load(weather, plant)
     assert load.pk != predecessor.pk
     assert set(_pinned(load, weather)) == set(fixed)
-    weather.answer = _deny
+    weather.answer = missing_weather
 
     weather.slice(load.pk)
     weather.slice(load.pk)
@@ -497,7 +490,7 @@ def test_due_rechecks_are_paced_while_tripped_and_data_clears_the_alarm(
 
     def deny_later(request: httpx.Request) -> httpx.Response:
         weather.clock.advance(SECOND)
-        return _deny(request)
+        return missing_weather(request)
 
     weather.answer = deny_later
     weather.slice(load.pk)
@@ -523,7 +516,7 @@ def test_weather_faults_preserve_their_longer_retry_and_scope(
     keys = _keys(23)
     plant = _plant(weather, keys)
     load = _load(weather, plant)
-    weather.answer = _deny
+    weather.answer = missing_weather
     if tripped:
         weather.slice(load.pk)
         weather.clock.now = weather.requests[-1][0] + HOUR
@@ -602,7 +595,7 @@ def test_young_trial_defers_its_key_and_preserves_the_hourly_delay(
     history_load(plant, "finished", no_data_count=20, next_trial_at=observed)
     load = _load(weather, plant)
     assert _pinned(load, weather) == [young, mature]
-    weather.answer = _deny
+    weather.answer = missing_weather
     weather.slice(load.pk)
 
     assert _sent(weather) == [young]
@@ -634,7 +627,7 @@ def test_refused_item_stays_settled_when_cap_interrupts_the_load(weather: Weathe
     plant = _plant(weather, keys)
     weather.limits(1, 10000)
     load = _load(weather, plant)
-    weather.answer = _deny
+    weather.answer = missing_weather
     weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.status, load.calls) == ("limit", 1)
@@ -687,7 +680,7 @@ def test_refusal_receipt_commit_controls_redelivery(
     keys = _keys(2)
     plant = _plant(weather, keys)
     load = _load(weather, plant)
-    weather.answer = _deny
+    weather.answer = missing_weather
 
     with (
         connection.execute_wrapper(
@@ -747,22 +740,22 @@ def test_trip_and_final_disposition_survive_a_crash_after_the_twentieth_receipt(
 def test_lease_expiring_during_remaining_work_check_rolls_back_the_trip(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plant, load, (_key,) = _first_misses(weather, monkeypatch, 19, 1)
+    plant, load, (key,) = _first_misses(weather, monkeypatch, 19, 1)
 
     def check_remaining_work(
-        candidate: WeatherHistoryLoad, site: Plant, now: datetime
-    ) -> tuple[HistoryItem, ...]:
-        items = delivery_items(candidate, site, now)
-        if len(weather.requests) == 20:
-            assert items == ()
-            assert _receipt_rows(plant).count() == 20
-            assert _breaker(load) == (20, now + HOUR)
-            assert candidate.lease_expires_at is not None
-            weather.clock.now = candidate.lease_expires_at
-        return items
+        scope: WeatherScope, candidate: WeatherHistoryLoad, now: datetime, first: date
+    ) -> Any:
+        work = remaining_work(scope, candidate, now, first)
+        assert _sent(weather)[-1] == key
+        assert not work.outstanding
+        assert _receipt_rows(plant).count() == 20
+        assert _breaker(load) == (20, now + HOUR)
+        assert candidate.lease_expires_at is not None
+        weather.clock.now = candidate.lease_expires_at
+        return work
 
     with monkeypatch.context() as query:
-        query.setattr(delivery, "delivery_items", check_remaining_work)
+        query.setattr(delivery, "remaining_work", check_remaining_work)
         weather.slice(load.pk)
 
     load.refresh_from_db()
@@ -828,7 +821,7 @@ def test_only_an_armed_trial_preserves_its_charge_and_defers_redelivery(
     plant, load, keys = _trip(weather, monkeypatch)
     trial_at = weather.clock.now
     before_http = interruption != "before-receipt"
-    weather.answer = _deny
+    weather.answer = missing_weather
 
     def reach_actor_deadline() -> None:
         weather.clock.seconds += LAST_REQUEST_START.total_seconds()
@@ -894,7 +887,7 @@ def test_rolled_back_trial_debit_leaves_the_slot_available(
             weather.clock.advance(LEASE)
         return result
 
-    weather.answer = _deny
+    weather.answer = missing_weather
     with connection.execute_wrapper(expire_after_debit):
         weather.slice(load.pk)
     _assert_charges(weather, load, total=20)
@@ -1007,7 +1000,7 @@ def test_contended_history_reservation_rechecks_committed_evidence(
         with connection.execute_wrapper(expire_after_wait):
             weather.slice(load.pk)
 
-    weather.answer = weather_answer if collision == "acquisition" else _deny
+    weather.answer = weather_answer if collision == "acquisition" else missing_weather
     paused_in(
         monkeypatch,
         competing_write,
@@ -1056,7 +1049,7 @@ def test_platform_observation_survives_lost_production_coverage(
             committed_elsewhere(lambda: expire_meter_jobs(deadline))
         return result
 
-    weather.answer = _deny if answer == "refusal" else weather_answer
+    weather.answer = missing_weather if answer == "refusal" else weather_answer
     with connection.execute_wrapper(expire_meter_evidence):
         weather.slice(load.pk)
 
@@ -1094,7 +1087,7 @@ def test_concurrently_held_data_skips_a_due_trial_without_consuming_it(
             committed_elsewhere(lambda: seed_held(plant, keys[:1]))
         return items
 
-    weather.answer = _deny
+    weather.answer = missing_weather
     with monkeypatch.context() as concurrent:
         concurrent.setattr(delivery, "delivery_items", fill_first_after_listing)
         weather.slice(load.pk)
