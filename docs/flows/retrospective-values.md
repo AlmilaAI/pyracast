@@ -1,7 +1,10 @@
 # Past-day forecast estimates
 
 A platform administrator can request missing estimates for days before the plant's first live day-ahead
-forecast. The weather archive and training history set the earliest day. A plant can have one open request.
+forecast. Estimates start at least two days into the named weather archive and 60 days after the plant's
+[history start](forecast-issuance.md#when-a-morning-runs), including any later capacity start.
+The first morning job, or actual recording of forecast details before any job, limits the end.
+A plant can have one open request.
 
 - Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
   estimates whose capacity or plant facts revision changed, even if the figures would stay the same.

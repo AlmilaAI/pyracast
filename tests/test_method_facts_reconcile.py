@@ -8,7 +8,7 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import connection, connections
+from django.db import OperationalError, connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq import Actor
@@ -275,12 +275,18 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
 
     # The earlier free run must not supply paid facts.
     _, _, _, tracker_region, tracker = _make_site(
-        latitude=39.004, longitude=35.004, first_day=date(2025, 1, 1), label="tracker"
+        latitude=39.004,
+        longitude=35.004,
+        first_day=date(2025, 1, 1),
+        approved_at=now,
+        label="tracker",
     )
     _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
     earliest = _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
 
-    assert proposed_facts(tracker, now.date()).source_run_id == earliest.pk
+    assert (
+        proposed_facts(tracker, now.date(), as_of=now, mode=Mode.PAID).source_run_id == earliest.pk
+    )
 
     # Declared fixed roof at .005 boundary -> cell (39.01, 35.01), fetched_at tie broken by pk.
     _, _, _, roof_region, roof = _make_site(
@@ -359,7 +365,11 @@ def test_reconcile_uses_plant_local_date_rollover_for_initial_history_from(
     monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
 
     _, _, _, _, plant = _make_site(
-        latitude=38.5, longitude=34.5, first_day=date(2024, 1, 1), label="rollover"
+        latitude=38.5,
+        longitude=34.5,
+        first_day=date(2024, 1, 1),
+        approved_at=rollover,
+        label="rollover",
     )
     _seed_run(38.5, 34.5, elevation_m=900.0, fetched_at=rollover - HOUR)
 
@@ -569,7 +579,10 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
             future.result(timeout=20)
 
     assert PlantMethodFacts.objects.filter(plant=plant_a).count() == 1
-    assert PlantMethodFacts.objects.get(plant=plant_a, revision=1).altitude_m == 812.0
+    first = PlantMethodFacts.objects.get(plant=plant_a, revision=1)
+    assert first.altitude_m == 812.0
+    assert first.origin == "system"
+    assert first.source_run_id is not None
 
     # (c) Person saves 830 after system rev 1 (812): rev 2 stays person across later passes.
     _, admin = verified_admin()
@@ -594,7 +607,9 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.filter(plant=plant_b1).count() == 1
     _move_and_reapprove(m_b1, a_b1, t_b1, r_b1, CELL_B[0], CELL_B[1], at=now)
-    _seed_run(CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10))
+    moved_run = _seed_run(
+        CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10)
+    )
 
     def person_save(plant: Plant, expected_revision: int) -> str | None:
         try:
@@ -620,7 +635,14 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert outcome1 in (ErrorCode.CONFLICT, ErrorCode.BUSY)
     assert person_save(plant_b1, 1) == ErrorCode.CONFLICT
     assert PlantMethodFacts.objects.filter(plant=plant_b1).count() == 2
-    assert PlantMethodFacts.objects.get(plant=plant_b1, revision=2).origin == "system"
+    automatic = PlantMethodFacts.objects.get(plant=plant_b1, revision=2)
+    assert automatic.origin == "system"
+    assert (automatic.source_run_id, automatic.actor_id, automatic.reason) == (
+        moved_run.pk,
+        None,
+        "",
+    )
+    assert (automatic.altitude_m, automatic.history_from) == (640, date(2025, 12, 10))
 
     # Order 2: person holds and writes rev 2; reconcile racing writes nothing.
     m_b2, a_b2, t_b2, r_b2, plant_b2 = _make_site(latitude=39.0, longitude=35.0, label="race-2")
@@ -640,7 +662,14 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     )
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.filter(plant=plant_b2).count() == 2
-    assert PlantMethodFacts.objects.get(plant=plant_b2, revision=2).origin == "person"
+    person = PlantMethodFacts.objects.get(plant=plant_b2, revision=2)
+    assert person.origin == "person"
+    assert (person.source_run_id, person.actor_id, person.reason) == (
+        None,
+        admin.pk,
+        "Person won race",
+    )
+    assert (person.altitude_m, person.history_from) == (655, START)
 
     # (d) Busy Tenant lock skips without ItemsFailedError or back-off; next pass writes rev 1.
     _, _, tenant_d, _, plant_d = _make_site(latitude=39.0, longitude=35.0, label="busy-lock")
@@ -655,8 +684,19 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     WeatherHistorySettings.objects.get_or_create(
         pk=1, defaults={"calls_per_load": 2500, "calls_per_month": 10000}
     )
-    _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="bad-elev")
-    bad_run = _seed_run(37.5, 30.5, elevation_m=50_000.0, fetched_at=now - HOUR, legacy=True)
+    _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="transient")
+    _seed_run(37.5, 30.5, elevation_m=750.0, fetched_at=now - HOUR)
+    write = operator._record_candidate_facts
+    failed = False
+
+    def fail_once(candidate: operator._FactsCandidate, now: datetime) -> PlantMethodFacts | None:
+        nonlocal failed
+        if candidate.plant_id == bad_plant.pk and not failed:
+            failed = True
+            raise OperationalError("connection lost")
+        return write(candidate, now)
+
+    monkeypatch.setattr(operator, "_record_candidate_facts", fail_once)
     _, _, _, _, good_plant = _make_site(latitude=39.0, longitude=35.0, label="good-peer")
     history_calls = 0
     real_reconcile_history = weather_history_reconcile.reconcile_weather_history
@@ -674,13 +714,6 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert not PlantMethodFacts.objects.filter(plant=bad_plant).exists()
     assert PlantMethodFacts.objects.filter(plant=good_plant).count() == 1
 
-    _seed_run(
-        37.5,
-        30.5,
-        elevation_m=750.0,
-        fetched_at=bad_run.fetched_at - timedelta(seconds=1),
-        model="gfs_global",
-    )
     _run_phase("reconcile", now + BACK_OFF - timedelta(seconds=1))
     assert not PlantMethodFacts.objects.filter(plant=bad_plant).exists()
     now = now + BACK_OFF
@@ -833,7 +866,11 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     # Second move case: production_start moved forward past carried history_from -> clamped on move.
     now = day1
     cm, ca, ct, cr, clamp_plant = _make_site(
-        latitude=CELL_A[0], longitude=CELL_A[1], first_day=date(2025, 1, 1), label="clamp"
+        latitude=CELL_A[0],
+        longitude=CELL_A[1],
+        first_day=date(2025, 1, 1),
+        approved_at=now,
+        label="clamp",
     )
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.get(plant=clamp_plant, revision=1).history_from == date(
@@ -920,7 +957,7 @@ def test_proposed_facts_keeps_values_and_expected_revision_from_one_snapshot(
             return result
 
         with connection.execute_wrapper(intercept):
-            proposal = proposed_facts(plant, now.date())
+            proposal = proposed_facts(plant, now.date(), as_of=now, mode=Mode.PAID)
         assert len(concurrent) == 1
         return proposal, concurrent[0]
 
@@ -1005,7 +1042,12 @@ def test_unavailable_access_cannot_supply_automatic_altitude(
     *_, plant = _make_site()
     _seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
-        assert proposed_facts(plant, QUIET_NOW.date()).source_run_id is None
+        assert (
+            proposed_facts(
+                plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=operator.configured_facts_mode()
+            ).source_run_id
+            is None
+        )
         assert not _run_phase("reconcile", QUIET_NOW).error
     assert not PlantMethodFacts.objects.filter(plant=plant).exists()
 
@@ -1019,7 +1061,12 @@ def test_free_access_uses_free_weather_for_proposal_and_reconciliation(
     *_, plant = _make_site()
     _seed_run(*CELL_A, elevation_m=850, fetched_at=QUIET_NOW - 2 * HOUR)
     free = _seed_run(*CELL_A, elevation_m=812, mode="free")
-    assert proposed_facts(plant, QUIET_NOW.date()).source_run_id == free.pk
+    assert (
+        proposed_facts(
+            plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=operator.configured_facts_mode()
+        ).source_run_id
+        == free.pk
+    )
     assert not _run_phase("reconcile", QUIET_NOW).error
     assert PlantMethodFacts.objects.get(plant=plant).source_run_id == free.pk
 
@@ -1198,7 +1245,7 @@ def _register_tracker(system: System) -> Plant:
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=PRODUCTION, name="Tracker"),
-        Values(80, 100, PRODUCTION, mounting_type=MountingType.TRACKING),
+        Values(10, 10, PRODUCTION, mounting_type=MountingType.TRACKING),
     )
 
 
@@ -1438,3 +1485,27 @@ def test_first_record_rechecks_capacity_after_discovery(monkeypatch: pytest.Monk
     (facts,) = written
     assert (facts.revision, facts.origin, facts.source_run_id) == (1, "system", source.pk)
     assert facts.history_from == later
+
+
+def test_polar_night_allows_a_single_complete_hour_as_altitude_evidence() -> None:
+    from pyracast.hosted_weather.points import rounded_point
+
+    row = _weather_day(QUIET_NOW.replace(hour=0) - DAY, QUIET_NOW)
+    row.latitude, row.cell_latitude = Decimal("89.00"), 89
+    row.ghi = row.dni = row.dhi = [0.0] + [None] * 23
+    seed_hosted_runs([row])
+    assert operator._select_facts_source(
+        rounded_point(89, 35), as_of=QUIET_NOW, mode=Mode.PAID
+    ) == (row.pk, row.elevation_m)
+
+
+def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    *_, plant = _make_site(mounting_type=MountingType.FIXED)
+    _seed_run(*CELL_A)
+    proposal = proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID)
+    assert proposal.history_from is None
+    assert not proposal.pending_recording
+    assert operator.reconcile_method_facts(QUIET_NOW) == []

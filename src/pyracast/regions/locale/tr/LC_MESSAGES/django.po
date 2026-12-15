@@ -4968,6 +4968,9 @@ msgid ""
 "Weather data late on %(count)s mornings in the last 14 days: %(models)s"
 msgstr "Son 14 günde %(count)s sabah hava verisi geç geldi: %(models)s"
 
+msgid "Weather data ready; recording forecast details."
+msgstr "Hava verileri hazır; tahmin bilgileri kaydedilecek."
+
 msgid "Weather data unreadable"
 msgstr "Hava verisi okunamadı"
 

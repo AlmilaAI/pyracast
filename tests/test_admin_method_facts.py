@@ -12,6 +12,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
+from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -33,7 +34,7 @@ from pyracast.regions.operations import approve_location_change, request_locatio
 from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import System, make_system, provider_key
+from tests.support.domain import FakeAdapter, System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -300,10 +301,27 @@ def test_forecast_details_cannot_be_edited_before_enrolment_or_for_fixed_panels(
 def test_initial_history_starts_within_the_last_year_and_after_production(
     start: date, expected: date
 ) -> None:
-    _, plant = approved_plant(first_day=start)
+    system = make_system()
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Tracker", production_start=start),
+        Values(80, 100, start, mounting_type="tracking"),
+    )
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+    plant.refresh_from_db()
     operator = import_module("pyracast.method_forecasts.operator")
 
-    assert operator.proposed_facts(plant, NOW.date()).history_from == expected
+    assert (
+        operator.proposed_facts(
+            plant, NOW.date(), as_of=NOW, mode=operator.configured_facts_mode()
+        ).history_from
+        == expected
+    )
 
 
 def test_forecast_details_have_no_management_command() -> None:
@@ -440,7 +458,7 @@ def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> Non
     operator = import_module("pyracast.method_forecasts.operator")
 
     with pytest.raises(DomainError) as refused:
-        operator.proposed_facts(plant, NOW.date())
+        operator.proposed_facts(plant, NOW.date(), as_of=NOW, mode=operator.configured_facts_mode())
 
     assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
