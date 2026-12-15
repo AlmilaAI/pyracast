@@ -353,6 +353,43 @@ def _open_proposal_origin(plant: Plant) -> tuple[str, str]:
     return (row[0], row[1]) if row is not None else ("", "")
 
 
+def _production_summary(
+    code_state: PlantCodeState,
+    proposal_part: ProductionReview | None,
+    detail: str,
+    connection_recovery: tuple[Recovery, ...],
+    reviews_connection: bool,
+    shows_connection_status: bool,
+) -> ProductionReview:
+    if proposal_part is not None:
+        return replace(
+            proposal_part,
+            detail=detail,
+            shows_connection_status=shows_connection_status,
+            reviews_connection=proposal_part.reviews_connection or reviews_connection,
+        )
+    if isinstance(code_state.connection, LiveConnection):
+        if code_state.connection.state == "connected":
+            state_label = (
+                _("Connected · Review EIC match") if reviews_connection else _("Connected")
+            )
+            return ProductionReview(
+                state_label,
+                eic=code_state.connection.code,
+                detail=detail,
+                recovery=connection_recovery,
+                reviews_connection=reviews_connection,
+                shows_connection_status=True,
+            )
+        else:
+            return ProductionReview(
+                _("Disconnected"),
+                eic=code_state.connection.code,
+                shows_connection_status=True,
+            )
+    return ProductionReview(_("Not connected"))
+
+
 def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     if plant is None:
         return ProductionReview(_("Not connected"))
@@ -410,36 +447,14 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         case _:
             pass
 
-    proposal_part = _proposal_review(code_state, connection)
-    if proposal_part is not None:
-        review = replace(
-            proposal_part,
-            detail=detail,
-            shows_connection_status=shows_connection_status,
-            reviews_connection=proposal_part.reviews_connection or reviews_connection,
-        )
-    elif isinstance(code_state.connection, LiveConnection):
-        if code_state.connection.state == "connected":
-            state_label = (
-                _("Connected · Review EIC match") if reviews_connection else _("Connected")
-            )
-            review = ProductionReview(
-                state_label,
-                eic=code_state.connection.code,
-                detail=detail,
-                recovery=connection_recovery,
-                reviews_connection=reviews_connection,
-                shows_connection_status=True,
-            )
-        else:
-            review = ProductionReview(
-                _("Disconnected"),
-                eic=code_state.connection.code,
-                shows_connection_status=True,
-            )
-    else:
-        review = ProductionReview(_("Not connected"))
-
+    review = _production_summary(
+        code_state,
+        _proposal_review(code_state, connection),
+        detail,
+        connection_recovery,
+        reviews_connection,
+        shows_connection_status,
+    )
     recovery = review.recovery
     if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")

@@ -2,7 +2,7 @@ import hashlib
 import json
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from django.db.models import Q
 
@@ -383,6 +383,55 @@ def _matched_review_reason(
     if proposal.operator_verified or proposal.manual_only:
         return "verified_choice"
     return None
+
+
+def workspace_code_payload(
+    connection_state: ConnectionState, proposal_state: ProposalState
+) -> dict[str, Any]:
+    match connection_state:
+        case NoConnection():
+            connection: dict[str, Any] = {"state": "none"}
+        case live:
+            connection = {
+                "state": live.state,
+                "code": live.code,
+                "registered_name": live.registered_name,
+                "revision": live.revision,
+            }
+    match proposal_state:
+        case NoProposal():
+            proposal: dict[str, Any] = {"state": "none"}
+        case CheckingProposal():
+            proposal = {"id": proposal_state.id, "code": proposal_state.code, "state": "checking"}
+        case NotFoundProposal():
+            proposal = {
+                "id": proposal_state.id,
+                "code": proposal_state.code,
+                "state": "not_found",
+            }
+        case NeedsReviewProposal():
+            # Workspace roles receive no result, owner, candidate or error detail on review.
+            proposal = {
+                "id": proposal_state.id,
+                "code": proposal_state.code,
+                "state": "needs_review",
+            }
+        case FoundProposal():
+            proposal = {
+                "id": proposal_state.id,
+                "code": proposal_state.code,
+                "state": "found",
+                "registered_name": proposal_state.registered_name,
+            }
+        case accepted:
+            proposal = {
+                "id": accepted.id,
+                "code": accepted.code,
+                "state": "accepted",
+                "registered_name": accepted.registered_name,
+                "awaits_approval": accepted.awaits_approval,
+            }
+    return {"connection": connection, "proposal": proposal}
 
 
 def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:

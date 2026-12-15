@@ -234,6 +234,30 @@ def _lock_plant_target(
     return plant
 
 
+def _replace_open_proposal(
+    plant: Plant,
+    current: PlantCodeProposal | None,
+    code: str,
+    now: datetime,
+    *,
+    proposed_by_id: int | None,
+    proposed_at: datetime | None,
+    origin: str,
+    restored_from: PlantCodeProposal | None = None,
+) -> PlantCodeProposal:
+    if current is not None:
+        _retire_proposal(current, ProposalResolution.REPLACED, now)
+    return PlantCodeProposal.objects.create(
+        plant=plant,
+        eic=code,
+        proposed_by_id=proposed_by_id,
+        proposed_at=proposed_at,
+        origin=origin,
+        restored_from=restored_from,
+        available_at=now,
+    )
+
+
 def propose_code(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -300,15 +324,14 @@ def propose_code(
             )
             record_support_change(access)
             return _state_for(access, plant)
-        if open_proposal is not None:
-            _retire_proposal(open_proposal, ProposalResolution.REPLACED, now)
-        created = PlantCodeProposal.objects.create(
-            plant=plant,
-            eic=canonical,
-            proposed_by=by.person,
+        created = _replace_open_proposal(
+            plant,
+            open_proposal,
+            canonical,
+            now,
+            proposed_by_id=by.person.pk,
             proposed_at=now,
             origin=by.role,
-            available_at=now,
         )
         record_plant_event(
             plant_id=plant.pk,
@@ -338,16 +361,15 @@ def propose_restored_code(
     canonical, _ = require_acceptable_new_code(code, own_connection_code=own_code, field="code")
     open_proposal = locked_open_proposal(plant)
     now = timezone.now()
-    if open_proposal is not None:
-        _retire_proposal(open_proposal, ProposalResolution.REPLACED, now)
-    created = PlantCodeProposal.objects.create(
-        plant=plant,
-        eic=canonical,
-        proposed_by=by.person,
+    created = _replace_open_proposal(
+        plant,
+        open_proposal,
+        canonical,
+        now,
+        proposed_by_id=by.person.pk,
         proposed_at=now,
         origin=by.role,
         restored_from=restored_from,
-        available_at=now,
     )
     record_plant_event(
         plant_id=plant.pk,
