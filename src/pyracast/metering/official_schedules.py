@@ -53,10 +53,12 @@ from pyracast.metering.models import (
     OfficialScheduleUnit,
 )
 from pyracast.metering.official_schedule_precedence import (
+    covers_day,
     preferred_schedule_mappings,
     preferred_schedule_snapshots,
 )
 from pyracast.metering.official_schedule_scheduler import (
+    eligible_mappings,
     removed_under,
     resume_shadowed_schedule_jobs,
     schedule_plants,
@@ -74,10 +76,9 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantEventAction,
-    active_plant,
 )
 from pyracast.plants.plan_source import OfficialPlanHour
-from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.models import Region
 
 MAX_SCHEDULE_UNITS = 8
 AUTO_HISTORY_DAYS = 364
@@ -103,21 +104,6 @@ class SchedulePublication:
 
     def lock_current_job(self) -> bool:
         return self.lock_lease(self.clock.now()) and owns_permit(self.token, self.clock.now())
-
-
-def _mappings() -> QuerySet[OfficialScheduleMapping]:
-    return OfficialScheduleMapping.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        plant__region__timezone=TIMEZONE.key,
-        revoked_at__isnull=True,
-    )
-
-
-def _covering(target_date: date) -> Q:
-    return Q(starts_on__lte=target_date) & (
-        Q(ends_before__isnull=True) | Q(ends_before__gt=target_date)
-    )
 
 
 def mapping_units(mapping: OfficialScheduleMapping) -> tuple[OfficialScheduleUnitInput, ...]:
@@ -314,7 +300,7 @@ def configure_official_schedule(
         if plant.current_configuration_id != original_configuration_id:
             raise EpiasError("market_account_unavailable", retryable=False)
         _reject_shared_units(plant, ordered, starts_on, ends_before)
-        matching = _mappings().filter(plant=plant, source=OfficialScheduleSource.MANUAL)
+        matching = eligible_mappings().filter(plant=plant, source=OfficialScheduleSource.MANUAL)
         exact = matching.filter(starts_on=starts_on, ends_before=ends_before).first()
         if (
             exact is not None
@@ -467,7 +453,7 @@ def discover_official_schedule_mapping(
     if source is None:
         return None
     plant = source.connection.plant
-    current = preferred_schedule_mappings(_mappings().filter(plant=plant), day).first()
+    current = preferred_schedule_mappings(eligible_mappings().filter(plant=plant), day).first()
     if current is not None and current.source == OfficialScheduleSource.MANUAL:
         return None
     if current is not None and current.verified_revision_id == source.pk:
@@ -528,7 +514,7 @@ def _publish_discovery(
         or OfficialScheduleMapping.objects.filter(removed_under(source.pk), plant=plant).exists()
     ):
         return None
-    mappings = _mappings().filter(plant=plant)
+    mappings = eligible_mappings().filter(plant=plant)
     current = (
         preferred_schedule_mappings(mappings, day)
         .select_related("plant", "verified_revision")
@@ -589,15 +575,15 @@ def confirm_official_schedule_basis(
 ) -> OfficialScheduleBasis:
     require_platform_admin(actor)
     require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
-    candidate = _mappings().filter(pk=mapping_id).select_related("plant__region").first()
+    candidate = eligible_mappings().filter(pk=mapping_id).select_related("plant__region").first()
     if candidate is None:
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     Tenant.objects.select_for_update().filter(pk=candidate.plant.region.tenant_id).first()
     Region.objects.select_for_update().filter(pk=candidate.plant.region_id).first()
     Plant.objects.select_for_update().filter(pk=candidate.plant_id).first()
-    mappings = _mappings().filter(pk=mapping_id, source=OfficialScheduleSource.EPIAS_PMS)
+    mappings = eligible_mappings().filter(pk=mapping_id, source=OfficialScheduleSource.EPIAS_PMS)
     if starts_on is not None:
-        mappings = mappings.filter(_covering(starts_on))
+        mappings = mappings.filter(covers_day(starts_on))
     mapping = mappings.select_for_update(of=("self",)).first()
     if mapping is None:
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
@@ -739,7 +725,7 @@ def read_official_schedule(
 
 def current_schedule_mapping(plant_id: int, target_date: date) -> OfficialScheduleMapping | None:
     mapping = (
-        preferred_schedule_mappings(_mappings(), target_date)
+        preferred_schedule_mappings(eligible_mappings(), target_date)
         .filter(plant_id=plant_id)
         .select_related("plant")
         .first()
@@ -758,7 +744,7 @@ def collect_official_schedule(
     if target_date > timezone.localdate(timezone=TIMEZONE):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     mapping = (
-        preferred_schedule_mappings(_mappings(), target_date)
+        preferred_schedule_mappings(eligible_mappings(), target_date)
         .filter(pk=mapping_id)
         .select_related("plant")
         .first()
@@ -775,23 +761,33 @@ def collect_official_schedule(
     return _publish_schedule(read, publication)
 
 
+def _lock_preferred_mapping(
+    mapping: OfficialScheduleMapping, target_date: date, publication: SchedulePublication | None
+) -> OfficialScheduleMapping | None:
+    if publication is not None and not publication.lock_permit():
+        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
+    Region.objects.select_for_update().filter(pk=mapping.plant.region_id).first()
+    Plant.objects.select_for_update().filter(pk=mapping.plant_id).first()
+    return (
+        preferred_schedule_mappings(eligible_mappings(), target_date)
+        .filter(pk=mapping.pk)
+        .select_for_update(of=("self",))
+        .first()
+    )
+
+
 @transaction.atomic
 def _record_catalogue_contradiction(
     mapping: OfficialScheduleMapping,
     target_date: date,
     publication: SchedulePublication | None,
 ) -> None:
-    if publication is not None and not publication.lock_permit():
-        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
-    Region.objects.select_for_update().filter(pk=mapping.plant.region_id).first()
-    Plant.objects.select_for_update().filter(pk=mapping.plant_id).first()
-    current = (
-        preferred_schedule_mappings(_mappings(), target_date)
-        .filter(pk=mapping.pk, source=OfficialScheduleSource.MANUAL)
-        .select_for_update(of=("self",))
-        .first()
-    )
-    if current is None or (publication is not None and not publication.lock_current_job()):
+    current = _lock_preferred_mapping(mapping, target_date, publication)
+    if (
+        current is None
+        or current.source != OfficialScheduleSource.MANUAL
+        or (publication is not None and not publication.lock_current_job())
+    ):
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if current.catalogue_contradicted_on is None:
         current.catalogue_contradicted_on = target_date
@@ -838,16 +834,7 @@ def _publish_schedule(
     read: ScheduleRead, publication: SchedulePublication | None
 ) -> OfficialScheduleSnapshot | None:
     mapping, target_date, days = read.mapping, read.target_date, read.days
-    if publication is not None and not publication.lock_permit():
-        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
-    Region.objects.select_for_update().filter(pk=mapping.plant.region_id).first()
-    Plant.objects.select_for_update().filter(pk=mapping.plant_id).first()
-    current = (
-        preferred_schedule_mappings(_mappings(), target_date)
-        .filter(pk=mapping.pk)
-        .select_for_update(of=("self",))
-        .first()
-    )
+    current = _lock_preferred_mapping(mapping, target_date, publication)
     if (
         current is None
         or mapping_units(current) != read.units
@@ -906,7 +893,7 @@ def _publish_schedule(
 
 
 def official_schedule_configured(plant: Plant) -> bool:
-    return _mappings().filter(plant=plant).exists()
+    return eligible_mappings().filter(plant=plant).exists()
 
 
 def _production_plant_code(plant: str = "") -> Coalesce:
@@ -941,7 +928,7 @@ def official_schedule_hours(
         raise ValueError("Expected a timezone-aware retrieval cutoff")
     newest = preferred_schedule_snapshots(
         OfficialScheduleSnapshot.objects.filter(
-            mapping__in=_mappings().filter(plant=plant).values("pk"),
+            mapping__in=eligible_mappings().filter(plant=plant).values("pk"),
             target_date__gte=start.astimezone(TIMEZONE).date(),
             target_date__lte=(end - HOUR).astimezone(TIMEZONE).date(),
         )
