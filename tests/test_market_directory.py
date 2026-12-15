@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -162,7 +162,7 @@ def confirmed_choice(market: Market) -> PlantCodeProposal:
 
 
 def test_directory_reader_rejects_unproven_single_page_answers() -> None:
-    invalid: list[dict[str, object]] = [
+    invalid: list[Mapping[str, object]] = [
         {"errors": ["partial"]},
         {"error": "partial"},
         *[
