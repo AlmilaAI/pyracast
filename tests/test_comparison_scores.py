@@ -7,10 +7,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from openpyxl import load_workbook
 
-from pyracast.metering.models import EpiasConnection
 from pyracast.plants.compared_hours import rounded_mwh
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from tests.support.invariants import stored_again
+from tests.support.meter_periods import meter_source
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -525,14 +525,7 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
     read = series_reads
     configuration = read.plant.current_configuration
     assert configuration is not None
-    connection = EpiasConnection.objects.create(
-        plant=read.plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=read.system.member,
-    )
+    connection = meter_source(read.plant, read.system.member)
     for offset in (-4, -3, -1):
         settlement(
             connection,

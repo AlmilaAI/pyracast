@@ -288,6 +288,10 @@ def site(monkeypatch: pytest.MonkeyPatch) -> Site:
         settlement_plant_id=SETTLEMENT_ID, name=PROVIDER_NAME
     )
     connection = EpiasConnection.objects.select_related("plant").get(plant=plant)
+    from pyracast.metering.models import EpiasConnectionRevision
+    from tests.support.meter_periods import seed_meter_evidence
+
+    seed_meter_evidence(EpiasConnectionRevision.objects.get(connection=connection))
     market = Market()
 
     def client(observer: market_checks.AnswerRecorder) -> EpiasClient:

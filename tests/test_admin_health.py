@@ -11,6 +11,7 @@ from pyracast.platform_admin.health import HealthCategory, summarize_health
 from tests.support.delivery_health import NOW
 
 COUNTERS = [
+    ("meter_identity_contradictions", "action", "plants"),
     ("invalid_reminder_recipients", "action", "plants"),
     ("tomorrow_missing", "action", "plants"),
     ("morning_weather_late", "review", "plants"),

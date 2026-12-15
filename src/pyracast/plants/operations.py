@@ -41,6 +41,7 @@ from pyracast.plants.capacity import (
     local_day,
 )
 from pyracast.plants.events import record_plant_event
+from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import (
     COMPARED_CONFIGURATION_FIELDS,
     CalibrationRun,
@@ -464,7 +465,10 @@ def request_calibration(
         watermark = (
             ProductionObservation.objects.filter(
                 manual_observation_scope(
-                    plant.pk, configuration.measurement_basis, configuration.code_run
+                    plant.pk,
+                    configuration.measurement_basis,
+                    configuration.code_run,
+                    unbound_floor=unbound_observation_floor(plant.pk, now),
                 ),
                 created_at__lte=now,
             ).aggregate(last=Max("pk"))["last"]

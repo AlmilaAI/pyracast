@@ -449,6 +449,8 @@
     {% if can_check_holder %}<p><a class="text-link" href="{% url 'admin:workspace_plant_code_holder' region.pk %}">{% translate "Check code holder" %}</a></p>{% endif %}
     {% if production.detail %}<p class="row-meta">{{ production.detail }}</p>{% endif %}
     {% if production.imported %}<p class="row-meta">{{ production.imported }}</p>{% endif %}
+    {% if production.notice %}<p class="callout callout--warn">{{ production.notice }}</p>{% endif %}
+    {% if production.contradiction %}<p class="row-meta">{{ production.contradiction.observed_at|date:"c" }} · {{ production.contradiction.known_at|date:"c" }}</p>{% endif %}
     {% if production.error %}<p class="callout callout--warn">{{ production.error }}</p>{% endif %}
     {% if production.recheck_blocked_message %}<p class="callout callout--warn">{{ production.recheck_blocked_message }}</p>{% endif %}
     {{ epias_form.non_field_errors }}
@@ -481,7 +483,8 @@
           </div>
         {% endif %}
         {% if option.settlement_id %}<input type="hidden" name="epias-settlement_plant_id" value="{{ option.settlement_id|unlocalize }}">{% endif %}
-        {% if option.action == "epias_connect" %}
+        {% if option.contradiction_id %}<input type="hidden" name="epias-contradiction_id" value="{{ option.contradiction_id|unlocalize }}">{% endif %}
+        {% if option.action == "epias_connect" or option.contradiction_id %}
           {% if option.realtime_id %}
             <input type="hidden" name="epias-provider_plant_id" value="{{ option.realtime_id|unlocalize }}">
           {% else %}
@@ -489,7 +492,7 @@
             <div class="field">{{ epias_form.provider_plant_id.as_field_group }}</div>
           {% endif %}
         {% endif %}
-        <button type="submit" class="btn btn--quiet"{% if option.directory %} aria-describedby="production-candidate-{{ forloop.counter }}"{% endif %}>{% if option.action == "epias_connect_proposal" %}{% if option.is_switch %}{% translate "Switch connection" %}{% else %}{% translate "Connect" %}{% endif %}{% elif production.reviews_connection %}{% translate "Use this match" %}{% elif option.action == "epias_retry" %}{% translate "Retry" context "production lookup" %}{% elif option.action == "epias_reconnect" %}{% translate "Check again" %}{% else %}{% translate "Connect" %}{% endif %}</button>
+        <button type="submit" class="btn btn--quiet"{% if option.directory %} aria-describedby="production-candidate-{{ forloop.counter }}"{% endif %}>{% if option.resolution_label %}{{ option.resolution_label }}{% elif option.action == "epias_connect_proposal" %}{% if option.is_switch %}{% translate "Switch connection" %}{% else %}{% translate "Connect" %}{% endif %}{% elif production.reviews_connection %}{% translate "Use this match" %}{% elif option.action == "epias_retry" %}{% translate "Retry" context "production lookup" %}{% elif option.action == "epias_reconnect" %}{% translate "Check again" %}{% else %}{% translate "Connect" %}{% endif %}</button>
       </form>
     {% endfor %}
     {% if plant %}

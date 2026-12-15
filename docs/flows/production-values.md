@@ -9,11 +9,12 @@ The plants application owns entered values and file imports.
   count nor block edits. Overlapping values from another basis appear read-only under that basis's
   name and never enter calculations.
 - A current entry hides overlapping provider hours. A pre-meter entry (`code_run == 0`) on the same
-  basis applies where the active run has no non-reverted entry. It also masks provider hours.
-  Corrections take precedence without superseding revisions across runs or bases.
-- Only `net_export` with an enabled EPİAŞ connection uses provider readings, including for training,
-  scores and eligibility. Only the current meter period counts. Settlement (UEVM) outranks real-time.
-  Renumbering the same code hides older provider readings until backfill, preserving entered values.
+  basis fills uncovered intervals and masks provider hours. A local replacement starting a code run
+  excludes earlier pre-meter intervals. First connection and same-code renumbering preserve them.
+  Corrections never supersede revisions across runs or bases.
+- Only `net_export` uses provider hours. The enabled meter period and evidence known at cutoff apply.
+  Both snapshot and collecting job must match. Issues pin the evidence boundary for equal timestamps.
+  Settlement (UEVM) outranks real-time. Renumbering hides older provider readings until backfill.
 - For each meter day and kind, the newest answer carrying readings wins, including zeros.
   Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
   as outages.

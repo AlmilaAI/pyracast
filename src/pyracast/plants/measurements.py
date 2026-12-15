@@ -11,9 +11,9 @@ from operator import or_
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, QuerySet
-from django.db.models.functions import Coalesce
+from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, QuerySet, Subquery, Value
 
+from pyracast.db import JsonPathExists
 from pyracast.epias import TIMEZONE
 from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY, select_archived_actual_source
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
@@ -21,11 +21,12 @@ from pyracast.forecasts.intraday import completed_actual_intervals
 from pyracast.forecasts.models import CollectionEndpoint
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.meter_periods import current_meter_period_start
+from pyracast.metering.meter_periods import meter_identity_at
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     EpiasSourceKind,
     carries_reading,
@@ -94,44 +95,85 @@ class ProductionMeasurements:
     other_basis_heads: tuple[ProductionObservation, ...] = ()
 
 
-# A JSON key lookup compares JSON values, so a column on the right-hand side is converted too.
-def _json(column: str) -> Func:
-    return Func(F(column), function="to_jsonb", output_field=JSONField())
+def latest_meter_evidence_id(plant_id: int, *, known_by: datetime) -> int | None:
+    return (
+        EpiasMeterEvidence.objects.filter(connection__plant_id=plant_id, known_at__lte=known_by)
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
+def unbound_observation_floors(
+    plant_ids: Collection[int], cutoff: datetime, *, evidence_id_cutoff: int | None = None
+) -> dict[int, datetime]:
+    replacements = EpiasMeterEvidence.objects.filter(
+        connection__plant_id__in=plant_ids,
+        entry_kind="opening",
+        connection_revision__code_run_start=F("connection_revision__revision"),
+        effective_at__lte=cutoff,
+        known_at__lte=cutoff,
+    ).exclude(local_replacement_reason="")
+    if evidence_id_cutoff is not None:
+        replacements = replacements.filter(pk__lte=evidence_id_cutoff)
+    return dict(
+        replacements.order_by("connection__plant_id", "-effective_at", "-known_at", "-pk")
+        .distinct("connection__plant_id")
+        .values_list("connection__plant_id", "effective_at")
+    )
+
+
+def unbound_observation_floor(
+    plant_id: int, cutoff: datetime, *, evidence_id_cutoff: int | None = None
+) -> datetime | None:
+    return unbound_observation_floors(
+        (plant_id,), cutoff, evidence_id_cutoff=evidence_id_cutoff
+    ).get(plant_id)
 
 
 def _current_meter_snapshots(
     configurations: Sequence[PlantConfiguration],
     cutoff: datetime,
     policy: str,
+    evidence_id_cutoff: int | None = None,
 ) -> QuerySet[EpiasSnapshot]:
-    """Snapshots of the plant's enabled connection for its current meter period and
-    provider identities; the configurations belong to one plant."""
     net_export = [row for row in configurations if row.measurement_basis == "net_export"]
-    query = EpiasSnapshot.objects.filter(
+    if not net_export:
+        return EpiasSnapshot.objects.none()
+    plant_id = net_export[0].plant_id
+    identity = meter_identity_at(
+        plant_id, effective_at=cutoff, known_at=cutoff, evidence_id_cutoff=evidence_id_cutoff
+    )
+    if identity is None:
+        return EpiasSnapshot.objects.none()
+    valid = Q(source_kind="realtime_generation", provider_plant__id=identity.realtime_id)
+    if identity.settlement_id is not None:
+        valid |= Q(source_kind="settlement_injection", provider_plant__id=identity.settlement_id)
+    elif identity.legacy_unknown:
+        valid |= Q(
+            JsonPathExists(
+                "provider_plant",
+                Value('strict $.id ? (@.type() == "number" && @ >= 1 && @.floor() == @)'),
+            ),
+            source_kind="settlement_injection",
+        )
+    return EpiasSnapshot.objects.filter(
+        valid,
         configuration__in=net_export,
+        configuration__plant_id=plant_id,
         source_kind__in=_source_kinds(policy),
         available_at__lte=cutoff,
         collected_at__lte=cutoff,
-    )
-    if not net_export:
-        return query.none()
-    return query.annotate(
-        current_period_start=Coalesce(current_meter_period_start(), F("connection__revision"))
-    ).filter(
-        Q(
-            source_kind="realtime_generation",
-            provider_plant__id=_json("connection__provider_plant_id"),
-        )
-        | Q(
-            source_kind="settlement_injection",
-            provider_plant__id=_json("connection__settlement_plant_id"),
-        ),
-        connection__plant_id=net_export[0].plant_id,
-        connection__enabled=True,
-        job__connection_id=F("connection_id"),
-        job__connection_revision__gte=F("current_period_start"),
-        job__connection_revision__lte=F("connection__revision"),
-        provider_plant__eic=_json("connection__eic"),
+        connection_id=identity.connection_id,
+        job__connection_id=identity.connection_id,
+        job__plant_id=plant_id,
+        job__configuration_id=F("configuration_id"),
+        job__source_kind=F("source_kind"),
+        job__connection_revision__range=(identity.period_start, identity.revision),
+        provider_plant__eic=identity.eic,
+        job__provider_plant__eic=identity.eic,
+        job__provider_plant__id=F("provider_plant__id"),
+        normalization_policy="hour-start-istanbul-v1",
     )
 
 
@@ -224,7 +266,10 @@ def latest_measurement_day(
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     if policy == MEASUREMENT_POLICY:
         scope = manual_observation_scope(
-            configuration.plant_id, configuration.measurement_basis, run
+            configuration.plant_id,
+            configuration.measurement_basis,
+            run,
+            unbound_floor=unbound_observation_floor(configuration.plant_id, cutoff),
         )
         active_run_scope = Q(
             plant_id=configuration.plant_id,
@@ -265,7 +310,6 @@ def latest_measurement_day(
         .order_by("-target_date", "-collected_at", "-available_at", "-pk")
         .distinct("target_date")
         .values_list("target_date", flat=True)
-        .iterator(chunk_size=100)
     )
     seen: set[date] = set()
     for provider_day in days:
@@ -338,10 +382,11 @@ def select_production_measurements(
         return ProductionMeasurements(all_heads, MeasurementSelection([], [], []))
     run = configuration.code_run
     basis = configuration.measurement_basis
+    floor = unbound_observation_floor(plant.pk, cutoff)
     scoped_heads = list(
         observation_heads(cutoff=cutoff)
         .filter(
-            manual_observation_scope(plant.pk, MeasurementBasis.values, run),
+            manual_observation_scope(plant.pk, MeasurementBasis.values, run, unbound_floor=floor),
             starts_at__lt=end,
             ends_at__gt=start,
         )
@@ -362,6 +407,7 @@ def select_production_measurements(
         cutoff,
         start=start,
         end=end,
+        unbound_floor=floor,
     )
     other_basis_rows: list[ProductionObservation] = []
     for other_basis in sorted(candidate for candidate in live_by_basis if candidate != basis):
@@ -373,6 +419,7 @@ def select_production_measurements(
             cutoff,
             start=start,
             end=end,
+            unbound_floor=floor,
         )
         other_basis_rows.extend(chosen)
     other_basis_rows.sort(key=lambda row: (row.starts_at, row.measurement_basis, row.pk or 0))
@@ -428,6 +475,7 @@ def _select_sources(
             active_basis,
             active_run,
             cutoff,
+            unbound_floor=unbound_observation_floor(plant_id, cutoff),
             start=start,
             end=end,
             observation_id_cutoff=observation_id_cutoff,
@@ -687,10 +735,26 @@ class MeterHourPolicy(StrEnum):
     COMPLETE_PAIRS = "whole_utc_hours_and_complete_pairs_v2"
 
 
-def meter_configurations_at(plant: Plant, cutoff: datetime) -> list[PlantConfiguration]:
-    return list(
-        PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff).order_by("revision")
-    )
+def meter_configurations_at(
+    plant: Plant,
+    cutoff: datetime,
+    *,
+    evidence_id_cutoff: int | None = None,
+) -> list[PlantConfiguration]:
+    configurations = PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff)
+    if evidence_id_cutoff is not None:
+        # A code change may append its configuration at the exact timestamp of an issue.
+        opening = EpiasMeterEvidence.objects.filter(
+            connection__plant=plant,
+            entry_kind="opening",
+            pk__lte=evidence_id_cutoff,
+            known_at__lte=cutoff,
+            effective_at__lte=cutoff,
+        ).order_by("-connection_revision__revision")
+        configurations = configurations.filter(
+            code_run__lte=Subquery(opening.values("connection_revision__code_run_start")[:1])
+        )
+    return list(configurations.order_by("revision"))
 
 
 def select_plant_meter(
@@ -700,18 +764,20 @@ def select_plant_meter(
     cutoff: datetime,
     *,
     measurement_basis: str | None = None,
+    evidence_id_cutoff: int | None = None,
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     return select_configuration_meter(
-        meter_configurations_at(plant, cutoff),
+        meter_configurations_at(plant, cutoff, evidence_id_cutoff=evidence_id_cutoff),
         start,
         end,
         cutoff,
         measurement_basis=measurement_basis,
         snapshot_ids=snapshot_ids,
+        evidence_id_cutoff=evidence_id_cutoff,
         incident_revision_ids=incident_revision_ids,
         meter_policy=meter_policy,
         policy=policy,
@@ -725,6 +791,7 @@ def select_configuration_meter(
     cutoff: datetime,
     *,
     measurement_basis: str | None = None,
+    evidence_id_cutoff: int | None = None,
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
@@ -764,6 +831,9 @@ def select_configuration_meter(
         active_basis,
         active_run,
         cutoff,
+        unbound_floor=unbound_observation_floor(
+            plant_id, cutoff, evidence_id_cutoff=evidence_id_cutoff
+        ),
         start=start,
         end=end,
     )
@@ -779,6 +849,7 @@ def select_configuration_meter(
                 end,
                 cutoff,
                 production_snapshot_ids=snapshot_ids,
+                evidence_id_cutoff=evidence_id_cutoff,
                 policy=policy,
             )
             merged: dict[datetime, Measurement] = {}
@@ -879,6 +950,7 @@ def _provider_selection(
     end: datetime,
     cutoff: datetime,
     *,
+    evidence_id_cutoff: int | None = None,
     production_snapshot_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
@@ -889,6 +961,7 @@ def _provider_selection(
         end,
         cutoff,
         production_snapshot_ids=production_snapshot_ids,
+        evidence_id_cutoff=evidence_id_cutoff,
         policy=policy,
     )
     return {
@@ -903,13 +976,14 @@ def _latest_meter_snapshots(
     end: datetime,
     cutoff: datetime,
     *,
+    evidence_id_cutoff: int | None = None,
     production_snapshot_ids: list[int] | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, list[EpiasSnapshot]]:
     kinds = _source_kinds(policy)
     grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     if production_snapshot_ids is None:
-        snapshots = _current_meter_snapshots(configurations, cutoff, policy)
+        snapshots = _current_meter_snapshots(configurations, cutoff, policy, evidence_id_cutoff)
     else:
         eligible = (
             [row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT]
@@ -1128,6 +1202,43 @@ def production_identity_current(run: CalibrationRun) -> bool:
     return run.pk in current_production_identities((run,))
 
 
+def _collecting_identity(as_of: datetime | None = None) -> QuerySet[EpiasSnapshot]:
+    revision = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("connection_id"), revision=OuterRef("job__connection_revision")
+    )
+    evidence = EpiasMeterEvidence.objects.filter(
+        connection_id=OuterRef("connection_id"),
+        connection_revision__revision=OuterRef("job__connection_revision"),
+    ).order_by("-effective_at", "-known_at", "-pk")
+    if as_of is not None:
+        evidence = evidence.filter(known_at__lte=as_of, effective_at__lte=as_of)
+    return EpiasSnapshot.objects.alias(
+        realtime=Subquery(revision.values("provider_plant_id")[:1]),
+        settlement=Subquery(evidence.values("settlement_plant_id")[:1]),
+        outcome=Subquery(evidence.values("outcome")[:1]),
+    ).filter(
+        Q(
+            source_kind="realtime_generation",
+            provider_plant__id=Func(F("realtime"), function="to_jsonb", output_field=JSONField()),
+        )
+        | (
+            Q(source_kind="settlement_injection")
+            & (
+                Q(outcome__isnull=True)
+                | Q(outcome="unknown")
+                | Q(
+                    provider_plant__id=Func(
+                        F("settlement"), function="to_jsonb", output_field=JSONField()
+                    )
+                )
+            )
+        ),
+        realtime__isnull=False,
+        job__plant_id=F("connection__plant_id"),
+        configuration__plant_id=F("connection__plant_id"),
+    )
+
+
 def current_production_identities(runs: Collection[CalibrationRun]) -> set[int]:
     """The runs whose production evidence still belongs to the plant's current code run."""
     current = {run.pk for run in runs if not run.production_snapshot_ids}
@@ -1152,9 +1263,9 @@ def current_production_identities(runs: Collection[CalibrationRun]) -> set[int]:
     )
     snapshots = {
         row.pk: row
-        for row in EpiasSnapshot.objects.filter(
-            reduce(or_, (_evidence_scope(run, connection) for run, connection in scoped))
-        ).select_related("job")
+        for row in _collecting_identity()
+        .filter(reduce(or_, (_evidence_scope(run, connection) for run, connection in scoped)))
+        .select_related("job")
     }
     current.update(
         run.pk
@@ -1246,7 +1357,8 @@ def production_identity_at(run: CalibrationRun, as_of: datetime) -> bool:
         return False
     code_run = range(identity.code_run_start, identity.revision + 1)
     snapshots = list(
-        EpiasSnapshot.objects.filter(
+        _collecting_identity(as_of)
+        .filter(
             pk__in=run.production_snapshot_ids,
             configuration_id=run.configuration_id,
             configuration__plant_id=run.plant_id,
@@ -1258,7 +1370,8 @@ def production_identity_at(run: CalibrationRun, as_of: datetime) -> bool:
             source_kind__in=_source_kinds(run.measurement_selection_policy),
             collected_at__lte=as_of,
             available_at__lte=as_of,
-        ).select_related("job")
+        )
+        .select_related("job")
     )
     if len(snapshots) != len(run.production_snapshot_ids):
         return False

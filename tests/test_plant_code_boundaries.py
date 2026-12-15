@@ -41,8 +41,8 @@ from pyracast.metering.models import (
     ProposalResolution,
 )
 from pyracast.metering.operations import (
+    EvidenceUpdateWrite,
     NoConnectionWrite,
-    SettlementEnrichmentWrite,
     VerifiedMeter,
     _apply_connection_write,
     connect_epias,
@@ -734,7 +734,7 @@ def test_metering_operations_boundaries() -> None:
             plant,
             None,
             VerifiedMeter(CODE_A, 7, 8, "Alpha"),
-            SettlementEnrichmentWrite(1, 8),
+            EvidenceUpdateWrite(1, 8),
             ActedBy(op, ActingRole.PLATFORM),
         )
 

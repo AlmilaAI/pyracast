@@ -39,6 +39,7 @@ PURGED = frozenset(
         "metering.EicVerification",
         "metering.EpiasConnection",
         "metering.EpiasConnectionRevision",
+        "metering.EpiasMeterEvidence",
         "metering.EpiasSnapshot",
         "metering.OfficialScheduleBasis",
         "metering.OfficialScheduleHour",

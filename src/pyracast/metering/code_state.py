@@ -1,13 +1,15 @@
 import hashlib
 import json
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Literal
 
 from django.db.models import Q
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.meter_periods import unresolved_contradictions
+from pyracast.metering.models import EpiasConnection, EpiasMeterEvidence
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -52,6 +54,7 @@ class LiveConnection:
     realtime_id: int
     settlement_id: int | None
     settlement_candidates: tuple[DirectoryCandidate, ...] = ()
+    settlement_outcome: str = ""
 
 
 type ConnectionState = NoConnection | LiveConnection
@@ -151,10 +154,23 @@ class MarketCodeReadiness:
 
 
 @dataclass(frozen=True)
+class SettlementContradiction:
+    evidence_id: int
+    eic: str
+    realtime_id: int
+    retained_settlement_id: int
+    candidates: tuple[DirectoryCandidate, ...]
+    observed_at: datetime
+    known_at: datetime
+    connection_released: bool
+
+
+@dataclass(frozen=True)
 class PlantCodeState:
     connection: ConnectionState
     proposal: ProposalState
     version: str
+    contradiction: SettlementContradiction | None = None
 
 
 class StalePlantCodeError(ConflictError):
@@ -179,8 +195,10 @@ def is_hidden_operator_check(
         proposal is not None
         and proposal.manual_only
         and connection is not None
-        and connection.enabled
         and connection.eic == proposal.eic
+        and (
+            connection.enabled or unresolved_contradictions().filter(connection=connection).exists()
+        )
     )
 
 
@@ -385,7 +403,11 @@ def _matched_review_reason(
     return None
 
 
-def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
+def _state_version(
+    connection: ConnectionState,
+    proposal: ProposalState,
+    hold: SettlementContradiction | None = None,
+) -> str:
     match connection:
         case NoConnection():
             conn_payload: dict[str, object] = {"state": "none"}
@@ -399,6 +421,10 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
                 "registered_name": live.registered_name,
                 "settlement_candidates": _canonical_candidates(live.settlement_candidates),
             }
+            if live.settlement_outcome in ("absent", "ambiguous") and live.settlement_id:
+                conn_payload["paused"] = live.settlement_outcome
+    if hold:
+        conn_payload["contradiction"] = hold.evidence_id
     match proposal:
         case NoProposal():
             prop_payload: dict[str, object] = {"state": "none"}
@@ -499,10 +525,42 @@ def _code_state(
     proposal: PlantCodeProposal | None,
     *,
     as_unaccepted: bool,
+    include_operator_hold: bool = True,
 ) -> PlantCodeState:
     conn_state = _connection_state(connection)
     prop_state = _proposal_state(plant, connection, proposal, as_unaccepted=as_unaccepted)
-    return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
+    hold = None
+    if include_operator_hold and connection:
+        row = (
+            unresolved_contradictions()
+            .filter(connection=connection)
+            .select_related("connection_revision")
+            .first()
+        )
+        if row and row.settlement_plant_id is not None:
+            hold = SettlementContradiction(
+                row.pk,
+                row.connection_revision.eic,
+                row.connection_revision.provider_plant_id,
+                row.settlement_plant_id,
+                tuple(row.settlement_candidates),
+                row.observed_at,
+                row.known_at,
+                not connection.enabled and not is_operator_hold(connection),
+            )
+        if isinstance(conn_state, LiveConnection):
+            outcome = (
+                EpiasMeterEvidence.objects.filter(
+                    connection=connection, connection_revision__revision=connection.revision
+                )
+                .order_by("-effective_at", "-known_at", "-pk")
+                .values_list("outcome", flat=True)
+                .first()
+            )
+            conn_state = replace(conn_state, settlement_outcome=outcome or "")
+    return PlantCodeState(
+        conn_state, prop_state, _state_version(conn_state, prop_state, hold), hold
+    )
 
 
 def code_review(plant: Plant) -> CodeReview:
@@ -517,7 +575,9 @@ def plant_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeS
 def workspace_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
     connection, proposal = _load_connection_and_proposal(plant)
     visible = None if is_hidden_operator_check(connection, proposal) else proposal
-    return _code_state(plant, connection, visible, as_unaccepted=as_unaccepted)
+    return _code_state(
+        plant, connection, visible, as_unaccepted=as_unaccepted, include_operator_hold=False
+    )
 
 
 def batched_workspace_code_readiness(

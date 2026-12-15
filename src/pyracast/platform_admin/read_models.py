@@ -148,6 +148,10 @@ OPERATION_SCOPES: frozenset[Scope] = frozenset(
     {"collections", "deliveries", "metering", "calibrations"}
 )
 LISTED_BECAUSE = {
+    "meter_identity_contradictions": gettext_lazy(
+        "Settlement ID changed in EPİAŞ; settlement collection is paused until both identities "
+        "are verified."
+    ),
     "invalid_reminder_recipients": gettext_lazy(
         "A saved forecast email recipient is not a valid address."
     ),
@@ -581,7 +585,9 @@ def summarize_plant(
         review_url=reverse(
             "admin:workspace_plant",
             args=(region.pk,),
-            fragment=HISTORY_ANCHOR
+            fragment="production-data-title"
+            if issue == "meter_identity_contradictions"
+            else HISTORY_ANCHOR
             if issue
             in {
                 "weather_history_stopped",

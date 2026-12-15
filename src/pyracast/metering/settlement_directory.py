@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import ActedBy
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
@@ -21,13 +22,20 @@ from pyracast.metering.market_admission import (
     request_scope,
 )
 from pyracast.metering.market_priority import SETTLEMENT
-from pyracast.metering.models import EpiasConnection
-from pyracast.metering.operations import locked_metering_plant, locked_open_proposal
+from pyracast.metering.models import EpiasConnection, MeterEvidenceSource
+from pyracast.metering.operations import (
+    VerifiedMeter,
+    _apply_connection_write,
+    evidence_head,
+    lock_metering_codes,
+    locked_metering_plant,
+    locked_open_proposal,
+    plan_connection_write,
+)
 from pyracast.metering.plant_code_models import DirectoryCandidate
 from pyracast.metering.scheduler import (
     SETTLEMENT_RECHECK,
     due_settlement_connections,
-    enqueue_settlement_backfill,
     settlement_check_due,
 )
 
@@ -55,6 +63,8 @@ def _same_connection(current: EpiasConnection, requested: EpiasConnection) -> bo
     return (
         current.revision == requested.revision
         and current.eic == requested.eic
+        and current.settlement_plant_id == requested.settlement_plant_id
+        and current.settlement_checked_at == requested.settlement_checked_at
         and current.provider_plant_id == requested.provider_plant_id
         and current.plant.current_configuration_id == requested.plant.current_configuration_id
     )
@@ -75,7 +85,7 @@ def _any_current(batch: list[EpiasConnection], now: datetime) -> bool:
 
 
 @transaction.atomic
-def _apply_result(
+def apply_settlement_directory_matches(
     token: UUID,
     requested: EpiasConnection,
     plants: tuple[EpiasPlant, ...] | None,
@@ -86,6 +96,7 @@ def _apply_result(
     plant = locked_metering_plant(requested.plant_id, region_id=requested.plant.region_id)
     if plant is None:
         return
+    lock_metering_codes(plant, requested.eic)
     row = EpiasConnection.objects.select_for_update().filter(pk=requested.pk).first()
     if row is None:
         return
@@ -97,27 +108,28 @@ def _apply_result(
         or not settlement_check_due(row, clock.entered)
     ):
         return
+    prior = evidence_head(row)
+    if prior.latest is None or prior.latest.pk != getattr(requested, "evidence_id", None):
+        return
     if plants is None:
         row.settlement_checked_at = clock.entered - SETTLEMENT_RECHECK + RETRY_DELAY
         row.save(update_fields=("settlement_checked_at",))
         return
     matches = matching_plants(plants, row.eic)
-    candidates: list[DirectoryCandidate] = (
-        [
-            {"directory": "settlement", "id": match.id, "name": match.name}
-            for match in sorted(matches, key=lambda match: match.id)
-        ]
-        if len(matches) > 1
-        else []
+    identifier = matches[0].id if len(matches) == 1 else None
+    candidates = tuple(
+        DirectoryCandidate(directory="settlement", id=match.id, name=match.name)
+        for match in sorted(matches, key=lambda item: item.id)
+        if len(matches) > 1 or row.settlement_plant_id not in (None, identifier)
     )
+    meter = VerifiedMeter(row.eic, row.provider_plant_id, identifier, row.name)
+    source = MeterEvidenceSource.SCHEDULED_SETTLEMENT
+    plan = plan_connection_write(row, meter, prior=prior, source=source, candidates=candidates)
     previous = row.settlement_plant_id, row.settlement_candidates
-    row.settlement_candidates = candidates
-    row.settlement_checked_at = clock.entered
-    row.settlement_plant_id = matches[0].id if len(matches) == 1 else None
-    row.save(
-        update_fields=("settlement_checked_at", "settlement_plant_id", "settlement_candidates")
+    _apply_connection_write(
+        plant, row, meter, plan, ActedBy.system(), source=source, observed_at=clock.entered, now=now
     )
-    if previous != (row.settlement_plant_id, candidates):
+    if previous != (row.settlement_plant_id, row.settlement_candidates):
         proposal = locked_open_proposal(plant)
         if (
             proposal is not None
@@ -125,8 +137,6 @@ def _apply_result(
             and workspace_code_state(plant, as_unaccepted=True).version != proposal.accepted_version
         ):
             proposal.clear_acceptance()
-    if row.settlement_plant_id is not None:
-        enqueue_settlement_backfill(row, now)
 
 
 def refresh_settlement_directory(
@@ -153,7 +163,7 @@ def refresh_settlement_directory(
     try:
         for requested in batch:
             try:
-                _apply_result(token, requested, plants, clock)
+                apply_settlement_directory_matches(token, requested, plants, clock)
             except Exception as exc:
                 log_failure(logger, "epias_settlement_result_failed", exc, connection=requested.pk)
                 close_old_connections()

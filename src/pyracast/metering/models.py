@@ -6,7 +6,7 @@ from django.db import models
 from django.db.models import F, Q, Value
 from django.utils.translation import gettext_lazy
 
-from pyracast.db import JsonPathExists, choices_check, lease_check
+from pyracast.db import JsonPathExists, choices_check, json_shape_check, lease_check
 from pyracast.eic import EIC_PATTERN
 from pyracast.metering.market_calls import MarketCall
 from pyracast.metering.official_schedule_models import (
@@ -110,11 +110,14 @@ class EpiasConnection(models.Model):
             plant_id=self.plant_id, actor=by.user, action=action, details=details
         ).created_at
 
-    def supersede_open_jobs(self) -> None:
-        EpiasCollectionJob.objects.filter(
+    def supersede_open_jobs(self, *, settlement_only: bool = False) -> None:
+        jobs = EpiasCollectionJob.objects.filter(
             connection=self,
             status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
-        ).update(status=EpiasJobStatus.SUPERSEDED, lease_token=None, lease_expires_at=None)
+        )
+        if settlement_only:
+            jobs = jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)
+        jobs.update(status=EpiasJobStatus.SUPERSEDED, lease_token=None, lease_expires_at=None)
 
     def disable(
         self, *, by: ActedBy, cause: DisconnectCause, require_reconnect: bool = False
@@ -184,6 +187,9 @@ class EpiasConnectionRevision(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
+                fields=("id", "connection"), name="%(class)s_id_connection_uniq"
+            ),
+            models.UniqueConstraint(
                 fields=("connection", "revision"), name="%(class)s_connection_revision_uniq"
             ),
             models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
@@ -198,6 +204,140 @@ class EpiasConnectionRevision(models.Model):
             models.CheckConstraint(
                 condition=Q(code_run_start__gte=1, code_run_start__lte=F("meter_period_start")),
                 name="%(class)s_code_run_start_chk",
+            ),
+        )
+
+
+class MeterEvidenceKind(models.TextChoices):
+    OPENING = "opening"
+    UPDATE = "update"
+
+
+class MeterEvidenceSource(models.TextChoices):
+    MIGRATION_SEED = "migration_seed"
+    ACTIVATION = "activation"
+    RECONNECT = "reconnect"
+    SCHEDULED_SETTLEMENT = "scheduled_settlement"
+    CONTRADICTION_RESOLUTION = "contradiction_resolution"
+
+
+class SettlementEvidenceOutcome(models.TextChoices):
+    UNKNOWN = "unknown"
+    ESTABLISHED = "established"
+    ABSENT = "absent"
+    AMBIGUOUS = "ambiguous"
+    CONTRADICTED = "contradicted"
+
+
+class LocalReplacementReason(models.TextChoices):
+    REALTIME_CHANGED = "realtime_changed"
+    SETTLEMENT_CHANGED = "settlement_changed"
+    EIC_CHANGED = "eic_changed"
+
+
+class EpiasMeterEvidence(models.Model):
+    connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
+    connection_revision = models.ForeignKey(EpiasConnectionRevision, on_delete=models.PROTECT)
+    entry_kind = models.CharField(max_length=16, choices=MeterEvidenceKind)
+    source = models.CharField(max_length=32, choices=MeterEvidenceSource)
+    outcome = models.CharField(max_length=16, choices=SettlementEvidenceOutcome)
+    settlement_plant_id = models.PositiveBigIntegerField(null=True)
+    settlement_candidates = models.JSONField(default=list)
+    local_replacement_reason = models.CharField(
+        max_length=24, choices=LocalReplacementReason, blank=True
+    )
+    observed_at = models.DateTimeField()
+    effective_at = models.DateTimeField()
+    known_at = models.DateTimeField()
+    resolves = models.ForeignKey(
+        "self", null=True, on_delete=models.PROTECT, related_name="resolved_by"
+    )
+    operator = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("id", "connection"), name="%(class)s_id_connection_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("connection_revision",),
+                condition=Q(entry_kind="opening"),
+                name="%(class)s_opening_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("resolves",),
+                condition=Q(resolves__isnull=False),
+                name="%(class)s_resolves_uniq",
+            ),
+            choices_check("entry_kind", MeterEvidenceKind),
+            choices_check("source", MeterEvidenceSource),
+            choices_check("outcome", SettlementEvidenceOutcome),
+            choices_check("local_replacement_reason", LocalReplacementReason, blank=True),
+            models.CheckConstraint(
+                condition=Q(settlement_plant_id__isnull=True) | Q(settlement_plant_id__gte=1),
+                name="%(class)s_settlement_id_chk",
+            ),
+            json_shape_check(
+                "settlement_candidates",
+                "array",
+                'strict $[*] ? (@.type() != "object" || @.directory != "settlement" || '
+                '@.id.type() != "number" || @.id < 1 || @.name.type() != "string")',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        outcome="established",
+                        settlement_plant_id__isnull=False,
+                        settlement_candidates=[],
+                    )
+                    | Q(
+                        outcome="unknown",
+                        settlement_plant_id__isnull=True,
+                        settlement_candidates=[],
+                    )
+                    | Q(outcome="absent", settlement_candidates=[])
+                    | (Q(outcome="ambiguous") & ~Q(settlement_candidates=[]))
+                    | (
+                        Q(
+                            outcome="contradicted",
+                            entry_kind="update",
+                            settlement_plant_id__isnull=False,
+                        )
+                        & ~Q(settlement_candidates=[])
+                    )
+                ),
+                name="%(class)s_outcome_shape_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(local_replacement_reason="")
+                | (Q(entry_kind="opening") & ~Q(source="migration_seed")),
+                name="%(class)s_replacement_opening_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(effective_at__lte=F("known_at"), observed_at__lte=F("known_at")),
+                name="%(class)s_times_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(resolves__isnull=True)
+                | Q(source="contradiction_resolution")
+                | Q(entry_kind="opening", source="activation"),
+                name="%(class)s_resolves_source_chk",
+            ),
+        )
+        indexes = (
+            models.Index(
+                fields=("connection_revision", "known_at", "id"), name="%(class)s_rev_idx"
+            ),
+            models.Index(fields=("connection", "known_at", "id"), name="%(class)s_con_idx"),
+            models.Index(
+                fields=("connection", "effective_at", "known_at", "id"), name="%(class)s_eff_idx"
+            ),
+            models.Index(
+                fields=("connection", "connection_revision", "id"),
+                condition=Q(outcome="contradicted"),
+                name="%(class)s_hld_idx",
             ),
         )
 
@@ -306,6 +446,7 @@ class EpiasCollectionJob(models.Model):
                     "target_date",
                     "scheduled_for",
                 ),
+                condition=~Q(status=EpiasJobStatus.SUPERSEDED),
                 name="%(class)s_slot_uniq",
             ),
             models.UniqueConstraint(

@@ -35,7 +35,11 @@ from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICIES,
     MEASUREMENT_POLICY,
 )
-from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
+from pyracast.plants.measurements import (
+    MeterHourPolicy,
+    latest_meter_evidence_id,
+    select_plant_meter,
+)
 from pyracast.plants.models import (
     MethodIssue,
     PlantCapacity,
@@ -261,6 +265,7 @@ def prepare(
     errors: dict[str, str],
     *,
     snapshot_ids: list[int] | None = None,
+    meter_evidence_id_cutoff: int | None = None,
     weather_ids: list[int] | None = None,
     target_days: tuple[date, ...] | None = None,
     meter_known_by: datetime | None = None,
@@ -281,6 +286,10 @@ def prepare(
     )
     revision_ids = sorted(row.revision_id for row in outages)
     plant = _plant_in_service(site, outages)
+    if snapshot_ids is None:
+        meter_evidence_id_cutoff = latest_meter_evidence_id(
+            site.facts.plant_id, known_by=window.cutoff
+        )
     rows, dropped = select_plant_meter(
         site.facts.plant,
         window.start,
@@ -288,6 +297,7 @@ def prepare(
         window.cutoff,
         measurement_basis=site.measurement_basis,
         snapshot_ids=snapshot_ids,
+        evidence_id_cutoff=meter_evidence_id_cutoff,
         incident_revision_ids=revision_ids,
         meter_policy=meter_policy,
         policy=measurement_selection_policy,
@@ -336,6 +346,8 @@ def prepare(
         "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
+    if meter_evidence_id_cutoff is not None:
+        manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
         manifest["meter_policy"] = meter_policy.value
     if target_days is not None:
@@ -356,6 +368,7 @@ class RecordedCall:
     meter_policy: MeterHourPolicy
     incident_revision_ids: list[int] | None
     measurement_selection_policy: str = LEGACY_MEASUREMENT_POLICY
+    meter_evidence_id_cutoff: int | None = None
 
     @property
     def window(self) -> MeterWindow:
@@ -368,6 +381,7 @@ class RecordedCall:
             self.as_of,
             {},
             snapshot_ids=self.snapshot_ids,
+            meter_evidence_id_cutoff=self.meter_evidence_id_cutoff,
             weather_ids=self.weather_ids,
             target_days=self.target_days,
             meter_known_by=self.meter_known_by,
@@ -426,6 +440,7 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
         pinned_ids(stored["incident_revision_ids"]) if pins_reads(stored) else None,
         policy,
+        stored.get("meter_evidence_id_cutoff"),
     )
 
 

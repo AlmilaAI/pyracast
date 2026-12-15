@@ -9,13 +9,14 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Max, OuterRef, Q, QuerySet, Subquery
+from django.db.models import F, Max, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.jobs import job_collects_current_meter
+from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -27,7 +28,7 @@ from pyracast.metering.models import (
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
 from pyracast.plants.layout import method_serves_plant, method_serves_rows
-from pyracast.plants.measurements import select_plant_meter
+from pyracast.plants.measurements import select_plant_meter, unbound_observation_floors
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -175,7 +176,12 @@ def _snapshot_filter(link: EpiasConnection, window: MeterEvidenceWindow, period_
             for kind, provider_id in provider_ids.items()
         ),
     ) & Q(
+        connection=link,
         job__connection=link,
+        job__plant_id=link.plant_id,
+        job__source_kind=F("source_kind"),
+        configuration_id=window.configuration_id,
+        normalization_policy="hour-start-istanbul-v1",
         job__connection_revision__range=(period_start, link.revision),
         job__configuration_id=window.configuration_id,
         provider_plant__eic=link.eic,
@@ -215,10 +221,13 @@ def _job_days(
         collecting, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
     )
     by_connection = {link.pk: link for link, _ in links.values()}
+    eligible = set(
+        settlement_connections().filter(pk__in=by_connection).values_list("pk", flat=True)
+    )
     for job in jobs:
         link = by_connection[job.connection_id]
         site = windows[link.plant_id]
-        if job_collects_current_meter(job, link):
+        if job_collects_current_meter(job, link, eligible_settlements=eligible):
             first = max(site.first, job.target_date)
             end = (
                 job.period_end_day
@@ -245,10 +254,13 @@ def batched_meter_evidence(
 ) -> dict[int, MeterEvidence]:
     if not windows:
         return {}
+    floors = unbound_observation_floors([pk for pk, w in windows.items() if w.code_run > 1], now)
     scope = reduce(
         or_,
         (
-            manual_observation_scope(pk, w.measurement_basis, w.code_run)
+            manual_observation_scope(
+                pk, w.measurement_basis, w.code_run, unbound_floor=floors.get(pk)
+            )
             & Q(starts_at__lt=w.end, ends_at__gt=w.start)
             for pk, w in windows.items()
         ),

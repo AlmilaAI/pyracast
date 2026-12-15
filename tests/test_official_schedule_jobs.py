@@ -69,6 +69,7 @@ from pyracast.platform_admin import official_schedules as schedules_console
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
+from tests.support.meter_periods import record_settlement_identity
 from tests.support.metering import (
     allow_background_production,
     connect,
@@ -334,8 +335,7 @@ def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
 ) -> None:
     system, plant, _ = setup
     feed = connect(plant, system.admin)
-    feed.settlement_plant_id = 911
-    feed.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(feed, 911)
     assert len(enqueue_connection(feed, NOW, initial=True)) == 102
     morning = NOW.replace(year=2026, month=12, day=10, hour=5, minute=40)
     opening = morning - timedelta(minutes=10)

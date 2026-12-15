@@ -1475,3 +1475,146 @@ def test_one_settlement_download_is_recorded_separately_from_members(
     assert download.plants == (plant.pk, neighbour.pk)
     assert download.at == night
     assert download.status == 200
+
+
+def _meter_twin(together: bool) -> dict[str, Any]:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.hosted_weather.models import WeatherHistoryHold
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import (
+        EpiasConnectionRevision,
+        EpiasMeterEvidence,
+        OfficialScheduleMapping,
+    )
+    from pyracast.metering.official_schedules import configure_official_schedule
+    from pyracast.metering.operations import resolve_settlement_contradiction
+    from pyracast.plants.measurements import select_measurements
+    from pyracast.regions.models import Region
+    from tests.support.meter_periods import Meter
+    from tests.support.official_schedule_jobs import UNIT, JobProvider
+    from tests.support.trash_operations import remaining_purge_work
+    from tests.support.workspace_isolation import changed_market
+
+    call_command("flush", verbosity=0, interactive=False)
+    WeatherHistoryHold.objects.get_or_create(pk=1)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock, scenario=changed_market)
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
+    ):
+        control_run(patch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather(FIRST_DAY, MORNING.date() + timedelta(days=6))
+        weather_calls = weather_attempts(patch, clock)
+        a, operator, _ = _run_history("alone", clock)
+        _creation_step(100)
+        if together:
+            b = applicant("South", OTHER_CODE, MORNING.date() - timedelta(days=4))
+            drain(clock)
+            b.approve(operator)
+            for meter in (
+                Meter(82, 21, OTHER_CODE),
+                Meter(83, 21, OTHER_CODE),
+                Meter(83, None, OTHER_CODE),
+            ):
+                attach(patch, b.plant, operator, clock.now, meter)
+            mapping = configure_official_schedule(
+                b.plant.pk,
+                actor=operator,
+                starts_on=clock.now.date(),
+                ends_before=None,
+                units=(UNIT,),
+                client=JobProvider(),
+            )
+        for settlement in (31, None, 31, None):
+            link = attach(patch, a.plant, operator, clock.now, Meter(72, settlement))
+        clock.advance(timedelta(days=1, hours=17))
+        drain(clock)
+        assert not weather_calls
+        [batch] = [batch for batch in market.settlement_downloads if batch.at == clock.now]
+        assert set(batch.plants) == ({a.plant.pk, b.plant.pk} if together else {a.plant.pk})
+        assert batch.items == 2
+        link.refresh_from_db()
+        assert link.settlement_plant_id == 31
+        assert any(item.identity == 31 for pk, item in market.calls if pk == a.plant.pk)
+        key = "meter_identity_contradictions"
+        alarms = listed(check(key), Window(clock.now, DISPATCH_LAG))
+        assert not alarms.filter(pk=a.plant.region_id).exists()
+        if together:
+            assert alarms.filter(pk=b.plant.region_id).exists()
+            held = plant_code_state(b.plant)
+            assert held.contradiction
+            assert resolve_settlement_contradiction(
+                b.plant.pk,
+                access=Platform(operator),
+                expected_version=held.version,
+                contradiction_id=held.contradiction.evidence_id,
+                provider_plant_id=83,
+                settlement_plant_id=22,
+            )
+            drain(clock)
+            assert not alarms.exists()
+            assert EpiasMeterEvidence.objects.filter(
+                connection__plant=b.plant, resolves__isnull=False, settlement_plant_id=22
+            ).exists()
+            assert OfficialScheduleMapping.objects.filter(pk=mapping.pk, plant=b.plant).exists()
+            b.bin()
+            b.restore()
+            b.bin()
+            patch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 4)
+            due = clock.now + timedelta(days=31)
+            work = remaining_purge_work()
+            assert purge_expired(due)["plants"] == 0
+            while Region.objects.filter(pk=b.plant.region_id).exists():
+                remaining = remaining_purge_work()
+                assert remaining < work
+                work = remaining
+                purge_expired(due)
+            assert not OfficialScheduleMapping.objects.filter(pk=mapping.pk).exists()
+            assert not EpiasMeterEvidence.objects.filter(connection__plant_id=b.plant.pk).exists()
+            assert not EpiasConnectionRevision.objects.filter(
+                connection__plant_id=b.plant.pk
+            ).exists()
+        latest = EpiasConnectionRevision.objects.get(connection=link, revision=link.revision)
+        assert latest.meter_period_start == 2
+        canonical = comparison_for(a, operator)
+        configuration = a.plant.current_configuration
+        assert configuration
+        rows, _ = select_measurements(
+            configuration, clock.now - timedelta(days=45), clock.now, clock.now
+        )
+        assert rows
+        return {
+            "hours": [(row.starts_at, row.energy_mwh, row.source) for row in rows],
+            "period": (latest.meter_period_start, latest.connected_at),
+            "remaining": remaining_purge_work(),
+            "evidence": list(
+                EpiasMeterEvidence.objects.filter(connection=link)
+                .order_by("pk")
+                .values_list(
+                    "entry_kind", "outcome", "settlement_plant_id", "effective_at", "known_at"
+                )
+            ),
+            "code": a.code(),
+            "alarms": list(alarms.values_list("pk", flat=True)),
+            "responses": {
+                path: canonical.response(body)
+                for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
+            },
+            "xlsx": _comparison_workbook(a),
+            "mail": _forecast_message(a, canonical),
+        }
+
+
+def test_settlement_changes_and_interrupted_purge_stay_in_their_workspace(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _meter_twin(False)
+    together = _meter_twin(True)
+    for key, expected in alone.items():
+        assert together[key] == expected, key

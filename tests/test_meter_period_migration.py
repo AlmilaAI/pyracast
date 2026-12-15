@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    EpiasMeterEvidence,
     PlantCodeProposal,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
@@ -413,6 +414,10 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     first = EpiasConnectionRevision.objects.get(
         connection_id=latest["Out of order"].connection_id, revision=1
     )
+    EpiasMeterEvidence.objects.filter(connection_revision=first).delete()
+    EpiasMeterEvidence.objects.filter(
+        connection__plant=plants["Rowless"], connection_revision__revision=3
+    ).delete()
     first.delete()
     first.save(force_insert=True)
     EpiasConnectionRevision.objects.filter(connection__plant=plants["Rowless"], revision=3).delete()
@@ -567,14 +572,20 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     market = Market()
     for module in ("jobs", "settlement_directory", "lookup", "official_schedules"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", lambda: market)
+    superseded = EpiasCollectionJob.objects.get(
+        plant=live, connection_revision=2, source_kind=SETTLEMENT, status=EpiasJobStatus.SUPERSEDED
+    )
+    assert superseded.target_date == date(2026, 8, 1)
     identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
     queued = enqueue_due_epias_jobs(now=after_release)
+    superseded.refresh_from_db()
+    assert superseded.status == EpiasJobStatus.SUPERSEDED
     added = EpiasCollectionJob.objects.exclude(pk__in=identifiers)
     assert set(added.values_list("pk", flat=True)) <= set(queued)
     assert sorted(
         added.values_list("plant__name", "connection_revision", "source_kind", "target_date")
     ) == sorted(
-        [("Live", 2, REALTIME, hole)]
+        [("Live", 2, REALTIME, hole), ("Live", 2, SETTLEMENT, superseded.target_date)]
         + [("Unproven", 2, SETTLEMENT, month) for month in unproven_months]
     )
     assert market.requests == []
@@ -583,7 +594,8 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     for job in list(added.values_list("pk", flat=True)):
         run_admitted_epias_job(job, now=after_release)
     assert sorted(market.requests) == sorted(
-        [(REALTIME, 7, hole)] + [(SETTLEMENT, 17, month) for month in unproven_months]
+        [(REALTIME, 7, hole), (SETTLEMENT, 17, superseded.target_date)]
+        + [(SETTLEMENT, 17, month) for month in unproven_months]
     )
 
     current = held.current_configuration
@@ -608,3 +620,83 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
         None,
         earlier_stop.revision,
     )
+
+
+def test_migration_dates_only_what_the_connection_head_proves(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.meter_periods import meter_identity_at
+    from pyracast.plants.measurements import select_measurements
+    from tests.support.meter_periods import CODE
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    job = EpiasCollectionJob.objects.get(
+        connection=link, source_kind=SETTLEMENT, target_date=date(2026, 9, 1)
+    )
+    assert job.period_end_day
+    data = month_data(
+        EpiasPlant(21, CODE, "Solar plant", "Solar"), job.target_date, job.period_end_day
+    )
+    assert run_admitted_epias_job(job.pk, fetch=lambda *_: data, now=NOW)
+    start, end = local_day_bounds(job.target_date, job.configuration.timezone)
+    cutoff = NOW + HOUR / 2
+    original = select_measurements(job.configuration, start, end, cutoff)
+    assert len(original[0]) == 24
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    link = attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR, Meter(11, 21))
+    detach(monkeypatch, plant, system.admin, NOW + 3 * HOUR)
+    second = second_plant(system, monkeypatch)
+    neighbour = attach(monkeypatch, second, system.admin, NOW, Meter(13, code=OTHER_CODE))
+    third = second_plant(system, monkeypatch, name="Third")
+    broken = attach(monkeypatch, third, system.admin, NOW, Meter(14, code="40X0000000000002"))
+    candidates = [{"directory": "settlement", "id": i, "name": "One"} for i in (28, 27)]
+    EpiasConnection.objects.filter(pk=neighbour.pk).update(settlement_candidates=candidates)
+    EpiasConnection.objects.filter(pk=broken.pk).update(provider_plant_id=15)
+    malformed = attach(
+        monkeypatch,
+        second_plant(system, monkeypatch, name="Legacy"),
+        system.admin,
+        NOW,
+        Meter(16, code="40X0000000000003"),
+    )
+    EpiasConnection.objects.filter(pk=malformed.pk).update(settlement_candidates=candidates[:1])
+    missing = attach(
+        monkeypatch,
+        second_plant(system, monkeypatch, name="Held"),
+        system.admin,
+        NOW,
+        Meter(17, code="40X0000000000004"),
+    )
+    EpiasMeterEvidence.objects.filter(connection=missing).delete()
+    EpiasConnectionRevision.objects.filter(connection=missing).delete()
+    jobs = list(EpiasCollectionJob.objects.order_by("pk").values())
+    stamp = NOW + 4 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: stamp)
+    try:
+        migrate_schema(("metering", "0018_plant_code_proposal"))
+        capsys.readouterr()
+    finally:
+        forward()
+    output = capsys.readouterr().out
+    assert f"connection {broken.pk} head mismatch" in output
+    assert f"connection {missing.pk} head mismatch without a revision" in output
+    assert f"connection {malformed.pk} malformed settlement candidates" in output
+    rows = EpiasMeterEvidence.objects.order_by("connection_revision__revision")
+    assert list(
+        rows.filter(connection=link).values_list("outcome", "settlement_plant_id", "known_at")
+    ) == [("unknown", None, stamp), ("established", 21, stamp)]
+    assert rows.get(connection=neighbour).settlement_candidates == list(reversed(candidates))
+    assert rows.get(connection=broken).outcome == "unknown"
+    assert rows.get(connection=malformed).outcome == "unknown"
+    assert not rows.filter(connection=missing).exists()
+    assert select_measurements(job.configuration, start, end, cutoff) == original
+    assert list(EpiasCollectionJob.objects.order_by("pk").values()) == jobs
+    earlier = meter_identity_at(plant.pk, effective_at=NOW + 2 * HOUR, known_at=NOW + 2 * HOUR)
+    assert earlier
+    assert earlier.legacy_unknown
+    later = meter_identity_at(plant.pk, effective_at=NOW + 2 * HOUR, known_at=stamp)
+    assert later
+    assert later.settlement_id == 21

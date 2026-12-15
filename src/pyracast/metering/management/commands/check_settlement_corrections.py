@@ -3,6 +3,7 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
 from pyracast.epias import EpiasCredentialsError
+from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.operator_commands import active_plant, operator
 
 from ...market_checks import (
@@ -29,7 +30,7 @@ class Command(BaseCommand):
         actor = operator(options["username"])
         plant = active_plant(options["plant_id"])
         connection = enabled_connection(plant)
-        if connection.settlement_plant_id is None:
+        if not settlement_collection_eligible(connection):
             raise refuse(f"Plant {plant.pk} has no settlement plant.")
         try:
             session = MarketSession(actor, plant, connection)

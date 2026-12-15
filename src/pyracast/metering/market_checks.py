@@ -31,7 +31,7 @@ from pyracast.epias import (
 from pyracast.metering.client import build_epias_client
 from pyracast.metering.market_admission import manual_request
 from pyracast.metering.market_priority import leading
-from pyracast.metering.meter_periods import meter_period_jobs
+from pyracast.metering.meter_periods import meter_period_jobs, settlement_collection_eligible
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasSnapshot,
@@ -407,7 +407,16 @@ def read_meter(
 ) -> list[Line]:
     call = EpiasCall(kind)
     read = meter_read(meter_plant(connection, kind), kind, first, last, plant.current_configuration)
-    attempt = session.call(read)
+    attempt = session.call(
+        read,
+        lambda: (
+            session.current()
+            and (
+                kind != EpiasSourceKind.SETTLEMENT_INJECTION
+                or settlement_collection_eligible(connection)
+            )
+        ),
+    )
     if attempt.value is None:
         return attempt_lines(attempt, call)
     shape = attempt.shapes.get(call)
@@ -701,7 +710,10 @@ def settlement_corrections(
             lines.append(f"{label}: no baseline")
             continue
         kind = EpiasSourceKind.SETTLEMENT_INJECTION
-        attempt = session.call(meter_read(identity, kind, first, last, configuration))
+        attempt = session.call(
+            meter_read(identity, kind, first, last, configuration),
+            lambda: session.current() and settlement_collection_eligible(connection),
+        )
         if attempt.value is None:
             completed = False
             lines.append(f"{label}: {outcome_of(attempt.error or cancelled())}")

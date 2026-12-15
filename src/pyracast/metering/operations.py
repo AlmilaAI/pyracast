@@ -15,9 +15,10 @@ from pyracast.accounts.authorization import (
     lock_platform_operator,
     platform_actor,
 )
+from pyracast.accounts.support import has_live_support_visit
 from pyracast.epias import MAX_MARKET_ID
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
-from pyracast.metering.code_runs import code_run_start, next_code_run_start
+from pyracast.metering.code_runs import code_run_start
 from pyracast.metering.code_state import (
     AcceptedProposal,
     FoundProposal,
@@ -27,12 +28,20 @@ from pyracast.metering.code_state import (
     other_code_holder,
     plant_code_state,
 )
-from pyracast.metering.meter_periods import next_meter_period_start
+from pyracast.metering.meter_periods import held_since, unresolved_contradictions
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
+    LocalReplacementReason,
+    MeterEvidenceKind,
+    MeterEvidenceSource,
+)
+from pyracast.metering.models import (
+    SettlementEvidenceOutcome as Outcome,
 )
 from pyracast.metering.plant_code_models import (
+    DirectoryCandidate,
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
@@ -47,23 +56,23 @@ from pyracast.regions.models import Region
 __all__ = [
     "RECHECK_BLOCKED_BY_PROPOSAL",
     "ConnectionWrite",
+    "EvidenceUpdateWrite",
     "NewRevisionWrite",
     "NoConnectionWrite",
-    "SettlementEnrichmentWrite",
     "VerifiedMeter",
     "_apply_connection_write",
-    "_enrich_settlement",
     "code_held_continuously",
     "connect_epias",
     "disconnect_epias",
+    "evidence_head",
     "lock_metering_codes",
     "locked_connection",
     "locked_metering_plant",
     "metering_configuration_is_current",
     "plan_connection_write",
     "planned_run",
-    "proposed_settlement_id",
     "reconnect_epias",
+    "resolve_settlement_contradiction",
     "retry_eic_lookup",
     "verification_is_current",
 ]
@@ -169,9 +178,12 @@ class NoConnectionWrite:
 
 
 @dataclass(frozen=True)
-class SettlementEnrichmentWrite:
+class EvidenceUpdateWrite:
     revision: int
-    settlement_plant_id: int
+    settlement_plant_id: int | None
+    outcome: Outcome = Outcome.ESTABLISHED
+    candidates: tuple[DirectoryCandidate, ...] = ()
+    resolves: int | None = None
     meter_period_start: None = None
     code_run_start: None = None
 
@@ -182,9 +194,11 @@ class NewRevisionWrite:
     settlement_plant_id: int | None
     meter_period_start: int
     code_run_start: int
+    reason: str = ""
+    resolves: int | None = None
 
 
-type ConnectionWrite = NoConnectionWrite | SettlementEnrichmentWrite | NewRevisionWrite
+type ConnectionWrite = NoConnectionWrite | EvidenceUpdateWrite | NewRevisionWrite
 
 
 def planned_run(connection: EpiasConnection | None, plan: ConnectionWrite) -> int:
@@ -277,10 +291,13 @@ def _queue_verification(
     action: VerificationAction,
     identity: VerifiedMeter,
     connection_revision: int | None,
+    *,
+    contradiction_id: int | None = None,
 ) -> bool:
-    if other_code_holder(plant, identity.eic) is not None:
+    if contradiction_id is None and other_code_holder(plant, identity.eic) is not None:
         raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
     values = _verification_values(operator, action, identity, connection_revision)
+    values["contradiction_id"] = contradiction_id
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
         return False
     EicVerification.objects.filter(lookup=proposal).delete()
@@ -329,6 +346,8 @@ def connect_epias(
         state = plant_code_state(plant)
         if version != state.version:
             raise StalePlantCodeError(state)
+        if state.contradiction and (proposal is None or proposal.eic == state.contradiction.eic):
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         if proposal_id is not None:
             if proposal is None or proposal.pk != proposal_id:
                 raise StalePlantCodeError(state)
@@ -381,6 +400,59 @@ def connect_epias(
         )
 
 
+def resolve_settlement_contradiction(
+    plant_id: int,
+    *,
+    access: Platform,
+    expected_version: str,
+    contradiction_id: int,
+    provider_plant_id: int,
+    settlement_plant_id: int | None = None,
+) -> bool:
+    actor = platform_actor(access)
+    version = _require_expected_version(expected_version)
+    if not _valid_market_id(provider_plant_id) or (
+        settlement_plant_id is not None and not _valid_market_id(settlement_plant_id)
+    ):
+        raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
+    with transaction.atomic():
+        operator, plant, connection, proposal = _lock_operator_plant(actor, plant_id)
+        if has_live_support_visit(operator.pk):
+            raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+        state = plant_code_state(plant)
+        hold = state.contradiction
+        if (
+            version != state.version
+            or connection is None
+            or hold is None
+            or hold.evidence_id != contradiction_id
+            or connection.eic != hold.eic
+        ):
+            raise StalePlantCodeError(state)
+        if proposal is not None and (proposal.eic != hold.eic or not proposal.manual_only):
+            raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
+        if proposal is None:
+            now = timezone.now()
+            proposal = PlantCodeProposal.objects.create(
+                plant=plant,
+                eic=hold.eic,
+                proposed_by=operator,
+                proposed_at=now,
+                origin=ActingRole.PLATFORM,
+                manual_only=True,
+                available_at=now,
+            )
+        return _queue_verification(
+            plant,
+            proposal,
+            operator,
+            VerificationAction.RESOLVE_CONTRADICTION,
+            VerifiedMeter(hold.eic, provider_plant_id, settlement_plant_id, ""),
+            connection.revision,
+            contradiction_id=contradiction_id,
+        )
+
+
 def reconnect_epias(
     plant_id: int,
     *,
@@ -397,7 +469,11 @@ def reconnect_epias(
         state = plant_code_state(plant)
         if version != state.version:
             raise StalePlantCodeError(state)
-        if connection is None or not (connection.enabled or is_operator_hold(connection)):
+        if (
+            state.contradiction
+            or connection is None
+            or not (connection.enabled or is_operator_hold(connection))
+        ):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         now = timezone.now()
         if proposal is not None:
@@ -450,6 +526,8 @@ def retry_eic_lookup(
             raise StalePlantCodeError(state)
         if proposal is None or proposal.pk != proposal_id:
             raise StalePlantCodeError(state)
+        if state.contradiction and proposal.eic == state.contradiction.eic:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         if EicVerification.objects.filter(lookup=proposal).exists():
             return False
         if proposal.manual_only:
@@ -497,6 +575,15 @@ def verification_is_current(
         or not metering_configuration_is_current(plant)
     ):
         return False
+    if connection is not None and connection.eic == intent.expected_eic:
+        holds = unresolved_contradictions().filter(connection=connection)
+        if intent.action == VerificationAction.RESOLVE_CONTRADICTION:
+            return (
+                intent.contradiction_id is not None
+                and holds.filter(pk=intent.contradiction_id).exists()
+            )
+        if holds.exists():
+            return False
     if intent.action == VerificationAction.CONNECT:
         return True
     return (
@@ -507,48 +594,122 @@ def verification_is_current(
     )
 
 
-def proposed_settlement_id(
-    connection: EpiasConnection | None, eic: str, settlement_id: int | None
-) -> int | None:
-    if connection is not None and connection.eic == eic and settlement_id is None:
-        return connection.settlement_plant_id
-    return settlement_id
+@dataclass(frozen=True)
+class MeterEvidenceHead:
+    revision: EpiasConnectionRevision | None
+    latest: EpiasMeterEvidence | None
+    hold_id: int | None
+    intervening_holder: bool
+
+
+def evidence_head(connection: EpiasConnection | None) -> MeterEvidenceHead:
+    if connection is None:
+        return MeterEvidenceHead(None, None, None, False)
+    revision = (
+        EpiasConnectionRevision.objects.filter(connection=connection).order_by("-revision").first()
+    )
+    latest = (
+        EpiasMeterEvidence.objects.filter(connection_revision=revision)
+        .order_by("-effective_at", "-known_at", "-pk")
+        .first()
+    )
+    hold_id = (
+        unresolved_contradictions()
+        .filter(connection=connection)
+        .values_list("pk", flat=True)
+        .first()
+    )
+    return MeterEvidenceHead(
+        revision, latest, hold_id, revision is not None and held_since(revision)
+    )
 
 
 def plan_connection_write(
     connection: EpiasConnection | None,
     meter: VerifiedMeter,
     *,
-    replace: bool,
+    prior: MeterEvidenceHead,
+    replace: bool = True,
+    source: MeterEvidenceSource = MeterEvidenceSource.ACTIVATION,
+    candidates: tuple[DirectoryCandidate, ...] = (),
+    resolves: int | None = None,
 ) -> ConnectionWrite:
-    """Decides what a connection write will do without writing; read under the code lock."""
-    settlement_id = proposed_settlement_id(connection, meter.eic, meter.settlement_plant_id)
-    if connection is not None and connection.enabled:
-        same_meter = (connection.eic, connection.provider_plant_id) == (
-            meter.eic,
-            meter.provider_plant_id,
-        )
-        if same_meter and connection.settlement_plant_id is None and settlement_id is not None:
-            return SettlementEnrichmentWrite(connection.revision, settlement_id)
-        if not replace or (same_meter and connection.settlement_plant_id == settlement_id):
-            return NoConnectionWrite(connection.revision, connection.settlement_plant_id)
-    previous = None
-    previous_settlement_id = None
+    previous = prior.revision
     if connection is None:
-        revision = 1
+        return NewRevisionWrite(1, meter.settlement_plant_id, 1, 1)
+    unchanged = NoConnectionWrite(connection.revision, connection.settlement_plant_id)
+    same_code = connection.eic == meter.eic
+    same_meter = same_code and connection.provider_plant_id == meter.provider_plant_id
+    retained = connection.settlement_plant_id if same_meter else None
+    settlement = meter.settlement_plant_id
+    scheduled = source == MeterEvidenceSource.SCHEDULED_SETTLEMENT
+    released = (
+        not connection.enabled and connection.disconnect_cause == DisconnectCause.CODE_REMOVED
+    )
+    if prior.hold_id is not None:
+        if scheduled:
+            return unchanged
+        if source == MeterEvidenceSource.CONTRADICTION_RESOLUTION and resolves == prior.hold_id:
+            if released:
+                confirmed = same_meter and settlement == retained
+                return EvidenceUpdateWrite(
+                    connection.revision,
+                    connection.settlement_plant_id,
+                    Outcome.ESTABLISHED if confirmed else Outcome.ABSENT,
+                    resolves=resolves,
+                )
+        elif source == MeterEvidenceSource.ACTIVATION and (not same_code or released):
+            resolves = prior.hold_id
+        else:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+    elif resolves is not None:
+        raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+
+    reason: str
+    if not same_code:
+        reason = LocalReplacementReason.EIC_CHANGED
+    elif not same_meter:
+        reason = LocalReplacementReason.REALTIME_CHANGED
+    elif retained is not None and settlement is not None and retained != settlement:
+        reason = LocalReplacementReason.SETTLEMENT_CHANGED
     else:
-        previous = (
-            EpiasConnectionRevision.objects.filter(connection=connection)
-            .order_by("-revision")
-            .first()
-        )
-        previous_settlement_id = connection.settlement_plant_id
-        revision = connection.revision + 1
+        reason = ""
+    if connection.enabled and reason and not replace:
+        return unchanged
+    if scheduled and reason:
+        return EvidenceUpdateWrite(connection.revision, retained, Outcome.CONTRADICTED, candidates)
+
+    outcome = (
+        Outcome.ESTABLISHED
+        if settlement is not None
+        else (Outcome.AMBIGUOUS if candidates else Outcome.ABSENT)
+    )
+    identifier = settlement if settlement is not None else retained
+    if connection.enabled and not reason:
+        latest = prior.latest
+        if (
+            latest is not None
+            and latest.outcome == outcome
+            and latest.settlement_plant_id == identifier
+            and latest.settlement_candidates == list(candidates)
+            and resolves is None
+        ):
+            return unchanged
+        return EvidenceUpdateWrite(connection.revision, identifier, outcome, candidates, resolves)
+    revision = connection.revision + 1
+    continues = (
+        previous is not None
+        and previous.revision == connection.revision
+        and previous.eic == meter.eic
+        and not prior.intervening_holder
+    )
     return NewRevisionWrite(
         revision,
-        settlement_id,
-        next_meter_period_start(previous, previous_settlement_id, meter, settlement_id, revision),
-        next_code_run_start(previous, meter.eic, revision),
+        identifier,
+        previous.meter_period_start if previous and continues and not reason else revision,
+        previous.code_run_start if previous and continues else revision,
+        reason,
+        resolves,
     )
 
 
@@ -558,56 +719,108 @@ def _apply_connection_write(
     identity: VerifiedMeter,
     plan: ConnectionWrite,
     by: ActedBy,
+    *,
+    source: MeterEvidenceSource = MeterEvidenceSource.ACTIVATION,
+    observed_at: datetime | None = None,
+    accepted_by: User | None = None,
+    now: datetime | None = None,
 ) -> bool:
-    match plan:
-        case NoConnectionWrite():
-            return False
-        case SettlementEnrichmentWrite(settlement_plant_id=settlement_id):
-            if connection is None:
-                raise ValueError("Settlement enrichment requires an existing connection.")
-            _enrich_settlement(connection, settlement_id)
-            return True
-        case new_revision:
-            if connection is None:
-                connection = EpiasConnection(plant=plant, connected_by=by.user)
-            else:
-                connection.supersede_open_jobs()
-            connection.revision = new_revision.revision
-            connection.provider_plant_id = identity.provider_plant_id
-            connection.settlement_plant_id = new_revision.settlement_plant_id
-            connection.settlement_checked_at = timezone.now()
-            connection.settlement_candidates = []
-            connection.eic = identity.eic
-            connection.name = identity.name
-            connection.connected_by = by.user
-            connection.disconnected_by = None
-            connection.disconnect_cause = ""
-            connection.reconnect_required = False
-            connection.enabled = True
-            connection.save()
-            at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
-            EpiasConnectionRevision.objects.create(
-                connection=connection,
-                revision=new_revision.revision,
-                provider_plant_id=connection.provider_plant_id,
-                eic=connection.eic,
-                connected_at=at,
-                meter_period_start=new_revision.meter_period_start,
-                code_run_start=new_revision.code_run_start,
-            )
-            from pyracast.metering.scheduler import enqueue_initial_backfill
+    from pyracast.metering.scheduler import enqueue_initial_backfill, enqueue_settlement_backfill
 
-            enqueue_initial_backfill(connection, timezone.now())
-            return True
+    moment = now or timezone.now()
+    observed = observed_at or moment
+    scheduled = source == MeterEvidenceSource.SCHEDULED_SETTLEMENT
+    if isinstance(plan, NewRevisionWrite):
+        if connection is None:
+            connection = EpiasConnection(plant=plant)
+        else:
+            connection.supersede_open_jobs()
+        connection.revision = plan.revision
+        connection.provider_plant_id = identity.provider_plant_id
+        connection.settlement_plant_id = plan.settlement_plant_id
+        connection.settlement_checked_at = observed
+        connection.settlement_candidates = []
+        connection.eic = identity.eic
+        connection.name = identity.name
+        connection.connected_by = by.user
+        connection.disconnected_by = None
+        connection.disconnect_cause = ""
+        connection.reconnect_required = False
+        connection.enabled = True
+        connection.save()
+        at = connection.record_event(PlantEventAction.EPIAS_CONNECTED, by)
+        revision = EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=plan.revision,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=at,
+            meter_period_start=plan.meter_period_start,
+            code_run_start=plan.code_run_start,
+        )
+        EpiasMeterEvidence.objects.create(
+            connection=connection,
+            connection_revision=revision,
+            entry_kind=MeterEvidenceKind.OPENING,
+            source=source,
+            outcome=Outcome.ESTABLISHED
+            if identity.settlement_plant_id is not None
+            else Outcome.ABSENT,
+            settlement_plant_id=plan.settlement_plant_id,
+            local_replacement_reason=plan.reason,
+            known_at=max(at, timezone.now()),
+            effective_at=at,
+            observed_at=observed,
+            operator=by.user or accepted_by,
+            resolves_id=plan.resolves,
+        )
+        enqueue_initial_backfill(connection, timezone.now())
+        return True
 
-
-def _enrich_settlement(connection: EpiasConnection, settlement_id: int) -> None:
-    from pyracast.metering.scheduler import enqueue_settlement_backfill
-
-    connection.settlement_plant_id = settlement_id
-    connection.settlement_candidates = []
-    connection.save(update_fields=("settlement_plant_id", "settlement_candidates"))
-    enqueue_settlement_backfill(connection, timezone.now())
+    if connection is None:
+        raise ValueError("Meter evidence requires an existing connection.")
+    if scheduled:
+        connection.settlement_checked_at = observed
+        connection.save(update_fields=("settlement_checked_at",))
+    elif (
+        connection.provider_plant_id == identity.provider_plant_id
+        and connection.eic == identity.eic
+        and connection.name != identity.name
+        and identity.name
+        and connection.enabled
+    ):
+        connection.name = identity.name
+        connection.save(update_fields=("name",))
+    if isinstance(plan, NoConnectionWrite):
+        return False
+    revision = EpiasConnectionRevision.objects.get(connection=connection, revision=plan.revision)
+    effective = max(observed, revision.connected_at)
+    EpiasMeterEvidence.objects.create(
+        connection=connection,
+        connection_revision=revision,
+        entry_kind=MeterEvidenceKind.UPDATE,
+        source=source,
+        outcome=plan.outcome,
+        settlement_plant_id=plan.settlement_plant_id,
+        settlement_candidates=list(plan.candidates),
+        effective_at=effective,
+        observed_at=observed,
+        known_at=max(moment, effective),
+        operator=by.user,
+        resolves_id=plan.resolves,
+    )
+    if plan.outcome != Outcome.CONTRADICTED:
+        connection.settlement_plant_id = plan.settlement_plant_id
+        connection.settlement_candidates = list(plan.candidates)
+        connection.settlement_checked_at = observed
+        connection.save(
+            update_fields=("settlement_plant_id", "settlement_candidates", "settlement_checked_at")
+        )
+    if plan.outcome == Outcome.ESTABLISHED and connection.enabled:
+        enqueue_settlement_backfill(connection, moment)
+    else:
+        connection.supersede_open_jobs(settlement_only=True)
+    return True
 
 
 def disconnect_epias(

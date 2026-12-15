@@ -16,6 +16,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    EpiasMeterEvidence,
     EpiasSnapshot,
 )
 from pyracast.plants.approval import approve_region
@@ -29,6 +30,67 @@ from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 
 CODE = PROVIDER_PLANT.eic or ""
 OTHER_CODE = "40W000000000123R"
+
+
+def seed_meter_evidence(revision: EpiasConnectionRevision) -> EpiasMeterEvidence:
+    identifier = revision.connection.settlement_plant_id
+    return EpiasMeterEvidence.objects.create(
+        connection=revision.connection,
+        connection_revision=revision,
+        entry_kind="opening",
+        source="activation",
+        outcome="established" if identifier else "absent",
+        settlement_plant_id=identifier,
+        observed_at=revision.connected_at,
+        known_at=revision.connected_at,
+        effective_at=revision.connected_at,
+        operator=revision.connection.connected_by,
+    )
+
+
+def record_settlement_identity(
+    linked: EpiasConnection, identifier: int, *, at: datetime | None = None
+) -> None:
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=identifier)
+    linked.refresh_from_db()
+    revision = EpiasConnectionRevision.objects.get(connection=linked)
+    stamp = at or revision.connected_at
+    EpiasMeterEvidence.objects.create(
+        connection=linked,
+        connection_revision=revision,
+        source="scheduled_settlement",
+        entry_kind="update",
+        outcome="established",
+        settlement_plant_id=identifier,
+        observed_at=stamp,
+        effective_at=stamp,
+        known_at=stamp,
+    )
+
+
+def meter_source(plant: Plant, actor: User, *, name: str = "Plant") -> EpiasConnection:
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="40X000000000001R",
+        name=name,
+        connected_by=actor,
+    )
+    configuration = plant.current_configuration
+    assert configuration
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=connection.revision,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=configuration.created_at,
+        )
+    )
+    return connection
 
 
 class Meter(FixtureClient):

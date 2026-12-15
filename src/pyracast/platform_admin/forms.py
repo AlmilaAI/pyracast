@@ -172,6 +172,10 @@ class EpiasConnectionForm(EpiasVersionForm):
     )
 
 
+class EpiasContradictionResolutionForm(EpiasConnectionForm):
+    contradiction_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
 class EpiasProposeForm(forms.Form):
     expected_version = forms.CharField(max_length=64, widget=forms.HiddenInput)
     eic = forms.CharField(

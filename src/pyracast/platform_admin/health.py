@@ -71,6 +71,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "action",
     ),
+    "meter_identity_contradictions": Presentation(
+        gettext_lazy("Meter settlement ID contradiction"),
+        gettext_lazy(
+            "EPİAŞ reported a different settlement ID for a connected plant. "
+            "Settlement collection is paused until you verify both identities."
+        ),
+        PLANTS,
+        "action",
+    ),
     "tomorrow_missing": Presentation(
         gettext_lazy("Missing forecasts"),
         gettext_lazy(

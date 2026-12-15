@@ -8,6 +8,7 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
 )
 from pyracast.plants.measurements import production_identity_at, production_identity_current
@@ -153,6 +154,7 @@ def test_historical_identity_rejects_missing_or_mismatched_evidence(
 ) -> None:
     run, _, snapshot, cutoff = historical_source(monkeypatch)
     if change == "revision":
+        EpiasMeterEvidence.objects.filter(connection__plant_id=run.plant_id).delete()
         EpiasConnectionRevision.objects.filter(connection__plant_id=run.plant_id).delete()
     elif change == "source":
         run.production_snapshot_ids = [snapshot.pk + 1000]
@@ -196,3 +198,17 @@ def test_manual_only_calibration_does_not_require_a_provider_connection(
     assert not EpiasConnection.objects.filter(plant=plant).exists()
     assert production_identity_current(run)
     assert production_identity_at(run, NOW)
+
+
+@pytest.mark.parametrize("kind", ["realtime_generation", "settlement_injection"])
+def test_matching_job_and_snapshot_cannot_invent_a_collecting_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    run, _, snapshot, cutoff = historical_source(monkeypatch, kind)
+    provider = snapshot.provider_plant | {"id": 99}
+    EpiasCollectionJob.objects.filter(pk=snapshot.job_id).update(provider_plant=provider)
+    replacement = stored_again(snapshot, provider_plant=provider)
+    run.production_snapshot_ids = [replacement.pk]
+    assert not production_identity_current(run)
+    assert not production_identity_at(run, cutoff)

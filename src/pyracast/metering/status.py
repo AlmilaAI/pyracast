@@ -145,7 +145,9 @@ def _health(
 def epias_connection_status(connection: EpiasConnection | None) -> EpiasStatus:
     if connection is None:
         return NEVER_CONNECTED
-    jobs = EpiasCollectionJob.objects.filter(connection=connection)
+    jobs = EpiasCollectionJob.objects.filter(connection=connection).exclude(
+        status=EpiasJobStatus.SUPERSEDED
+    )
     snapshots = EpiasSnapshot.objects.filter(_source_identity(connection), connection=connection)
     populated = snapshots.exclude(readings=[])
     dates = populated.aggregate(

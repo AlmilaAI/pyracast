@@ -21,7 +21,7 @@ from pyracast.epias import (
     EpiasError,
     EpiasPlant,
 )
-from pyracast.errors import DomainError
+from pyracast.errors import DomainError, ForbiddenError
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering import settlement_directory
 from pyracast.metering.code_state import plant_code_state, workspace_code_state
@@ -470,7 +470,7 @@ def test_settlement_backfill_requires_a_configuration_and_a_verified_settlement_
 def test_a_resolved_settlement_plant_is_never_looked_up_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, _, linked = connected(monkeypatch)
+    linked = link_settlement(monkeypatch)
     now = NEXT_NIGHT + timedelta(hours=1)
     identifiers = enqueue_due_epias_jobs(now=now)
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
@@ -685,3 +685,375 @@ def test_a_shared_directory_batch_rechecks_retained_ids_and_skips_suspended_memb
         another.settlement_checked_at,
         suspended.settlement_checked_at,
     ) == (night, night, NOW)
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("released", [False, True])
+def test_only_a_fresh_pair_can_close_the_recorded_hold(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    released: bool,
+) -> None:
+    from django.urls import reverse
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.accounts.models import UserLanguagePreference
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.plant_codes import remove_code
+    from pyracast.orchestration.delivery_health import delivery_health
+    from tests.support.api import verified_admin
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    verify_pair(link, PairDirectory(11))
+    client, operator = verified_admin()
+    UserLanguagePreference.objects.create(user=operator, language=language)
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    before = plant_code_state(plant)
+    assert ("retained ID 21" if language == "en" else "korunan 21") in client.get(
+        url
+    ).content.decode()
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(settlement_directory, "get_epias_client", lambda: PairDirectory(11, 22))
+    assert refresh_settlement_directory(link.pk, now=night)
+    hold = EpiasMeterEvidence.objects.get(connection=link, outcome="contradicted")
+    if released:
+        remove_code(
+            Member(system.member),
+            system.tenant.pk,
+            plant.region_id,
+            plant.pk,
+            CODE,
+            workspace_code_state(plant).version,
+        )
+    public = workspace_code_state(plant)
+    assert public.contradiction is None
+    page = client.get(url).content.decode()
+    listed = client.get(
+        reverse("admin:workspace_plants"), {"issue": "meter_identity_contradictions"}
+    )
+    assert listed.status_code == 200
+    assert f"{url}#production-data-title" in listed.content.decode()
+    if released:
+        assert (
+            "Verify and close hold" if language == "en" else "Doğrula ve bekletmeyi kapat"
+        ) in page
+        assert ("The connection is inactive" if language == "en" else "etkin değil") in page
+    else:
+        assert (
+            "Verify and switch to this pair" if language == "en" else "Doğrula ve bu çifte geç"
+        ) in page
+        assert (
+            "real-time collection continues" if language == "en" else "toplama sürerken"
+        ) in page
+    assert 'value="epias_reconnect"' not in page
+    data = {
+        "action": "epias_resolve_contradiction",
+        "epias-expected_version": before.version,
+        "epias-contradiction_id": hold.pk,
+        "epias-provider_plant_id": 11,
+        "epias-settlement_plant_id": 22,
+    }
+    assert client.post(url, data).status_code == 400
+    for expected in (11, 12):
+        data["epias-expected_version"] = plant_code_state(plant).version
+        data["epias-provider_plant_id"] = expected
+        assert client.post(url, data).status_code == 302
+        lookup = PlantCodeProposal.objects.open().get(plant=plant)
+        assert lookup.verification.contradiction_id == hold.pk
+        assert 'value="epias_resolve_contradiction"' not in client.get(url).content.decode()
+        assert workspace_code_state(plant) == public
+        assert reserve(night, "look_up_eic") == ("look_up_eic", lookup.pk)
+        provider = cast(EpiasClient, PairDirectory(12, 22))
+        run_eic_lookup(lookup.pk, client=provider)
+        run_eic_lookup(lookup.pk, client=provider)
+        if expected == 11:
+            assert workspace_code_state(plant) == public
+            assert delivery_health(night).counts["meter_identity_contradictions"] == 1
+            assert 'name="epias-provider_plant_id" value="12"' in client.get(url).content.decode()
+    link.refresh_from_db()
+    result = EpiasMeterEvidence.objects.get(resolves=hold)
+    assert result.operator_id == operator.pk
+    assert result.source == "contradiction_resolution"
+    assert delivery_health(night).counts["meter_identity_contradictions"] == 0
+    if released:
+        assert not link.enabled
+        assert (
+            link.revision,
+            link.provider_plant_id,
+            link.settlement_plant_id,
+            result.outcome,
+        ) == (1, 11, 21, "absent")
+        assert workspace_code_state(plant) == public
+    else:
+        assert link.enabled
+        assert (
+            link.revision,
+            link.provider_plant_id,
+            link.settlement_plant_id,
+            result.outcome,
+        ) == (2, 12, 22, "established")
+        assert result.connection_revision.meter_period_start == 2
+        assert result.connection_revision.code_run_start == 1
+
+
+def test_verifying_the_retained_pair_resumes_the_same_meter_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.operations import resolve_settlement_contradiction
+
+    link = paused_pair(monkeypatch)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(settlement_directory, "get_epias_client", lambda: PairDirectory(11, 22))
+    assert refresh_settlement_directory(link.pk, now=night)
+    state = plant_code_state(link.plant)
+    assert state.contradiction
+    assert link.connected_by
+    for first in (True, False):
+        assert (
+            resolve_settlement_contradiction(
+                link.plant_id,
+                access=Platform(link.connected_by),
+                contradiction_id=state.contradiction.evidence_id,
+                expected_version=plant_code_state(link.plant).version,
+                provider_plant_id=11,
+                settlement_plant_id=21,
+            )
+            is first
+        )
+    lookup = PlantCodeProposal.objects.open().get(plant=link.plant)
+    assert reserve(night, "look_up_eic") == ("look_up_eic", lookup.pk)
+    run_eic_lookup(lookup.pk, client=cast(EpiasClient, PairDirectory(11, 21)))
+    link.refresh_from_db()
+    assert link.revision == 1
+    assert settlement_collection_eligible(link)
+    assert (
+        EpiasMeterEvidence.objects.get(resolves_id=state.contradiction.evidence_id).entry_kind
+        == "update"
+    )
+
+
+def test_postgres_refuses_invalid_or_rewritten_settlement_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import IntegrityError, transaction
+
+    from pyracast.metering.models import EpiasMeterEvidence
+
+    link = paused_pair(monkeypatch)
+    evidence = EpiasMeterEvidence.objects.filter(connection=link)
+    row = evidence.get(entry_kind="opening")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        evidence.update(settlement_plant_id=22)
+    original = dict(evidence.values().get(entry_kind="update"))
+    del original["id"]
+    invalid: list[dict[str, Any]] = [
+        {"entry_kind": "opening"},
+        {"settlement_plant_id": None},
+        {"outcome": "established", "settlement_plant_id": 22},
+        {"outcome": "ambiguous", "settlement_candidates": [{"id": 22}]},
+        {
+            "outcome": "contradicted",
+            "settlement_candidates": [{"directory": "settlement", "name": "bad", "id": True}],
+        },
+        {"effective_at": row.effective_at - timedelta(seconds=1)},
+        {"known_at": row.known_at - timedelta(seconds=1)},
+        {"source": "contradiction_resolution", "resolves_id": row.pk},
+    ]
+    for changes in invalid:
+        with pytest.raises(IntegrityError), transaction.atomic():
+            EpiasMeterEvidence.objects.create(**(original | changes))
+    assert evidence.count() == 2
+
+
+@pytest.mark.parametrize("replacement", ["held", "released", "other"])
+def test_ordinary_checks_cannot_clear_a_hold_or_attach_a_new_pair_to_an_old_meter(
+    monkeypatch: pytest.MonkeyPatch,
+    replacement: str,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.operations import connect_epias, resolve_settlement_contradiction
+    from pyracast.metering.plant_codes import remove_code
+    from tests.support.meter_periods import OTHER_CODE
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    verify_pair(link, PairDirectory(11))
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(settlement_directory, "get_epias_client", lambda: PairDirectory(11, 22))
+    assert refresh_settlement_directory(link.pk, now=night)
+    state = plant_code_state(plant)
+    assert state.contradiction
+    access = Platform(system.admin)
+    with pytest.raises(DomainError):
+        connect_epias(plant.pk, access=access, expected_version=state.version, provider_plant_id=12)
+    hold = state.contradiction.evidence_id
+    if replacement == "held":
+        assert disconnect(plant, system.admin)
+        state = plant_code_state(plant)
+        with pytest.raises(ForbiddenError):
+            remove_code(access, system.tenant.pk, plant.region_id, plant.pk, CODE, state.version)
+        assert resolve_settlement_contradiction(
+            plant.pk,
+            access=access,
+            expected_version=state.version,
+            contradiction_id=hold,
+            provider_plant_id=11,
+            settlement_plant_id=22,
+        )
+        lookup = PlantCodeProposal.objects.open().get(plant=plant)
+        assert reserve(night, "look_up_eic") == ("look_up_eic", lookup.pk)
+        run_eic_lookup(lookup.pk, client=cast(EpiasClient, PairDirectory(11, 22)))
+    else:
+        if replacement == "released":
+            remove_code(
+                Member(system.member),
+                system.tenant.pk,
+                plant.region_id,
+                plant.pk,
+                CODE,
+                workspace_code_state(plant).version,
+            )
+        attach(
+            monkeypatch,
+            plant,
+            system.admin,
+            night,
+            Meter(12, None, OTHER_CODE if replacement == "other" else CODE),
+        )
+    result = EpiasMeterEvidence.objects.get(resolves_id=hold)
+    assert result.entry_kind == "opening"
+    assert result.connection_revision.meter_period_start == 2
+    assert result.operator == system.admin
+    assert plant_code_state(plant).contradiction is None
+
+
+def test_only_an_authorized_operator_can_finish_a_pending_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.auth.models import User
+
+    from pyracast.metering.models import EicVerification
+    from pyracast.metering.operations import resolve_settlement_contradiction, retry_eic_lookup
+    from tests.support.support_visits import operator_in_visit
+
+    link = paused_pair(monkeypatch)
+    operator = link.connected_by
+    assert operator
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(settlement_directory, "get_epias_client", lambda: PairDirectory(11, 22))
+    assert refresh_settlement_directory(link.pk, now=night)
+    hold = plant_code_state(link.plant).contradiction
+    assert hold
+    tenant = link.plant.region.tenant
+    _, visit = operator_in_visit(tenant)
+
+    def resolve(actor: User, settlement: int) -> bool:
+        return resolve_settlement_contradiction(
+            link.plant_id,
+            access=Platform(actor),
+            contradiction_id=hold.evidence_id,
+            expected_version=plant_code_state(link.plant).version,
+            provider_plant_id=11,
+            settlement_plant_id=settlement,
+        )
+
+    with pytest.raises(ForbiddenError):
+        resolve(visit.user, 22)
+    with pytest.raises(DomainError):
+        resolve(operator, 0)
+    assert not EicVerification.objects.exists()
+    assert resolve(operator, 22)
+    proposal = PlantCodeProposal.objects.open().get(plant=link.plant)
+    version = plant_code_state(link.plant).version
+    with pytest.raises(DomainError):
+        retry_eic_lookup(
+            link.plant_id,
+            access=Platform(operator),
+            proposal_id=proposal.pk,
+            expected_version=version,
+        )
+    with pytest.raises(DomainError):
+        connect_proposal(
+            Platform(operator), tenant.pk, link.plant.region_id, link.plant.pk, proposal.pk, version
+        )
+
+    operator_id = operator.pk
+
+    class Revoked(PairDirectory):
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
+            result = super().list_settlement_plants(deadline=deadline)
+            assert User.objects.filter(pk=operator_id).update(is_superuser=False) == 1
+            return result
+
+    assert reserve(night, "look_up_eic") == ("look_up_eic", proposal.pk)
+    run_eic_lookup(proposal.pk, client=cast(EpiasClient, Revoked(11, 22)))
+    assert not EicVerification.objects.filter(lookup=proposal).exists()
+    assert plant_code_state(link.plant).contradiction == hold
+    link.refresh_from_db()
+    assert (link.revision, link.settlement_plant_id) == (1, 21)
+
+
+def test_a_directory_reply_cannot_overwrite_newer_evidence_for_the_same_activation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.status import epias_connection_status
+
+    link = paused_pair(monkeypatch)
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    evidence = EpiasMeterEvidence.objects.filter(connection=link)
+    revision = evidence.get(entry_kind="opening").connection_revision
+    candidates = [{"directory": "settlement", "id": i, "name": "Solar"} for i in (21, 22)]
+
+    def record_ambiguity() -> None:
+        EpiasMeterEvidence.objects.create(
+            connection=link,
+            connection_revision=revision,
+            entry_kind="update",
+            source="scheduled_settlement",
+            outcome="ambiguous",
+            settlement_plant_id=21,
+            settlement_candidates=candidates,
+            observed_at=night,
+            effective_at=night,
+            known_at=night,
+        )
+
+    class Interrupted(PairDirectory):
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
+            result = super().list_settlement_plants(deadline=deadline)
+            committed_elsewhere(record_ambiguity)
+            return result
+
+    monkeypatch.setattr(settlement_directory, "get_epias_client", lambda: Interrupted(11, 21))
+    assert refresh_settlement_directory(link.pk, now=night)
+    assert list(evidence.order_by("pk").values_list("outcome", flat=True)) == [
+        "established",
+        "absent",
+        "ambiguous",
+    ]
+    link.refresh_from_db()
+    assert not settlement_collection_eligible(link)
+    assert epias_connection_status(link).pending_jobs == 90
+    assert (
+        not EpiasCollectionJob.objects.filter(connection=link, source_kind="settlement_injection")
+        .exclude(status="superseded")
+        .exists()
+    )

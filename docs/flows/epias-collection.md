@@ -28,24 +28,22 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch publishes one market
   job per cycle (about ten in the final five minutes, in due order). Open jobs fail at 09:00; in-flight
   requests still store.
-- A job pins connection revision, provider identity and configuration; any change supersedes it before it
-  writes.
-- A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
-  meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
-  gap, another EIC or realtime ID, a changed settlement ID or another plant holding that EIC starts a new period
-  whose initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period
-  readings.
-- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
-  plant holding that EIC: configurations, entered values and calibration follow it. First connection updates the
-  run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);
-  subsequent new code runs append a configuration, while a renumbered ID starts a new meter period and keeps
-  the configuration, entered values and calibration.
-- An initial batch skips days and months already collected whole in the same meter period under the current IDs
-  and EIC.
+- A job must still match its activation, configuration and provider identity at publication.
+- A **meter period** governs provider history, repairs and outage detection. A revision gap, intervening
+  holder, different EIC, changed real-time ID or changed established settlement ID starts another period.
+  Recollect up to 90 real-time days and 12 settlement months, skipping complete periods under the same IDs.
+- A **code run** changes only for gaps, intervening holders and EIC changes. First connection binds a
+  compatible configuration in place. Later runs append configurations. Renumbering preserves eligible
+  entered values and calibration.
+- Immutable evidence records when each identity applied and became known. Migration dates current
+  evidence only. Earlier identities remain unknown. A new real-time ID never inherits settlement.
+- Missing or ambiguous settlement pauses new settlement reads, preserving history. Recheck daily.
+  Learning or confirming the ID resumes collection. A different established ID in the scheduled directory
+  requires [operator verification](platform-console.md) of both identities. Real-time collection continues.
 - Unusable decoded answers (missing energy key, broken type/interval/page rule, or >10x power ceiling in
   `src/pyracast/metering/plausibility.py`) store nothing, fail the job and raise `market_response_changed` until
   the period succeeds or for a day after the last failure; refusals, empty and non-JSON answers keep their own
-  outcomes. A resolved settlement ID is never cleared by a directory lookup.
+  outcomes.
 
 ## Production plans
 - A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;

@@ -28,6 +28,9 @@ command and the console, which only reads it ([platform-console.md](platform-con
   or method facts adds no step to `steps_waiting_for_platform_admin`.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
+- `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
+  Follow the plant link to Production data. Only a recorded resolution clears the contradiction.
+  Disconnect, removal, retries and later directory reads leave it open.
 - An unresolved plant code requires a local check problem. Another plant's live or held connection
   never raises this step. A confirmed code waiting to connect requires no operator action.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in

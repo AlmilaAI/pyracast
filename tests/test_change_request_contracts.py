@@ -43,6 +43,7 @@ from tests.support.change_request_boundaries import (
     production_request,
 )
 from tests.support.domain import NOW
+from tests.support.meter_periods import record_settlement_identity
 from tests.support.metering import connect
 from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
@@ -917,8 +918,7 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         ],
     )
     conn = connect(case.plant, case.system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     case.plant.refresh_from_db()
     configuration = case.plant.current_configuration
     assert configuration is not None
@@ -1115,8 +1115,7 @@ def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcom
     h15 = start + timedelta(hours=15)
 
     conn = connect(case.plant, case.system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     case.plant.refresh_from_db()
     cfg = case.plant.current_configuration
     assert cfg is not None
@@ -1332,8 +1331,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
     h17 = start + timedelta(hours=17)
 
     conn = connect(case.plant, case.system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     case.plant.refresh_from_db()
     cfg = case.plant.current_configuration
     assert cfg is not None

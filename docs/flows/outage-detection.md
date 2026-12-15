@@ -37,7 +37,8 @@ Possible outages found from measured production (`src/pyracast/method_forecasts/
   A scan in flight does not publish while a restart is owed or once the outages over its days changed.
 - The meter a scan and a reference belong to is the first revision of its meter period
   ([epias-collection.md](epias-collection.md)), so a same-meter reconnect keeps the cursor, candidates and
-  reference, while a replacement meter's history starts at its first full day. A scan claimed before a
+  reference, while a replacement meter's history starts at its first full local day
+  (activation day at midnight, next day otherwise). Settlement enrichment or omission keeps the period. A scan claimed before a
   reconnect or disconnect is not published after it.
 - While the meter is disconnected, a scan of it waits, and a rescan or capacity correction in the gap keeps
   it; the scan runs without a meter only when it already did, after a configuration change, or once a

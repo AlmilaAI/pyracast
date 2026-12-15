@@ -38,6 +38,7 @@ class ProposalResolution(models.TextChoices):
 class VerificationAction(models.TextChoices):
     CONNECT = "connect", "Connect"
     RECONNECT = "reconnect", "Reconnect"
+    RESOLVE_CONTRADICTION = "resolve_contradiction", "Resolve contradiction"
 
 
 class ProposalOrigin(models.TextChoices):
@@ -286,7 +287,10 @@ class EicVerification(models.Model):
         PlantCodeProposal, on_delete=models.CASCADE, related_name="verification"
     )
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    action = models.CharField(max_length=10, choices=VerificationAction)
+    action = models.CharField(max_length=24, choices=VerificationAction)
+    contradiction = models.ForeignKey(
+        "metering.EpiasMeterEvidence", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     connection_revision = models.PositiveIntegerField(null=True)
     expected_eic = models.CharField(max_length=16)
     provider_plant_id = models.PositiveBigIntegerField()
@@ -311,6 +315,13 @@ class EicVerification(models.Model):
                 & (
                     Q(action=VerificationAction.CONNECT, connection_revision__isnull=True)
                     | Q(connection_revision__isnull=False, connection_revision__gte=1)
+                )
+                & (
+                    Q(action=VerificationAction.RESOLVE_CONTRADICTION, contradiction__isnull=False)
+                    | (
+                        ~Q(action=VerificationAction.RESOLVE_CONTRADICTION)
+                        & Q(contradiction__isnull=True)
+                    )
                 ),
                 name="eicverification_identity_chk",
             ),
