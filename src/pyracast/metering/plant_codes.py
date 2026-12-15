@@ -825,6 +825,42 @@ def _record_automatic_result(
         _carry_restored_acceptance(plant, connection, proposal, current)
 
 
+def _save_verified_match(
+    proposal: PlantCodeProposal,
+    realtime: EpiasPlant,
+    settlement_id: int | None,
+    now: datetime,
+    *,
+    operator_verified: bool,
+) -> None:
+    proposal.outcome = LookupOutcome.MATCHED
+    proposal.provider_plant_id = realtime.id
+    proposal.settlement_plant_id = settlement_id
+    proposal.epias_name = realtime.name
+    proposal.looked_up_at = now
+    proposal.candidates = []
+    proposal.operator_verified = operator_verified
+    proposal.manual_error = ""
+    proposal.manual_candidates = []
+    proposal.manual_last_call = ""
+    proposal.manual_last_call_status = ""
+    proposal.save(
+        update_fields=(
+            "outcome",
+            "provider_plant_id",
+            "settlement_plant_id",
+            "epias_name",
+            "looked_up_at",
+            "candidates",
+            "operator_verified",
+            "manual_error",
+            "manual_candidates",
+            "manual_last_call",
+            "manual_last_call_status",
+        )
+    )
+
+
 def _record_reconnect_verification(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -890,32 +926,7 @@ def _record_reconnect_verification(
                 return
             case _:
                 pass
-    proposal.outcome = LookupOutcome.MATCHED
-    proposal.provider_plant_id = realtime.id
-    proposal.settlement_plant_id = settlement_id
-    proposal.epias_name = realtime.name
-    proposal.looked_up_at = now
-    proposal.candidates = []
-    proposal.operator_verified = False
-    proposal.manual_error = ""
-    proposal.manual_candidates = []
-    proposal.manual_last_call = ""
-    proposal.manual_last_call_status = ""
-    proposal.save(
-        update_fields=(
-            "outcome",
-            "provider_plant_id",
-            "settlement_plant_id",
-            "epias_name",
-            "looked_up_at",
-            "candidates",
-            "operator_verified",
-            "manual_error",
-            "manual_candidates",
-            "manual_last_call",
-            "manual_last_call_status",
-        )
-    )
+    _save_verified_match(proposal, realtime, settlement_id, now, operator_verified=False)
     verification.delete()
     proposal.clear_acceptance()
 
@@ -938,31 +949,12 @@ def _record_connect_verification(
     )
     if valid:
         (realtime,) = selected
-        proposal.outcome = LookupOutcome.MATCHED
-        proposal.provider_plant_id = realtime.id
-        proposal.settlement_plant_id = settlement[0].id if settlement else None
-        proposal.epias_name = realtime.name
-        proposal.looked_up_at = now
-        proposal.candidates = []
-        proposal.operator_verified = True
-        proposal.manual_error = ""
-        proposal.manual_candidates = []
-        proposal.manual_last_call = ""
-        proposal.manual_last_call_status = ""
-        proposal.save(
-            update_fields=(
-                "outcome",
-                "provider_plant_id",
-                "settlement_plant_id",
-                "epias_name",
-                "looked_up_at",
-                "candidates",
-                "operator_verified",
-                "manual_error",
-                "manual_candidates",
-                "manual_last_call",
-                "manual_last_call_status",
-            )
+        _save_verified_match(
+            proposal,
+            realtime,
+            settlement[0].id if settlement else None,
+            now,
+            operator_verified=True,
         )
     else:
         proposal.operator_verified = False
