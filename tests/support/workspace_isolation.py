@@ -3,13 +3,16 @@ import hashlib
 import json
 import math
 import re
+from base64 import b64decode
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from io import BytesIO
 from itertools import count
 from types import SimpleNamespace
 from typing import Any, Literal, Self
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -31,10 +34,12 @@ from pyracast.accounts.invitations import RESEND
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
+    OutboundMailKind,
     SupportChange,
     SupportRead,
     SupportVisit,
     Tenant,
+    WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceRole,
 )
@@ -2472,7 +2477,7 @@ def applicant(label: str, code: str, start: date) -> Applicant:
         username=label, email=f"{label}@example.com", date_joined=timezone.now()
     )
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
-    tenant = Tenant.objects.create(name=label)
+    tenant = Tenant.objects.create(name="Delta")
     Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
     client = Client()
     sessions = count(1)
@@ -2485,7 +2490,7 @@ def applicant(label: str, code: str, start: date) -> Applicant:
     response = client.post(
         f"/api/tenants/{tenant.pk}/sites/",
         {
-            "name": label,
+            "name": "Ova",
             "latitude": POINT[0],
             "longitude": POINT[1],
             "mount_card": "tracker",
@@ -2541,8 +2546,18 @@ def _references(model: Table) -> dict[str, Table]:
     }
 
 
+_SUBJECTS: dict[str, Table] = {
+    OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED: WorkspaceAdminChange,
+    OutboundMailKind.WORKSPACE_ADMIN_RELEASED: WorkspaceAdminChange,
+    OutboundMailKind.PLANT_APPROVED: AuditEvent,
+    OutboundMailKind.PLANT_REJECTED: AuditEvent,
+    OutboundMailKind.PLANT_SUSPENDED: AuditEvent,
+    OutboundMailKind.PURGE_WARNING: Region,
+}
+
+
 def _workspace_rows(a: Applicant) -> Rows:
-    roots = (a.member, a.tenant, a.plant.region, a.plant)
+    roots = (a.tenant, a.plant.region, a.plant)
     selected: dict[Table, set[int]] = {type(obj): {obj.pk} for obj in roots}
     rows: Rows = {}
     with connection.cursor() as cursor:
@@ -2550,7 +2565,7 @@ def _workspace_rows(a: Applicant) -> Rows:
             if (
                 not model._meta.managed
                 or model._meta.proxy
-                or (not _references(model) and model not in selected)
+                or (not _references(model) and model not in selected and model is not User)
             ):
                 continue
             cursor.execute(
@@ -2572,12 +2587,16 @@ def _workspace_rows(a: Applicant) -> Rows:
                 key = record[_primary_key(model)]
                 if key in selected.get(model, ()):
                     continue
-                if (model is OutboundMail and record["recipient"] == a.member.email) or any(
+                subject = _SUBJECTS.get(record["kind"]) if model is OutboundMail else None
+                if (
+                    subject and int(record["context"]["subject_id"]) in selected.get(subject, ())
+                ) or any(
                     record[column] in selected.get(target, ())
                     for column, target in references.items()
                 ):
                     selected.setdefault(model, set()).add(key)
                     pending = True
+    selected[User] = {a.member.pk}
     return {
         model: [row for row in rows[model] if row[_primary_key(model)] in keys]
         for model, keys in selected.items()
@@ -2603,6 +2622,8 @@ class Comparison:
 
     def response(self, body: bytes) -> bytes:
         tables: dict[bytes, Table] = {
+            b'"tenant_id":': Tenant,
+            b'"region_id":': Region,
             b'"plant_id":': Plant,
             b'"configuration_id":': PlantConfiguration,
             b'"configuration":{"id":': PlantConfiguration,
@@ -2617,11 +2638,30 @@ class Comparison:
         fields = b"|".join(map(re.escape, tables))
         return re.sub(rb"(" + fields + rb")(\d+)", identifier, body)
 
+    def workbook(self, content: bytes) -> dict[str, str]:
+        # Compare every package part, including literal cells, formats and document properties.
+        with ZipFile(BytesIO(content)) as archive:
+            return {name: self.text(archive.read(name).decode()) for name in archive.namelist()}
+
     def text(self, text: str) -> str:
         def identifier(match: re.Match[str]) -> str:
             key = str(UUID(match[0]))
             return f"uuid-{self.identifiers.setdefault(key, len(self.identifiers) + 1)}"
 
+        def tag(match: re.Match[str]) -> str:
+            tenant, region = match.groups()
+            return f"(#{self.rank(Tenant, int(tenant))}/#{self.rank(Region, int(region))})"
+
+        text = re.sub(r"\(#(\d+)/#(\d+)\)", tag, text)
+        text = re.sub(
+            r"(?<=pyracast-w)(\d+)(?=-)", lambda match: str(self.rank(Tenant, int(match[0]))), text
+        )
+        text = re.sub(
+            r"(?<=-p)(\d+)(?=-[a-z])", lambda match: str(self.rank(Region, int(match[0]))), text
+        )
+        for table in (Tenant, Region):
+            for key, rank in self.ranks[table].items():
+                text = text.replace(f"(#{key})", f"(#{rank})")
         paths = {"/app/w/": Tenant, "/plants/": Region, "/proposals/": PlantCodeProposal}
 
         def link(match: re.Match[str]) -> str:
@@ -2652,7 +2692,18 @@ class Comparison:
                     EpiasConnectionRevision, checkpoint["meter_identity"]
                 )
         if model is NotificationDelivery and row["prepared_message"]:
-            context = row["prepared_message"]["report_context"]
+            message = row["prepared_message"]
+            if message["format"] == "plain":
+                return
+            if "attachment_base64" in message:
+                message["attachment_base64"] = {
+                    name: part.encode().hex()
+                    for name, part in self.workbook(b64decode(message["attachment_base64"])).items()
+                }
+            context = message["report_context"]
+            for key, target in (("tenant_id", Tenant), ("region_id", Region)):
+                if key in context:
+                    context[key] = self.rank(target, context[key])
             context["plant_id"] = self.rank(Plant, context["plant_id"])
             for day in context["days"]:
                 if day["issue_id"] is not None:
@@ -2676,7 +2727,7 @@ class Comparison:
                     details[key] = self.rank(target, details[key])
         if model is OutboundMail and "subject_id" in row["context"]:
             row["context"]["subject_id"] = str(
-                self.rank(AuditEvent, int(row["context"]["subject_id"]))
+                self.rank(_SUBJECTS[row["kind"]], int(row["context"]["subject_id"]))
             )
 
     def snapshot(self) -> dict[str, list[Record]]:

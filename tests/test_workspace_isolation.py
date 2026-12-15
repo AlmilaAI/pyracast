@@ -1097,12 +1097,13 @@ def _twin(history: str) -> dict[str, Any]:
         assert observations
         assert observation_digests() == observations
         assert not weather_calls
+        transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
         canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
         for page in reviews:
             for language in ("en", "tr"):
                 page[language] = canonical.text(page[language])
-        return {
+        result = {
             "code": a.responses,
             "calls": _attempts(a, market, history),
             "weather": weather_calls,
@@ -1110,12 +1111,14 @@ def _twin(history: str) -> dict[str, Any]:
                 path: body if path == "code/" else canonical.response(body)
                 for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
             },
-            "xlsx": _comparison_workbook(a),
+            "xlsx": _comparison_workbook(a, canonical),
             "observations": observations,
             "mail": _forecast_message(a, canonical),
             "reviews": reviews,
             "records": rows,
         }
+        assert transports == (len(market.calls), len(market.sign_ins), len(weather_calls))
+        return result
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
@@ -1168,10 +1171,12 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     assert message.alternatives[0][0]
     assert message.attachments[0][1]
     mime = message.message()
+    [(name, content, mime_type)] = message.attachments
+    assert isinstance(content, bytes)
     assert mime["Message-ID"] == message_id(delivery)
     return {
-        "attachments": message.attachments,
-        "subject": message.subject,
+        "attachments": [(canonical.text(str(name)), canonical.workbook(content), mime_type)],
+        "subject": canonical.text(str(message.subject)),
         "text": canonical.text(str(message.body)),
         "html": canonical.text(str(message.alternatives[0][0])),
         "headers": [
@@ -1182,7 +1187,7 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     }
 
 
-def _comparison_workbook(a: Applicant) -> bytes:
+def _comparison_workbook(a: Applicant, canonical: Comparison) -> tuple[str, dict[str, str]]:
     day = (MORNING.date() + timedelta(days=1)).isoformat()
     export = a.client.get(
         a.url + "performance/export/",
@@ -1198,7 +1203,7 @@ def _comparison_workbook(a: Applicant) -> bytes:
     assert any(
         isinstance(row[2], (float, int)) and row[2] > 0 and row[3] is not None for row in hourly
     )
-    return export.content
+    return canonical.text(export["Content-Disposition"]), canonical.workbook(export.content)
 
 
 @pytest.fixture(scope="module")
@@ -1264,7 +1269,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         a, operator, reviews = _run_history("alone", clock)
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
-        workbook = _comparison_workbook(a)
+        workbook = _comparison_workbook(a, before)
         issues = list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values())
         _creation_step(100)
         state = a.code()
@@ -1337,7 +1342,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             snapshots.append(comparison_for(a, operator).snapshot())
         assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
-        assert _comparison_workbook(a) == workbook
+        assert _comparison_workbook(a, before) == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
         return {
             "records": snapshots,

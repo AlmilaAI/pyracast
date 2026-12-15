@@ -1,0 +1,78 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from django.utils.translation import gettext as _
+
+_UNSAFE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
+)
+_TURKISH = str.maketrans("\u0131\u0130şŞğĞüÜöÖçÇ", "iIsSgGuUoOcC")
+
+
+def clean_label(value: str, *, fallback: str = "") -> str:
+    return " ".join(_UNSAFE.sub("", value).split()) or fallback
+
+
+def truncate_label(value: str, limit: int) -> str:
+    return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
+
+
+def named_with_id(
+    name: str, resource_id: int, *, fallback: str, max_chars: int | None = None
+) -> str:
+    label = clean_label(name, fallback=fallback)
+    if max_chars is not None:
+        label = truncate_label(label, max_chars)
+    return f"{label} (#{resource_id})"
+
+
+@dataclass(frozen=True)
+class ReportIdentity:
+    tenant_id: int
+    workspace_name: str
+    region_id: int
+    plant_name: str
+
+    @property
+    def plant_label(self) -> str:
+        return named_with_id(self.plant_name, self.region_id, fallback=_("Plant"))
+
+    @property
+    def workspace_label(self) -> str:
+        return named_with_id(self.workspace_name, self.tenant_id, fallback=_("Workspace"))
+
+
+def subject_parts(identity: ReportIdentity) -> tuple[str, str, str]:
+    return (
+        truncate_label(clean_label(identity.plant_name, fallback=_("Plant")), 28),
+        truncate_label(clean_label(identity.workspace_name, fallback=_("Workspace")), 28),
+        f"(#{identity.tenant_id}/#{identity.region_id})",
+    )
+
+
+def workbook_heading(identity: ReportIdentity, suffix: str = "") -> str:
+    room = (160 - len(suffix) - len(f" (#{identity.region_id}) ·  (#{identity.tenant_id})")) // 2
+    plant = named_with_id(
+        identity.plant_name, identity.region_id, fallback=_("Plant"), max_chars=room
+    )
+    workspace = named_with_id(
+        identity.workspace_name, identity.tenant_id, fallback=_("Workspace"), max_chars=room
+    )
+    return f"{plant} · {workspace}{suffix}"
+
+
+def slug_part(value: str, *, fallback: str) -> str:
+    label = unicodedata.normalize("NFC", clean_label(value)).translate(_TURKISH).lower()
+    letters = "".join(
+        ch
+        for ch in unicodedata.normalize("NFKD", label)
+        if not unicodedata.category(ch).startswith("M")
+    )
+    return re.sub("[^a-z0-9]+", "-", letters).strip("-")[:24].rstrip("-") or fallback
+
+
+def export_stem(identity: ReportIdentity) -> str:
+    workspace = slug_part(identity.workspace_name, fallback="workspace")
+    plant = slug_part(identity.plant_name, fallback="plant")
+    return f"pyracast-w{identity.tenant_id}-{workspace}-p{identity.region_id}-{plant}"
