@@ -3,10 +3,8 @@ from datetime import date, datetime
 from functools import cached_property
 from uuid import UUID
 
-from pyracast.hosted_weather.completeness import SETTLED_AFTER
 from pyracast.hosted_weather.models import RecheckCause, WeatherHistoryLoad
 from pyracast.hosted_weather.plan import (
-    EVENING_MODELS,
     NAMED_RUN_LOOKBACK,
     HistoryItem,
     history_horizon,
@@ -16,12 +14,10 @@ from pyracast.hosted_weather.plan import (
 )
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import (
-    HeldItem,
     evaluate_held_weather,
 )
 from pyracast.metering.models import EpiasConnection
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import HOUR
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 
 from .weather_history_eligibility import (
@@ -32,6 +28,7 @@ from .weather_history_eligibility import (
     memoized_manual_days,
     meter_evidence,
 )
+from .weather_items import candidate_days, eligible
 
 RECENT_DAYS = 30 * DAY
 
@@ -109,49 +106,9 @@ def _covered_and_published(
 def _required_days(
     scope: WeatherScope, item: HistoryItem, through_latest: bool
 ) -> tuple[date, ...]:
-    start = item.window.start
-    candidates: tuple[date, ...]
-    if item.run_time is None:
-        candidates = tuple(
-            dict.fromkeys(
-                at.astimezone(scope.site.zone).date() for at in (start, item.window.end - HOUR)
-            )
-        )
-    else:
-        # The morning gate for evening models precedes their midnight run's publication.
-        first_offset = 1 if start.hour == 18 or item.model in EVENING_MODELS else 0
-        candidates = tuple(
-            start.date() + i * DAY for i in range(first_offset, NAMED_RUN_LOOKBACK.days + 1)
-        )
+    candidates = candidate_days(item, scope.site.zone)
     return tuple(
         day for day in candidates if day in scope.days or (through_latest and day >= scope.last_day)
-    )
-
-
-def _eligible(held: HeldItem, before: datetime) -> bool:
-    receipt = held.coordination
-    if held.invalid_fetched_at is not None:
-        if not receipt or not receipt.due_at:
-            return False
-        if held.invalid_fetched_at - receipt.first_hour < SETTLED_AFTER:
-            return (
-                receipt.cause == RecheckCause.YOUNG_DEFERRAL
-                and receipt.due_at > held.invalid_fetched_at
-            )
-        return bool(
-            receipt.cause != RecheckCause.YOUNG_DEFERRAL
-            and receipt.recorded_at
-            and receipt.recorded_at >= held.invalid_fetched_at
-        )
-    if held.buyable(before):
-        return True
-    return bool(
-        receipt
-        and receipt.cause
-        and receipt.cause != RecheckCause.YOUNG_DEFERRAL
-        and receipt.recorded_at
-        and held.effective_fetched_at
-        and receipt.recorded_at >= held.effective_fetched_at
     )
 
 
@@ -194,7 +151,7 @@ def _select_pending(
         if status.awaiting_publication:
             publishing += 1
             continue
-        if status.slot_blocked or not _eligible(status, before):
+        if status.slot_blocked or not eligible(status, before):
             continue
         recheck = False
         if receipt:
