@@ -776,8 +776,10 @@ test("a stale edit keeps what was typed, shows what changed and saves only when 
         title: "Changed meanwhile",
     });
     await page.getByRole("button", { name: "Save" }).click();
+    const savedTitle = { name: "Inverter disconnected", exact: true };
+    await expect(page.getByRole("group", savedTitle)).toBeVisible();
     await expect(
-        page.getByRole("heading", { name: "Inverter disconnected" }),
+        page.getByRole("article").getByRole("heading", savedTitle),
     ).toBeVisible();
     expect(writes).toHaveLength(2);
     expect(state.incident()).toMatchObject({
