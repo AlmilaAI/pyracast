@@ -10,7 +10,7 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.method_forecasts.gate import target_candidates
-from pyracast.method_forecasts.inputs import _pinned_ids
+from pyracast.method_forecasts.inputs import pinned_ids
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.issued_forecasts import plan_replay_issues
 from pyracast.plants.models import MethodIssue
@@ -106,7 +106,7 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
                 Site(site["latitude"], site["longitude"], issue.facts.altitude_m),
                 site["timezone"],
                 issue.target_date,
-                frozenset(_pinned_ids(issue.inputs["weather_ids"]))
+                frozenset(pinned_ids(issue.inputs["weather_ids"]))
                 if "weather_ids" in issue.inputs
                 else frozenset(run.run_id for run in weather),
             )

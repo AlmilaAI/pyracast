@@ -5,6 +5,7 @@ import {
     formatComputed,
     formatEditableDecimal,
     formatHourly,
+    formatPanelPower,
     formatPercent,
     formatRecorded,
     formatRecordedQuantity,
@@ -50,6 +51,10 @@ export function useFormat() {
             editableDecimal: (value: number | null | undefined) =>
                 formatEditableDecimal(locale, value),
             computed: (value: unknown) => formatComputed(locale, value),
+            panelPower: (
+                value: number,
+                units: SummaryPolicy & { dc_power: string },
+            ) => formatPanelPower(locale, value, units),
             summary: (value: unknown, units: SummaryPolicy) =>
                 formatSummary(locale, value, units),
             hourly: (value: unknown, units: HourlyPolicy) =>

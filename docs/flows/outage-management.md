@@ -13,6 +13,14 @@ is in [outage-detection.md](outage-detection.md).
   [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the second figure:
   [forecast-and-comparison.md](forecast-and-comparison.md).
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
+- Forecast (today and later) and Outages ask about each active, open partial outage until it closes.
+  Forecast filters before paging. Outages checks all records. “Still so” rereads the record and
+  acknowledges that revision for this visit only, without writing. Both pages let users retry failed checks.
+- Administrators record returns and viewers propose them. While a viewer's own proposal awaits approval,
+  that viewer sees a link to it in place of the record's question. Saving refreshes the page and shows
+  one receipt. The administrator's receipt explains the morning forecast cutoff (05:40 UTC, 08:40 in
+  Istanbul). Later changes wait until the next morning. Returns default to today in plant time, but a
+  partial outage starting today can first end tomorrow because it covers whole days.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.
   Reviewed candidates never change.
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on the days that

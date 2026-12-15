@@ -95,6 +95,17 @@ export function formatComputed(locale: string, value: unknown): string {
     return numberText(locale, value, { maximumFractionDigits: 3 });
 }
 
+export function formatPanelPower(
+    locale: string,
+    value: number,
+    units: SummaryPolicy & { dc_power: string },
+): string {
+    const number = numberText(locale, scaleDecimal(value, units.scale), {
+        maximumFractionDigits: Math.max(2, units.summary_decimals),
+    });
+    return `${number}${UNIT_SPACE}${units.dc_power}`;
+}
+
 export function formatSummary(
     locale: string,
     value: unknown,

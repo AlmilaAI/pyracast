@@ -26,6 +26,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
 )
+from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
@@ -309,6 +310,7 @@ class PlantForecastView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            assumed_state=assumed_state_payload,
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
             target_date=values["date"],

@@ -381,7 +381,7 @@ class RecordedCall:
         )
 
 
-def _pinned_ids(value: object) -> list[int]:
+def pinned_ids(value: object) -> list[int]:
     # A missing pin would widen the read to everything held now, so it is damage, not "no pin".
     if not isinstance(value, list) or any(
         isinstance(item, bool) or not isinstance(item, int) for item in value
@@ -396,7 +396,7 @@ def _recorded_days(value: object) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in value)
 
 
-def _pins_reads(stored: Mapping[str, object]) -> bool:
+def pins_reads(stored: Mapping[str, object]) -> bool:
     return any(key in stored for key in _READ_PINS)
 
 
@@ -419,12 +419,12 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
             row.configuration.measurement_basis if row.configuration is not None else None,
         ),
         datetime.fromisoformat(stored["as_of"]),
-        _pinned_ids(stored["meter_snapshot_ids"]),
-        _pinned_ids(stored["weather_ids"]),
+        pinned_ids(stored["meter_snapshot_ids"]),
+        pinned_ids(stored["weather_ids"]),
         _recorded_days(stored["target_days"]) if "target_days" in stored else None,
         datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
-        _pinned_ids(stored["incident_revision_ids"]) if _pins_reads(stored) else None,
+        pinned_ids(stored["incident_revision_ids"]) if pins_reads(stored) else None,
         policy,
     )
 
@@ -455,12 +455,12 @@ def outage_records_known_at(
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
     digests: list[str] = list(_ISSUE_DIGESTS)
-    if _pins_reads(row.inputs):
+    if pins_reads(row.inputs):
         digests.append("facts_sha256")
     if "layout_sha256" in row.inputs:
         digests.append("layout_sha256")
     return (
-        replay.manifest["weather_ids"] == sorted(_pinned_ids(row.inputs["weather_ids"]))
+        replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
         and all(
             run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
         )

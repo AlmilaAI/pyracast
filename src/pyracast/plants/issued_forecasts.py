@@ -93,15 +93,18 @@ def _eligible_issues(
 
 
 def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    return issues.select_related("capacity").annotate(
+    return issues.select_related("capacity", "facts").annotate(
         pinned_rows=capacity_rows_subquery(OuterRef("capacity_id"))
     )
 
 
-def capacity_for_issue(issue: MethodIssue) -> Row:
+def capacity_rows_for_issue(issue: MethodIssue) -> tuple[Row, ...]:
     held = getattr(issue, "pinned_rows", None)
-    rows = capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
-    return covering(rows, issue.target_date)
+    return capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
+
+
+def capacity_for_issue(issue: MethodIssue) -> Row:
+    return covering(capacity_rows_for_issue(issue), issue.target_date)
 
 
 def issue_at_current_location() -> Q:

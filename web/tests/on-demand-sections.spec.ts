@@ -750,3 +750,72 @@ test("opening Production reads import status before a file is chosen", async ({
     await expect(page.locator("#production-import input")).toHaveCount(1);
     expect(reads).toEqual(["GET"]);
 });
+
+test("the open-loss prompt loads on demand on Forecast while Outages stays separate", async ({
+    page,
+}) => {
+    const scripts = scriptBodies(page);
+    let reads = 0;
+    await mockPlant(page);
+    await page.route("**/plants/21/outages/?scope=open_partial", (route) => {
+        reads++;
+        return route.fulfill({
+            json: {
+                ...paged(
+                    reads === 1
+                        ? []
+                        : [
+                              {
+                                  id: 5,
+                                  title: "Panel",
+                                  revision: 1,
+                                  status: "active",
+                                  starts_at: "2026-11-08T21:00:00Z",
+                                  effect: "reduced_capacity",
+                                  available_dc_mw: 4,
+                                  stations_out: [],
+                                  ends_at: null,
+                                  pending_request_id: null,
+                              },
+                          ],
+                ),
+                morning_update: "08:40",
+            },
+        });
+    });
+    await page.goto("/app/w/1/plants/11/forecast/");
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect.poll(() => reads).toBe(1);
+    const loaded = await Promise.all(scripts);
+    expect(loaded.some(readingTexts("OpenLosses"))).toBe(false);
+    expect(loaded.some(readingTexts("Outages"))).toBe(false);
+    const prompt = await interceptScript(
+        page,
+        readingTexts("OpenLosses"),
+        "held",
+    );
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await prompt.reached;
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByText("Loading section…")).toHaveCount(0);
+    prompt.release();
+    await expect(tab(page, "Still so")).toBeVisible();
+    const after = scriptBodies(page);
+    await tab(page, "Outages").click();
+    await expect(tab(page, "Report outage")).toBeVisible();
+    expect((await Promise.all(after)).some(readingTexts("Outages"))).toBe(true);
+    const broken = await interceptScript(
+        page,
+        readingTexts("OpenLosses"),
+        "aborted",
+    );
+    await page.goto("/app/w/1/plants/11/forecast/", {
+        waitUntil: "domcontentloaded",
+    });
+    await broken.reached;
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(tab(page, "Still so")).toHaveCount(0);
+    await expect(
+        page.getByText("This page could not be displayed"),
+    ).toHaveCount(0);
+});

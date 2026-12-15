@@ -15,6 +15,8 @@
 {% elif data_line %}<p class="mail-muted" style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#526370;">{{ data_line }}</p>
 {% endif %}<p style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;">{{ attachment_line }}</p>
 {% endif %}{% if due_line %}<p class="mail-muted" style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#526370;">{{ due_line }}</p>
+{% endif %}{% if loss_lines %}{% for line in loss_lines %}<p style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;">{{ line }}</p>
+{% endfor %}{% include "mail/text_link.html" with action_url=outages_url action_label=outages_label %}
 {% endif %}{% include "mail/text_link.html" with action_url=url %}
 <p class="mail-muted mail-rule" style="margin:0;padding:16px 0 0;border-top:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#526370;">{{ footer }}</p>
 {% endblock %}

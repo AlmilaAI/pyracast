@@ -1,7 +1,8 @@
 from contextlib import AbstractContextManager
 from typing import Any, cast
 
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -12,10 +13,18 @@ from pyracast.api.serializers import FiniteFloat, InputSerializer
 from pyracast.change_requests.queries import outage_proposal, own_pending_outages
 from pyracast.errors import ErrorCode
 from pyracast.incidents import operations
-from pyracast.incidents.models import IncidentKind, IncidentStatus, OutageEffect, PlantIncident
+from pyracast.incidents.models import (
+    PARTIAL_EFFECTS,
+    IncidentKind,
+    IncidentStatus,
+    OutageEffect,
+    PlantIncident,
+)
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS
+from pyracast.plants.production import plant_today
 from pyracast.plants.serializers import AwareDateTime
+from pyracast.update_clock import morning_clock
 
 
 class IncidentInput(InputSerializer):
@@ -122,7 +131,13 @@ def current_on_conflict(access: WorkspaceAccess, tenant_id: int) -> AbstractCont
     )
 
 
+class IncidentListQuery(InputSerializer):
+    page = serializers.IntegerField(min_value=1, required=False)
+    scope = serializers.ChoiceField(choices=("all", "open_partial"), default="all")
+
+
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
+    morning_update = serializers.CharField()
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
     previous = serializers.URLField(allow_null=True)
@@ -136,20 +151,25 @@ class IncidentsView(ScopedView[PlantIncident]):
 
     @extend_schema(
         operation_id="tenants_regions_plants_outages_list",
-        parameters=[
-            OpenApiParameter(
-                "page", int, description="A page number within the paginated result set."
-            )
-        ],
+        parameters=[IncidentListQuery],
         responses=IncidentPage,
     )
     def get(self, request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
         authority = authorize(access_of(request._request), self.kwargs["tenant_id"])
+        query = IncidentListQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
         rows = PlantIncident.objects.filter(plant=plant).order_by("-starts_at", "-id")
+        if query.validated_data["scope"] == "open_partial":
+            rows = rows.filter(
+                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS
+            )
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant.pk, page))
         response.data.update(outage_proposal(authority, plant))
+        response.data["morning_update"] = morning_clock(
+            plant_today(plant, timezone.now()), plant.region.timezone
+        )
         return response
 
     @extend_schema(

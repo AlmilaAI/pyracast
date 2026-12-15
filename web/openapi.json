@@ -3956,9 +3956,9 @@
                         "in": "query",
                         "name": "page",
                         "schema": {
-                            "type": "integer"
-                        },
-                        "description": "A page number within the paginated result set."
+                            "type": "integer",
+                            "minimum": 1
+                        }
                     },
                     {
                         "in": "path",
@@ -3975,6 +3975,17 @@
                             "type": "integer"
                         },
                         "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "scope",
+                        "schema": {
+                            "enum": ["all", "open_partial"],
+                            "type": "string",
+                            "default": "all",
+                            "minLength": 1
+                        },
+                        "description": "* `all` - all\n* `open_partial` - open_partial"
                     },
                     {
                         "in": "path",
@@ -4001,6 +4012,16 @@
                             }
                         },
                         "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
                     },
                     "401": {
                         "description": "Sign-in is required.",
@@ -7637,6 +7658,38 @@
                 "type": "string",
                 "description": "* `ground` - Ground\n* `roof` - Roof"
             },
+            "AssumedStateOutput": {
+                "type": "object",
+                "properties": {
+                    "stations_in_service": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "station_count": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "panels_mwp": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "since": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "whole_plant": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "panels_mwp",
+                    "since",
+                    "station_count",
+                    "stations_in_service",
+                    "whole_plant"
+                ]
+            },
             "AuditActionEnum": {
                 "enum": [
                     "region_created",
@@ -9694,6 +9747,9 @@
             "IncidentPage": {
                 "type": "object",
                 "properties": {
+                    "morning_update": {
+                        "type": "string"
+                    },
                     "count": {
                         "type": "integer"
                     },
@@ -9724,6 +9780,7 @@
                 "required": [
                     "can_propose",
                     "count",
+                    "morning_update",
                     "next",
                     "previous",
                     "proposal_unavailable_reason",
@@ -11906,6 +11963,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ForecastSelectionOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "assumed_state": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AssumedStateOutput"
                             }
                         ],
                         "nullable": true

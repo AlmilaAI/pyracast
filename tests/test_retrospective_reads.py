@@ -22,6 +22,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 EARLY = time(8, 50)
 LATE = time(9, 50)
 ENVELOPE = {
+    "assumed_state",
     "forecast_reasons",
     "plant_id",
     "date",
@@ -142,6 +143,7 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
     for (plant, offset), body in zip(requests, admin, strict=True):
         value = body["retrospective"]
         assert set(body) == ENVELOPE
+        assert body["assumed_state"] is None
         assert body["forecast_reasons"] == []
         if plant is sibling or -6 <= offset <= -3:
             assert_missing_issued_forecast(body)

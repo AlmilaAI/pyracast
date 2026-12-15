@@ -27,3 +27,15 @@ def test_administrators_and_viewers_keep_their_workspace_answers(
                 403 if role == "viewer" and screen in {"members", "invitations"} else 200
             ), (role, screen)
             assert response.json() == expected[role][screen], (role, screen)
+
+
+def test_both_workspace_roles_receive_the_forecast_state_and_outage_clock() -> None:
+    answers = json.loads(
+        Path(__file__)
+        .with_name("support")
+        .joinpath("workspace_answers.json")
+        .read_text(encoding="utf-8")
+    )
+    for role in ("admin", "viewer"):
+        assert "assumed_state" in answers[role]["forecast"]
+        assert answers[role]["outages"]["morning_update"] == "08:40"

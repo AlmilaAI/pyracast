@@ -996,7 +996,9 @@ for (const { language, width, height } of MATRIX) {
         );
 
         await page.goto("/app/w/1/plants/11/outages/");
-        await expect(page.getByText("400\u00a0kWp")).toBeVisible();
+        await expect(
+            page.getByText("400\u00a0kWp", { exact: true }),
+        ).toBeVisible();
         await expect(page.getByText("100\u00a0kWh")).toBeVisible();
         await expect(
             page.getByText(tr ? "1.500\u00a0kWh" : "1,500\u00a0kWh"),
@@ -1043,7 +1045,9 @@ for (const { language, width, height } of MATRIX) {
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
         await expect(page.getByText("String trip")).toBeVisible();
-        await expect(page.getByText("350\u00a0kWp")).toBeVisible();
+        await expect(
+            page.getByText("350\u00a0kWp", { exact: true }),
+        ).toBeVisible();
         expect(outagePayloads).toEqual([
             expect.objectContaining({ available_dc_mw: 0.35 }),
         ]);
