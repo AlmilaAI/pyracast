@@ -46,8 +46,8 @@ export type LossProps = {
     onChanged: () => Promise<unknown>;
     locked?: boolean;
     onActivity?: (activity: { busy: boolean; ownsReadError: boolean }) => void;
-    returnOutcome?: ReturnOutcome | null;
-    onReturnOutcome?: (outcome: ReturnOutcome | null) => void;
+    returnOutcome: ReturnOutcome | null;
+    onReturnOutcome: (outcome: ReturnOutcome | null) => void;
     onStart?: () => void;
 };
 
@@ -152,7 +152,7 @@ type CheckFailure = CheckTarget & {
     attempt: number;
 };
 type LossActivity =
-    | { kind: "idle"; updated?: boolean }
+    | { kind: "idle"; updatedTitle?: string }
     | ({ kind: "checking"; retryError?: CheckFailure } & CheckTarget)
     | { kind: "check_failed"; failure: CheckFailure }
     | { kind: "editing"; row: OutageRow; direct: boolean }
@@ -161,7 +161,8 @@ type LossActivity =
 const idle = { kind: "idle" } as const;
 
 function useReturnReceipt(
-    outcome: ReturnOutcome | null | undefined,
+    outcome: ReturnOutcome | null,
+    setOutcome: LossProps["onReturnOutcome"],
     items: OutageRow[],
     resource: LossProps["resource"],
     propose: boolean,
@@ -181,6 +182,9 @@ function useReturnReceipt(
                 row.id === outcome.targetId &&
                 row.pending_return_request_id === outcome.requestId,
         );
+    const [attached, setAttached] = useState<ReturnOutcome | null>(null);
+    if (matched && attached !== outcome) setAttached(outcome);
+    const expired = !matched && outcome !== null && attached === outcome;
     const recorded = outcome?.kind === "direct";
     const resultText =
         outcome &&
@@ -193,6 +197,10 @@ function useReturnReceipt(
                       : receipt(outcome.status),
               }));
     useLayoutEffect(() => {
+        if (expired) {
+            setOutcome(null);
+            return;
+        }
         if (
             !outcome ||
             !resultText ||
@@ -203,8 +211,8 @@ function useReturnReceipt(
         announced.current = outcome;
         receiptRef.current.focus();
         announce(resultText);
-    }, [announce, outcome, resultText]);
-    const result = outcome && !resource.denied && (
+    }, [announce, outcome, resultText, expired, setOutcome]);
+    const result = outcome && !expired && !resource.denied && (
         <p role="status" aria-live="off" tabIndex={-1} ref={receiptRef}>
             {resultText}
         </p>
@@ -221,8 +229,8 @@ export function OpenLossCheck({
     onChanged,
     locked,
     onActivity,
-    returnOutcome,
-    onReturnOutcome,
+    returnOutcome: outcome,
+    onReturnOutcome: setOutcome,
     onStart,
 }: LossProps) {
     const t = useTranslations("OpenLosses");
@@ -235,11 +243,6 @@ export function OpenLossCheck({
     const heading = useId();
     const [confirmed, setConfirmed] = useState<Record<number, number>>({});
     const [activity, setActivity] = useState<LossActivity>(idle);
-    const [localOutcome, setLocalOutcome] = useState<ReturnOutcome | null>(
-        null,
-    );
-    const outcome = surface === "forecast" ? localOutcome : returnOutcome;
-    const setOutcome = onReturnOutcome ?? setLocalOutcome;
     const toggle = useRef<HTMLButtonElement>(null);
     const errorRef = useRef<HTMLParagraphElement>(null);
     const today = plantDay(timezone);
@@ -276,7 +279,10 @@ export function OpenLossCheck({
             direct !== editing.direct ||
             (propose && (limit || hasPendingChange(current)))
         ) {
-            setActivity({ kind: "idle", updated: !resource.denied });
+            setActivity({
+                kind: "idle",
+                updatedTitle: resource.denied ? undefined : editing.row.title,
+            });
         }
     }
     useLayoutEffect(() => {
@@ -302,7 +308,10 @@ export function OpenLossCheck({
             await onChanged();
         } finally {
             setOutcome(result ?? null);
-            setActivity({ kind: "idle", updated: !result });
+            setActivity({
+                kind: "idle",
+                updatedTitle: result ? undefined : editing?.row.title,
+            });
         }
     }
     async function verify(row: OutageRow) {
@@ -313,7 +322,7 @@ export function OpenLossCheck({
             const fresh = await resource.reload();
             const current = fresh.results.find((item) => item.id === row.id);
             if (current?.status !== "active" || !isPartial(current.effect)) {
-                setActivity({ kind: "idle", updated: true });
+                setActivity({ kind: "idle", updatedTitle: row.title });
                 return;
             }
             if (propose && current.pending_return_request_id != null) {
@@ -321,7 +330,7 @@ export function OpenLossCheck({
                 return;
             }
             if (current.revision !== row.revision) {
-                setActivity({ kind: "idle", updated: true });
+                setActivity({ kind: "idle", updatedTitle: row.title });
                 return;
             }
             setConfirmed((previous) => ({
@@ -360,6 +369,7 @@ export function OpenLossCheck({
             activity.kind === "checking");
     const { matched, recorded, result } = useReturnReceipt(
         outcome,
+        setOutcome,
         items,
         resource,
         propose,
@@ -504,10 +514,13 @@ export function OpenLossCheck({
     return (
         <>
             {activity.kind === "idle" &&
-                activity.updated &&
+                activity.updatedTitle &&
                 !resource.denied && (
                     <p role="status" tabIndex={-1} ref={focus}>
-                        {t("alreadyUpdated")}
+                        {t("titledReceipt", {
+                            title: activity.updatedTitle,
+                            receipt: t("alreadyUpdated"),
+                        })}
                     </p>
                 )}
             {matched == null && result}

@@ -1010,7 +1010,7 @@
         "backInServiceOn": "Yeniden devrede olduğu gün",
         "saveReturn": "Dönüşü kaydet",
         "sendProposal": "Öneriyi gönder",
-        "unreachable": "Pyracast'e ulaşılamadı.",
+        "unreachable": "Pyracast'e ulaşılamadı. Bağlantınızı kontrol edip “Hâlâ böyle” düğmesine tekrar basın.",
         "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Dönüş kaydedildi.",
         "close": "Kapat",

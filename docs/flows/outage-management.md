@@ -18,11 +18,15 @@ is in [outage-detection.md](outage-detection.md).
   Its card keeps editing and cancellation without repeating the return action or approval link.
 - “Still so” rereads the record and acknowledges that revision for this visit only, without writing.
   Both pages keep a failed check beside its question and let the reader retry it there.
+  If the record changed, the notice names the record the reader checked.
 - Only a viewer's own pending return (a resolution or an edit with an end day) replaces the question
   with a receipt and approval link. A pending edit without an end or a cancellation holds new proposals
   but keeps “Still so”. If a newer change also waits, Outages labels its link on the card separately
   from the latest return above. A decision or withdrawal reveals the remaining pending proposals on refresh.
 - Recording a return from either the question or the editor shows one receipt for that record.
+  The viewer's receipt takes focus once beside the matching approval link. If the first refresh
+  cannot show that link, the receipt names the record instead. Once the link appears, later
+  refreshes show only the current proposal, if any.
   The administrator's receipt gives the morning forecast cutoff once (05:40 UTC, 08:40 in Istanbul).
   Later changes wait until the next morning. Returns default to today in plant time, but a partial
   outage starting today can first end tomorrow because it covers whole days.

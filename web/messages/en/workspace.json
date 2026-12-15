@@ -1010,7 +1010,7 @@
         "backInServiceOn": "Back in service on",
         "saveReturn": "Save return",
         "sendProposal": "Send proposal",
-        "unreachable": "Pyracast could not be reached.",
+        "unreachable": "Pyracast could not be reached. Check your connection and press “Still so” again.",
         "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Return recorded.",
         "close": "Close",

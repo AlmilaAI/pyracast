@@ -26,6 +26,7 @@ button {
     cursor: pointer;
 }
 button:disabled,
+summary[aria-disabled="true"],
 .support-strip > button[aria-disabled="true"] {
     cursor: not-allowed;
     opacity: 0.5;

@@ -789,7 +789,7 @@ test("stale answers and uncertain proposals reconcile with live records", async 
         .getByRole("button", { name: "Still so", exact: true })
         .click();
     await expect(
-        page.getByText("This record was already updated."),
+        page.getByText("Panel repair: This record was already updated."),
     ).toBeFocused();
     await expect(group(page)).toHaveCount(0);
 });
@@ -816,7 +816,7 @@ test("a return checks the current revision and respects support editing", async 
                     .getByRole("main")
                     .getByText(
                         role === "admin"
-                            ? "This record was already updated."
+                            ? "Panel repair: This record was already updated."
                             : "Panel repair: Return recorded.",
                     ),
             ).toBeFocused();
@@ -862,6 +862,69 @@ const card = (page: Page, title: string) =>
 const loss = (page: Page, title: string) =>
     page.getByRole("group", { name: title, exact: true });
 const panelLoss = (page: Page) => loss(page, panel.title);
+
+test("Forecast announces only the matching return when the loss read lands last", async ({
+    page,
+}) => {
+    const data = await site(page, "viewer");
+    await page.goto(forecast);
+    const row = panelLoss(page);
+    await row.getByText("Propose return").click();
+    const gate = Promise.withResolvers<void>();
+    data.block = gate.promise;
+    const refreshed = page.waitForResponse("**/api/tenants/");
+    const live = page.locator("[data-live-region]");
+    try {
+        await row.getByText("Send proposal").click();
+        await refreshed;
+        await expect(live).toBeEmpty();
+        await expect(row.getByText("Propose return")).toBeDisabled();
+        // Let the save finish before queued query notifications reach the screen.
+        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    } finally {
+        gate.resolve();
+    }
+    await expect(live).toHaveText("Sent for approval.");
+    await page.clock.resume();
+    await expect(row.getByRole("link")).toHaveAttribute(
+        "href",
+        "/app/w/1/inbox/?request=9",
+    );
+    await expect(row.getByRole("status")).toBeFocused();
+    await expect(live).toHaveText("Sent for approval.");
+    expect(data.writes).toHaveLength(1);
+});
+
+for (const screen of ["outages", "forecast"]) {
+    test(`${screen} retires a matched receipt when the return stops waiting`, async ({
+        page,
+    }) => {
+        const data = await site(page, "viewer");
+        await page.goto(plantPath + "/" + screen + "/");
+        const row = panelLoss(page);
+        await row.getByText("Propose return").click();
+        await row.getByText("Send proposal").click();
+        await expect(row.getByRole("link")).toHaveAttribute(
+            "href",
+            "/app/w/1/inbox/?request=9",
+        );
+        await expect(row.getByText("Sent for approval.")).toBeVisible();
+        data.pending = false;
+        data.closed = screen === "forecast";
+        await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
+        await page.evaluate(() =>
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            ),
+        );
+        if (data.closed) await expect(row).toHaveCount(0);
+        else await expect(row.getByText("Propose return")).toBeEnabled();
+        await expect(
+            page.getByRole("main").getByText("Sent for approval."),
+        ).toHaveCount(0);
+        expect(data.writes).toHaveLength(1);
+    });
+}
 
 test("each partial loss has one named question and one return action across pages", async ({
     page,
@@ -995,12 +1058,12 @@ for (const screen of ["forecast", "outages"]) {
                 await still.click();
                 await started.promise;
                 await expect(still).toBeDisabled();
+                const guidance =
+                    "Pyracast could not be reached. Check your connection and press “Still so” again.";
                 await expect(panelLoss(page).getByRole("alert")).toHaveText(
-                    "Pyracast could not be reached.",
+                    guidance,
                 );
-                await expect(still).toHaveAccessibleDescription(
-                    "Pyracast could not be reached.",
-                );
+                await expect(still).toHaveAccessibleDescription(guidance);
                 await expect(retry).toHaveCount(0);
                 if (before !== null) expect(await top()).toBe(before);
                 else {
@@ -1011,6 +1074,8 @@ for (const screen of ["forecast", "outages"]) {
                         card(page, panel.title).getByText("Edit outage"),
                     ).toBeDisabled();
                     const cancel = card(page, panel.title).locator("summary");
+                    await expect(cancel).toHaveCSS("cursor", "not-allowed");
+                    await expect(cancel).toHaveCSS("opacity", "0.5");
                     await cancel.dispatchEvent("click");
                     await expect(
                         card(page, panel.title).locator("details[open]"),
@@ -1035,7 +1100,9 @@ for (const screen of ["forecast", "outages"]) {
                 else await expect(page.getByText(englishLine)).toBeVisible();
             } else
                 await expect(
-                    page.getByText("This record was already updated."),
+                    page.getByText(
+                        "Panel repair: This record was already updated.",
+                    ),
                 ).toBeFocused();
             if (result !== "failure") await expect(error).toHaveCount(0);
             expect(data.writes).toEqual([]);
@@ -1428,6 +1495,8 @@ test("a return in progress prevents opening a card cancellation", async ({
     const record = card(page, panel.title);
     const cancel = record.locator("summary");
     await expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await expect(cancel).toHaveCSS("cursor", "not-allowed");
+    await expect(cancel).toHaveCSS("opacity", "0.5");
     await cancel.dispatchEvent("click");
     await expect(record.locator("details[open]")).toHaveCount(0);
     await expect(
