@@ -1,0 +1,82 @@
+import { isPartial } from "@/lib/outages";
+import type { OutageChange, OutageRow, OutageScreen } from "./model";
+
+export type ApprovalLink = {
+    requestId: number;
+    purpose: "single" | "return" | "other";
+};
+
+type Placement = {
+    upper:
+        | { kind: "waiting_return"; link: ApprovalLink }
+        | { kind: "question"; link: ApprovalLink | null; returnHeld: boolean }
+        | null;
+    card: { showResolveAction: boolean; link: ApprovalLink | null };
+};
+
+export function openLossPlacement(
+    row: OutageRow,
+    { propose, hasCard }: { propose: boolean; hasCard: boolean },
+): Placement {
+    const general = propose ? row.pending_request_id : null;
+    const link: ApprovalLink | null =
+        general == null ? null : { requestId: general, purpose: "single" };
+    if (row.status !== "active" || !isPartial(row.effect))
+        return {
+            upper: null,
+            card: { showResolveAction: row.status === "active", link },
+        };
+
+    const pending = propose ? row.pending_return_request_id : null;
+    if (pending == null)
+        return {
+            upper: { kind: "question", link, returnHeld: !!link },
+            card: { showResolveAction: false, link: null },
+        };
+
+    const dual = hasCard && general != null && general !== pending;
+    return {
+        upper: {
+            kind: "waiting_return",
+            link: { requestId: pending, purpose: dual ? "return" : "single" },
+        },
+        card: {
+            showResolveAction: false,
+            link: dual ? { requestId: general, purpose: "other" } : null,
+        },
+    };
+}
+
+export type Proposal = {
+    id: number;
+    status: NonNullable<OutageScreen["receipt"]>;
+};
+
+export type ReturnOutcome = { targetId: number; title: string } & (
+    | { kind: "direct" }
+    | { kind: "proposal"; requestId: number; status: Proposal["status"] }
+);
+
+export function classifyReturnChange(
+    change: OutageChange,
+    proposal: Proposal | null,
+): ReturnOutcome | null {
+    if (
+        change.action !== "resolve" &&
+        !(change.action === "update" && change.values.ends_at != null)
+    )
+        return null;
+    const { outage } = change;
+    if (outage.status !== "active" || !isPartial(outage.effect)) return null;
+    const targetId = outage.id;
+    if (proposal)
+        return {
+            kind: "proposal",
+            targetId,
+            title: outage.title,
+            requestId: proposal.id,
+            status: proposal.status,
+        };
+    const title = change.action === "update" ? change.values.title.trim() : "";
+    return { kind: "direct", targetId, title: title || outage.title };
+}

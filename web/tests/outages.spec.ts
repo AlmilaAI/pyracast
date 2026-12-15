@@ -160,7 +160,13 @@ async function workspace(
                 (!openOnly ||
                     (incident.status === "active" &&
                         isPartialEffect(incident.effect)))
-                    ? [{ ...incident, pending_request_id: null }]
+                    ? [
+                          {
+                              ...incident,
+                              pending_request_id: null,
+                              pending_return_request_id: null,
+                          },
+                      ]
                     : [];
             data = answer("IncidentPage", {
                 morning_update: "08:40",
@@ -191,7 +197,11 @@ async function workspace(
                             "incident_revision_changed",
                             "The outage changed in the meantime. Check its current values and save again.",
                         ),
-                        current: { ...incident, pending_request_id: null },
+                        current: {
+                            ...incident,
+                            pending_request_id: null,
+                            pending_return_request_id: null,
+                        },
                     }),
                 });
             if (conflict) {
@@ -1183,6 +1193,7 @@ function listedOutage(
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: pending,
+        pending_return_request_id: null,
     };
 }
 
@@ -2078,7 +2089,8 @@ const stationWords = {
         backDayOptional: "Back in service on (optional)",
         save: "Save",
         card: (numbers: string) => `Stations out: ${numbers}`,
-        end: "End outage",
+        end: "Back in service",
+        saveReturn: "Save return",
         backDay: "Back in service on",
     },
     tr: {
@@ -2092,7 +2104,8 @@ const stationWords = {
         backDayOptional: "Yeniden devrede olduğu gün (isteğe bağlı)",
         save: "Kaydet",
         card: (numbers: string) => `Devre dışı istasyonlar: ${numbers}`,
-        end: "Kesintiyi sonlandır",
+        end: "Yeniden devrede",
+        saveReturn: "Dönüşü kaydet",
         backDay: "Yeniden devrede olduğu gün",
     },
 };
@@ -2191,7 +2204,9 @@ for (const language of ["en", "tr"] as const)
             await expect(back).toHaveAttribute("type", "date");
             await expect(back).toHaveAttribute("min", "2026-11-04");
             await back.fill("2026-11-08");
-            await page.getByRole("button", { name: words.end }).click();
+            await page
+                .getByRole("button", { name: words.saveReturn, exact: true })
+                .click();
             await expect
                 .poll(() => state.incident()?.ends_at)
                 .toBe("2026-11-07T21:00:00.000Z");

@@ -40,6 +40,7 @@ const panel = {
     available_dc_mw: 122,
     stations_out: [],
     pending_request_id: null,
+    pending_return_request_id: null,
     created_at: "2026-12-14T04:00:00Z",
     updated_at: "2026-12-14T04:00:00Z",
 };
@@ -176,6 +177,7 @@ async function site(
             ...panel,
             available_dc_mw: small ? 0.4505 : 122,
             pending_request_id: data.pending ? 9 : null,
+            pending_return_request_id: data.pending ? 9 : null,
             ...(data.today
                 ? {
                       starts_at: "2026-12-13T21:00:00Z",
@@ -361,7 +363,11 @@ for (const [language, width, role] of [
             .click();
         if (admin) {
             await expect(
-                page.getByText(en ? "Return recorded." : "Dönüş kaydedildi."),
+                page.getByRole("status").filter({
+                    hasText: en
+                        ? "Panel repair: Return recorded."
+                        : "Panel repair: Dönüş kaydedildi.",
+                }),
             ).toBeFocused();
             await expect(region).toHaveCount(0);
             await expect(
@@ -474,10 +480,14 @@ for (const language of ["en", "tr"] as const) {
                     name: en ? "Save return" : "Dönüşü kaydet",
                 })
                 .click();
-            const receipt = page.getByText(
-                en ? "Return recorded." : "Dönüş kaydedildi.",
-                { exact: true },
-            );
+            const receipt = page
+                .getByRole("main")
+                .getByText(
+                    en
+                        ? "Panel repair: Return recorded."
+                        : "Panel repair: Dönüş kaydedildi.",
+                    { exact: true },
+                );
             await expect(receipt).toBeFocused();
             await expect(
                 receipt.locator("xpath=following-sibling::p[1]"),
@@ -505,10 +515,11 @@ for (const language of ["en", "tr"] as const) {
                     name: en ? "Send proposal" : "Öneriyi gönder",
                 })
                 .click();
-            const receipt = page.getByText(
-                en ? "Sent for approval." : "Onaya gönderildi.",
-                { exact: true },
-            );
+            const receipt = page
+                .getByRole("main")
+                .getByText(en ? "Sent for approval." : "Onaya gönderildi.", {
+                    exact: true,
+                });
             await expect(receipt).toBeFocused();
             for (const view of ["forecast", "outages"]) {
                 if (view === "outages")
@@ -604,7 +615,11 @@ for (const role of ["admin", "viewer"] as const) {
             gate.resolve();
         }
         await expect(
-            page.getByText(admin ? "Return recorded." : "Sent for approval."),
+            page.getByRole("status").filter({
+                hasText: admin
+                    ? "Panel repair: Return recorded."
+                    : "Sent for approval.",
+            }),
         ).toBeFocused();
     });
 }
@@ -623,15 +638,13 @@ for (const screen of ["forecast", "outages"]) {
         });
         await still.click();
         const error = page.getByText("Pyracast could not be reached.");
-        if (screen === "outages") {
-            const retry = page.getByRole("button", { name: "Try again" });
-            await expect(retry).toBeVisible();
-            await expect(error).toHaveCount(1);
-            await retry.click();
-        } else {
-            await expect(error).toBeFocused();
+        await expect(error).toBeFocused();
+        await expect(error).toHaveCount(1);
+        await expect(
+            page.getByRole("button", { name: "Try again" }),
+        ).toHaveCount(0);
+        if (screen === "forecast")
             await expect(page.getByText(englishLine)).toBeVisible();
-        }
         await expect(still).toBeEnabled();
         await still.click();
         await expect(region).toContainText("Still recorded as open.");
@@ -799,11 +812,13 @@ test("a return checks the current revision and respects support editing", async 
             await expect(page.getByText("Read-only visit")).toBeVisible();
         else {
             await expect(
-                page.getByText(
-                    role === "admin"
-                        ? "This record was already updated."
-                        : "Return recorded.",
-                ),
+                page
+                    .getByRole("main")
+                    .getByText(
+                        role === "admin"
+                            ? "This record was already updated."
+                            : "Panel repair: Return recorded.",
+                    ),
             ).toBeFocused();
             await expect(group(page)).toHaveCount(0);
             await expect(page.getByText(englishLine)).toBeVisible();
@@ -1466,4 +1481,78 @@ test("a repeated editor save recognises the recorded return and new title", asyn
     expect(data.writes.map((write) => write.body.expected_revision)).toEqual([
         1, 1,
     ]);
+});
+
+test("a return that arrives during a check takes precedence over confirmation", async ({
+    page,
+}) => {
+    const data = await site(page, "viewer");
+    await page.goto(forecast);
+    const row = panelLoss(page);
+    const still = row.getByRole("button", { name: "Still so" });
+    await expect(still).toBeEnabled();
+    data.pending = true;
+    await still.click();
+    await expect(row.getByRole("link")).toHaveAttribute(
+        "href",
+        "/app/w/1/inbox/?request=9",
+    );
+    await expect(row).toContainText("Sent for approval.");
+    await expect(row.getByRole("status")).toHaveCount(0);
+    await expect(still).toHaveCount(0);
+    expect(data.writes).toEqual([]);
+});
+
+test("a successful background refresh clears the failed check without confirming it", async ({
+    page,
+}) => {
+    const data = await site(page);
+    await page.goto(outages);
+    const row = panelLoss(page);
+    const still = row.getByRole("button", { name: "Still so" });
+    await expect(still).toBeEnabled();
+    await page.route("**/plants/21/outages/", (r) => r.abort(), { times: 1 });
+    await still.click();
+    await expect(row.getByRole("alert")).toBeFocused();
+    const report = page.getByRole("button", { name: "Report outage" });
+    await expect(report).toBeDisabled();
+    await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(row.getByRole("alert")).toHaveCount(0);
+    await expect(report).toBeEnabled();
+    await expect(still).toBeEnabled();
+    expect(data.writes).toEqual([]);
+});
+
+test("a failed refresh after proposing a return gives a titled receipt until the link is known", async ({
+    page,
+}) => {
+    const data = await site(page, "viewer");
+    await page.goto(outages);
+    const row = panelLoss(page);
+    await row.getByText("Propose return").click();
+    data.failed = 500;
+    await row.getByText("Send proposal").click();
+    const receipt = page
+        .getByRole("status")
+        .filter({ hasText: "Panel repair: Sent for approval." });
+    await expect(receipt).toBeFocused();
+    await expect(page.locator(".pending-approval")).toHaveCount(0);
+    const banner = page
+        .getByRole("alert")
+        .filter({ hasText: "Could not refresh" });
+    await expect(banner).toContainText("Outage read failed");
+    data.failed = 0;
+    await banner.getByText("Try again").click();
+    await expect(row.getByRole("link")).toHaveAttribute(
+        "href",
+        "/app/w/1/inbox/?request=9",
+    );
+    await expect(receipt).toHaveCount(0);
+    await expect(row.getByText("Sent for approval.")).not.toBeFocused();
+    expect(data.writes).toHaveLength(1);
 });

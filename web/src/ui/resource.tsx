@@ -7,10 +7,12 @@ import { ReadFailed, RefreshFailed } from "./ui";
 export function Resource<T>({
     resource,
     loading,
+    showRefreshError = true,
     children,
 }: {
     resource: Loaded<T>;
     loading: string;
+    showRefreshError?: boolean;
     children: (data: T) => ReactNode;
 }) {
     const state = resourceState(resource);
@@ -18,7 +20,7 @@ export function Resource<T>({
     if (state.status === "failed") return <ReadFailed resource={resource} />;
     return (
         <>
-            <RefreshFailed resource={resource} />
+            {showRefreshError && <RefreshFailed resource={resource} />}
             {children(state.data)}
         </>
     );
