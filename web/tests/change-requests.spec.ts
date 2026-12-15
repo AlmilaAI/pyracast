@@ -623,6 +623,7 @@ test("member outage reports remain proposals and use explicit action envelopes",
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
+        pending_return_request_id: null,
     };
     await page.route("**/api/**/outages/", (route) => {
         expect(route.request().method()).toBe("GET");
@@ -2686,7 +2687,7 @@ test("a member sees which intervals wait for approval and opens the request", as
     await openPlant(page, "Production");
     const rows = page.locator(".production-table tbody tr");
     const marker = rows.nth(0).getByRole("link", {
-        name: /^Waiting for approval: view the change request for 08:00/,
+        name: /^Waiting for approval · View \(08:00.08:30\)$/,
     });
     await expect(marker).toHaveText("Waiting for approval · View");
     await expect(marker).toHaveAttribute("href", "/app/w/1/inbox/?request=7");
@@ -2716,7 +2717,7 @@ test("a waiting marker opened in a new tab leaves the page where it is", async (
     await serveDays(page, () => [{ pending_request_id: 7 }, {}]);
     await openPlant(page, "Production");
     const marker = page.getByRole("link", {
-        name: /^Waiting for approval: view the change request for 08:00/,
+        name: /^Waiting for approval · View \(08:00.08:30\)$/,
     });
     await expect(marker).toBeVisible();
     const before = page.url();
@@ -2757,7 +2758,7 @@ test("a member sees which outages wait for approval", async ({ page }) => {
     await openPlant(page, "Outages");
     await expect(
         page.getByRole("link", {
-            name: "Waiting for approval: view the change request for Inverter offline",
+            name: "Waiting for approval · View (Inverter offline)",
         }),
     ).toHaveAttribute("href", "/app/w/1/inbox/?request=9");
     for (const control of proposalControls(page, "Inverter offline"))
@@ -2783,6 +2784,7 @@ function activeOutage(): OutageRow {
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
+        pending_return_request_id: null,
     };
 }
 
@@ -2923,7 +2925,7 @@ test("a staged interval that comes to wait for the member's own request is named
     const rows = page.locator(".production-table tbody tr");
     await expect(
         rows.nth(0).getByRole("link", {
-            name: /^Waiting for approval: view the change request for 08:00/,
+            name: /^Waiting for approval · View \(08:00.08:30\)$/,
         }),
     ).toBeVisible();
     await expect(
@@ -3439,7 +3441,7 @@ test("an open editor whose interval comes to wait for the member's own request s
     await expect(editor).toHaveCount(0);
     await expect(
         page.getByRole("link", {
-            name: /^Waiting for approval: view the change request for 08:00/,
+            name: /^Waiting for approval · View \(08:00.08:30\)$/,
         }),
     ).toBeVisible();
     await expect(
@@ -4034,3 +4036,20 @@ for (const status of ["approved", "rejected"] as const)
         ).toBeVisible();
         await expect(cards.nth(1).getByText(/^When removed,/)).toHaveCount(0);
     });
+
+test("a Turkish approval link names the production interval and opens its request", async ({
+    page,
+}) => {
+    await member(page, "tr");
+    await serveDays(page, () => [{ pending_request_id: 7 }, {}]);
+    await openPlant(page, "Üretim");
+    const link = page
+        .locator(".production-table tbody tr")
+        .first()
+        .getByRole("link");
+    await expect(link).toHaveText("Onay bekliyor · Görüntüle");
+    await expect(link).toHaveAccessibleName(
+        /^Onay bekliyor · Görüntüle \(08:00.08:30\)$/,
+    );
+    await expect(link).toHaveAttribute("href", "/app/w/1/inbox/?request=7");
+});

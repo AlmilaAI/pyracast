@@ -1,11 +1,12 @@
 from bisect import bisect_left
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import Count, Max, Min, OuterRef, QuerySet, Subquery
+from django.db.models import Count, Max, Min, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, authorize
@@ -240,18 +241,37 @@ def with_own_pending_requests(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class OwnPendingOutage:
+    latest: int | None = None
+    latest_return: int | None = None
+
+
+RETURN_PROPOSAL = Q(action=IncidentChangeAction.RESOLVE) | Q(
+    action=IncidentChangeAction.UPDATE, ends_at__isnull=False
+)
+
+
 def own_pending_outages(
     authority: Authority, plant_id: int, incident_ids: list[int]
-) -> dict[int, int]:
-    """The actor's latest pending request per outage it targets."""
-    return dict(
+) -> dict[int, OwnPendingOutage]:
+    if not incident_ids:
+        return {}
+    rows = (
         IncidentChange.objects.filter(
             request__in=own_pending(authority, plant_id),
             incident_id__in=incident_ids,
         )
-        .order_by("request_id")
-        .values_list("incident_id", "request_id")
+        .values("incident_id")
+        .order_by()
+        .annotate(
+            latest=Max("request_id"),
+            latest_return=Max("request_id", filter=RETURN_PROPOSAL),
+        )
     )
+    return {
+        row["incident_id"]: OwnPendingOutage(row["latest"], row["latest_return"]) for row in rows
+    }
 
 
 def outage_proposal(authority: Authority, plant: Plant) -> dict[str, Any]:

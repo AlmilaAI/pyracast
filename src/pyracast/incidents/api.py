@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, access_of, authorize
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
-from pyracast.change_requests.queries import outage_proposal, own_pending_outages
+from pyracast.change_requests.queries import OwnPendingOutage, outage_proposal, own_pending_outages
 from pyracast.errors import ErrorCode
 from pyracast.incidents import operations
 from pyracast.incidents.models import (
@@ -94,13 +94,24 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 
 class IncidentListOutput(IncidentOutput):
     pending_request_id = serializers.SerializerMethodField()
+    pending_return_request_id = serializers.SerializerMethodField()
+
+    def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
+        pending: dict[int, OwnPendingOutage] = self.context["pending"]
+        return pending.get(obj.pk, OwnPendingOutage())
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_pending_request_id(self, obj: PlantIncident) -> int | None:
-        return cast(dict[int, int], self.context["pending"]).get(obj.pk)
+        return self._pending(obj).latest
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_pending_return_request_id(self, obj: PlantIncident) -> int | None:
+        if obj.cancelled_at or obj.ends_at or obj.effect not in PARTIAL_EFFECTS:
+            return None
+        return self._pending(obj).latest_return
 
     class Meta(IncidentOutput.Meta):
-        fields = (*IncidentOutput.Meta.fields, "pending_request_id")
+        fields = (*IncidentOutput.Meta.fields, "pending_request_id", "pending_return_request_id")
         read_only_fields = fields
 
 
