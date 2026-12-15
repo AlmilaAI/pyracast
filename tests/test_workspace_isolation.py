@@ -1546,7 +1546,8 @@ def test_meter_archive_survives_both_purge_orders_without_granting_a_new_plant_a
         now=cutoff,
     )
     assert meter_hours_by_source(other, start, stop, cutoff).settlement == cold
-    assert cold.pop(start) == 1.5
+    withdrawn = cold.pop(start)
+    assert withdrawn == 1.5
     assert meter_hours_by_source(first, start, stop, cutoff).settlement == cold
     before = observation_digests()
     for key in purge:

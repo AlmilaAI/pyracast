@@ -108,7 +108,9 @@ ADDED: dict[str, dict[str, object]] = {
         "last_call": "",
         "last_call_status": "",
         "attempt_ended_at": None,
+        "active_meter_request_id": None,
     },
+    "metering_epiassnapshot": {"meter_publication_id": None},
     "metering_epiasconnection": {
         "disconnect_cause": "",
         "disconnected_by_id": None,
@@ -702,6 +704,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     for table in (
         "metering_plantcodeproposal",
         "metering_eicverification",
+        "metering_meterrequest",
+        "metering_metersend",
+        "metering_meterreceipt",
+        "metering_meteredition",
+        "metering_meterpublication",
+        "metering_meterwithdrawal",
         "metering_officialschedulehour",
         "metering_officialschedulebasis",
         "metering_schedulediscoveryjob",

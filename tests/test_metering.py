@@ -450,7 +450,16 @@ def test_partial_acquisitions_are_immutable_and_retry_at_most_three_times(
                 EpiasReading(data.readings[-1].timestamp, "23:00", None, Decimal("0")),
             )
         )
-        return EpiasDay(plant, day, rows, NOW, json.dumps({"attempt": 1}))
+        items = [
+            {
+                "date": row.timestamp.isoformat(),
+                "hour": row.hour,
+                "total": float(row.total) if row.total is not None else None,
+                "sun": float(row.sun) if row.sun is not None else None,
+            }
+            for row in rows
+        ]
+        return EpiasDay(plant, day, rows, NOW, json.dumps({"items": items}))
 
     now = NOW
     for attempt in range(1, 4):
