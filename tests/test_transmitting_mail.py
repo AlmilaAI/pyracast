@@ -707,3 +707,77 @@ def test_the_sender_lock_is_taken_only_inside_the_transaction_of_the_marker() ->
         SenderLock().take()
 
     assert sender_locks() == 0
+
+
+def test_physical_purge_defers_a_transmitting_forecast_without_blocking_other_regions(
+    relay: Script,
+) -> None:
+    from pyracast.regions.models import Region
+    from tests.support.domain import make_system
+
+    delivery = ready([REMINDER_ADDRESS])
+    region = delivery.schedule.region
+    other = make_system(label="expired")
+    sender = HeldSender(lambda: process_notification(delivery.pk, SLOT))
+    relay.before_reply = sender.hold_at("RCPT")
+    due = timezone.now() + trash.RETENTION + timedelta(days=1)
+    with sender.running():
+        trash_the_region(delivery)
+        trash.trash_region(Member(other.member), other.tenant.pk, other.region.pk)
+        assert trash.purge_expired(due)["regions"] == 1
+        assert not Region.objects.filter(pk=other.region.pk).exists()
+        region.refresh_from_db()
+        assert region.purge_started_at == due
+        delivery.refresh_from_db()
+        assert delivery.status == "uncertain"
+        assert delivery.lease_token is not None
+        assert transmitting_count() == 1
+    assert sender.outcome.result(timeout=20)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert len(relay.transactions) == 1
+    assert trash.purge_expired(due)["regions"] == 1
+    assert not Region.objects.filter(pk=region.pk).exists()
+
+
+def test_physical_purge_scrubs_inflight_purge_warning_and_accepts_original_late_outcome(
+    relay: Script,
+) -> None:
+    from pyracast.purge_warning import warn_before_purge
+    from tests.support.domain import make_system
+
+    system = make_system()
+    user = system.member
+    user.email = ACCOUNT_ADDRESS
+    user.save(update_fields=["email"])
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    region = trash.trash_region(Member(user), system.tenant.pk, system.region.pk)
+    due = trash.purge_due_of(region)
+    warning_time = due - timedelta(days=1)
+    assert warn_before_purge(warning_time) == 1
+    notice = OutboundMail.objects.get()
+    sender = HeldSender(lambda: send_outbound_mail(notice.pk, warning_time))
+    relay.before_reply = sender.hold_at("RCPT")
+    with sender.running():
+        notice.refresh_from_db()
+        token = notice.lease_token
+        assert token is not None
+        assert trash.purge_expired(due)["regions"] == 1
+        notice.refresh_from_db()
+        assert (notice.status, notice.recipient, notice.context, notice.lease_token) == (
+            "uncertain",
+            "",
+            {},
+            token,
+        )
+        assert (
+            notice.recipient_user_id,
+            notice.tenant_id,
+            notice.plant_id,
+            notice.audit_event_id,
+        ) == (None,) * 4
+    assert sender.outcome.result(timeout=20)
+    notice.refresh_from_db()
+    assert (notice.status, notice.lease_token) == ("sent", None)
+    assert not send_outbound_mail(notice.pk, due)
+    assert len(relay.transactions) == 1

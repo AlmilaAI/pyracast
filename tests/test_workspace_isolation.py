@@ -1449,3 +1449,53 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    from pyracast.accounts.models import Membership, OutboundMail, WorkspaceRole
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock)
+    with httpx.Client(transport=httpx.MockTransport(market.respond)) as http:
+        control_run(monkeypatch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather()
+        a, operator, _ = _run_history("alone", clock)
+        before = comparison_for(a, operator).snapshot()
+        workbook = _comparison_workbook(a)
+        message = _forecast_message(a, comparison_for(a, operator))
+        attempts = [item for plant, item in market.calls if plant == a.plant.pk]
+        _creation_step(100)
+        b = applicant("South", OTHER_CODE, FIRST_DAY)
+        Membership.objects.create(tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER)
+        combined = comparison_for(a, operator)
+        assert {row["tenant_id"] for row in combined.rows[Membership]} == {a.tenant.pk}
+        assert combined.snapshot() == before
+        drain(clock)
+        b.confirm()
+        b.approve(operator)
+        drain(clock)
+        assert b.code()["connection"]["state"] == "connected"
+        b.code(operation="propose", code=CODE, expected_version=b.code()["version"])
+        b.bin()
+        b.restore()
+        assert b.code()["proposal"]["code"] == CODE
+        drain(clock)
+        b.confirm()
+        drain(clock)
+        assert b.code()["proposal"]["state"] == "accepted"
+        b.bin()
+        assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+        assert not PlantCodeProposal.objects.filter(plant_id=b.plant.pk).exists()
+        assert not OutboundMail.objects.filter(recipient=b.member.email).exists()
+        assert comparison_for(a, operator).snapshot() == before
+        assert attempts == [item for plant, item in market.calls if plant == a.plant.pk]
+        assert _forecast_message(a, comparison_for(a, operator)) == message
+        assert _comparison_workbook(a) == workbook

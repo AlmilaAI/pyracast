@@ -620,3 +620,146 @@ def test_the_role_mails_say_which_role_each_person_now_has(recorder: type[Record
             "bu çal\u0131şma alan\u0131nda rolü olan kişilere gönderilir.",
         ]
     )
+
+
+def test_demoted_administrator_does_not_receive_review_mail(recorder: type[Recorder]) -> None:
+    system = plant_system()
+    decide(system, ReviewDecision.REJECT)
+    chosen = addressed(User.objects.create_user(username="new"), "new@example.com")
+    Membership.objects.create(tenant=system.tenant, user=chosen, role=WorkspaceRole.VIEWER)
+    assert reassign_workspace_admin(
+        system.admin, system.tenant.pk, chosen.pk, expected_admin_id=system.member.pk
+    )
+    assert deliver_mail() == 2
+    assert {m.extra_headers["X-Pyracast-Mail"] for m in recorder.sent} == {
+        "workspace_admin_released",
+        "workspace_admin_assigned",
+    }
+    notice = OutboundMail.objects.get(kind="plant_rejected")
+    assert (notice.status, notice.last_error, notice.transmit_started_at) == (
+        "skipped",
+        "recipient_unavailable",
+        None,
+    )
+
+
+@pytest.mark.parametrize("change", ["unverified", "reused"])
+def test_notice_requires_original_verified_active_administrator(
+    recorder: type[Recorder], change: str
+) -> None:
+    system = plant_system()
+    decide(system, ReviewDecision.REJECT)
+    EmailAddress.objects.filter(user=system.member).update(verified=False)
+    if change == "reused":
+        User.objects.filter(pk=system.member.pk).update(email="other@example.com")
+        Membership.objects.filter(user=system.member).delete()
+        replacement = addressed(User.objects.create_user(username="other"), ADMIN_ADDRESS)
+        Membership.objects.create(tenant=system.tenant, user=replacement, role=WorkspaceRole.ADMIN)
+    assert deliver_mail() == 0
+    assert recorder.sent == []
+    notice = OutboundMail.objects.get()
+    assert (notice.recipient_user_id, notice.recipient, notice.status, notice.last_error) == (
+        system.member.pk,
+        ADMIN_ADDRESS,
+        "skipped",
+        "recipient_unavailable",
+    )
+
+
+@pytest.mark.parametrize("change", ["resubmit", "later", "restore", "scope"])
+def test_superseded_review_decision_is_suppressed_and_rename_renders_current_name(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from pyracast.plants.approval import resubmit_region
+    from pyracast.trash import restore_region, trash_region
+
+    now = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    system = plant_system()
+    region = system.region
+    if change == "scope":
+        region = another_workspace("Bare", "bare@example.com")
+    assert reject(system, region)
+    original = OutboundMail.objects.get()
+    if change == "scope":
+        Plant.objects.create(region=region, name="New scope")
+    elif change == "restore":
+        trash_region(Member(system.member), region.tenant_id, region.pk)
+        restore_region(Member(system.member), region.tenant_id, region.pk)
+    else:
+        assert resubmit_region(
+            Member(system.member), region.tenant_id, region.pk, expected_revision=region.revision
+        )
+        if change == "later":
+            assert reject(system, region, "Another reason")
+            Plant.objects.filter(region=region).update(name="New name")
+            Tenant.objects.filter(pk=region.tenant_id).update(name="Current workspace")
+    assert deliver_mail(now) == int(change == "later")
+    original.refresh_from_db()
+    assert (original.status, original.last_error) == ("skipped", "subject_unavailable")
+    if change == "later":
+        (message,) = recorder.sent
+        assert "New name" in message.subject
+        assert "Current workspace" in message.body
+        assert "Another reason" in message.body
+        assert REASON not in message.body
+    else:
+        assert recorder.sent == []
+
+
+@pytest.mark.parametrize("outcome", ["before", "sent", "failed", "uncertain"])
+def test_review_mail_cancels_on_bin_and_preserves_late_outcomes_across_marker(
+    monkeypatch: pytest.MonkeyPatch, recorder: type[Recorder], outcome: str
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import connections
+
+    from pyracast.mail.errors import DeliveryUncertainError, NotSentError
+    from pyracast.trash import restore_region, trash_region
+
+    system = plant_system()
+    assert reject(system, system.region)
+    reached, resume = Event(), Event()
+
+    def pause(_backend: Recorder, messages: Sequence[EmailMessage] | None = None) -> int:
+        reached.set()
+        assert resume.wait(timeout=20)
+        if messages is None:
+            return 1
+        if outcome == "failed":
+            raise NotSentError()
+        if outcome == "uncertain":
+            raise DeliveryUncertainError()
+        recorder.sent.extend(messages)
+        return 1
+
+    def dispatch() -> int:
+        try:
+            return deliver_mail()
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(recorder, "open" if outcome == "before" else "send_messages", pause)
+    with ThreadPoolExecutor(1) as pool:
+        sending = pool.submit(dispatch)
+        try:
+            assert reached.wait(timeout=20)
+            notice = OutboundMail.objects.get()
+            token = notice.lease_token
+            assert token is not None
+            assert (notice.transmit_started_at is None) == (outcome == "before")
+            trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+            notice.refresh_from_db()
+            assert (notice.status, notice.lease_token) == (
+                ("skipped", None) if outcome == "before" else ("uncertain", token)
+            )
+            restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+        finally:
+            resume.set()
+    assert sending.result() == int(outcome == "sent")
+    notice.refresh_from_db()
+    assert notice.status == ("skipped" if outcome == "before" else outcome)
+    assert deliver_mail() == 0
+    assert len(recorder.sent) == int(outcome == "sent")

@@ -244,3 +244,70 @@ def test_a_region_restored_after_it_was_listed_is_not_warned() -> None:
 def test_a_warning_needs_an_aware_time() -> None:
     with pytest.raises(ValidationError):
         warn(NOW.replace(tzinfo=None))
+
+
+def test_demoted_administrator_does_not_receive_purge_warning(recorder: type[Recorder]) -> None:
+    region, admin = trashed("Due", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    Membership.objects.filter(tenant_id=region.tenant_id, user=admin).update(
+        role=WorkspaceRole.VIEWER
+    )
+    assert deliver_mail(NOW) == 0
+    assert recorder.sent == []
+    notice = OutboundMail.objects.get()
+    assert (notice.status, notice.last_error, notice.transmit_started_at) == (
+        "skipped",
+        "recipient_unavailable",
+        None,
+    )
+
+
+@pytest.mark.parametrize("change", ["unverified", "reused"])
+def test_purge_warning_requires_original_verified_active_administrator(
+    recorder: type[Recorder], change: str
+) -> None:
+    region, admin = trashed("Due", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    EmailAddress.objects.filter(user=admin).update(verified=False)
+    if change == "reused":
+        User.objects.filter(pk=admin.pk).update(username="former", email="former@example.com")
+        Membership.objects.filter(user=admin).delete()
+        administrator(region.tenant, admin.email)
+    assert deliver_mail(NOW) == 0
+    assert recorder.sent == []
+    notice = OutboundMail.objects.get()
+    assert (notice.recipient_user_id, notice.recipient, notice.status, notice.last_error) == (
+        admin.pk,
+        admin.email,
+        "skipped",
+        "recipient_unavailable",
+    )
+
+
+@pytest.mark.parametrize("change", ["deadline", "repeated", "restore"])
+def test_purge_warning_checks_current_bin_event_deadline_and_cancels_across_restore(
+    monkeypatch: pytest.MonkeyPatch, recorder: type[Recorder], change: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    region, admin = trashed("Due", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    original = OutboundMail.objects.get()
+    if change == "deadline":
+        Region.objects.filter(pk=region.pk).update(purge_not_before=NOW + LEAD + timedelta(days=1))
+    else:
+        restore_region(Member(admin), region.tenant_id, region.pk)
+        if change == "repeated":
+            trash_region(Member(admin), region.tenant_id, region.pk)
+            Region.objects.filter(pk=region.pk).update(deleted_at=region.deleted_at)
+            assert warn() == 1
+        else:
+            original.refresh_from_db()
+            assert original.status == "skipped"
+    assert deliver_mail(NOW) == int(change == "repeated")
+    original.refresh_from_db()
+    assert (original.status, original.last_error, original.transmit_started_at) == (
+        "skipped",
+        "subject_unavailable",
+        None,
+    )
+    assert len(recorder.sent) == int(change == "repeated")
