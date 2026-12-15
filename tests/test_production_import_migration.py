@@ -6,7 +6,7 @@ from pyracast.plants.models import PlantEvent, ProductionImport
 from tests.support.migrations import leaf_nodes, migrate
 from tests.support.plant_operations import make_plant
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
 
 def test_confirmed_megawatts_are_preserved(monkeypatch: pytest.MonkeyPatch) -> None:

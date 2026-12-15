@@ -5,7 +5,7 @@ from typing import Any
 
 from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 
-from pyracast.forecasts.faults import decoding
+from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision, OutageEffect
 
 
@@ -118,16 +118,68 @@ def _evidence(revision: IncidentRevision) -> IncidentEvidence:
         )
 
 
-def _active_within(revision: IncidentRevision, start: datetime, end: datetime) -> bool:
-    """Decodes only what decides whether the revision is a live outage overlapping the range."""
+@dataclass(frozen=True, slots=True)
+class IncidentInterval:
+    revision_id: int
+    starts_at: datetime
+    ends_at: datetime | None
+
+    def overlaps(self, start: datetime, end: datetime) -> bool:
+        return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
+
+
+def _active_interval(
+    revision: IncidentRevision, start: datetime | None = None
+) -> IncidentInterval | None:
     with decoding("incident_revision", revision.pk):
         data = _recorded(revision)
         if _moment(data["cancelled_at"]) is not None:
-            return False
+            return None
         ends_at = _moment(data["ends_at"])
-        if ends_at is not None and ends_at <= start:
-            return False
-        return _instant(data["starts_at"]) < end
+        if start is not None and ends_at is not None and ends_at <= start:
+            return None
+        return IncidentInterval(revision.pk, _instant(data["starts_at"]), ends_at)
+
+
+def _active_within(revision: IncidentRevision, start: datetime, end: datetime) -> bool:
+    interval = _active_interval(revision, start)
+    return interval is not None and interval.overlaps(start, end)
+
+
+def newest_incident_intervals(
+    plant_id: int, known_at: datetime | None = None, *, start: datetime | None = None
+) -> tuple[IncidentInterval, ...]:
+    return tuple(
+        interval
+        for revision in _newest_revisions(plant_id, known_at)
+        if (interval := _active_interval(revision, start)) is not None
+    )
+
+
+def historical_incident_intervals(
+    plant_id: int, cutoffs: set[datetime], start: datetime
+) -> dict[datetime, tuple[IncidentInterval, ...] | None]:
+    if not cutoffs:
+        return {}
+    revisions = IncidentRevision.objects.filter(
+        incident__plant_id=plant_id, created_at__lte=max(cutoffs)
+    ).order_by("-revision")
+    history: dict[datetime, tuple[IncidentInterval, ...] | None] = {}
+    for cutoff in cutoffs:
+        latest: dict[int, IncidentRevision] = {}
+        for revision in revisions:
+            if revision.created_at <= cutoff:
+                latest.setdefault(revision.incident_id, revision)
+        try:
+            history[cutoff] = tuple(
+                interval
+                for row in latest.values()
+                if (interval := _active_interval(row, start)) is not None
+            )
+        except DamagedStoredDataError:
+            # An unreadable former snapshot cannot prove a pre-pin estimate is current.
+            history[cutoff] = None
+    return history
 
 
 def pinned_incidents(plant_id: int, revision_ids: list[int]) -> tuple[IncidentEvidence, ...]:
@@ -177,9 +229,9 @@ def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime)
     _require_aware_range(start, end)
     return tuple(
         sorted(
-            revision.pk
-            for revision in _newest_revisions(plant_id, None)
-            if _active_within(revision, start, end)
+            interval.revision_id
+            for interval in newest_incident_intervals(plant_id, start=start)
+            if interval.overlaps(start, end)
         )
     )
 

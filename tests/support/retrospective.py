@@ -65,6 +65,15 @@ def held_run(
     )
 
 
+def held_inputs(issued_at: datetime = NOW) -> dict[str, object]:
+    return {
+        "as_of": issued_at.isoformat(),
+        "meter_known_by": issued_at.isoformat(),
+        "incident_revision_ids": [],
+        "facts_sha256": "0" * 64,
+    }
+
+
 def held_issue(
     facts: PlantMethodFacts,
     *,
@@ -90,7 +99,7 @@ def held_issue(
         mode="paid",
         origin=origin,
         status="issued",
-        inputs={} if inputs is None else inputs,
+        inputs=held_inputs(issued_at) if inputs is None else inputs,
         payloads={"30": {}, "60": {}},
         outage_scenarios={"30": {}, "60": {}},
         steps=[{}],

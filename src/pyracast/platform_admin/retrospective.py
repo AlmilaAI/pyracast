@@ -11,13 +11,14 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import formats, timezone
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy, ngettext
+from django.utils.translation import gettext_lazy, ngettext, pgettext_lazy
 from django.views.decorators.http import require_http_methods, require_safe
 
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts import retrospective as selections
+from pyracast.method_forecasts.models import RequestStatus, UnitOutcome
 from pyracast.method_forecasts.retrospective import (
     Period,
     RetrospectivePage,
@@ -51,9 +52,13 @@ REASONS = {
     "unsupported_export_limit": gettext_lazy("Export limit not supported"),
     "missing_inverter_capacity": gettext_lazy("Inverter capacity not known"),
     "unsupported_site_equipment": gettext_lazy("Storage or other generation on site not supported"),
+    "delivery_protected": gettext_lazy("Used by a forecast email"),
+    "superseded_inputs": gettext_lazy("Plant records changed"),
+    "invalid_evidence": gettext_lazy("Stored outage records invalid"),
     "method_error": gettext_lazy("Calculation error"),
 }
 ROW_STATES = {
+    "replaced": pgettext_lazy("calculation row", "Replaced"),
     "computed": gettext_lazy("Calculated"),
     "already_there": gettext_lazy("Already saved"),
     "not_computed": gettext_lazy("Not calculated"),
@@ -341,7 +346,10 @@ def _start(request: HttpRequest, region_id: int, form: RetrospectiveForm) -> Htt
         expected_capacity=values["expected_capacity"],
         now=timezone.now(),
     )
-    if saved.status == "finished":
+    if (
+        saved.status == RequestStatus.FINISHED
+        and not saved.units.exclude(outcome=UnitOutcome.ALREADY_THERE).exists()
+    ):
         messages.info(request, _("The selected results are already saved."))
     return redirect(f"{_page_url(region_id)}?request={saved.pk}")
 

@@ -358,3 +358,41 @@ def test_a_table_of_results_uses_the_saved_slot_in_the_plants_current_zone(
     assert snapshot is not None
     assert snapshot.clocks == ("05:40",)
     assert [(row.time, row.state) for row in snapshot.results] == [("05:40", row_state)]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_replaced_estimates_contribute_to_the_remaining_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.orchestration.reconcile import reconcile
+    from tests.support.method_issues import count_stations
+    from tests.support.retrospective import held_issue
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
+    for index in range(13):
+        held_issue(facts, day=DAY - index * DAY_STEP, slot=SLOT - index * DAY_STEP)
+    count_stations(plant, system.admin, NOW)
+    reconcile(NOW)
+    assert RetrospectiveRequest.objects.count() == 1
+    request = RetrospectiveRequest.objects.get()
+    units = list(request.units.order_by("-target_date"))
+    for index, unit in enumerate(units[:11]):
+        request.units.filter(pk=unit.pk).update(
+            status="done", outcome="replaced", finished_at=NOW + index * MINUTE
+        )
+    request.units.filter(pk=units[11].pk).update(
+        status="running", lease_token=uuid4(), lease_expires_at=NOW + 15 * MINUTE
+    )
+    with read_snapshot():
+        snapshot = run_snapshot(
+            plant.region_id,
+            request.pk,
+            now=NOW + 10 * MINUTE,
+            all_results=False,
+            reason=None,
+            page=1,
+        )
+    assert snapshot is not None
+    assert snapshot.progress.completed == 11
+    assert snapshot.minutes_left == 2

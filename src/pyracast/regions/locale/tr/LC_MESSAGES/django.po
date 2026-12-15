@@ -1469,6 +1469,16 @@ msgstr "Bitti: %(time)s · %(duration)s sürdü"
 msgid "Finished · Calculated %(computed)s · Not calculated %(failed)s"
 msgstr "Tamamlandı · Hesaplanan %(computed)s · Hesaplanamayan %(failed)s"
 
+msgid ""
+"Finished · Calculated %(computed)s · Replaced %(replaced)s · Not calculated "
+"%(failed)s"
+msgstr ""
+"Tamamlandı · Hesaplanan %(computed)s · Yenilenen %(replaced)s · "
+"Hesaplanamayan %(failed)s"
+
+msgid "Finished · Replaced %(replaced)s · Not calculated %(failed)s"
+msgstr "Tamamlandı · Yenilenen %(replaced)s · Hesaplanamayan %(failed)s"
+
 msgid "First date outside this mapping"
 msgstr "Eşleme kapsamı dışındaki ilk tarih"
 
@@ -2773,6 +2783,9 @@ msgstr "Santral performans tablosu"
 msgid "Plant preparation"
 msgstr "Santral hazırlığı"
 
+msgid "Plant records changed"
+msgstr "Santral kayıtları değişti"
+
 msgid "Plant renamed"
 msgstr "Santral yeniden adlandırıldı"
 
@@ -3300,6 +3313,14 @@ msgstr "Bu anahtarı değiştir"
 msgid "Replaced"
 msgstr "Yenisi açıldı"
 
+msgctxt "calculation count"
+msgid "Replaced"
+msgstr "Yenilenen"
+
+msgctxt "calculation row"
+msgid "Replaced"
+msgstr "Yenilendi"
+
 msgid "Reported production"
 msgstr "Bildirilen üretim"
 
@@ -3821,6 +3842,9 @@ msgstr "Hesaplamayı başlat"
 msgid "Start support visit"
 msgstr "Destek ziyareti başlat"
 
+msgid "Started automatically · %(time)s"
+msgstr "Otomatik başlatıldı · %(time)s"
+
 msgid "Started by %(user)s · %(time)s"
 msgstr "Başlatan: %(user)s · %(time)s"
 
@@ -3863,6 +3887,9 @@ msgstr "Depolama"
 
 msgid "Storage on site"
 msgstr "Sahada depolama"
+
+msgid "Stored outage records invalid"
+msgstr "Kayıtlı kesinti verisi geçersiz"
 
 msgid "Submitted"
 msgstr "Başvuru tarihi:"
@@ -4834,6 +4861,9 @@ msgstr "Yalnızca dosyada eksikse doldurun. Dosyadaki saat farkları korunur."
 
 msgid "Use this match"
 msgstr "Bu eşleşmeyi kullan"
+
+msgid "Used by a forecast email"
+msgstr "Tahmin e-postasında kullanılıyor"
 
 msgid "Used this month: %(used)s of %(limit)s"
 msgstr "Bu ay kullanılan: %(used)s / %(limit)s"

@@ -8,6 +8,7 @@ from typing import Any, cast
 import httpx
 import pytest
 from allauth.account.models import EmailAddress
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import connection, transaction
 from django.db.models import BooleanField, Case, Q, Value, When
@@ -1183,3 +1184,51 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
         morning.cycle(REFERENCE)
     assert morning.received
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3,)}
+
+
+@pytest.mark.django_db(transaction=True, databases="__all__")
+def test_replacements_lock_the_workspace_before_units_without_locking_people(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.forecast_method.contract import Member as WeatherMember
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.method_forecasts.models import RetrospectiveUnit
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+    from pyracast.orchestration.reconcile import reconcile
+    from tests.support.budgets import captured_statements
+    from tests.support.method_issues import count_stations, fake_version, recorded_access
+    from tests.support.retrospective import NOW as PLANNED
+    from tests.support.retrospective import SLOT as PAST_SLOT
+    from tests.support.retrospective import held_issue, held_run, retrospective_plant
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
+    held_issue(facts)
+    count_stations(plant, system.admin, PLANNED)
+    for model in (WeatherMember.GFS, WeatherMember.ICON_GLOBAL):
+        held_run(PAST_SLOT.replace(hour=0, minute=0), member=model, fetched_at=PLANNED)
+    recorded_access(monkeypatch, settings)
+    fake_version(monkeypatch)
+    with lock_order() as order:
+        reconcile(PLANNED)
+        assert RetrospectiveUnit.objects.count() == 1
+        unit = RetrospectiveUnit.objects.get()
+        with captured_statements() as statements:
+            deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert unit.outcome == "replaced"
+    assert order.late == []
+    tables = (
+        "accounts_tenant",
+        "regions_region",
+        "plants_plant",
+        "method_forecasts_retrospectiveunit",
+        "method_forecasts_retrospectiverequest",
+    )
+    assert [
+        table
+        for sql in statements
+        if "FOR UPDATE" in sql
+        for table in tables
+        if f'FROM "{table}"' in sql
+    ] == list(tables) * 2
