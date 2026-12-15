@@ -10,14 +10,18 @@ from pyracast.hosted_weather.models import (
     HISTORY_NO_DATA_THRESHOLD,
     UNSENT,
     AttemptOutcome,
-    WeatherHistoryLoad,
-    WeatherHistoryStatus,
+    ChargeBucket,
+    WeatherFeed,
+    WeatherFeedStatus,
     WeatherHistoryStop,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.rechecks import ABSENCE, grace_end
 from pyracast.provider_retry import MAX_RETRY_AT
 
+from .weather_feeds import point_fields
 from .weather_history_state import PENDING_FIELDS, clear_pending
 
 MAX_FAILURES = 6
@@ -60,55 +64,83 @@ def failed_attempt(failures: int, *, reset: bool = False) -> FailedAttempt:
     return FailedAttempt(0 if reset else failures + 1)
 
 
-def _count_first_miss(load: WeatherHistoryLoad, observed: datetime) -> None:
-    load.no_data_count = min(HISTORY_NO_DATA_THRESHOLD, load.no_data_count + 1)
-    if load.no_data_count == HISTORY_NO_DATA_THRESHOLD:
+def _count_first_miss(feed: WeatherFeed, observed: datetime) -> None:
+    feed.no_data_count = min(HISTORY_NO_DATA_THRESHOLD, feed.no_data_count + 1)
+    if feed.no_data_count == HISTORY_NO_DATA_THRESHOLD:
         due = next_history_trial_at(observed)
-        load.next_trial_at = max(load.next_trial_at or due, due)
+        feed.next_trial_at = max(feed.next_trial_at or due, due)
 
 
-def pending_attempt(load: WeatherHistoryLoad) -> WeatherPurchaseAttempt | None:
-    if load.pending_attempt_token is None:
+def pending_attempt(feed: WeatherFeed) -> WeatherPurchaseAttempt | None:
+    if feed.pending_attempt_token is None:
         return None
     return WeatherPurchaseAttempt.objects.select_related("item", "stored_run__evidence").get(
-        token=load.pending_attempt_token
+        token=feed.pending_attempt_token
     )
 
 
-def reconcile_pending_load_attempt(
-    load: WeatherHistoryLoad, attempt: WeatherPurchaseAttempt
+def reconcile_pending_feed_attempt(
+    feed: WeatherFeed,
+    attempt: WeatherPurchaseAttempt,
+    *,
+    counters: tuple[WeatherPointSpend, WeatherPointRepairAllowance] | None = None,
+    nowait: bool = False,
 ) -> DeliveryOutcome:
-    if attempt.token != load.pending_attempt_token or attempt.status in ACTIVE_CLAIMS:
+    if attempt.token != feed.pending_attempt_token or attempt.status in ACTIVE_CLAIMS:
         return DeliveryOutcome.NEUTRAL
     outcome = DeliveryOutcome.NEUTRAL
     result = attempt.outcome
     if attempt.status in UNSENT:
-        load.calls -= 1
-        if load.pending_attempt_trial:
-            load.next_trial_at = load.pending_attempt_prev_trial_at
+        if feed.pending_attempt_bucket == ChargeBucket.ENTRY:
+            spend = (
+                counters[0]
+                if counters
+                else WeatherPointSpend.objects.select_for_update(nowait=nowait).get(
+                    **point_fields(feed)
+                )
+            )
+            spend.entry_calls -= 1
+            spend.save(update_fields=("entry_calls",))
+        elif feed.pending_attempt_bucket == ChargeBucket.REPAIR:
+            if attempt.debit_month is None:
+                raise ValueError("Missing repair debit month")
+            repair = (
+                counters[1]
+                if counters
+                else WeatherPointRepairAllowance.objects.select_for_update(nowait=nowait).get(
+                    **point_fields(feed), month=attempt.debit_month
+                )
+            )
+            repair.calls -= 1
+            repair.save(update_fields=("calls",))
+        if feed.pending_attempt_trial:
+            feed.next_trial_at = feed.pending_attempt_prev_trial_at
     elif result in (AttemptOutcome.UNSUPPORTED_REQUEST, AttemptOutcome.MALFORMED_RESPONSE):
-        load.status = WeatherHistoryStatus.STOPPED
-        load.stop_reason = (
+        feed.status = WeatherFeedStatus.STOPPED
+        feed.stop_generation += 1
+        feed.stopped_at = attempt.settled_at
+        feed.next_work_at = feed.next_work_tier = None
+        feed.stop_reason = (
             WeatherHistoryStop.REQUEST_REFUSED
             if result == AttemptOutcome.UNSUPPORTED_REQUEST
             else WeatherHistoryStop.UNREADABLE_RESPONSE
         )
-        release(load)
-        load.next_attempt_at = None
-        load.dispatched_at = None
+        release(feed)
+        feed.next_attempt_at = None
+        feed.dispatched_at = None
     elif result == AttemptOutcome.STORED_USABLE or (
         result == AttemptOutcome.REUSED_EQUAL
         and attempt.stored_run
         and usable_run(attempt.stored_run)
     ):
-        load.no_data_count = 0
-        load.next_trial_at = None
+        feed.no_data_count = 0
+        feed.next_trial_at = None
         outcome = (
             DeliveryOutcome.NEW_VERSION_STORED
             if result == AttemptOutcome.STORED_USABLE
             else DeliveryOutcome.VALIDATED_HELD
         )
-    elif not load.pending_attempt_recheck and attempt.settled_at:
+    elif not feed.pending_attempt_recheck and attempt.settled_at:
         mature = attempt.item.kind != "single_run" or (
             attempt.armed_at
             and attempt.armed_at >= grace_end(attempt.item.model, attempt.item.first_hour)
@@ -117,12 +149,15 @@ def reconcile_pending_load_attempt(
             AttemptOutcome.STORED_UNUSABLE,
             AttemptOutcome.REUSED_EQUAL,
         ):
-            _count_first_miss(load, attempt.settled_at)
-    clear_pending(load)
-    load.save(
+            _count_first_miss(feed, attempt.settled_at)
+    clear_pending(feed)
+    feed.save(
         update_fields=(
             *PENDING_FIELDS,
-            "calls",
+            "stop_generation",
+            "stopped_at",
+            "next_work_at",
+            "next_work_tier",
             "next_trial_at",
             "no_data_count",
             "status",

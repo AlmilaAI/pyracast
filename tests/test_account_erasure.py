@@ -77,7 +77,6 @@ from pyracast.notifications.outbox import send_outbound_mail
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher
-from pyracast.plants.approval import approve_region
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -93,6 +92,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocat
 from pyracast.regions.operations import configure_binding
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import submit
 from tests.support.change_request_boundaries import make_request_case, production_request
 from tests.support.company_registration import signup

@@ -24,7 +24,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Add, Row, Values
 from pyracast.plants.models import (
     Plant,
@@ -50,6 +50,7 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.ob4 import SiteFree, site_free_approval
@@ -456,7 +457,8 @@ def test_both_approval_forms_describe_the_paid_history_and_return_to_its_panel(
     page = weather.client.get(url)
     assert page.status_code == 200
     assert_approval_describes(
-        page.content.decode(), "Approving loads weather history: about 1,984 paid calls."
+        page.content.decode(),
+        "Weather collection is already active for this location (0 additional initial calls).",
     )
     assert b'id="weather-history"' not in page.content
     seen = form_fields(page.content, "approve")
@@ -474,7 +476,7 @@ def test_both_approval_forms_describe_the_paid_history_and_return_to_its_panel(
     plant.region.refresh_from_db()
     assert plant.region.status == RegionStatus.APPROVED
     assert weather.requests == []
-    assert not weather.loads(plant).exists()
+    assert weather.feeds(plant).count() == 1
 
 
 def test_the_weather_estimate_keeps_the_existing_approval_blocker_description(
@@ -487,21 +489,31 @@ def test_the_weather_estimate_keeps_the_existing_approval_blocker_description(
     )
     page = weather.page(plant)
     assert "approve-hint" in described_by(page, "approve")
-    assert_approval_describes(page, "Approving loads weather history: about 1,984 paid calls.")
+    assert_approval_describes(
+        page, "Weather collection is already active for this location (0 additional initial calls)."
+    )
     assert weather.requests == []
 
 
 @pytest.mark.parametrize(
     ("language", "load", "month", "used", "warning", "other", "date"),
     [
-        ("en", 1_000, 10_000, 0, "Loading stops at 1,000 calls.", "limit has been reached", ""),
+        (
+            "en",
+            1_000,
+            10_000,
+            0,
+            "Initial limit per point: 1,000 calls.",
+            "limit has been reached",
+            "",
+        ),
         (
             "en",
             2_500,
             10_000,
             9_600,
             "400 calls are left this month;",
-            "Loading stops at",
+            "Initial limit per point:",
             "Jan",
         ),
         (
@@ -510,7 +522,7 @@ def test_the_weather_estimate_keeps_the_existing_approval_blocker_description(
             10_000,
             10_000,
             "This month\u2019s call limit has been reached.",
-            "Loading stops at",
+            "Initial limit per point:",
             "Jan",
         ),
         (
@@ -545,10 +557,8 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
     date: str,
 ) -> None:
     plant = plant_for_history_review(weather, with_site=False)
-    quote = {
-        "en": "Approving loads weather history: about 1,984 paid calls.",
-        "tr": "Onaylay\u0131nca hava geçmişi yüklenir: yaklaş\u0131k 1.984 ücretli çağr\u0131.",
-    }[language]
+    weather.feeds(plant).delete()
+    quote = {"en": "1,984 initial weather requests", "tr": "1.984 başlang\u0131ç isteği"}[language]
     assert_approval_describes(weather.page(plant, language), quote)
     weather.limits(load, month)
     history_rows("WeatherHistoryAllowance").update_or_create(
@@ -566,11 +576,12 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
     held = weather.page(plant, language)
     spending = {"en": "paid calls", "tr": "ücretli çağr\u0131"}[language]
     assert spending not in held
+    assert ("0 initial weather requests" if language == "en" else "0 başlang\u0131ç isteği") in held
     assert warning not in html.unescape(held)
     assert weather.requests == []
 
 
-def test_an_eic_alone_does_not_give_a_first_approval_a_weather_estimate(
+def test_a_first_approval_quotes_weather_before_meter_collection(
     weather: WeatherScenario,
 ) -> None:
     plant = weather.plant(approved=False, eic="40X000000000001R")
@@ -578,7 +589,7 @@ def test_an_eic_alone_does_not_give_a_first_approval_a_weather_estimate(
     page = weather.client.get(url)
     assert b'id="weather-history"' not in page.content
     assert "40X000000000001R" in page.content.decode()
-    assert "paid calls" not in page.content.decode()
+    assert "1,984 initial weather requests" in page.content.decode()
     response = weather.client.post(
         url, form_fields(page.content, "approve") | {"action": "approve"}
     )
@@ -592,11 +603,10 @@ def test_a_database_failure_while_building_the_approval_page_returns_an_error(
 ) -> None:
     settings.DEBUG = False
     plant = plant_for_history_review(weather, with_site=False)
+    weather.feeds(plant).delete()
     url = f"/admin/plants/{plant.region_id}/"
     page = weather.client.get(url)
-    assert_approval_describes(
-        page.content.decode(), "Approving loads weather history: about 1,984 paid calls."
-    )
+    assert_approval_describes(page.content.decode(), "1,984 initial weather requests")
 
     def unreadable(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
         if "hosted_weather_hostedrun" in sql.lower():

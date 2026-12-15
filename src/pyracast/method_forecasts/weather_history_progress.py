@@ -1,49 +1,48 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import Literal
+from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 
 from pyracast.hosted_weather.models import (
-    DEFAULT_HISTORY_LOAD_CALLS,
     DEFAULT_HISTORY_MONTHLY_CALLS,
+    DEFAULT_HISTORY_POINT_ENTRY_CALLS,
+    DEFAULT_HISTORY_POINT_REPAIR_CALLS,
     HISTORY_NO_DATA_THRESHOLD,
-    OPEN_WEATHER_HISTORY_STATUSES,
-    WEATHER_HISTORY_LATEST_FIRST,
+    WeatherFeed,
+    WeatherFeedStatus,
     WeatherHistoryHold,
-    WeatherHistoryLoad,
     WeatherHistorySettings,
-    WeatherHistoryStatus,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
     monthly_history_limit,
 )
-from pyracast.hosted_weather.points import coordinate_decimal_sql
-from pyracast.method_forecasts.weather_history_planning import (
-    WeatherHistoryQuote,
-    delivery_items,
-    quote_weather_history,
-)
-from pyracast.method_forecasts.weather_history_spending import (
-    allowance_used,
-    next_month_start,
-)
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import Plant, active_plant
-from pyracast.regions.models import approved_at_current_revision
+from pyracast.plants.approval import Declarations
+from pyracast.plants.models import Plant
+from pyracast.update_clock import qualified_zone
 
-if TYPE_CHECKING:
-    from django_stubs_ext import WithAnnotations
+from .weather_feed_planning import feed_plan
+from .weather_feeds import (
+    PointFields,
+    active_feeds,
+    current_point_feeds,
+    new_feed,
+    qualifying_feed_site,
+)
+from .weather_history_eligibility import history_capacity
+from .weather_history_planning import quote_weather_history
+from .weather_history_spending import allowance_used, month_start, next_month_start
 
 ACCESS_REFUSED = "provider_access_denied"
 
 
-class _HistoryAccess(TypedDict):
-    history_access_refused: bool
-
-
 @dataclass(frozen=True)
 class WeatherHistoryBudget:
-    calls_per_load: int
+    calls_per_point_entry: int
+    calls_per_point_repair_month: int
     calls_per_month: int
     calls_used: int
     resets_at: datetime
@@ -56,79 +55,94 @@ class WeatherHistoryBudget:
 def history_budget(now: datetime) -> WeatherHistoryBudget:
     limits = (
         WeatherHistorySettings.objects.filter(pk=1)
-        .values_list("calls_per_load", "calls_per_month")
+        .values_list("calls_per_point_entry", "calls_per_point_repair_month", "calls_per_month")
         .first()
     )
-    load, month = limits or (DEFAULT_HISTORY_LOAD_CALLS, DEFAULT_HISTORY_MONTHLY_CALLS)
+    entry, repair, month = limits or (
+        DEFAULT_HISTORY_POINT_ENTRY_CALLS,
+        DEFAULT_HISTORY_POINT_REPAIR_CALLS,
+        DEFAULT_HISTORY_MONTHLY_CALLS,
+    )
     return WeatherHistoryBudget(
-        load, monthly_history_limit(month), allowance_used(now), next_month_start(now)
+        entry, repair, monthly_history_limit(month), allowance_used(now), next_month_start(now)
     )
 
 
-def _current_revision_history_loads() -> QuerySet[WeatherHistoryLoad]:
-    return WeatherHistoryLoad.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        region_revision=F("plant__region__revision"),
-    )
+def weather_access_refused() -> bool:
+    return WeatherHistoryHold.objects.filter(pk=1, access_refused=True).exists()
 
 
-def _open_current_loads() -> QuerySet[WeatherHistoryLoad]:
-    return _current_revision_history_loads().filter(status__in=OPEN_WEATHER_HISTORY_STATUSES)
-
-
-def stopped_history_loads() -> QuerySet[WithAnnotations[WeatherHistoryLoad, _HistoryAccess]]:
-    return (
-        _open_current_loads()
-        .annotate(
-            history_access_refused=Exists(
-                WeatherHistoryHold.objects.filter(pk=1, access_refused=True)
-            )
-        )
-        .filter(Q(status=WeatherHistoryStatus.STOPPED) | Q(history_access_refused=True))
-    )
-
-
-def stopped_history_reasons() -> dict[int, str]:
-    loads = stopped_history_loads()
+def attention_conditions(now: datetime) -> dict[str, Q]:
     return {
-        region_id: ACCESS_REFUSED if refused else reason
-        for region_id, reason, refused in loads.values_list(
-            "plant__region_id", "stop_reason", "history_access_refused"
+        "weather_history_stopped": Q(status=WeatherFeedStatus.STOPPED),
+        "weather_history_no_data": Q(
+            no_data_count=HISTORY_NO_DATA_THRESHOLD, next_trial_at__isnull=False
+        ),
+        "weather_history_load_limit": Q(
+            status__in=(WeatherFeedStatus.ACTIVE, WeatherFeedStatus.COLLECTING)
         )
+        & (Q(entry_limit_reached=True) | Q(repair_limit_month=month_start(now))),
     }
 
 
-def tripped_history_loads() -> QuerySet[WeatherHistoryLoad]:
-    latest = (
-        WeatherHistoryLoad.objects.filter(plant_id=OuterRef("plant_id"))
-        .order_by(*WEATHER_HISTORY_LATEST_FIRST)
-        .values("pk")[:1]
+def attention_points(now: datetime, issue: str) -> QuerySet[WeatherFeed]:
+    conditions = attention_conditions(now)
+    point = dict(
+        latitude=OuterRef("latitude"), longitude=OuterRef("longitude"), mode=OuterRef("mode")
     )
     return (
-        _current_revision_history_loads()
-        .filter(
-            pk=Subquery(latest),
-            latitude=coordinate_decimal_sql("plant__region__latitude"),
-            longitude=coordinate_decimal_sql("plant__region__longitude"),
-            mode=Mode.PAID,
-            no_data_count=HISTORY_NO_DATA_THRESHOLD,
+        current_point_feeds()
+        .filter(conditions.get(issue, Q(*conditions.values(), _connector=Q.OR)))
+        .annotate(
+            entry_calls=Subquery(WeatherPointSpend.objects.filter(**point).values("entry_calls")),
+            repair_calls=Subquery(
+                WeatherPointRepairAllowance.objects.filter(**point, month=month_start(now)).values(
+                    "calls"
+                )
+            ),
         )
-        .exclude(status=WeatherHistoryStatus.CANCELLED)
+        .order_by("latitude", "longitude")
     )
 
 
-def limited_history_regions(now: datetime) -> list[int]:
-    cap = WeatherHistorySettings.objects.filter(pk=1).values("calls_per_load")
-    limited = (
-        _open_current_loads()
-        .filter(
-            status=WeatherHistoryStatus.LIMIT,
-            calls__gte=Coalesce(Subquery(cap), DEFAULT_HISTORY_LOAD_CALLS),
-        )
-        .select_related("plant__region", "plant__current_configuration")
+def _point(plant: Plant) -> PointFields:
+    return PointFields(
+        latitude=coordinate_decimal(plant.region.latitude),
+        longitude=coordinate_decimal(plant.region.longitude),
+        mode=Mode.PAID,
     )
-    return [load.plant.region_id for load in limited if delivery_items(load, load.plant, now)]
+
+
+@dataclass(frozen=True)
+class WeatherEstimate:
+    active: bool
+    calls: int
+    spent: int
+
+
+def initial_requests(shown: Declarations, now: datetime) -> WeatherEstimate | None:
+    for plant, record in shown:
+        zone = plant.region.timezone
+        if (
+            not record
+            or not qualified_zone(zone)
+            or not history_capacity(plant, now.astimezone(ZoneInfo(zone)).date(), record)
+        ):
+            continue
+        point = _point(plant)
+        if active_feeds().filter(**point).exists():
+            return WeatherEstimate(True, 0, 0)
+        plan = feed_plan(new_feed(point, zone, now), now)
+        calls = sum(
+            1
+            for work in plan.outstanding
+            if work.priority in {1, 2} and work.due and work.due <= now
+        )
+        spent = (
+            WeatherPointSpend.objects.filter(**point).values_list("entry_calls", flat=True).first()
+        )
+        return WeatherEstimate(False, calls, spent or 0)
+    return None
 
 
 type PreparationState = Literal[
@@ -136,14 +150,14 @@ type PreparationState = Literal[
     "loading",
     "next_attempt",
     "waiting",
-    "load_limit",
+    "entry_limit",
+    "repair_limit",
     "month_limit",
     "stopped",
     "ready",
     "partial",
     "not_needed",
 ]
-type _StateDetails = tuple[PreparationState, datetime | None, str]
 
 
 @dataclass(frozen=True)
@@ -152,89 +166,71 @@ class WeatherHistoryProgress:
     total: int = 0
     ready: int = 0
     awaiting_recheck: int = 0
-    calls: int | None = None
     available_at: datetime | None = None
     stop_reason: str = ""
-    load_id: int | None = None
     tripped: bool = False
 
 
 def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHistoryProgress:
-    if plant is None:
+    if not plant or not qualifying_feed_site(plant, now):
         return WeatherHistoryProgress("not_needed")
     quote = quote_weather_history(plant, now)
-    displayed = (
-        WeatherHistoryLoad.objects.filter(plant=plant, region_revision=plant.region.revision)
-        .exclude(status=WeatherHistoryStatus.FINISHED, calls=0)
-        .order_by(*WEATHER_HISTORY_LATEST_FIRST)
-        .first()
-    )
-    current = displayed if displayed and displayed.status in OPEN_WEATHER_HISTORY_STATUSES else None
-    trial_at = (
-        tripped_history_loads().filter(plant=plant).values_list("next_trial_at", flat=True).first()
-    )
-    state, available_at, reason = _preparation_state(quote, current, trial_at, now)
-    return WeatherHistoryProgress(
-        state=state,
-        total=quote.total,
-        ready=quote.ready,
-        awaiting_recheck=quote.awaiting_recheck,
-        calls=displayed.calls if displayed else None,
-        available_at=available_at,
-        stop_reason=reason,
-        load_id=current.pk if current else None,
-        tripped=trial_at is not None,
-    )
+    feed = active_feeds().filter(**_point(plant)).first()
+    hold = WeatherHistoryHold.objects.filter(pk=1).first()
 
-
-def _preparation_state(
-    quote: WeatherHistoryQuote,
-    load: WeatherHistoryLoad | None,
-    trial_at: datetime | None,
-    now: datetime,
-) -> _StateDetails:
-    hold = (
-        WeatherHistoryHold.objects.filter(pk=1).first()
-        if load is not None or trial_at is not None
-        else None
-    )
-    access_refused = hold is not None and hold.access_refused
-    if load is not None and (state := _active_load_state(load, access_refused, now)):
-        return state
-    earliest = now if quote.planned else quote.deferred_until
-    if earliest is not None:
-        delays = (
-            earliest,
-            load.next_attempt_at if load else None,
-            hold.until if hold is not None else None,
-            trial_at,
+    def progress(
+        state: PreparationState, at: datetime | None = None, reason: str = ""
+    ) -> WeatherHistoryProgress:
+        return WeatherHistoryProgress(
+            state,
+            quote.total,
+            quote.ready,
+            quote.awaiting_recheck,
+            at,
+            reason,
+            bool(feed and feed.next_trial_at),
         )
-        due = max(until for until in delays if until is not None)
-        if due > now:
-            return "next_attempt", due, ""
-        return "queued", None, ""
-    if quote.ready < quote.total:
-        return "partial", None, ""
-    if quote.waiting:
-        return "waiting", None, ""
-    return ("ready" if quote.total else "not_needed"), None, ""
 
-
-def _active_load_state(
-    load: WeatherHistoryLoad, access_refused: bool, now: datetime
-) -> _StateDetails | None:
-    if access_refused:
-        return "stopped", None, ACCESS_REFUSED
-    if load.status == WeatherHistoryStatus.STOPPED:
-        return "stopped", None, load.stop_reason
-    if load.status == WeatherHistoryStatus.LOADING and (
-        load.lease_expires_at is not None and load.lease_expires_at > now
+    if hold and hold.access_refused:
+        return progress("stopped", reason=ACCESS_REFUSED)
+    if feed is None:
+        return progress("queued")
+    if feed.status == WeatherFeedStatus.STOPPED:
+        return progress("stopped", reason=feed.stop_reason)
+    if feed.entry_limit_reached:
+        return progress("entry_limit")
+    if feed.repair_limit_month == month_start(now):
+        return progress("repair_limit")
+    if quote.ready == quote.total:
+        return progress("waiting" if quote.waiting or not quote.total else "ready")
+    if (
+        feed.status == WeatherFeedStatus.COLLECTING
+        and feed.lease_expires_at
+        and feed.lease_expires_at > now
     ):
-        return "loading", None, ""
-    if load.status == WeatherHistoryStatus.LIMIT and delivery_items(load, load.plant, now):
-        budget = history_budget(now)
-        if load.calls >= budget.calls_per_load:
-            return "load_limit", None, ""
-        if not budget.remaining:
-            return "month_limit", budget.resets_at, ""
-    return None
+        return progress("loading")
+    if not quote.planned and not quote.deferred_until:
+        return progress("partial")
+    budget = history_budget(now)
+    if not budget.remaining:
+        return progress("month_limit", budget.resets_at)
+    due = max(
+        value
+        for value in (
+            now,
+            feed.next_attempt_at,
+            feed.next_trial_at,
+            hold.until if hold else None,
+            None if quote.planned else quote.deferred_until,
+        )
+        if value
+    )
+    return progress("next_attempt", due) if due > now else progress("queued")
+
+
+def attention_context(now: datetime, issue: str) -> dict[str, object]:
+    return {
+        "weather_hold": WeatherHistoryHold.objects.filter(pk=1, access_refused=True).first(),
+        "weather_points": attention_points(now, issue),
+        "weather_month": month_start(now),
+    }

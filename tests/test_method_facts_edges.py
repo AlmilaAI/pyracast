@@ -11,8 +11,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
 from pyracast.hosted_weather.models import (
     HostedRun,
-    WeatherHistoryLoad,
-    WeatherHistoryStatus,
+    WeatherFeed,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import inputs as forecast_inputs
@@ -32,7 +31,6 @@ from pyracast.method_forecasts.operator import (
 from pyracast.method_forecasts.retrospective import stored_period
 from pyracast.method_forecasts.slots import morning_to_open, plant_morning_to_open
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import (
     Row,
     Values,
@@ -57,6 +55,7 @@ from pyracast.regions.operations import (
 )
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.concurrency import paused_in
 from tests.support.domain import provider_key
 from tests.support.hosted_weather import seed_hosted_run
@@ -344,16 +343,14 @@ def test_console_provenance_shows_automatic_for_clamped_moved_history_from(
 def test_history_planner_propagates_non_lock_operational_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, _, tenant, region, plant = _make_site(label="planner-op-err")
-    planner = weather_history_reconcile._Planner()
-    candidate = weather_history_reconcile._PlantIdentity(plant.pk, region.pk, tenant.pk)
+    *_, plant = _make_site(label="planner-op-err")
 
     def connection_dropped(*_args: object, **_kwargs: object) -> Plant | None:
         raise OperationalError("connection lost")
 
     monkeypatch.setattr(weather_history_reconcile, "lock_history_plant", connection_dropped)
     with pytest.raises(OperationalError, match="connection lost"):
-        planner.reconcile(candidate, QUIET_NOW)
+        weather_history_reconcile._open(plant.pk, QUIET_NOW)
 
 
 @pytest.mark.parametrize("race", ["open_load", "purged"])
@@ -362,10 +359,11 @@ def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    planner = weather_history_reconcile._Planner()
-    monkeypatch.setattr(weather_history_reconcile, "_planner", planner)
+    planner = weather_history_reconcile._Rotation()
+    monkeypatch.setattr(weather_history_reconcile, "_admissions", planner)
 
     member, _, tenant, region, plant = _make_site(label=f"planner-race-{race}")
+    WeatherFeed.objects.all().delete()
     assert plant.current_configuration is not None
     day_start = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
     ProductionObservation.objects.create(
@@ -384,33 +382,19 @@ def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
     if race == "open_load":
 
         def commit_open_load() -> int:
-            return int(
-                WeatherHistoryLoad.objects.create(
-                    plant=plant,
-                    region_revision=region.revision,
-                    latitude=coordinate_decimal(region.latitude),
-                    longitude=coordinate_decimal(region.longitude),
-                    mode=Mode.PAID,
-                    first_day=START,
-                    until=now,
-                    planned=1,
-                    calls=0,
-                    status=WeatherHistoryStatus.QUEUED,
-                    created_at=now,
-                ).pk
-            )
+            from tests.support.weather_loads import weather_feed
+
+            return weather_feed(plant).pk
 
         _, first_load_id = paused_in(
             monkeypatch,
             weather_history_reconcile,
             "lock_history_plant",
-            lambda: weather_history_reconcile.reconcile_weather_history(now),
+            lambda: weather_history_reconcile.reconcile_weather_feeds(now),
             commit_open_load,
         )
-        assert list(
-            WeatherHistoryLoad.objects.filter(plant=plant).values_list("pk", flat=True)
-        ) == [first_load_id]
-        assert plant.pk not in planner.no_work
+        assert list(WeatherFeed.objects.values_list("pk", flat=True)) == [first_load_id]
+        assert not weather_history_reconcile._eligible_plants().filter(pk=plant.pk).exists()
     else:
 
         def purge_site() -> None:
@@ -421,13 +405,13 @@ def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
             monkeypatch,
             weather_history_reconcile,
             "lock_history_plant",
-            lambda: weather_history_reconcile.reconcile_weather_history(now),
+            lambda: weather_history_reconcile.reconcile_weather_feeds(now),
             purge_site,
         )
         assert not Plant.objects.filter(pk=plant.pk).exists()
-        assert not WeatherHistoryLoad.objects.filter(plant_id=plant.pk).exists()
+        assert not WeatherFeed.objects.exists()
 
-    assert planner.failures.active(now) == []
+    assert not weather_history_reconcile._eligible_plants().exists()
 
 
 @pytest.mark.parametrize(("minute", "first"), [(59, date(2026, 7, 1)), (60, date(2026, 7, 2))])

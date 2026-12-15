@@ -14,11 +14,11 @@ from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.timing import update_start
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.approval import approve_region
 from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.admin_setup import admin_system
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.migrations import forward, leaf_nodes, migrate, row_values, table_columns
 

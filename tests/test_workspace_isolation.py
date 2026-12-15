@@ -1095,7 +1095,12 @@ def _twin(history: str) -> dict[str, Any]:
             "hosted_weather_weatherlivefeedback",
         }
         assert observations
-        assert observation_digests() == observations
+        after = observation_digests()
+        assert {key: after[key] for key in observations} == observations
+        assert {table for table, _ in after.keys() - observations.keys()} == {
+            "hosted_weather_weatherfeed",
+            "hosted_weather_weatherpointspend",
+        }
         assert not weather_calls
         canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
@@ -1223,6 +1228,30 @@ def test_private_results_survive_neighboring_plant_histories(
     settings.MAILERS = LOCAL_MAIL
     baseline = solo_run()
     together = _twin(history)
+    if history == "former":
+        # A purged first approval leaves a platform feed. Only the console estimate changes.
+        reviews = [page.copy() for page in baseline["reviews"]]
+        for pending in reviews[:2]:
+            for language, cold, covered in (
+                (
+                    "en",
+                    "Approving opens ongoing weather collection for this location: "
+                    "0 initial weather requests, then daily published runs.",
+                    "Weather collection is already active for this location "
+                    "(0 additional initial calls).",
+                ),
+                (
+                    "tr",
+                    "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
+                    "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
+                    "çal\u0131şmalar.",
+                    "Bu konum için hava verisi toplama zaten etkin "
+                    "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
+                ),
+            ):
+                assert pending[language].count(cold) == 1
+                pending[language] = pending[language].replace(cold, covered)
+        baseline = baseline | {"reviews": reviews}
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
@@ -1261,7 +1290,9 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
+        weather_calls = weather_attempts(patch, clock)
         a, operator, reviews = _run_history("alone", clock)
+        shared = observation_digests()
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
         workbook = _comparison_workbook(a)
@@ -1339,7 +1370,11 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
         assert _comparison_workbook(a) == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
+        after = observation_digests()
+        assert {key: after[key] for key in shared} == shared
+        assert not weather_calls
         return {
+            "weather": weather_calls,
             "records": snapshots,
             "code": a.responses,
             "reviews": reviews,

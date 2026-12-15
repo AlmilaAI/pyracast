@@ -26,7 +26,11 @@ from pyracast.forecasts.models import (
     DispatcherStatus,
 )
 from pyracast.forecasts.validation import validate_binding
-from pyracast.hosted_weather.models import HostedRun, WeatherHistorySettings
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    WeatherFeed,
+    WeatherHistorySettings,
+)
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import operator, weather_history_reconcile
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -44,7 +48,7 @@ from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import (
     Add,
     CapacityArray,
@@ -83,6 +87,7 @@ from pyracast.regions.operations import (
 from pyracast.trash import restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.budgets import assert_scale_invariant
 from tests.support.concurrency import (
     behind_open_transaction,
@@ -271,7 +276,9 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
 
     # The earlier free run must not supply paid facts.
     _, _, _, tracker_region, tracker = _make_site(
@@ -362,7 +369,9 @@ def test_reconcile_uses_plant_local_date_rollover_for_initial_history_from(
 ) -> None:
     rollover = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)  # 2026-12-11 01:00 Europe/Istanbul
     monkeypatch.setattr(timezone, "now", lambda: rollover)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
 
     _, _, _, _, plant = _make_site(
         latitude=38.5,
@@ -384,7 +393,9 @@ def test_missing_source_waits_quietly_under_not_forecast_yet_until_cell_run_arri
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
     answering_broker(monkeypatch)
 
     _, _, _, region, plant = _make_site(latitude=39.0, longitude=35.0, label="waiting")
@@ -420,7 +431,9 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
     answering_broker(monkeypatch)
 
     _seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now - HOUR)
@@ -535,7 +548,9 @@ def test_reconcile_idle_statement_count_is_scale_invariant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
     counter = 0
 
     def seed(count: int) -> None:
@@ -547,6 +562,12 @@ def test_reconcile_idle_statement_count_is_scale_invariant(
                 longitude=34.0 + (counter // 5) * 0.1,
                 label=f"idle-{counter}",
             )
+        WeatherFeed.objects.update(
+            recent_entry_complete_at=QUIET_NOW,
+            entry_complete_at=QUIET_NOW,
+            forward_cursor=QUIET_NOW,
+            next_work_at=QUIET_NOW + DAY,
+        )
 
     def action() -> None:
         _run_phase("reconcile", QUIET_NOW)
@@ -559,7 +580,9 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
 
     # (a) Two concurrent reconcile passes synchronized with Barrier(2) create exactly one rev 1.
     _, _, _, _, plant_a = _make_site(latitude=39.0, longitude=35.0, label="conc-a")
@@ -680,9 +703,9 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert PlantMethodFacts.objects.filter(plant=plant_d).count() == 1
 
     # (e) Forced failure on plant 1 raises ItemsFailedError(1), backs off plant 1, still writes
-    # plant 2 and runs reconcile_weather_history; after BACK_OFF plant 1 succeeds.
+    # plant 2 and runs reconcile_weather_feeds; after BACK_OFF plant 1 succeeds.
     WeatherHistorySettings.objects.get_or_create(
-        pk=1, defaults={"calls_per_load": 2500, "calls_per_month": 10000}
+        pk=1, defaults={"calls_per_point_entry": 2500, "calls_per_month": 10000}
     )
     _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="transient")
     _seed_run(37.5, 30.5, elevation_m=750.0, fetched_at=now - HOUR)
@@ -699,14 +722,14 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     monkeypatch.setattr(operator, "_record_candidate_facts", fail_once)
     _, _, _, _, good_plant = _make_site(latitude=39.0, longitude=35.0, label="good-peer")
     history_calls = 0
-    real_reconcile_history = weather_history_reconcile.reconcile_weather_history
+    real_reconcile_history = weather_history_reconcile.reconcile_weather_feeds
 
     def spy_history(moment: datetime) -> None:
         nonlocal history_calls
         history_calls += 1
         real_reconcile_history(moment)
 
-    monkeypatch.setattr("pyracast.orchestration.reconcile.reconcile_weather_history", spy_history)
+    monkeypatch.setattr("pyracast.orchestration.reconcile.reconcile_weather_feeds", spy_history)
     with pytest.raises(ItemsFailedError) as raised:
         _run_phase("reconcile", now)
     assert raised.value.count == 1
@@ -727,7 +750,9 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     day1 = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
     now = day1
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
     answering_broker(monkeypatch)
 
     member, admin, tenant, region, plant = _make_site(
@@ -1018,8 +1043,8 @@ def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_p
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    planner = weather_history_reconcile._Planner()
-    monkeypatch.setattr(weather_history_reconcile, "_planner", planner)
+    planner = weather_history_reconcile._Rotation()
+    monkeypatch.setattr(weather_history_reconcile, "_admissions", planner)
     _, _, tenant, _, plant = _make_site(latitude=CELL_A[0], longitude=CELL_A[1], label="sole-busy")
     _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
 
@@ -1027,7 +1052,7 @@ def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_p
         _run_phase("reconcile", now)
 
     assert not PlantMethodFacts.objects.filter(plant=plant).exists()
-    assert planner.failures.active(now) == []
+    assert not weather_history_reconcile._eligible_plants().filter(pk=plant.pk).exists()
 
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.get(plant=plant, revision=1).altitude_m == 812.0
@@ -1082,7 +1107,9 @@ def test_reconciliation_has_constant_cost_with_saved_or_queued_estimates(
     from tests.support.retrospective import NOW, held_issue
 
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
     total = 0
 
     def seed(count: int) -> None:

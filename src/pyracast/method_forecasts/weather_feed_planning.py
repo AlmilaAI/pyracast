@@ -1,0 +1,256 @@
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from functools import lru_cache
+from typing import cast
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from pyracast.hosted_weather.models import (
+    ChargeBucket,
+    HostedRunRecheck,
+    RecheckCause,
+    WeatherFeed,
+    WeatherFeedStatus,
+    WeatherHistorySettings,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
+)
+from pyracast.hosted_weather.plan import (
+    DAY,
+    FIXED_PURCHASE_KINDS,
+    HistoryItem,
+    Kind,
+    feed_entry_plan,
+    forward_published_items,
+    publication_boundary,
+    run_published_at,
+)
+from pyracast.hosted_weather.selection import HeldItem, active_contracts, evaluate_held_weather
+from pyracast.irradiance import local_day_bounds
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.series import HourWindow, Model, Point
+from pyracast.update_clock import MORNING_UTC, catch_up_checks, check_deadline
+
+from .weather_feeds import point_fields
+from .weather_history_spending import month_start, next_month_start
+from .weather_items import candidate_days, eligible
+
+RECENT_DAYS = 30 * DAY
+
+
+@dataclass(frozen=True, slots=True)
+class Work:
+    item: HistoryItem
+    bucket: ChargeBucket
+    version: int
+    due: datetime | None
+    priority: int
+
+    @property
+    def tier(self) -> int:
+        return int(self.priority >= 2)
+
+
+@dataclass(frozen=True)
+class FeedPlan:
+    outstanding: tuple[Work, ...]
+    cursor: datetime
+
+    def deliverable(self, feed: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:
+        ready = (
+            work
+            for work in self.outstanding
+            if work.due and work.due <= now and not blocked(feed, work.bucket, now)
+        )
+        by_date = sorted(ready, key=lambda work: work.item.window.start, reverse=True)
+        return tuple(work.item for work in sorted(by_date, key=lambda work: work.priority))
+
+
+def blocked(feed: WeatherFeed, bucket: ChargeBucket, now: datetime) -> bool:
+    return (bucket == ChargeBucket.ENTRY and feed.entry_limit_reached) or (
+        bucket == ChargeBucket.REPAIR and feed.repair_limit_month == month_start(now)
+    )
+
+
+def opportunity(feed: WeatherFeed, now: datetime) -> datetime:
+    return local_day_bounds(now.astimezone(ZoneInfo(feed.timezone)).date(), feed.timezone)[0]
+
+
+@lru_cache(maxsize=16)
+def _entry(first: date, end: date, zone: ZoneInfo, opened: datetime) -> dict[HistoryItem, int]:
+    return {
+        item: 1 if any(day >= end - RECENT_DAYS for day in candidate_days(item, zone)) else 2
+        for item in feed_entry_plan(first, end, zone, opened)
+    }
+
+
+def _entry_items(feed: WeatherFeed) -> dict[HistoryItem, int]:
+    return _entry(
+        feed.entry_first_day, feed.entry_until_day, ZoneInfo(feed.timezone), feed.opened_at
+    )
+
+
+def _held(
+    feed: WeatherFeed, items: tuple[HistoryItem, ...], now: datetime
+) -> dict[HistoryItem, HeldItem]:
+    zone = ZoneInfo(feed.timezone)
+    return evaluate_held_weather(
+        Point(float(feed.latitude), float(feed.longitude)),
+        Mode(feed.mode),
+        {item: candidate_days(item, zone) for item in items},
+        cutoff=now,
+        zone=zone.key,
+    )
+
+
+def _classify(
+    feed: WeatherFeed,
+    item: HistoryItem,
+    status: HeldItem,
+    priority: int,
+    now: datetime,
+    own: UUID | None = None,
+) -> Work | None:
+    if status.ready or status.slot_blocked:
+        return None
+    receipt = status.coordination
+    if receipt and receipt.cause and receipt.cause != RecheckCause.YOUNG_DEFERRAL:
+        priority = 3
+    elif priority == 3:
+        return None
+    bucket = (ChargeBucket.FORWARD, ChargeBucket.ENTRY, ChargeBucket.ENTRY, ChargeBucket.REPAIR)[
+        priority
+    ]
+    due = now
+    if status.awaiting_publication:
+        return Work(item, bucket, status.next_version, status.publication_at, priority)
+    if receipt:
+        if receipt.active_claim_token != own and receipt.active_claim_expires_at:
+            due = max(due, receipt.active_claim_expires_at)
+        due = max(due, receipt.retry_after_until or now, receipt.due_at or now)
+    if status.next_version > 1 or status.invalid_fetched_at:
+        today = now.astimezone(ZoneInfo(feed.timezone)).date()
+        start, end = local_day_bounds(today, feed.timezone)
+        if not eligible(status, start):
+            if not eligible(status, end):
+                return None
+            due = max(due, end)
+        if receipt and receipt.recovery_observed_at and receipt.recovery_observed_at >= start:
+            due = max(due, end)
+    if priority == 0:
+        # These six publications belong to the morning's gate or its catch-ups.
+        day = run_published_at(item.model, item.window.start).astimezone(UTC).date()
+        reference = datetime.combine(day, MORNING_UTC)
+        due = max(due, check_deadline(reference, catch_up_checks(reference)[-1]))
+    return Work(item, bucket, status.next_version, due, priority)
+
+
+def pending_purchase(
+    feed: WeatherFeed, item: HistoryItem, now: datetime, *, own: UUID | None = None
+) -> Work | None:
+    priority = 3
+    if not feed.entry_complete_at and item in _entry_items(feed):
+        priority = _entry_items(feed)[item]
+    elif item.run_time:
+        published = run_published_at(item.model, item.run_time)
+        if feed.forward_cursor < published <= now and forward_published_items(
+            published - datetime.resolution, published
+        ) == ((published, item),):
+            priority = 0
+    status = _held(feed, (item,), now)[item]
+    if priority == 3 and item not in _repairs(feed):
+        return None
+    work = _classify(feed, item, status, priority, now, own)
+    return work if work and work.due and work.due <= now else None
+
+
+def _repairs(feed: WeatherFeed) -> dict[HistoryItem, int]:
+    rows = HostedRunRecheck.objects.filter(
+        active_contracts(Mode(feed.mode), ""),
+        **point_fields(feed),
+        kind__in=(*FIXED_PURCHASE_KINDS, "single_run"),
+        due_at__isnull=False,
+    ).exclude(cause__in=("", RecheckCause.YOUNG_DEFERRAL))
+    return {
+        HistoryItem(
+            Model(model),
+            cast(Kind, kind),
+            at if kind == "single_run" else None,
+            HourWindow(at, at + (3 if kind == "single_run" else 1) * DAY),
+        ): 3
+        for model, kind, at in rows.values_list("model", "kind", "first_hour").order_by("pk")
+    }
+
+
+def feed_plan(feed: WeatherFeed, now: datetime) -> FeedPlan:
+    forward = forward_published_items(feed.forward_cursor, now)
+    priorities = {item: 0 for _, item in reversed(forward)}
+    if not feed.entry_complete_at:
+        priorities.update(_entry_items(feed))
+    priorities.update(_repairs(feed))
+    held = _held(feed, tuple(priorities), now)
+    work = tuple(
+        result
+        for item, priority in priorities.items()
+        if (result := _classify(feed, item, held[item], priority, now))
+    )
+    cursor = feed.forward_cursor
+    waiting = {w.item for w in work if w.bucket == ChargeBucket.FORWARD}
+    for at, item in forward:
+        if item in waiting:
+            break
+        cursor = at
+    return FeedPlan(work, cursor)
+
+
+def delivery_items(feed: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:
+    return feed_plan(feed, now).deliverable(feed, now)
+
+
+def compute_next_work_at(feed: WeatherFeed, plan: FeedPlan, now: datetime) -> tuple[datetime, int]:
+    floor = max(now, feed.next_attempt_at or now, feed.next_trial_at or now)
+    wake = (max(floor, publication_boundary(now)[1]), 0)
+    for work in plan.outstanding:
+        if work.due is None:
+            continue
+        due = work.due
+        if blocked(feed, work.bucket, now):
+            if work.bucket == ChargeBucket.ENTRY:
+                continue
+            due = max(due, next_month_start(now))
+        wake = min(wake, (max(floor, due), work.tier))
+    return wake
+
+
+def refresh_progress(feed: WeatherFeed, now: datetime) -> None:
+    plan = feed_plan(feed, now)
+    feed.forward_cursor = plan.cursor
+    entries = [w for w in plan.outstanding if w.bucket == ChargeBucket.ENTRY]
+    if not feed.recent_entry_complete_at and not any(w.tier == 0 for w in entries):
+        feed.recent_entry_complete_at = now
+    if not feed.entry_complete_at and not entries:
+        feed.entry_complete_at = now
+    month = month_start(now)
+    settings = WeatherHistorySettings.objects.get(pk=1)
+    point = point_fields(feed)
+    feed.entry_limit_reached = (
+        bool(entries)
+        and WeatherPointSpend.objects.filter(
+            **point, entry_calls__gte=settings.calls_per_point_entry
+        ).exists()
+    )
+    repairs = any(
+        w.bucket == ChargeBucket.REPAIR and w.due and w.due <= now for w in plan.outstanding
+    )
+    feed.repair_limit_month = (
+        month
+        if repairs
+        and WeatherPointRepairAllowance.objects.filter(
+            **point, month=month, calls__gte=settings.calls_per_point_repair_month
+        ).exists()
+        else None
+    )
+    if feed.status == WeatherFeedStatus.STOPPED:
+        feed.next_work_at = feed.next_work_tier = None
+    else:
+        feed.next_work_at, feed.next_work_tier = compute_next_work_at(feed, plan, now)

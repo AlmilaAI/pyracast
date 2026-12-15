@@ -69,7 +69,6 @@ from pyracast.metering.plant_codes import (
     withdraw_proposal,
 )
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantEventAction
 from pyracast.plants.operations import create_plant
@@ -85,6 +84,7 @@ from pyracast.platform_admin.production_review import (
 from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.metering import connect
 

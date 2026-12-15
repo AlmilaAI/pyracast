@@ -10,7 +10,7 @@ import pytest
 from django.apps import apps
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import models
+from django.db import models, transaction
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -23,21 +23,23 @@ from pyracast.connections.operations import create_account
 from pyracast.epias import EpiasPlant
 from pyracast.forecasts.models import CollectionJobStatus
 from pyracast.forecasts.validation import validate_binding
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherPointSpend
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.plant_codes import propose_code
+from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
 from pyracast.openmeteo.series import VARIABLES, Model
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, seed_binding
 from tests.support.hosted_weather import refuse_socket, seed_hosted_runs
 from tests.support.meter_periods import collected
@@ -54,7 +56,7 @@ TODAY = AS_OF.date()
 DECLARED_START = date(2025, 1, 1)
 ANNUAL_FLOOR = date(2025, 12, 10)
 ZONE = ZoneInfo("Europe/Istanbul")
-WEATHER_ACTOR = "load_weather_history"
+WEATHER_ACTOR = "deliver_weather_feed"
 MIDNIGHT_MODELS = (
     Model.ICON_GLOBAL,
     Model.ECMWF_IFS025,
@@ -359,8 +361,11 @@ class WeatherScenario:
         assert messages[0].kwargs == {}
         self.deliver(identifier)
 
-    def loads(self, plant: Plant) -> models.QuerySet[Any]:
-        return history_rows("WeatherHistoryLoad").filter(plant=plant).order_by("pk")
+    def feeds(self, plant: Plant) -> models.QuerySet[WeatherFeed]:
+        return active_feeds().filter(
+            latitude=coordinate_decimal(plant.region.latitude),
+            longitude=coordinate_decimal(plant.region.longitude),
+        )
 
     def page(self, plant: Plant, language: str = "en") -> str:
         response = self.client.get(
@@ -373,35 +378,38 @@ class WeatherScenario:
     def limits(self, load: int, month: int) -> None:
         assert (
             history_rows("WeatherHistorySettings").update(
-                calls_per_load=load, calls_per_month=month
+                calls_per_point_entry=load,
+                calls_per_point_repair_month=min(500, month),
+                calls_per_month=month,
             )
             == 1
         )
 
 
-def history_load(
-    plant: Plant,
-    status: str,
-    *,
-    calls: int = 0,
-    planned: int = 1984,
-    first_day: date = ANNUAL_FLOOR,
-    **state: object,
-) -> Any:
-    return history_rows("WeatherHistoryLoad").create(
-        plant=plant,
-        region_revision=plant.region.revision,
-        latitude=plant.region.latitude,
-        longitude=plant.region.longitude,
-        mode="paid",
-        first_day=first_day,
-        until=AS_OF.replace(second=0),
-        planned=planned,
-        calls=calls,
-        status=status,
-        created_at=AS_OF,
-        **state,
-    )
+def charged(feed: WeatherFeed) -> int:
+    return WeatherPointSpend.objects.get(**point_fields(feed)).entry_calls
+
+
+@transaction.atomic
+def weather_feed(
+    plant: Plant, status: str = "active", *, calls: int = 0, **state: Any
+) -> WeatherFeed:
+    region = plant.region
+    feed = ensure_weather_feed(region.latitude, region.longitude, region.timezone, timezone.now())
+    WeatherPointSpend.objects.filter(**point_fields(feed)).update(entry_calls=calls)
+    if status == "stopped":
+        state.update(
+            stop_generation=feed.stop_generation + 1,
+            stopped_at=timezone.now(),
+            next_work_at=None,
+            next_work_tier=None,
+        )
+        state.setdefault("stop_reason", "provider_unavailable")
+    if state.get("pending_attempt_token"):
+        state.setdefault("pending_attempt_bucket", "entry")
+    active_feeds().filter(pk=feed.pk).update(status=status, **state)
+    feed.refresh_from_db()
+    return feed
 
 
 @pytest.fixture

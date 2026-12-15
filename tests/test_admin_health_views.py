@@ -40,11 +40,11 @@ from tests.support.weather_loads import (
     WeatherKey,
     WeatherScenario,
     complete_horizon,
-    history_load,
     history_rows,
     midnight,
     missing_weather,
     seed_held,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -319,7 +319,7 @@ def test_metering_periods_publication_waits_and_email_content_are_distinct(
     assert "Waiting for provider publication" in response.content.decode()
 
 
-def test_a_weather_stop_links_only_affected_plants_to_the_preparation_panel(
+def test_a_weather_stop_links_only_affected_points_to_settings(
     weather: WeatherScenario,
 ) -> None:
     page = weather.client.get("/admin/")
@@ -329,8 +329,10 @@ def test_a_weather_stop_links_only_affected_plants_to_the_preparation_panel(
     idle = weather.plant("Tracking plant without work", longitude=35.20)
     for plant in (local, new):
         weather.connect(plant)
-    history_load(local, "stopped", calls=3, failures=6, stop_reason="provider_unavailable")
-    history_load(new, "queued")
+    stopped = weather_feed(
+        local, "stopped", calls=3, failures=6, stop_reason="provider_unavailable"
+    )
+    weather_feed(new, "active")
     plan = verified_schedule(
         make_system(),
         TODAY - timedelta(days=1),
@@ -346,31 +348,37 @@ def test_a_weather_stop_links_only_affected_plants_to_the_preparation_panel(
 
     before = delivery_health(AS_OF)
     assert before.alarms["weather_history_stopped"] == 1
-    issue = "/admin/plants/?issue=weather_history_stopped"
+    issue = "/admin/settings/?issue=weather_history_stopped#weather-history"
     overview = weather.client.get("/admin/")
-    assert "Weather history stopped" in overview.content.decode()
-    assert "Open the plant and choose Retry." in overview.content.decode()
+    assert "Weather collection stopped" in overview.content.decode()
+    assert (
+        "Open Settings to inspect the stopped point or access hold and choose Retry."
+        in overview.content.decode()
+    )
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()
     assert "Confirm basis" in overview.content.decode()
     plan_url = reverse("admin:workspace_official_schedules", args=(plan.plant.region_id,))
     assert f'href="{plan_url}#basis-title"' in overview.content.decode()
     filtered = weather.client.get(issue)
-    assert [plant.id for plant in filtered.context["plants"]] == [local.region_id]
+    assert [plant.id for plant in filtered.context["weather_points"]] == [stopped.pk]
     assert "Stopped: The weather service is not responding" in filtered.content.decode()
-    assert f'href="/admin/plants/{local.region_id}/#weather-history"' in filtered.content.decode()
+    assert 'value="retry_weather_feed"' in filtered.content.decode()
 
-    history_rows("WeatherHistoryHold").update_or_create(pk=1, defaults={"access_refused": True})
+    from pyracast.hosted_weather.settlement import refuse_history_access
+
+    refuse_history_access(history_rows("WeatherHistoryHold").get(), AS_OF)
     held = weather.client.get(issue, headers={"Accept-Language": "tr"})
     assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 2
-    assert {plant.id for plant in held.context["plants"]} == {local.region_id, new.region_id}
-    assert held.content.decode().count("Durdu: Hava servisi erişimi reddetti") == 2
-    assert f'href="/admin/plants/{new.region_id}/#weather-history"' in held.content.decode()
-    assert idle.region_id not in {plant.id for plant in held.context["plants"]}
+    assert {plant.id for plant in held.context["weather_points"]} == {stopped.pk}
+    assert held.content.decode().count("Hava servisi erişimi reddetti") == 1
+    assert "Hava servisi erişimini yeniden dene" in held.content.decode()
+    assert weather.feeds(idle).get() not in held.context["weather_points"]
+    assert "retry_weather_feed" not in held.content.decode()
     assert 'id="weather-history"' in weather.page(new, "tr")
 
 
-def test_load_limit_count_and_filtered_plants_match_when_both_caps_bind(
+def test_limit_count_and_filtered_points_include_suspended_locations(
     weather: WeatherScenario,
 ) -> None:
     assert "weather_history_load_limit" in delivery_health(AS_OF).counts
@@ -381,44 +389,48 @@ def test_load_limit_count_and_filtered_plants_match_when_both_caps_bind(
     complete = weather.plant("Plant with complete weather", longitude=35.30, first=recent)
     for plant in (both, month_only, inactive, complete):
         weather.connect(plant)
-    history_load(both, "limit", calls=2)
-    history_load(month_only, "limit", calls=1)
-    history_load(inactive, "limit", calls=2)
-    keys = complete_horizon(recent)
-    history_load(complete, "limit", calls=2, planned=len(keys), first_day=recent)
+    limited = weather_feed(both, calls=2)
+    weather_feed(month_only, calls=1)
+    suspended = weather_feed(inactive, calls=2)
+    keys = complete_horizon(ANNUAL_FLOOR)
+    weather_feed(complete, calls=2)
     seed_held(complete, keys, fetched_at=AS_OF - HOUR)
     decide_review(weather.admin, inactive.region_id, ReviewDecision.SUSPEND, reason="Paused")
     weather.limits(2, 3)
     history_rows("WeatherHistoryAllowance").update_or_create(
         month=TODAY.replace(day=1), defaults={"calls": 3}
     )
+    weather.reconcile()
     key = "weather_history_load_limit"
-    url = f"/admin/plants/?issue={key}"
+    url = f"/admin/settings/?issue={key}#weather-history"
     overview = weather.client.get("/admin/")
-    assert overview.context["health"].counts[key] == 1
+    assert overview.context["health"].counts[key] == 2
     assert overview.context["health"].alarms.get(key) is None
     check = (
-        overview.content.decode().split("Weather history at load limit", 1)[1].split("</li>", 1)[0]
+        overview.content.decode()
+        .split("Weather collection at point limit", 1)[1]
+        .split("</li>", 1)[0]
     )
-    assert "Open the plant to review the load limit." in check
+    assert "Open Settings to review the point entry or monthly repair limit." in check
     assert "Scheduled in the last 24 hours" not in check
     assert url in check
     filtered = weather.client.get(url)
-    assert [plant.id for plant in filtered.context["plants"]] == [both.region_id]
-    assert f'href="/admin/plants/{both.region_id}/#weather-history"' in filtered.content.decode()
+    assert [plant.id for plant in filtered.context["weather_points"]] == [limited.pk, suspended.pk]
+    assert filtered.content.decode().count("Initial limit reached") == 2
     panel = weather.page(both)
     assert 'href="/admin/settings/#weather-history"' in panel
-    assert "Load limit reached" in panel
+    assert "Initial limit reached" in panel
     assert "Monthly limit reached" not in panel
-    assert 'value="retry_weather_history"' not in panel
+    assert 'value="retry_weather_feed"' not in panel
     month_panel = weather.page(month_only, "tr")
     assert "Ayl\u0131k s\u0131n\u0131ra ulaş\u0131ld\u0131" in month_panel
     assert "Oca" in month_panel
-    assert "S\u0131n\u0131rlar\u0131 gör" in month_panel
+    assert "Ayarlarda yönet" in month_panel
 
     weather.limits(3, 3)
+    weather.reconcile()
     assert delivery_health(AS_OF).counts[key] == 0
-    assert weather.client.get(url).context["plants"] == []
+    assert not weather.client.get(url).context["weather_points"]
     assert "Monthly limit reached" in weather.page(both)
 
 
@@ -436,8 +448,8 @@ def test_preparation_without_a_load_does_not_require_a_weather_hold(
 @pytest.mark.parametrize(
     ("state", "label"),
     [
-        ("queued", "Queued"),
-        ("loading", "Loading"),
+        ("queued", "Scheduled for weather collection"),
+        ("loading", "Collecting"),
         ("retry", "Next attempt:"),
         ("waiting", "Waiting for production data"),
         ("ready", "Ready"),
@@ -461,22 +473,23 @@ def test_plant_preparation_distinguishes_weather_history_states(
         elif state == "ready":
             seed_held(plant, complete_horizon(ANNUAL_FLOOR), fetched_at=AS_OF - HOUR)
         elif state == "retry":
-            history_load(plant, "queued", calls=2, next_attempt_at=AS_OF + HOUR)
+            weather_feed(plant, "active", calls=2, next_attempt_at=AS_OF + HOUR)
         elif state == "loading":
-            history_load(
-                plant, "loading", lease_token=uuid4(), lease_expires_at=AS_OF + HOUR, attempts=1
+            weather_feed(
+                plant, "collecting", lease_token=uuid4(), lease_expires_at=AS_OF + HOUR, attempts=1
             )
         elif label.startswith("Stopped:"):
-            history_load(plant, "stopped", calls=1, stop_reason=state)
+            weather_feed(plant, "stopped", calls=1, stop_reason=state)
         else:
-            history_load(plant, "queued")
+            weather_feed(plant, "active")
     rendered = weather.page(plant)
     assert "Preparation" in rendered
     assert "Weather history" in rendered
     assert label in rendered
     if state == "retry":
         assert "09:00" in rendered or "12:00" in rendered
-    assert ('value="retry_weather_history"' in rendered) == label.startswith("Stopped:")
+    assert ("Manage in settings" in rendered) == label.startswith("Stopped:")
+    assert "retry_weather" not in rendered
 
 
 def test_weather_history_counts_the_window_and_lets_held_data_win_over_a_recheck(
@@ -503,13 +516,13 @@ def test_weather_history_counts_the_window_and_lets_held_data_win_over_a_recheck
             due_at=AS_OF - HOUR + timedelta(days=30),
         )
     seed_held(plant, keys[:1], fetched_at=AS_OF - HOUR)
-    history_load(plant, "queued", planned=6, calls=2)
+    weather_feed(plant, calls=2)
     page = weather.page(plant)
-    assert "1 of 1,984 records ready · 2 calls in this load" in page
+    assert "1 of 1,984 records ready" in page
     assert "2 records awaiting recheck" in page
     assert "records unavailable" not in page
     seed_held(plant, keys[1:2], fetched_at=AS_OF - HOUR)
-    assert "2 of 1,984 records ready · 2 calls in this load" in weather.page(plant)
+    assert "2 of 1,984 records ready" in weather.page(plant)
     assert "1 record awaiting recheck" in weather.page(plant)
     assert "1 kay\u0131t yeniden kontrol edilmeyi bekliyor" in weather.page(plant, "tr")
 
@@ -535,7 +548,7 @@ def test_weather_history_counts_the_window_and_lets_held_data_win_over_a_recheck
         ),
     ],
 )
-def test_only_current_load_calls_are_labelled_current_and_refusals_show_the_recheck_date(
+def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
     weather: WeatherScenario,
     language: str,
     totals: str,
@@ -553,43 +566,43 @@ def test_only_current_load_calls_are_labelled_current_and_refusals_show_the_rech
     }
     keys = complete_horizon(first)
     assert pair <= keys
-    seed_held(plant, keys - pair, fetched_at=AS_OF - HOUR)
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - pair, fetched_at=AS_OF - HOUR)
     initial = weather.page(plant, language)
     assert totals in initial
     assert current_calls not in initial
     assert previous_calls not in initial
 
     weather.reconcile()
-    load = weather.loads(plant).get()
+    load = weather.feeds(plant).get()
     weather.answer = missing_weather
     weather.slice(load.pk)
     settled = weather.page(plant, language)
-    assert f"{totals} · {previous_calls}" in settled
+    assert totals in settled
+    assert previous_calls not in settled
     assert pending in settled
     assert next_attempt in settled
     assert "08:00 UTC" in settled
-    assert 'value="retry_weather_history"' not in settled
+    assert 'value="retry_weather_feed"' not in settled
     assert delivery_health(weather.clock.now).counts.get("weather_history_no_data", 0) == 0
 
     connection = EpiasConnection.objects.filter(plant=plant)
     connection.update(enabled=False)
     assert weather_history_progress(plant, weather.clock.now).total == 0
     waiting = weather.page(plant, language)
-    assert previous_calls in waiting
+    assert previous_calls not in waiting
     assert f"· {previous_calls}" not in waiting
     connection.update(enabled=True)
 
-    empty = history_load(plant, "finished", planned=1, finished_at=AS_OF + HOUR)
-    weather.loads(plant).filter(pk=empty.pk).update(created_at=AS_OF + HOUR)
-    assert previous_calls in weather.page(plant, language)
-    queued = history_load(plant, "queued", planned=1)
-    weather.loads(plant).filter(pk=queued.pk).update(created_at=AS_OF + 2 * HOUR)
+    weather.reconcile()
+    assert previous_calls not in weather.page(plant, language)
+    assert weather.feeds(plant).get().entry_complete_at
     current = weather.page(plant, language)
-    assert f"{totals} · {current_calls}" in current
+    assert totals in current
+    assert current_calls not in current
     assert previous_calls not in current
 
 
-def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
+def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
     weather: WeatherScenario,
 ) -> None:
     first = TODAY - timedelta(days=7)
@@ -597,39 +610,43 @@ def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
     weather.connect(plant)
     horizon = complete_horizon(first)
     missed = sorted(horizon, key=lambda item: (item.first_hour, item.model))[:20]
-    seed_held(plant, horizon - set(missed), fetched_at=AS_OF - HOUR)
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - set(missed), fetched_at=AS_OF - HOUR)
     weather.reconcile()
-    load = weather.loads(plant).get()
+    load = weather.feeds(plant).get()
     weather.answer = missing_weather
     weather.slice(load.pk)
 
     key = "weather_history_no_data"
-    url = f"/admin/plants/?issue={key}"
+    url = f"/admin/settings/?issue={key}#weather-history"
 
     def shows(*plants: Plant) -> None:
         report = delivery_health(weather.clock.now)
         assert report.counts.get(key, 0) == len(plants)
         assert report.alarms.get(key, 0) == len(plants)
         response = weather.client.get(url)
-        assert [row.id for row in response.context["plants"]] == [item.region_id for item in plants]
+        assert [row.id for row in response.context["weather_points"]] == [
+            weather.feeds(item).get().pk for item in plants
+        ]
 
     shows(plant)
     load.refresh_from_db()
-    assert load.status == "finished"
+    assert load.entry_complete_at
+    assert load.status == "active"
     due = load.next_trial_at
     assert due is not None
     for language, heading, help_text, attempts, count in (
         (
             "en",
-            "Weather history requests returned no data",
-            "At least 20 requests yielded no weather history. Check the archive requests.",
+            "Weather collection requests returned no data",
+            "At least 20 requests yielded no weather data. Check the point in Settings.",
             "Next attempt: 9 Jan 2027, 08:00 UTC",
             "20 records awaiting recheck",
         ),
         (
             "tr",
-            "Hava geçmişi isteklerinden veri al\u0131namad\u0131",
-            "En az 20 istekte hava geçmişi al\u0131namad\u0131. Arşiv isteklerini kontrol edin.",
+            "Hava verisi toplama isteklerinden veri al\u0131namad\u0131",
+            "En az 20 istekte hava verisi al\u0131namad\u0131. "
+            "Ayarlar'dan noktay\u0131 kontrol edin.",
             "Sonraki deneme: 9 Oca 2027, 08:00 UTC",
             "20 kay\u0131t yeniden kontrol edilmeyi bekliyor",
         ),
@@ -639,7 +656,7 @@ def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
             response = weather.client.get(page, headers=headers)
             html = response.content.decode()
             assert heading in html
-            assert help_text in html
+            assert escape(help_text) in html
             assert url in html
             check = next(
                 item for item in response.context["health_summary"].checks if item.key == key
@@ -647,15 +664,13 @@ def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
             assert (check.category, check.recent, check.count) == ("action", False, 1)
         filtered = weather.client.get(url, headers=headers)
         assert heading in filtered.content.decode()
-        assert filtered.context["plants"][0].issue_reasons == (help_text,)
-        assert (
-            f'href="/admin/plants/{plant.region_id}/#weather-history"' in filtered.content.decode()
-        )
+        assert filtered.context["health_filter"].help == help_text
+        assert filtered.context["weather_points"].get() == load
         panel = weather.page(plant, language)
-        assert help_text in panel
+        assert escape(help_text) in panel
         assert attempts in panel
         assert count in panel
-        assert 'value="retry_weather_history"' not in panel
+        assert 'value="retry_weather_feed"' not in panel
 
     holds = history_rows("WeatherHistoryHold")
     assert holds.update(until=AS_OF + timedelta(days=30, hours=1)) == 1
@@ -664,7 +679,7 @@ def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
 
     neighbor = weather.plant("Nearby plant", first=first)
     weather.connect(neighbor)
-    history_load(neighbor, "finished", calls=1, finished_at=AS_OF)
+    assert weather.feeds(neighbor).get() == load
     assert "20 records awaiting recheck" in weather.page(neighbor)
     shows(plant)
     seed_held(neighbor, missed[:1], fetched_at=weather.clock.now)
@@ -673,29 +688,24 @@ def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
 
     other = weather.plant("Independently stopped plant", longitude=35.2, first=first)
     weather.connect(other)
-    history_load(other, "stopped", calls=1, stop_reason="request_refused")
+    weather_feed(other, "stopped", calls=1, stop_reason="request_refused")
     shows(plant)
     assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
-    assert 'value="retry_weather_history"' in weather.page(other)
+    assert "Manage in settings" in weather.page(other)
 
-    latest = history_load(plant, "finished", calls=0, finished_at=weather.clock.now)
-    rows = weather.loads(plant).filter(pk=latest.pk)
+    rows = history_rows("WeatherFeed").filter(pk=load.pk)
+    assert rows.get().next_trial_at == due
+    assert "Calls in previous load" not in weather.page(plant)
+    rows.update(no_data_count=0, next_trial_at=None)
     shows()
-    assert "Calls in previous load: 20" in weather.page(plant)
     rows.update(no_data_count=20, next_trial_at=due)
     shows(plant)
-    rows.update(status="cancelled")
-    shows()
-    rows.update(status="finished", region_revision=plant.region.revision + 1)
-    shows()
-    rows.update(region_revision=plant.region.revision, longitude=35.3)
-    shows()
-    rows.update(longitude=plant.region.longitude, mode="free")
+    rows.update(mode="free")
     shows()
     rows.update(mode="paid")
     shows(plant)
     decide_review(weather.admin, plant.region_id, ReviewDecision.SUSPEND, reason="Paused")
-    shows()
+    shows(neighbor)
     assert len(weather.requests) == 20
 
 

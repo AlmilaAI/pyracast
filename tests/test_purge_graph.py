@@ -27,7 +27,10 @@ from pyracast.hosted_weather.models import (
     HostedRunEvidence,
     HostedRunRecheck,
     WeatherAcquisitionConflict,
+    WeatherFeed,
     WeatherLiveFeedback,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
 from pyracast.incidents.operations import create_incident
@@ -131,7 +134,6 @@ FOREIGN_KEYS = {
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
-    ("hosted_weather.WeatherHistoryLoad", "plant"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,
     ("notifications.NotificationDelivery", "today_issue"): ORDERED,
@@ -492,6 +494,9 @@ OBSERVATIONS = (
     WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
     WeatherLiveFeedback,
+    WeatherFeed,
+    WeatherPointSpend,
+    WeatherPointRepairAllowance,
 )
 
 
@@ -636,6 +641,16 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     actor.send(delivery_id)
     queued = broker.queues[REMINDER.queue]
     assert queued.qsize() == 1
+    from tests.support.weather_loads import weather_feed
+
+    feed = weather_feed(plant, calls=3)
+    WeatherPointRepairAllowance.objects.create(
+        latitude=feed.latitude,
+        longitude=feed.longitude,
+        mode=feed.mode,
+        month=NOW.date().replace(day=1),
+        calls=1,
+    )
     Region.objects.filter(pk=plant.region_id).update(latitude=float(markers[-1]))
     before = _retained_data()
     for marker in markers:
@@ -761,6 +776,9 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     CollectionJob.objects.update(status="succeeded")
     held_issue(facts)
     count_stations(plant, system.admin, PLANNED)
+    from pyracast.hosted_weather.models import WeatherHistorySettings
+
+    WeatherHistorySettings.objects.get_or_create(pk=1)
     reconcile(PLANNED)
     assert RetrospectiveRequest.objects.count() == 1
     request = RetrospectiveRequest.objects.get()

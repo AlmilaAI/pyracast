@@ -58,7 +58,7 @@ def history_plan(first_day: date, zone: ZoneInfo, until: datetime) -> tuple[Hist
     first_fixed = _first_fixed_day(first_day, zone)
     fixed = (
         item
-        for offset in range((FIXED_THROUGH - first_fixed).days + 1)
+        for offset in range((min(FIXED_THROUGH, until.date()) - first_fixed).days + 1)
         for item in _fixed_items(first_fixed + offset * DAY)
     )
     first_run = _first_run_day(first_day)
@@ -71,16 +71,35 @@ def history_plan(first_day: date, zone: ZoneInfo, until: datetime) -> tuple[Hist
     return *fixed, *runs
 
 
-def is_history_purchase(
-    item: HistoryItem, first_day: date, zone: ZoneInfo, until: datetime
-) -> bool:
-    start = item.window.start
-    if start > until:
-        return False
-    day = start.date()
-    if item.kind == "single_run":
-        return day >= _first_run_day(first_day) and item in _named_items(day)
-    return _first_fixed_day(first_day, zone) <= day <= FIXED_THROUGH and item in _fixed_items(day)
+def feed_entry_plan(
+    first_day: date, end_day: date, zone: ZoneInfo, opened_at: datetime
+) -> tuple[HistoryItem, ...]:
+    if first_day >= end_day or opened_at.utcoffset() is None:
+        raise ValueError("A nonempty interval and an aware opening time are required.")
+    end = datetime.combine(end_day, time.min, zone).astimezone(UTC)
+    return tuple(
+        item
+        for item in history_plan(first_day, zone, history_horizon(opened_at))
+        if (
+            item.window.start < end
+            if item.run_time is None
+            else run_published_at(item.model, item.run_time) <= opened_at
+        )
+    )
+
+
+def forward_published_items(
+    after_published: datetime, until: datetime
+) -> tuple[tuple[datetime, HistoryItem], ...]:
+    start = max(SINGLE_RUNS_FROM.date(), after_published.astimezone(UTC).date() - DAY)
+    end = until.astimezone(UTC).date()
+    items = (
+        (published, item)
+        for i in range((end - start).days + 1)
+        for item in _named_items(start + i * DAY)
+        if after_published < (published := run_published_at(item.model, item.window.start)) <= until
+    )
+    return tuple(sorted(items, key=lambda pair: (pair[0], pair[1].model)))
 
 
 def run_published_at(model: Model, run_time: datetime) -> datetime:

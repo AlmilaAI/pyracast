@@ -38,30 +38,30 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   Each item permits one active claim. A second morning buyer waits within its request budget.
   History skips busy items. The HTTP request hook rechecks authority, need, time and claim before
   sending. No database lock spans transport.
-- History reserves one load call and one UTC-month call. Cancellation or expiry before arming refunds
-  the original month once. After arming, a crash can leave a charged call whose transmission is unknown.
+- Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
+  Unarmed expiry refunds each debit once. Armed crashes retain the charge.
   Expiry permits replacement. The monthly cap reserves a fifth for live work.
 - Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
   or changing past availability. A late named reply competing with a newer acquisition must preserve
   all known values and grid provenance and add usable daylight hours. Other conflicts stay outside
   selection. Fixed slots remain final, including incompatible ones.
 
-## History loads
-- Approval opens a [background load](background-processing.md) for supported zones and layouts admitted
-  by `pyracast.plants.layout.layout_refusal`. Only production days in the past year from production start,
-  first capacity and history start qualify. Complete meter readings count regardless of job outcome,
-  as do open collection jobs of the current activation.
-- Before the archive boundary in `src/pyracast/hosted_weather/plan.py`, use fixed 24-hour leads.
-  A midnight run published after the morning decision serves later days. Its permanent sunrise
-  gap cannot lower readiness. Fixed windows end before the next UTC day.
-- Only explicit emptiness or a verified missing named run establishes absence. Young misses wait
-  until 24 hours after expected publication. Mature misses and settled unusable named runs wait
-  30 days. Uncorroborated old negatives become eligible once. Invalid metadata alone cannot
-  authorize spending. A validated repair counts even when it adds no usable hours.
-  A repair for another day never hides published coverage.
-- Repeated first misses raise an alarm and slow the load to trials until usable daylight inputs arrive.
-  Empty, all-null and wind-only answers cannot clear it. Access refusal stops history until a platform
-  administrator retries. Unsupported requests stop their load. Rate limits hold history across loads,
-  while service delays follow the item. Neither history hold blocks live forecasts.
-  Trials and ordinary loads wait for pending publication or a busy item independently of recheck dates.
-  Fulfilled loads can close during a hold. The administrator still sees partial coverage when gaps remain.
+## Point feeds
+- The first approved, supported layout opens a paid feed at the rounded location, immediately or
+  on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
+  named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
+  imports and meter readings cannot change purchases. A move leaves the original feed running.
+- Forward runs follow publication, deferring morning candidates until 09:25 UTC. Recent entry
+  and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
+  in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.
+- Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
+  after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
+  negatives get one recheck. Invalid metadata alone cannot authorize spending.
+- Twenty first misses trigger hourly trials until usable daylight inputs arrive. Access refusal
+  holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
+  service delays follow the item. Live forecasts keep their own budget. A hold allows completion
+  from stored data. Only a platform administrator can retry a displayed stop in Settings.
+- Cutover transfers the larger of summed load charges and unrefunded history attempts per point.
+  The month stays unchanged. Run `rehearse_weather_feeds --username USER` on the migrated copy.
+  Resolve any entry, repair or combined monthly shortfall before release. Recovery requires a
+  forward fix or restoring the prerelease backup.

@@ -258,11 +258,13 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     _seed_year_observations(plant, configuration, recorder, start_day, date(2026, 12, 9))
 
     weather.reconcile()
-    loads = list(weather.loads(plant))
+    loads = list(weather.feeds(plant))
     assert len(loads) == 1
     load = loads[0]
-    assert load.planned > 1000
-    assert load.status == "queued"
+    from pyracast.method_forecasts.weather_feed_planning import feed_plan
+
+    assert len(feed_plan(load, weather.clock.now).outstanding) > 1000
+    assert load.status == "active"
 
     weather.slice(load.pk)
     assert len(weather.requests) == 20

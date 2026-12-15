@@ -1,18 +1,15 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
-from uuid import UUID
 
-from pyracast.hosted_weather.models import RecheckCause, WeatherHistoryLoad
+from pyracast.hosted_weather.models import RecheckCause
 from pyracast.hosted_weather.plan import (
     NAMED_RUN_LOOKBACK,
     HistoryItem,
     history_horizon,
     history_plan,
-    is_history_purchase,
     run_published_at,
 )
-from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import (
     evaluate_held_weather,
 )
@@ -21,16 +18,12 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 
 from .weather_history_eligibility import (
-    DAY,
     HistorySite,
     history_site,
-    manual_days,
     memoized_manual_days,
     meter_evidence,
 )
 from .weather_items import candidate_days, eligible
-
-RECENT_DAYS = 30 * DAY
 
 
 @dataclass(frozen=True)
@@ -62,28 +55,6 @@ class WeatherHistoryQuote:
         return len(self.keys)
 
 
-@dataclass(frozen=True, slots=True)
-class PendingPurchase:
-    item: HistoryItem
-    version: int
-    recheck: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class _PendingSelection:
-    deliverable: list[PendingPurchase]
-    ready: int
-    retry_at: datetime | None
-    deferred_count: int
-    pending_publication_count: int
-    awaiting_recheck: int = 0
-    deferred_until: datetime | None = None
-
-    @property
-    def outstanding(self) -> bool:
-        return bool(self.deliverable or self.pending_publication_count or self.retry_at)
-
-
 def _eligible_items(
     scope: WeatherScope, first: date, until: datetime, as_of: datetime, *, through_latest: bool
 ) -> tuple[HistoryItem, ...]:
@@ -112,27 +83,18 @@ def _required_days(
     )
 
 
-def _select_pending(
+def _quote(
     scope: WeatherScope,
     plan: tuple[HistoryItem, ...],
     now: datetime,
-    *,
-    load: WeatherHistoryLoad | None,
-    own: UUID | None = None,
-) -> _PendingSelection:
+) -> WeatherHistoryQuote:
     point = scope.site.point
-    mode = Mode.PAID if load is None else Mode(load.mode)
-    before = now if load is None else load.created_at
-    through_latest = (
-        _has_current_coverage(scope, history_horizon(now))
-        if load is None
-        else _extends_to_horizon(scope, load)
-    )
+    mode = Mode.PAID
+    through_latest = _has_current_coverage(scope, history_horizon(now))
     required = {item: _required_days(scope, item, through_latest) for item in plan}
     held = evaluate_held_weather(point, mode, required, cutoff=now, zone=scope.site.zone.key)
     deliverable = []
-    ready = young = publishing = awaiting = 0
-    retries: list[datetime] = []
+    ready = awaiting = 0
     deferred: list[datetime] = []
     today = now.astimezone(scope.site.zone).date()
     for item, status in held.items():
@@ -142,63 +104,38 @@ def _select_pending(
         receipt = status.coordination
         if (
             receipt
-            and receipt.active_claim_token != own
+            and receipt.active_claim_token
             and receipt.active_claim_expires_at
             and receipt.active_claim_expires_at > now
         ):
-            retries.append(receipt.active_claim_expires_at)
+            deferred.append(receipt.active_claim_expires_at)
             continue
-        if status.awaiting_publication:
-            publishing += 1
+        if status.awaiting_publication or status.slot_blocked or not eligible(status, now):
             continue
-        if status.slot_blocked or not eligible(status, before):
-            continue
-        recheck = False
         if receipt:
             if receipt.retry_after_until and receipt.retry_after_until > now:
-                retries.append(receipt.retry_after_until)
+                deferred.append(receipt.retry_after_until)
                 continue
-            recheck = bool(receipt.cause and receipt.cause != RecheckCause.YOUNG_DEFERRAL)
             if receipt.due_at and receipt.due_at > now:
-                if recheck:
+                if receipt.cause and receipt.cause != RecheckCause.YOUNG_DEFERRAL:
                     awaiting += 1
-                else:
-                    young += 1
                 deferred.append(receipt.due_at)
                 continue
             recovered = receipt.recovery_observed_at
             if (
                 status.next_version > 1
                 and recovered
-                and (
-                    recovered.astimezone(scope.site.zone).date() == today
-                    or (load and recovered >= load.created_at)
-                )
+                and (recovered.astimezone(scope.site.zone).date() == today)
             ):
                 continue
-        deliverable.append(PendingPurchase(item, status.next_version, recheck))
-    return _PendingSelection(
-        deliverable=deliverable,
-        ready=ready,
-        retry_at=min(retries, default=None),
-        deferred_count=young,
-        pending_publication_count=publishing,
-        awaiting_recheck=awaiting,
-        deferred_until=min((*deferred, *retries), default=None),
-    )
-
-
-def _quote(
-    scope: WeatherScope, plan: tuple[HistoryItem, ...], now: datetime
-) -> WeatherHistoryQuote:
-    selection = _select_pending(scope, plan, now, load=None)
+        deliverable.append(item)
     return WeatherHistoryQuote(
         scope.first_day,
-        tuple(purchase.item for purchase in selection.deliverable),
+        tuple(deliverable),
         len(plan),
-        selection.ready,
-        selection.awaiting_recheck,
-        deferred_until=selection.deferred_until,
+        ready,
+        awaiting,
+        deferred_until=min(deferred, default=None),
     )
 
 
@@ -220,7 +157,10 @@ def quote_weather_history(
     if site is None:
         return WeatherHistoryQuote()
     evidence = meter_evidence(plant, site, now)
-    days = manual_days(plant, site, evidence, now) | evidence.expected
+    days = (
+        memoized_manual_days(plant, site, evidence, now, remember=approval is None)
+        | evidence.expected
+    )
     if not days:
         waiting = (
             evidence.connection_revision is not None
@@ -230,109 +170,5 @@ def quote_weather_history(
     return quote_scope(WeatherScope(site, days), now)
 
 
-def delivery_scope(
-    load: WeatherHistoryLoad,
-    plant: Plant,
-    now: datetime,
-    *,
-    remember_meter_days: bool = False,
-) -> WeatherScope | None:
-    site = history_site(plant, now, through=load.until)
-    if site is None or (
-        site.revision,
-        coordinate_decimal(site.point.latitude),
-        coordinate_decimal(site.point.longitude),
-    ) != (load.region_revision, load.latitude, load.longitude):
-        return None
-    pinned_local_day = load.until.astimezone(site.zone).date()
-    scoped_site = replace(site, today=pinned_local_day)
-    evidence = meter_evidence(plant, scoped_site, now)
-    pinned = frozenset(load.production_days)
-    if pinned and pinned <= evidence.expected:
-        return WeatherScope(site, pinned)
-    available_days = (
-        memoized_manual_days(plant, scoped_site, evidence, now, remember=remember_meter_days)
-        | evidence.expected
-    )
-    days = frozenset(day for day in available_days if day >= load.first_day)
-    if not days and evidence.connection_revision is None:
-        return None
-    return WeatherScope(site, days & pinned if pinned else days)
-
-
 def _has_current_coverage(scope: WeatherScope, until: datetime) -> bool:
-    local_horizon = until.astimezone(scope.site.zone).date()
-    return scope.last_day >= local_horizon - NAMED_RUN_LOOKBACK
-
-
-def _extends_to_horizon(scope: WeatherScope, load: WeatherHistoryLoad) -> bool:
-    return _has_current_coverage(scope, load.until) and (
-        not load.production_days or max(load.production_days) in scope.days
-    )
-
-
-def item_in_scope(scope: WeatherScope, load: WeatherHistoryLoad, item: HistoryItem) -> bool:
-    return bool(
-        scope.days
-        and is_history_purchase(item, load.first_day, scope.site.zone, load.until)
-        and _covered_and_published(
-            scope, item, load.created_at, through_latest=_extends_to_horizon(scope, load)
-        )
-    )
-
-
-def pending_purchase(
-    scope: WeatherScope,
-    load: WeatherHistoryLoad,
-    item: HistoryItem,
-    now: datetime,
-    *,
-    own: UUID | None = None,
-) -> PendingPurchase | None:
-    selection = _select_pending(scope, (item,), now, load=load, own=own)
-    return selection.deliverable[0] if selection.deliverable else None
-
-
-def remaining_work(
-    scope: WeatherScope, load: WeatherHistoryLoad, now: datetime, first: date
-) -> _PendingSelection:
-    plan = _eligible_items(
-        scope, first, load.until, load.created_at, through_latest=_extends_to_horizon(scope, load)
-    )
-    return _select_pending(scope, plan, now, load=load)
-
-
-def _recent_start(scope: WeatherScope, load: WeatherHistoryLoad) -> date:
-    return max(load.first_day, load.until.astimezone(scope.site.zone).date() - RECENT_DAYS)
-
-
-def has_recent_weather(load: WeatherHistoryLoad, plant: Plant, now: datetime) -> bool:
-    scope = delivery_scope(load, plant, now)
-    return bool(
-        scope
-        and scope.days
-        and remaining_work(scope, load, now, _recent_start(scope, load)).deliverable
-    )
-
-
-def delivery_items(
-    load: WeatherHistoryLoad, plant: Plant, now: datetime
-) -> tuple[HistoryItem, ...]:
-    scope = delivery_scope(load, plant, now)
-    if scope is None or not scope.days:
-        return ()
-    recent = set(
-        _eligible_items(
-            scope,
-            _recent_start(scope, load),
-            load.until,
-            load.created_at,
-            through_latest=_extends_to_horizon(scope, load),
-        )
-    )
-    remaining = (p.item for p in remaining_work(scope, load, now, load.first_day).deliverable)
-    newest = sorted(remaining, key=lambda item: item.window.start, reverse=True)
-    return (
-        *[item for item in newest if item in recent],
-        *[item for item in newest if item not in recent],
-    )
+    return scope.last_day >= until.astimezone(scope.site.zone).date() - NAMED_RUN_LOOKBACK

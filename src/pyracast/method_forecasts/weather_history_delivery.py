@@ -1,6 +1,6 @@
 import logging
 import time
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,38 +20,36 @@ from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
+    WeatherFeed,
+    WeatherFeedStatus,
     WeatherHistoryHold,
-    WeatherHistoryLoad,
-    WeatherHistoryStatus,
     WeatherHistoryStop,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.hosted_weather.settlement import refuse_history_access, settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.series import ModelSeries, Point
-from pyracast.plants.models import Plant
 from pyracast.update_clock import in_update_window
 
-from .background_admission import BackgroundKind, mark_background_served, may_claim_background
+from .background_admission import BackgroundKind, may_claim_background
+from .weather_feed_planning import delivery_items, refresh_progress
+from .weather_feeds import active_feeds
 from .weather_history_attempts import (
     DeliveryOutcome,
     failed_attempt,
     pending_attempt,
-    reconcile_pending_load_attempt,
+    reconcile_pending_feed_attempt,
     weather_attempt_at,
 )
-from .weather_history_planning import delivery_items, delivery_scope, item_in_scope, remaining_work
 from .weather_history_reservations import (
     BusyItem,
-    LoadIdentity,
     ReservationDecision,
     arm_history,
     reserve_weather_call,
 )
 from .weather_history_spending import history_hold, hold_blocks
-from .weather_history_state import cancel_load
 
 logger = logging.getLogger(__name__)
 
@@ -61,17 +59,13 @@ PACE_SECONDS = 1.0
 
 @dataclass(frozen=True)
 class DeliveryLease:
-    identity: LoadIdentity
-    load: WeatherHistoryLoad
-    plant: Plant
+    feed: WeatherFeed
     token: UUID
 
 
-def _claim_after_expiry(
-    identity: LoadIdentity, now: Callable[[], datetime]
-) -> DeliveryLease | None:
+def _claim_after_expiry(feed_id: int, now: Callable[[], datetime]) -> DeliveryLease | None:
     for _ in range(3):
-        result = _claim(identity, now)
+        result = _claim(feed_id, now)
         if not isinstance(result, WeatherPurchaseAttempt):
             return result
         expire_weather_claim(result.pk, clock=now)
@@ -79,50 +73,48 @@ def _claim_after_expiry(
 
 
 def _claim(
-    identity: LoadIdentity, now: Callable[[], datetime]
+    feed_id: int, now: Callable[[], datetime]
 ) -> DeliveryLease | WeatherPurchaseAttempt | None:
     with transaction.atomic():
         lock_admission()
-        locked = identity.lock()
-        if locked is None:
+        feed = active_feeds().select_for_update().filter(pk=feed_id).first()
+        if feed is None:
             return None
-        load, plant = locked
         sampled = now()
-        if load.status not in (
-            WeatherHistoryStatus.QUEUED,
-            WeatherHistoryStatus.LIMIT,
-            WeatherHistoryStatus.LOADING,
-        ) or held(load, WeatherHistoryStatus.LOADING, sampled):
+        if feed.status not in (
+            WeatherFeedStatus.ACTIVE,
+            WeatherFeedStatus.COLLECTING,
+        ) or held(feed, WeatherFeedStatus.COLLECTING, sampled):
             return None
-        if previous := pending_attempt(load):
+        if previous := pending_attempt(feed):
             if previous.status in ACTIVE_CLAIMS:
                 return previous if previous.claim_expires_at <= sampled else None
-            reconcile_pending_load_attempt(load, previous)
-            if load.status == WeatherHistoryStatus.STOPPED:
+            reconcile_pending_feed_attempt(feed, previous)
+            if feed.status == WeatherFeedStatus.STOPPED:
                 return None
-        due_at = weather_attempt_at(load.next_attempt_at, load.next_trial_at)
+        due_at = weather_attempt_at(feed.next_attempt_at, feed.next_trial_at)
         if (
-            (due_at is not None and due_at > sampled)
+            feed.next_work_at is None
+            or feed.next_work_at > sampled
+            or (due_at is not None and due_at > sampled)
             or hold_blocks(history_hold(), sampled)
-            or not may_claim_background(sampled, BackgroundKind.WEATHER, load.pk)
+            or not may_claim_background(sampled, BackgroundKind.WEATHER, feed.pk)
         ):
-            WeatherHistoryLoad.objects.filter(pk=load.pk).update(dispatched_at=None)
+            WeatherFeed.objects.filter(pk=feed.pk).update(dispatched_at=None)
             return None
-        sampled = now()
-        if delivery_scope(load, plant, sampled, remember_meter_days=True) is None:
-            cancel_load(load, sampled)
-            return None
-        admitted = may_claim_background(now(), BackgroundKind.WEATHER, load.pk)
+        admitted = may_claim_background(now(), BackgroundKind.WEATHER, feed.pk)
         sampled = now()
         if not admitted or in_update_window(sampled):
-            WeatherHistoryLoad.objects.filter(pk=load.pk).update(dispatched_at=None)
+            WeatherFeed.objects.filter(pk=feed.pk).update(dispatched_at=None)
             return None
-        token = take(load, WeatherHistoryStatus.LOADING, sampled, LEASE)
-        load.dispatched_at = None
-        load.next_attempt_at = None
-        load.save(
+        token = take(feed, WeatherFeedStatus.COLLECTING, sampled, LEASE)
+        feed.dispatched_at = None
+        feed.next_attempt_at = None
+        feed.last_served_at = sampled
+        feed.save(
             update_fields=(
                 "status",
+                "last_served_at",
                 "attempts",
                 "lease_token",
                 "lease_expires_at",
@@ -130,56 +122,50 @@ def _claim(
                 "next_attempt_at",
             )
         )
-        mark_background_served(plant.pk, sampled)
-        return DeliveryLease(identity, load, plant, token)
+        return DeliveryLease(feed, token)
 
 
 @contextmanager
-def _leased_load(
+def _leased_feed(
     lease: DeliveryLease, now: Callable[[], datetime]
-) -> Iterator[tuple[WeatherHistoryLoad, datetime] | None]:
+) -> Iterator[tuple[WeatherFeed, datetime] | None]:
     with transaction.atomic():
-        locked = lease.identity.lock()
-        sampled = now()
-        if locked is None:
-            yield None
-            return
-        load, plant = locked
-        if not owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled):
-            yield None
-            return
-        if delivery_scope(load, plant, sampled, remember_meter_days=True) is None:
-            cancel_load(load, sampled)
-            yield None
-            return
-        load.plant = plant
+        feed = active_feeds().select_for_update().filter(pk=lease.feed.pk).first()
         sampled = now()
         yield (
-            (load, sampled)
-            if owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled)
+            (feed, sampled)
+            if feed and owns(feed, lease.token, WeatherFeedStatus.COLLECTING, sampled)
             else None
         )
 
 
 def _complete(
-    load: WeatherHistoryLoad,
+    feed: WeatherFeed,
     now: datetime,
     *,
-    status: WeatherHistoryStatus,
+    status: WeatherFeedStatus,
     reason: str = "",
     retry_at: datetime | None = None,
 ) -> None:
-    load.status = status
-    load.stop_reason = reason
-    load.finished_at = now if status == WeatherHistoryStatus.FINISHED else None
-    load.next_attempt_at = retry_at
-    load.dispatched_at = None
-    release(load)
-    load.save(
+    feed.status = status
+    feed.stop_reason = reason
+    if status == WeatherFeedStatus.STOPPED:
+        feed.stop_generation += 1
+        feed.stopped_at = now
+        feed.next_work_at = feed.next_work_tier = None
+    elif retry_at:
+        feed.next_work_at = retry_at
+    feed.next_attempt_at = retry_at
+    feed.dispatched_at = None
+    release(feed)
+    feed.save(
         update_fields=(
             "status",
             "stop_reason",
-            "finished_at",
+            "stop_generation",
+            "stopped_at",
+            "next_work_at",
+            "next_work_tier",
             "next_attempt_at",
             "dispatched_at",
             "lease_token",
@@ -194,83 +180,56 @@ def _delivery_failed(
     now: Callable[[], datetime],
     reason: WeatherHistoryStop,
 ) -> None:
-    with _leased_load(lease, now) as locked:
+    with _leased_feed(lease, now) as locked:
         if locked is None:
             return
-        load, sampled = locked
-        attempt = failed_attempt(load.failures)
-        load.failures = attempt.failures
+        feed, sampled = locked
+        attempt = failed_attempt(feed.failures)
+        feed.failures = attempt.failures
         if attempt.stopped:
-            _complete(load, sampled, status=WeatherHistoryStatus.STOPPED, reason=reason)
+            _complete(feed, sampled, status=WeatherFeedStatus.STOPPED, reason=reason)
         else:
             _complete(
-                load,
+                feed,
                 sampled,
-                status=WeatherHistoryStatus.QUEUED,
+                status=WeatherFeedStatus.ACTIVE,
                 retry_at=attempt.retry_at(sampled),
             )
 
 
 def _stop(lease: DeliveryLease, now: Callable[[], datetime], reason: WeatherHistoryStop) -> None:
-    with _leased_load(lease, now) as locked:
+    with _leased_feed(lease, now) as locked:
         if locked is not None:
-            load, sampled = locked
-            _complete(load, sampled, status=WeatherHistoryStatus.STOPPED, reason=reason)
+            feed, sampled = locked
+            _complete(feed, sampled, status=WeatherFeedStatus.STOPPED, reason=reason)
 
 
 def _refuse_access(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
-    with _leased_load(lease, now) as locked:
+    with _leased_feed(lease, now) as locked:
         if locked is None:
             return
-        load, _ = locked
+        feed, _ = locked
         hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
         sampled = now()
-        if not owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled):
+        if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, sampled):
             return
-        hold.access_refused = True
-        hold.save(update_fields=("access_refused",))
-        _complete(load, sampled, status=WeatherHistoryStatus.QUEUED)
+        refuse_history_access(hold, sampled)
+        _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
 
 
-def _checked_response_at(
-    lease: DeliveryLease, load: WeatherHistoryLoad, now: Callable[[], datetime], item: HistoryItem
-) -> datetime | None:
-    scope = delivery_scope(load, load.plant, now(), remember_meter_days=True)
-    if scope is None or not item_in_scope(scope, load, item):
-        return None
-    sampled = now()
-    return sampled if owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled) else None
-
-
-def _finish_load(
-    lease: DeliveryLease,
-    load: WeatherHistoryLoad,
-    now: Callable[[], datetime],
-    outcome: DeliveryOutcome,
-    *,
-    more: bool = False,
-    busy_until: datetime | None = None,
+def _finish_feed(
+    lease: DeliveryLease, feed: WeatherFeed, now: Callable[[], datetime], outcome: DeliveryOutcome
 ) -> None:
-    sampled = now()
-    retry_at = busy_until
-    if not more:
-        scope = delivery_scope(load, load.plant, sampled)
-        if scope and scope.days:
-            work = remaining_work(scope, load, sampled, load.first_day)
-            more = work.outstanding
-            if work.deliverable or work.pending_publication_count:
-                retry_at = None
-            elif work.retry_at:
-                retry_at = min(work.retry_at, retry_at or work.retry_at)
-    sampled = now()
-    if not owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled):
+    refresh_progress(feed, now())
+    if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
         transaction.set_rollback(True)
         return
-    more = more or busy_until is not None
-    if not more or outcome is not DeliveryOutcome.NEUTRAL:
-        load.failures = 0
-    status = WeatherHistoryStatus.QUEUED if more else WeatherHistoryStatus.FINISHED
-    _complete(load, sampled, status=status, retry_at=retry_at)
+    feed.status = WeatherFeedStatus.ACTIVE
+    release(feed)
+    feed.dispatched_at = None
+    if outcome is not DeliveryOutcome.NEUTRAL or feed.entry_complete_at:
+        feed.failures = 0
+    feed.save()
 
 
 def _apply_response(
@@ -280,66 +239,52 @@ def _apply_response(
     attempt: WeatherPurchaseAttempt,
     previous: DeliveryOutcome,
 ) -> DeliveryOutcome | None:
-    with _leased_load(lease, now) as locked:
+    with _leased_feed(lease, now) as locked:
         if locked is None:
             return None
-        load, _ = locked
-        sampled = _checked_response_at(lease, load, now, item)
-        if sampled is None or load.pending_attempt_token != attempt.token:
+        feed, _ = locked
+        sampled = now()
+        if feed.pending_attempt_token != attempt.token:
             return None
-        trial = load.pending_attempt_trial
-        accepted = reconcile_pending_load_attempt(load, attempt)
-        if load.status == WeatherHistoryStatus.STOPPED:
+        trial = feed.pending_attempt_trial
+        accepted = reconcile_pending_feed_attempt(feed, attempt)
+        if feed.status == WeatherFeedStatus.STOPPED:
             return None
         if attempt.outcome == AttemptOutcome.ACCESS_REFUSED:
-            _complete(load, sampled, status=WeatherHistoryStatus.QUEUED)
+            _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
             return None
         if attempt.outcome in (AttemptOutcome.TRANSIENT_FAILURE, AttemptOutcome.RATE_LIMITED):
             failure = failed_attempt(
-                load.failures, reset=previous is DeliveryOutcome.NEW_VERSION_STORED
+                feed.failures, reset=previous is DeliveryOutcome.NEW_VERSION_STORED
             )
-            load.failures = failure.failures
+            feed.failures = failure.failures
             if failure.stopped:
                 _complete(
-                    load,
+                    feed,
                     sampled,
-                    status=WeatherHistoryStatus.STOPPED,
+                    status=WeatherFeedStatus.STOPPED,
                     reason=WeatherHistoryStop.PROVIDER_UNAVAILABLE,
                 )
             else:
                 _complete(
-                    load,
+                    feed,
                     sampled,
-                    status=WeatherHistoryStatus.QUEUED,
+                    status=WeatherFeedStatus.ACTIVE,
                     retry_at=attempt.retry_after_until or failure.retry_at(sampled),
                 )
             return None
-        if trial or load.next_trial_at is not None:
-            _finish_load(lease, load, now, accepted)
+        if trial or feed.next_trial_at is not None:
+            _finish_feed(lease, feed, now, accepted)
             return None
         return accepted
 
 
 def _finish_slice(
-    lease: DeliveryLease,
-    now: Callable[[], datetime],
-    outcome: DeliveryOutcome,
-    *,
-    more: bool,
-    skipped: Set[HistoryItem] = frozenset(),
-    busy_until: datetime | None = None,
+    lease: DeliveryLease, now: Callable[[], datetime], outcome: DeliveryOutcome
 ) -> None:
-    with _leased_load(lease, now) as locked:
-        if locked is not None:
-            load, sampled = locked
-            if skipped:
-                pending = delivery_items(load, load.plant, sampled)
-                sampled = now()
-                if not owns(load, lease.token, WeatherHistoryStatus.LOADING, sampled):
-                    return
-                if not skipped.isdisjoint(pending):
-                    raise RuntimeError("Weather history skipped a still-deliverable item.")
-            _finish_load(lease, load, now, outcome, more=more, busy_until=busy_until)
+    with _leased_feed(lease, now) as locked:
+        if locked:
+            _finish_feed(lease, locked[0], now, outcome)
 
 
 def _run_slice(
@@ -351,38 +296,42 @@ def _run_slice(
     sleep: Callable[[float], None],
     deadline: float,
 ) -> None:
-    point = Point(float(lease.load.latitude), float(lease.load.longitude))
+    point = Point(float(lease.feed.latitude), float(lease.feed.longitude))
     calls = 0
     next_start = monotonic()
     outcome = DeliveryOutcome.NEUTRAL
-    skipped: set[HistoryItem] = set()
-    busy_until: datetime | None = None
+    remaining: set[HistoryItem] | None = None
     for item in items:
+        if remaining is not None and item not in remaining:
+            continue
         if calls >= SLICE_CALLS:
             break
         if (delay := next_start - monotonic()) > 0:
             sleep(delay)
         reservation = reserve_weather_call(
-            lease.load.pk,
+            lease.feed.pk,
             lease.token,
             item,
             now=now,
             within_actor_time=lambda: monotonic() < deadline,
-            validated_response=outcome is not DeliveryOutcome.NEUTRAL,
         )
         if isinstance(reservation, BusyItem):
-            busy_until = min(busy_until or reservation.retry_at, reservation.retry_at)
             continue
         if reservation == ReservationDecision.SKIP:
-            skipped.add(item)
             continue
-        if reservation in (ReservationDecision.LOST, ReservationDecision.LIMIT):
+        if reservation == ReservationDecision.ENTRY_LIMIT:
+            lease.feed.entry_limit_reached = True
+            remaining = set(delivery_items(lease.feed, now()))
+            if not remaining:
+                break
+            continue
+        if reservation == ReservationDecision.LOST:
             return
         if isinstance(reservation, ReservationDecision):
             break
         before_send = partial(
             arm_history,
-            lease.identity,
+            lease.feed.pk,
             lease.token,
             item,
             reservation,
@@ -399,7 +348,7 @@ def _run_slice(
             response = error
             if error.status_code == 429 and error.retry_after_seconds is None:
                 failure = failed_attempt(
-                    lease.load.failures, reset=outcome is DeliveryOutcome.NEW_VERSION_STORED
+                    lease.feed.failures, reset=outcome is DeliveryOutcome.NEW_VERSION_STORED
                 )
                 backoff = failure.retry_at(now())
         calls += 1
@@ -413,48 +362,46 @@ def _run_slice(
         if outcome is not DeliveryOutcome.NEW_VERSION_STORED:
             outcome = accepted
     else:
-        _finish_slice(lease, now, outcome, more=False, skipped=skipped, busy_until=busy_until)
-        return
-    _finish_slice(lease, now, outcome, more=True, busy_until=busy_until)
+        if (
+            not calls
+            and remaining is None
+            and set(items).intersection(delivery_items(lease.feed, now()))
+        ):
+            _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
+            return
+    _finish_slice(lease, now, outcome)
 
 
-def deliver_weather_history(
-    load_id: int,
+def deliver_weather_feed(
+    feed_id: int,
     *,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     deadline = monotonic() + LAST_REQUEST_START.total_seconds()
-    identity = LoadIdentity.for_load(load_id)
-    if identity is None:
-        return
     now = timezone.now
     lease = claim_unless_contended(
-        "load_weather_history", load_id, lambda: _claim_after_expiry(identity, now)
+        "deliver_weather_feed", feed_id, lambda: _claim_after_expiry(feed_id, now)
     )
     if lease is None:
         return
     try:
-        items = delivery_items(lease.load, lease.plant, now())
+        items = delivery_items(lease.feed, now())
         if not items:
-            _finish_slice(lease, now, DeliveryOutcome.NEUTRAL, more=False)
+            _finish_slice(lease, now, DeliveryOutcome.NEUTRAL)
             return
         try:
             access = configured_access()
         except OpenMeteoError:
             _refuse_access(lease, now)
             return
-        if access.mode != lease.load.mode:
+        if access.mode != lease.feed.mode:
             _refuse_access(lease, now)
             return
         _run_slice(lease, access, items, now, monotonic, sleep, deadline)
     except Exception as error:
-        log_failure(logger, "weather_history_delivery_failed", error, load=load_id)
+        log_failure(logger, "weather_history_delivery_failed", error, feed=feed_id)
         if isinstance(error, IntegrityError):
             _stop(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
         else:
             _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
-    finally:
-        WeatherHistoryLoad.objects.filter(pk=load_id, fenced_token=lease.token).update(
-            fenced_token=None, fenced_until=None
-        )
