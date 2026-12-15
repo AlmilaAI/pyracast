@@ -1360,19 +1360,11 @@ def test_code_wait_keeps_live_service_and_local_answers_identical(
         assert together[key] == expected, key
 
 
-class NeighborPurchaseError(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=NeighborPurchaseError,
-    reason="S66: B manual days trigger a history purchase A can read until WF6",
-)
 def test_manual_days_in_another_workspace_do_not_change_available_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
+    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
     from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
@@ -1383,9 +1375,12 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     from tests.support.method_issues import capacity_of
     from tests.support.production_files import enter_observations
     from tests.support.weather_loads import (
+        ANNUAL_FLOOR,
+        AS_OF,
         DAY,
         HOUR,
         TODAY,
+        WEATHER_ACTOR,
         WeatherKey,
         complete_horizon,
         midnight,
@@ -1396,56 +1391,73 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     day = TODAY - 7 * DAY
     first = day - 7 * DAY
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(day))
-    a = weather.plant("North", first=first)
-    link = weather.connect(a, measured=False)
-    EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
-    facts = store_facts(
-        weather.admin,
-        a,
-        1000,
-        first,
-        "Site survey",
-        expected_revision=0,
-        region_revision=a.region.revision,
-    )
-    seed_held(a, complete_horizon(first) - {missing})
-    site = past_weather_site(a, facts, capacity_of(a), weather.clock.now, Mode.PAID, "net_export")
-    weather.reconcile()
-    assert not weather.loads(a).exists()
-    alone = visible_weather_snapshot(site, as_of=weather.clock.now)
-    assert alone
-    b = weather.plant("South", first=first, reference_days=(day,))
-    tenant_id = b.region.tenant_id
-    member = Membership.objects.get(tenant_id=tenant_id).user
-    start = midnight(day) + 9 * HOUR
-    assert b.current_configuration_id is not None
-    enter_observations(
-        Member(member),
-        tenant_id,
-        b.region_id,
-        b.pk,
-        configuration_id=b.current_configuration_id,
-        unit="MWh",
-        observations=[ObservationInput(start, start + HOUR, 1, "valid")],
-    )
-    from pyracast.plants.models import CalibrationRun, CalibrationStatus
-    from pyracast.plants.training import run_calibration
 
-    for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
-        assert run_calibration(run.pk)
-    weather.reconcile()
-    if load := weather.loads(b).first():
-        weather.slice(load.pk)
-    together = visible_weather_snapshot(site, as_of=weather.clock.now)
-    if weather.requests:
-        assert [request_key(request) for _, request in weather.requests] == [missing]
-        assert len(together) == len(alone) + 1
-        assert set(alone) < set(together)
-        (added,) = set(together) - set(alone)
-        assert (added.member.value, added.first_hour, added.kind) == (
-            missing.model,
-            missing.first_hour,
-            missing.kind,
+    def purchases(neighbor: bool) -> tuple[list[WeatherKey], set[object]]:
+        call_command("flush", verbosity=0, interactive=False)
+        weather.clock.now = AS_OF
+        weather.requests.clear()
+        weather.client, weather.admin = verified_admin()
+        WeatherHistorySettings.objects.get_or_create()
+        WeatherHistoryHold.objects.get_or_create()
+        a = weather.plant("North", first=first)
+        link = weather.connect(a, measured=False)
+        EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
+        facts = store_facts(
+            weather.admin,
+            a,
+            1000,
+            first,
+            "Site survey",
+            expected_revision=0,
+            region_revision=a.region.revision,
         )
-        raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
-    assert alone == together
+        seed_held(a, complete_horizon(ANNUAL_FLOOR) - {missing})
+        site = past_weather_site(
+            a, facts, capacity_of(a), weather.clock.now, Mode.PAID, "net_export"
+        )
+        before = visible_weather_snapshot(site, as_of=weather.clock.now)
+        assert before
+        if neighbor:
+            b = weather.plant("South", first=first, reference_days=(day,))
+            tenant_id = b.region.tenant_id
+            member = Membership.objects.get(tenant_id=tenant_id).user
+            start = midnight(day) + 9 * HOUR
+            assert b.current_configuration_id is not None
+            enter_observations(
+                Member(member),
+                tenant_id,
+                b.region_id,
+                b.pk,
+                configuration_id=b.current_configuration_id,
+                unit="MWh",
+                observations=[ObservationInput(start, start + HOUR, 1, "valid")],
+            )
+            from pyracast.plants.models import CalibrationRun, CalibrationStatus
+            from pyracast.plants.training import run_calibration
+
+            for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
+                assert run_calibration(run.pk)
+        for _ in range(2):
+            weather.reconcile()
+        for message in weather.publish():
+            assert message.actor_name == WEATHER_ACTOR
+            weather.deliver(message.args[0])
+        together = visible_weather_snapshot(site, as_of=weather.clock.now)
+        calls = [request_key(request) for _, request in weather.requests]
+        if calls:
+            assert calls == [missing]
+            assert len(together) == len(before) + 1
+            assert set(before) < set(together)
+            (added,) = set(together) - set(before)
+            assert (added.member.value, added.first_hour, added.kind) == (
+                missing.model,
+                missing.first_hour,
+                missing.kind,
+            )
+        return calls, set(together)
+
+    alone = purchases(False)
+    together = purchases(True)
+    assert alone[0] == together[0]
+    assert alone[0] == [missing]
+    assert alone[1] == together[1]
