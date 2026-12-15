@@ -398,7 +398,6 @@ def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -
         monkeypatch.setattr(jobs, "build_message", broken)
 
 
-HEADING = "Site: generation forecast"
 NO_FIGURES = (
     "The forecast for Wednesday 11 November 2026 could not be prepared. "
     "This email contains no figures."
@@ -408,12 +407,18 @@ FOOTER = "Forecast email of Site in Tenant. The workspace's administrators manag
 
 def expected_text(system: System, shape: str) -> str:
     plant = f"https://testserver/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
+    site = f"Site (#{system.region.pk})"
+    title = site if shape == "notice" else f"{site}: generation forecast"
+    heading = [title, f"Workspace: Tenant (#{system.tenant.pk})", ""]
     if shape == "file":
         lines = [
-            HEADING,
-            "",
+            *heading,
             "Tomorrow (Wed 11 Nov 2026): 150.00 MWh",
+            "Panel capacity: 92 MWp · Grid export limit: 100 MW · Meter point: "
+            "Energy delivered to the grid · History used: 1 Nov 2025 \u2013 9 Nov 2026",
             "Today (Tue 10 Nov 2026): 100.00 MWh",
+            "Panel capacity: 92 MWp · Grid export limit: 100 MW · Meter point: "
+            "Energy delivered to the grid · History used: 1 Nov 2025 \u2013 8 Nov 2026",
             "",
             "Forecast data: 10 Nov 2026, 08:40 (UTC+3)",
             "Hourly values are in the attached Excel file.",
@@ -422,7 +427,6 @@ def expected_text(system: System, shape: str) -> str:
             f"{plant}?date=2026-11-11",
         ]
     else:
-        heading = [HEADING, ""] if shape == "no figures" else []
         lines = [*heading, NO_FIGURES, "", "Open plant in Pyracast:", plant]
     return "\n".join([*lines, "", "--", FOOTER, ""])
 
@@ -430,7 +434,11 @@ def expected_text(system: System, shape: str) -> str:
 def assert_shape(message: WireMessage, shape: str, system: System) -> None:
     assert [part.get_content_type() for part in message.walk()] == SHAPES[shape]
     files = [part.get_filename() for part in message.walk() if part.get_filename()]
-    assert files == (["pyracast-site-2026-11-11.xlsx"] if shape == "file" else [])
+    assert files == (
+        [f"pyracast-w{system.tenant.pk}-tenant-p{system.region.pk}-site-2026-11-11.xlsx"]
+        if shape == "file"
+        else []
+    )
     body = message.get_body(("plain",))
     assert body is not None
     assert body.get_content().replace("\r\n", "\n") == expected_text(system, shape)

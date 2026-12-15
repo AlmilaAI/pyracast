@@ -422,7 +422,6 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
         issued_days,
         plans_with_issue_ids,
         retrospective_days,
-        retrospective_options,
     )
     from pyracast.plants.models import MeasurementBasis
     from pyracast.plants.operations import revise_plant
@@ -488,7 +487,16 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     )
     assert day_ahead_issues(read.plant.pk, {past_live: day_ahead_decision_cutoff(past_live)}) == {}
     assert retrospective_days(read.plant.pk, past_retro, past_live, today) == {}
-    assert retrospective_options(read.plant.pk, past_retro, past_live, today, known_by=NOW) == {}
+    assert (
+        issue_options(
+            read.plant.pk,
+            [past_retro, past_live],
+            today=today,
+            known_by=NOW,
+            include_retrospective=True,
+        )
+        == {}
+    )
     assert published_days(delivery, read.plant.pk, NOW) == {}
     report = as_issued_report(read.plant, past_live, past_live, NOW)
     assert report.days[0].issue is None
@@ -526,9 +534,13 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
         retro_ac.pk
     )
     assert (
-        retrospective_options(read.plant.pk, past_retro, past_live, today, known_by=NOW)[
-            past_retro
-        ][0].forecast_id
+        issue_options(
+            read.plant.pk,
+            [past_retro, past_live],
+            today=today,
+            known_by=NOW,
+            include_retrospective=True,
+        )[past_retro][0].forecast_id
         == retro_ac.pk
     )
     assert published_days(delivery, read.plant.pk, NOW)[today].issue == live_today_ac

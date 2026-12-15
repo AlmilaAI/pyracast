@@ -77,6 +77,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     delivery = ready()
     region = delivery.schedule.region
     notice = (
+        f"Site (#{region.pk})\nWorkspace: Tenant (#{region.tenant_id})\n\n"
         "The forecast for Wednesday 11 November 2026 could not be prepared. This email contains "
         "no figures.\n\nOpen plant in Pyracast:\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/"
@@ -105,7 +106,8 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
         assert delivery.status == "retry"
         assert prepared == {
             "format": "plain",
-            "subject": "Site: no forecast for Wed 11 Nov",
+            "subject": f"Site: no forecast for Wed 11 Nov · Tenant "
+            f"(#{region.tenant_id}/#{region.pk})",
             "body": notice,
         }
         assert jobs.process_notification(delivery.pk, delivery.available_at)
@@ -113,7 +115,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     assert delivery.prepared_message == prepared
     assert delivery.status == "sent"
     assert [(message.subject, message.body) for message in messages] == [
-        ("Site: no forecast for Wed 11 Nov", notice)
+        (f"Site: no forecast for Wed 11 Nov · Tenant (#{region.tenant_id}/#{region.pk})", notice)
     ] * 2
     assert not any(getattr(message, "alternatives", None) for message in messages)
 

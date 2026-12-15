@@ -355,7 +355,11 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     )
     assert unmatched_response.status_code == 200
     unmatched_workbook = load_workbook(BytesIO(unmatched_response.content))
-    assert unmatched_workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
+    assert unmatched_workbook.sheetnames == [
+        "Daily comparison",
+        "Hourly comparison",
+        "Forecast basis",
+    ]
     assert unmatched_workbook["Hourly comparison"]["D7"].value == 20
     assert unmatched_workbook["Hourly comparison"]["E7"].value == 12
 
@@ -463,8 +467,12 @@ def test_automatic_kgup_does_not_substitute_a_verified_older_forecast(
         )
         assert response.status_code == 200
         workbook = load_workbook(BytesIO(response.content))
-        assert workbook.sheetnames == list(titles)
-        daily, hourly = workbook.worksheets
+        assert workbook.sheetnames == [
+            *titles,
+            "Forecast basis" if language == "en" else "Tahmin temeli",
+        ]
+        daily, hourly, basis = workbook.worksheets
+        assert "ForecastBasis" in basis.tables
         assert [daily[f"D{row}"].value for row in (2, 3)] == [None, 0]
         no_plan_row = next(
             row
@@ -511,7 +519,7 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
     )
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content))
-    assert workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
+    assert workbook.sheetnames == ["Daily comparison", "Hourly comparison", "Forecast basis"]
     assert workbook["Daily comparison"].max_column == 8
     assert workbook["Hourly comparison"].max_column == 7
 

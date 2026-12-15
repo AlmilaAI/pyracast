@@ -159,6 +159,7 @@ def _sent_email(when: datetime, region_id: int) -> dict[str, Any]:
     }
 
 
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     morning: Morning,
 ) -> None:

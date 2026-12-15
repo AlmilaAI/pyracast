@@ -52,6 +52,8 @@ def subject_parts(identity: ReportIdentity) -> tuple[str, str, str]:
 
 
 def workbook_heading(identity: ReportIdentity, suffix: str = "") -> str:
+    if not suffix:
+        return f"{identity.plant_label} · {identity.workspace_label}"
     room = (160 - len(suffix) - len(f" (#{identity.region_id}) ·  (#{identity.tenant_id})")) // 2
     plant = named_with_id(
         identity.plant_name, identity.region_id, fallback=_("Plant"), max_chars=room
@@ -76,3 +78,7 @@ def export_stem(identity: ReportIdentity) -> str:
     workspace = slug_part(identity.workspace_name, fallback="workspace")
     plant = slug_part(identity.plant_name, fallback="plant")
     return f"pyracast-w{identity.tenant_id}-{workspace}-p{identity.region_id}-{plant}"
+
+
+def limit_label(kind: str) -> str:
+    return _("Grid export limit") if kind == "export_limit" else _("Inverter capacity")

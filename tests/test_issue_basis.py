@@ -76,3 +76,42 @@ def test_forecast_basis_omits_absent_history_and_isolates_bad_evidence(
     assert result["result"]
     assert result["forecast_basis"] is None
     assert "forecast_basis" in caplog.text
+
+
+def test_only_consistent_evidence_describes_the_selected_issue(series_reads: SeriesReads) -> None:
+    from pyracast.method_forecasts.issue_basis import safe_forecast_basis
+    from pyracast.plants.models import MeasurementBasis
+
+    issue = series_reads.issue(1)
+    assert issue.configuration
+    assert issue.payloads
+    hour = issue.payloads["60"]
+    hour["limit_mw"] = None
+    basis = safe_forecast_basis(issue)
+    assert basis
+    assert basis.limit_kind is None
+    assert basis.limit_mw is None
+    hour["limit_mw"] = 0
+    assert safe_forecast_basis(issue) is None
+    hour["limit_mw"] = 85
+    hour["configuration"]["measurement_basis"] = MeasurementBasis.AC_GENERATION
+    assert safe_forecast_basis(issue) is None
+    issue.configuration.measurement_basis = MeasurementBasis.AC_GENERATION
+    basis = safe_forecast_basis(issue)
+    assert basis
+    assert basis.limit_kind == "inverter_capacity"
+    assert basis.limit_mw == 85
+    issue.inputs["site"]["timezone"] = "UTC"
+    assert safe_forecast_basis(issue) is None
+    issue.inputs["site"]["timezone"] = issue.configuration.timezone
+    issue.facts.history_from = issue.target_date
+    basis = safe_forecast_basis(issue)
+    assert basis
+    assert basis.history_from == issue.target_date
+    assert basis.history_through is None
+    issue.facts.history_from += timedelta(days=1)
+    assert safe_forecast_basis(issue) is None
+    issue.payloads = {}
+    assert safe_forecast_basis(issue) is None
+    issue.configuration = None
+    assert safe_forecast_basis(issue) is None

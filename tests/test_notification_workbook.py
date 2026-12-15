@@ -12,7 +12,7 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
-from pyracast.notifications.workbook import build_workbook
+from pyracast.notifications.workbook import _title_height, build_workbook
 from pyracast.plants.display_units import display_units_for
 
 ZONE = ZoneInfo("Europe/Berlin")
@@ -61,6 +61,9 @@ INK, TINT, WHITE, NOTE = "09383A", "DDEBEA", "FFFFFF", "F1F5F9"
 
 def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
     return ForecastReport(
+        tenant_id=3,
+        region_id=9,
+        workspace_name="Delta",
         plant_name="=unsafe\x01",
         timezone="Europe/Berlin",
         prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),
@@ -169,7 +172,7 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     assert book.sheetnames == [name]
     assert book.properties.creator == "Pyracast"
     assert book.properties.title.startswith("=unsafe ")
-    assert sheet["A1"].value == "=unsafe"
+    assert sheet["A1"].value == "=unsafe (#9) · Delta (#3)"
     assert sheet["A1"].data_type == "s"
     assert sheet["A1"].font.b
     assert sheet["A1"].font.sz == 14
@@ -388,14 +391,11 @@ def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_ex
 )
 def test_a_long_plant_name_wraps_in_a_row_tall_enough_to_show_it(name: str, lines: int) -> None:
     sheet = _sheet(replace(_report(), plant_name=name))
-    assert sheet["A1"].value == name
+    assert min(409, lines * 18) <= _title_height(name) <= 409
+    assert sheet["A1"].value == name.replace("\n", "") + " (#9) · Delta (#3)"
     assert sheet["A1"].alignment.wrap_text
     assert "A1:C1" in _merged(sheet)
-    assert min(409, lines * 18) <= sheet.row_dimensions[1].height <= 409
-
-
-def _title_height(name: str) -> float:
-    return cast(float, _sheet(replace(_report(), plant_name=name)).row_dimensions[1].height)
+    assert sheet.row_dimensions[1].height == _title_height(sheet["A1"].value)
 
 
 def test_a_name_of_wide_letters_gets_a_taller_title_row_than_one_of_narrow_letters() -> None:

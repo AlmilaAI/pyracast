@@ -49,7 +49,9 @@ def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavaila
     assert delivery.region_revision == system.region.revision
     assert isinstance(delivery.prepared_message, dict)
     assert delivery.forecast_kind == "unavailable"
-    assert mail.outbox[0].subject.endswith(": no forecast for Wed 11 Nov")
+    assert mail.outbox[0].subject.endswith(
+        f": no forecast for Wed 11 Nov · Tenant (#{system.tenant.pk}/#{system.region.pk})"
+    )
     assert "This email contains no figures." in mail.outbox[0].body
     assert "Forecast data" not in mail.outbox[0].body
     assert not mail.outbox[0].attachments
@@ -234,8 +236,14 @@ def test_two_clocks_a_day_send_two_editions_each_naming_its_own_clock(
         delivery_id = enqueue_due(slot)[-1]
         assert process_notification(delivery_id, slot)
     morning, noon = mail.outbox
-    assert morning.subject.endswith(": forecast for Wed 11 Nov (10:00 edition)")
-    assert noon.subject.endswith(": forecast for Wed 11 Nov (12:00 edition)")
+    assert morning.subject.endswith(
+        f": forecast for Wed 11 Nov · Tenant (#{system.tenant.pk}/#{system.region.pk}) "
+        "(10:00 edition)"
+    )
+    assert noon.subject.endswith(
+        f": forecast for Wed 11 Nov · Tenant (#{system.tenant.pk}/#{system.region.pk}) "
+        "(12:00 edition)"
+    )
     assert morning.attachments[0][0].endswith("-2026-11-11-1000.xlsx")
     assert noon.attachments[0][0].endswith("-2026-11-11-1200.xlsx")
     assert morning.extra_headers["Message-ID"] != noon.extra_headers["Message-ID"]
@@ -285,10 +293,13 @@ def test_a_send_queued_before_an_edit_counts_among_the_days_sends_while_it_can_b
     (noon_id,) = enqueue_due(noon)
     assert process_notification(noon_id, noon)
     assert [message.subject for message in mail.outbox] == [
-        f"Site: forecast for {day}" for day in subjects
+        f"Site: forecast for {day}".replace(
+            "Nov", f"Nov · Tenant (#{system.tenant.pk}/#{system.region.pk})"
+        )
+        for day in subjects
     ]
     assert [message.attachments[0][0] for message in mail.outbox] == [
-        f"pyracast-site{end}" for end in files
+        f"pyracast-w{system.tenant.pk}-tenant-p{system.region.pk}-site{end}" for end in files
     ]
 
 
@@ -313,5 +324,7 @@ def test_a_clock_before_the_schedule_took_effect_does_not_make_the_only_send_an_
     (delivery_id,) = enqueue_due(noon)
     assert process_notification(delivery_id, noon)
     (message,) = mail.outbox
-    assert message.subject.endswith(": forecast for Wed 11 Nov")
+    assert message.subject.endswith(
+        f": forecast for Wed 11 Nov · Tenant (#{system.tenant.pk}/#{system.region.pk})"
+    )
     assert message.attachments[0][0].endswith("-2026-11-11.xlsx")

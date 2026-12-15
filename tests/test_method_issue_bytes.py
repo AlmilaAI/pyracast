@@ -79,6 +79,7 @@ def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     }
 
 
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> None:
     morning.hold_previous()
     fake_version(morning.monkeypatch)

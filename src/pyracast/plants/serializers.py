@@ -893,7 +893,30 @@ class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
     currency = serializers.CharField(allow_null=True)
 
 
+class AssumedStateOutput(serializers.Serializer[dict[str, Any]]):
+    stations_in_service = serializers.IntegerField(allow_null=True)
+    station_count = serializers.IntegerField(allow_null=True)
+    panels_mwp = serializers.FloatField()
+    since = serializers.DateField(allow_null=True)
+    whole_plant = serializers.BooleanField()
+
+
+class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):
+    panel_capacity_mwp = serializers.FloatField()
+    limit_mw = serializers.FloatField(allow_null=True)
+    limit_kind = serializers.ChoiceField(
+        choices=("export_limit", "inverter_capacity"), allow_null=True
+    )
+    measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
+    history_from = serializers.DateField(allow_null=True)
+    history_through = serializers.DateField(allow_null=True)
+    meter_days = serializers.IntegerField(allow_null=True)
+    simulated = serializers.BooleanField()
+    configuration_assumed = serializers.BooleanField(allow_null=True)
+
+
 class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
+    forecast_basis = ForecastBasisOutput(allow_null=True)
     source = _ComparisonSourceOutput(choices=tuple(_INTERNAL_PLAN_SOURCES))  # type: ignore[assignment]
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices, allow_null=True)
     measurement_basis_matches = serializers.BooleanField()
@@ -959,6 +982,7 @@ class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
 
 
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
+    forecast_basis = ForecastBasisOutput(allow_null=True)
     date = serializers.DateField()
     status = serializers.ChoiceField(choices=("matched", "missing"))
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
@@ -975,6 +999,9 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
 
 
 class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
+    tenant_id = serializers.IntegerField()
+    workspace_name = serializers.CharField()
+    region_id = serializers.IntegerField()
     plant_id = serializers.IntegerField()
     configuration_id = serializers.IntegerField(allow_null=True)
     timezone = serializers.CharField()
@@ -1267,10 +1294,22 @@ class PlantForecastResultField(serializers.JSONField):
         return _forecast_result(super().to_representation(value))
 
 
-@extend_schema_field(RetrospectiveOutput(allow_null=True))
+class RetrospectiveValueOutput(RetrospectiveOutput):
+    assumed_state = AssumedStateOutput(allow_null=True)
+    forecast_basis = ForecastBasisOutput(allow_null=True)
+
+
+@extend_schema_field(RetrospectiveValueOutput(allow_null=True))
 class RetrospectiveField(serializers.JSONField):
     def to_representation(self, value: Any) -> Any:
-        return _project_figure(super().to_representation(value), RETROSPECTIVE_KEYS)
+        result = _project_figure(super().to_representation(value), RETROSPECTIVE_KEYS)
+        for key, serializer in (
+            ("assumed_state", AssumedStateOutput),
+            ("forecast_basis", ForecastBasisOutput),
+        ):
+            item = value.get(key)
+            result[key] = serializer(item).data if item else None
+        return result
 
 
 @extend_schema_field(OutageScenarioOutput(allow_null=True))
@@ -1281,15 +1320,12 @@ class OutageScenarioField(serializers.JSONField):
         return scenario
 
 
-class AssumedStateOutput(serializers.Serializer[dict[str, Any]]):
-    stations_in_service = serializers.IntegerField(allow_null=True)
-    station_count = serializers.IntegerField(allow_null=True)
-    panels_mwp = serializers.FloatField()
-    since = serializers.DateField(allow_null=True)
-    whole_plant = serializers.BooleanField()
-
-
 class PlantForecastOutput(SelectedForecastEnvelope):
+    tenant_id = serializers.IntegerField()
+    workspace_name = serializers.CharField()
+    region_id = serializers.IntegerField()
+    plant_name = serializers.CharField()
+    forecast_basis = ForecastBasisOutput(allow_null=True)
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
@@ -1328,6 +1364,8 @@ class DayUnavailableReason(models.TextChoices):
 
 
 class ForecastDayOutput(ForecastEnvelope):
+    assumed_state = AssumedStateOutput(allow_null=True)
+    forecast_basis = ForecastBasisOutput(allow_null=True)
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(
         choices=DayUnavailableReason.choices, allow_null=True
@@ -1371,6 +1409,9 @@ class SavedProductionDayOutput(serializers.Serializer[Any]):
 
 
 class PlantDaysOutput(serializers.Serializer[Any]):
+    tenant_id = serializers.IntegerField()
+    workspace_name = serializers.CharField()
+    region_id = serializers.IntegerField()
     plant_id = serializers.IntegerField()
     name = serializers.CharField()
     today = serializers.DateField()

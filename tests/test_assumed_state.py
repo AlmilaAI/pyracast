@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from html import unescape
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -194,7 +195,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         assert state.since is None
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
-    assert context["assumed_state"] == expected
+    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == expected
     assert context["open_losses"] == ["reduced_capacity"]
     for language, line, prompt in (
         (
@@ -238,7 +239,7 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     assert state["panels_mwp"] == pytest.approx(125.82)
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
-    assert context["assumed_state"] == state
+    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == state
     for language, line in (
         (
             "en",
@@ -406,7 +407,7 @@ def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
         assert f"record=method_issue:{row.pk}" in caplog.text
         caplog.clear()
         context = compose(delivery, NOW).context
-        assert context["assumed_state"] is None
+        assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] is None
         message = render_message(delivery, context, prepared_at=NOW, stale=False)
         assert message.attachments
         assert "Assumes:" not in message.body
@@ -503,7 +504,7 @@ def test_region_without_a_plant_has_no_assumption_or_outage_question(
 
     delivery = scheduled(series_reads.system, NOW)
     context = report_context(delivery, {}, plant=None, known_at=NOW)
-    assert context["assumed_state"] is None
+    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] is None
     assert context["open_losses"] == []
     message = render_message(delivery, context, prepared_at=NOW, stale=False)
     for body in (message.body, str(message.alternatives[0][0])):

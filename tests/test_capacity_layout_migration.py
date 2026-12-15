@@ -853,12 +853,20 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         mail.outbox.clear()
         assert process_notification(delivery_ids[0], email_slot)
         assert len(mail.outbox) == 1
-        assert mail.outbox[0].subject == BASELINE_EMAIL_SUBJECT
+        assert mail.outbox[0].subject == (
+            BASELINE_EMAIL_SUBJECT + f" · Tenant a (#{sys_a.tenant.pk}/#{sys_a.region.pk})"
+        )
         expected_body = (
-            "Plant a: generation forecast\n\n"
+            f"Plant a (#{sys_a.region.pk}): generation forecast\n"
+            f"Workspace: Tenant a (#{sys_a.tenant.pk})\n\n"
             "Tomorrow (Fri 4 Dec 2026): 600.00 MWh\n"
             "Assumes: whole plant in service (130.48 MWp of panel capacity) since 1 Nov 2025\n"
-            "Today (Thu 3 Dec 2026): 600.00 MWh\n\n"
+            "Grid export limit: 100 MW · Meter point: Energy delivered to the grid · "
+            "History used: 1 Nov 2025 \u2013 2 Dec 2026 (30 measured days)\n"
+            "Today (Thu 3 Dec 2026): 600.00 MWh\n"
+            "Assumes: whole plant in service (130.48 MWp of panel capacity) since 1 Nov 2025\n"
+            "Grid export limit: 100 MW · Meter point: Energy delivered to the grid · "
+            "History used: 1 Nov 2025 \u2013 1 Dec 2026 (30 measured days)\n\n"
             "Forecast data: 3 Dec 2026, 08:40 (UTC+3)\n"
             "Hourly values are in the attached Excel file.\n\n"
             "Open forecast in Pyracast:\n"

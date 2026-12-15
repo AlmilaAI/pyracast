@@ -93,8 +93,12 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
             "Santrali Pyracast'te aç:",
         ),
     }[language]
-    assert message.subject == subject
-    assert message.body.startswith(f"{sentence}\n\n{action}\n")
+    assert message.subject == f"{subject} · Footer workspace (#{region.tenant_id}/#{region.pk})"
+    workspace = "Workspace" if language == "en" else "Çal\u0131şma alan\u0131"
+    assert message.body.startswith(
+        f"Kayseri solar park (#{region.pk})\n"
+        f"{workspace}: Footer workspace (#{region.tenant_id})\n\n{sentence}\n\n{action}\n"
+    )
     assert f"\n{ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/\n" in message.body
     assert "Europe/Istanbul" not in message.body
     assert not message.alternatives
@@ -122,7 +126,9 @@ def test_a_mail_without_figures_names_its_clock_when_the_day_has_two(
 
     message = sent(reminder)
 
-    assert message.subject == subject
+    region = reminder.schedule.region
+    tag = f" · Footer workspace (#{region.tenant_id}/#{region.pk})"
+    assert message.subject == subject.replace(" (10:00", tag + " (10:00")
     assert not message.attachments
     assert "10:00" not in message.body
 
@@ -139,7 +145,9 @@ def test_the_edition_uses_configured_clocks_at_a_quota_of_one(
     message = sent(reminder)
 
     edition = " (10:00 edition)" if len(times) > 1 else ""
-    assert message.subject == f"Kayseri solar park: no forecast for Wed 11 Nov{edition}"
+    region = reminder.schedule.region
+    tag = f" · Footer workspace (#{region.tenant_id}/#{region.pk})"
+    assert message.subject == f"Kayseri solar park: no forecast for Wed 11 Nov{tag}{edition}"
 
 
 @pytest.mark.parametrize("kind", ["forecast", "unavailable"])

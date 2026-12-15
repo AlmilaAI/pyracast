@@ -333,7 +333,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     system, plant, delivery, facts = method_email
     earlier = compose(delivery, SLOT).context
     assert earlier["open_losses"] == []
-    assert earlier["assumed_state"] is None
+    assert all(row["assumed_state"] is None for row in cast(list[dict[str, Any]], earlier["days"]))
     other, another = make_plant(monkeypatch, label="elsewhere")
     assert (other.region.latitude, other.region.longitude) == (
         system.region.latitude,
@@ -592,9 +592,8 @@ def test_rendered_mail_matrix_en_and_tr(
                         }
                     payload = {
                         **context,
-                        "days": [today, tomorrow],
+                        "days": [today, {**tomorrow, "assumed_state": state}],
                         "display_units": units.as_dict(),
-                        "assumed_state": state,
                     }
                     message = render_message(delivery, payload, prepared_at=SLOT, stale=False)
                     prefix = "Assumes: " if english else "Varsay\u0131m: "
@@ -648,7 +647,7 @@ def test_rendered_mail_matrix_en_and_tr(
             ):
                 message = render_message(
                     delivery,
-                    {**base, "open_losses": effects, "assumed_state": None},
+                    {**base, "open_losses": effects},
                     prepared_at=SLOT,
                     stale=False,
                 )

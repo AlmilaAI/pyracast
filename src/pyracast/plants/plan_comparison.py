@@ -85,6 +85,8 @@ class PlanComparisonHour(TypedDict):
 
 
 class PlanComparisonDay(TypedDict):
+    forecast_id: int | None
+    forecast_basis: dict[str, object] | None
     source: PlanSource
     source_version: str
     measurement_basis: str | None
@@ -287,6 +289,8 @@ def _day_report(
         "decision_at": plan.decision,
         "comparison_cutoff_at": plan.cutoff,
         "retrieved_at": plan.retrieved_at,
+        "forecast_id": issue.pk if issue else None,
+        "forecast_basis": None,
         "forecast_slot_at": issue.slot_at if issue else None,
         "forecast_issued_at": issue.issued_at if issue and live else None,
         "forecast_calculated_at": issue.issued_at if issue and not live else None,

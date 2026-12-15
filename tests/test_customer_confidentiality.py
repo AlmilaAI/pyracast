@@ -89,6 +89,14 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "workspace_name",
+    "forecast_basis",
+    "panel_capacity_mwp",
+    "limit_kind",
+    "history_from",
+    "history_through",
+    "simulated",
+    "configuration_assumed",
     "actor",
     "after_approval",
     "basis",
@@ -935,7 +943,9 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        daily, hourly, *plan = workbook.worksheets
+        daily, hourly, *plan, basis = workbook.worksheets
+        assert basis.title in ("Forecast basis", "Tahmin temeli")
+        strings.add(str(workbook.properties.title))
         assert daily.max_row > 1
         assert hourly.max_row > 1
         assert len(plan) == (0 if automatic else 1)

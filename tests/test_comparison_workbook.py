@@ -173,7 +173,7 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
         headers={"Accept-Language": language},
     )
     assert response.status_code == 200, response.content
-    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    daily, hourly, _basis = load_workbook(BytesIO(response.content)).worksheets
     reference = slot.replace(tzinfo=None)
     daylight_hours = 11
     measured_mwh = 24 * meter_hour_mwh
@@ -457,16 +457,19 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     assert response.headers["Content-Type"] == MIME
     assert response.headers["Content-Language"] == language
     assert "no-store" in response.headers["Cache-Control"]
-    assert (
-        response.headers["Content-Disposition"]
-        == f'attachment; filename="pyracast-11-cam-{local_day(-3)}-{local_day(-1)}-{kind}.xlsx"'
+    assert response.headers["Content-Disposition"] == (
+        f'attachment; filename="pyracast-w{read.system.tenant.pk}-tenant-'
+        f'p{read.plant.region_id}-1-1-cam-{local_day(-3)}-{local_day(-1)}-{kind}.xlsx"'
     )
 
     file = tmp_path / f"comparison-{language}.xlsx"
     file.write_bytes(response.content)
     workbook = load_workbook(file)
-    assert workbook.sheetnames == list(titles)
-    daily, hourly = workbook.worksheets
+    assert workbook.sheetnames == [
+        *titles,
+        "Forecast basis" if language == "en" else "Tahmin temeli",
+    ]
+    daily, hourly, _basis = workbook.worksheets
     assert daily.freeze_panes == hourly.freeze_panes == "A2"
     assert daily.tables["DailyComparison"].ref == "A1:E4"
     hour_count = len(day["hours"]) + len(estimated["hours"])
@@ -538,7 +541,7 @@ def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
     )
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content))
-    daily, hourly = workbook.worksheets
+    daily, hourly, _basis = workbook.worksheets
     assert daily.max_row == 366
     assert daily["A2"].value == datetime.combine(local_day(-365), time.min)
     assert daily["A366"].value == datetime.combine(local_day(-1), time.min)
@@ -576,7 +579,7 @@ def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: S
         {"start_date": "1899-12-31", "end_date": "1900-01-01"},
     )
     assert response.status_code == 200
-    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
+    daily, hourly, _basis = load_workbook(BytesIO(response.content)).worksheets
     assert daily["A2"].value == "1899-12-31"
     assert daily["A3"].value == datetime(1900, 1, 1)
     assert daily["E3"].value == hourly["F2"].value == "1899-12-31T08:50:00"
@@ -610,6 +613,9 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
     starts = [first_start + index * hour for index in range(3)]
     content = comparison_workbook(
         {
+            "tenant_id": 1,
+            "workspace_name": "Delta",
+            "region_id": 11,
             "plant_name": "Berlin",
             "timezone": "Europe/Berlin",
             "start_date": day,
@@ -617,6 +623,8 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
             "days": [
                 {
                     "date": day,
+                    "forecast_basis": None,
+                    "forecast_id": None,
                     "forecast_slot_at": starts[-1],
                     "measured_energy_mwh": 3,
                     "predicted_energy_mwh": 6,
@@ -626,7 +634,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
             ],
         }
     )
-    daily, hourly = load_workbook(BytesIO(content)).worksheets
+    daily, hourly, _basis = load_workbook(BytesIO(content)).worksheets
     last_start_hour = boundaries[-2]
     assert daily["E2"].value == hourly["F2"].value == datetime.combine(day, time(last_start_hour))
     forecast_offset = offsets[-1][0]
@@ -654,6 +662,9 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
     start = datetime(1883, 11, 18, 16, 59, tzinfo=UTC)
     content = comparison_workbook(
         {
+            "tenant_id": 1,
+            "workspace_name": "Delta",
+            "region_id": 11,
             "plant_name": "New York",
             "timezone": "America/New_York",
             "start_date": day,
@@ -661,6 +672,8 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
             "days": [
                 {
                     "date": day,
+                    "forecast_basis": None,
+                    "forecast_id": None,
                     "forecast_slot_at": start,
                     "measured_energy_mwh": None,
                     "predicted_energy_mwh": 2,
@@ -670,7 +683,7 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
             ],
         }
     )
-    daily, hourly = load_workbook(BytesIO(content)).worksheets
+    daily, hourly, _basis = load_workbook(BytesIO(content)).worksheets
     assert (
         daily["E2"].value
         == hourly["A2"].value

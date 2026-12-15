@@ -62,6 +62,8 @@ def day_row(
 ) -> dict[str, object]:
     return {
         "date": day,
+        "assumed_state": None,
+        "forecast_basis": None,
         "slot_at": START.isoformat() if normal is not None else None,
         "normal": normal,
         "outage": outage,
@@ -77,6 +79,9 @@ def context(
     status: str | None = None,
 ) -> dict[str, object]:
     return {
+        "tenant_id": 3,
+        "workspace_name": "Delta",
+        "region_id": 9,
         "plant_id": 1,
         "plant_name": "Example solar plant",
         "timezone": "Europe/Istanbul",
@@ -251,7 +256,7 @@ def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
     assert f'<span style="{font}font-size:15px;font-weight:normal;">MWh</span>' in html
     assert body.index(words[0]) < body.index(words[1])
     assert html.count("<h1") == 1
-    assert ">Example solar plant</h1>" in html
+    assert ">Example solar plant (#9)</h1>" in html
 
 
 @pytest.mark.parametrize(
@@ -274,10 +279,11 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
 ) -> None:
     tomorrow = {"incomplete": payload(missing=True), "missing": empty()}.get(kind, payload())
     source = context(tomorrow)
-    source["plant_name"] = "Example  solar\nplant"
+    source["plant_name"] = "Example  solar \nplant"
     message = rendered(source, language)
+    subject += " · Delta (#3/#9)"
     assert message["subject"] == subject
-    assert message["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
+    assert message["attachment_name"] == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16.xlsx"
     assert f'aria-label="{subject}"' in message["html"]
 
 
@@ -292,9 +298,15 @@ def test_a_second_clock_of_the_day_names_its_edition_in_subject_and_file(
     afternoon = rendered(context(payload()), language, edition="14:00")
     assert afternoon["subject"] == single["subject"] + suffix
     assert morning["subject"] != afternoon["subject"]
-    assert morning["attachment_name"] == "pyracast-example-solar-plant-2026-11-16-0800.xlsx"
-    assert afternoon["attachment_name"] == "pyracast-example-solar-plant-2026-11-16-1400.xlsx"
-    assert single["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
+    assert (
+        morning["attachment_name"]
+        == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16-0800.xlsx"
+    )
+    assert (
+        afternoon["attachment_name"]
+        == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16-1400.xlsx"
+    )
+    assert single["attachment_name"] == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16.xlsx"
     assert afternoon["body"] == single["body"]
     assert "14:00" not in afternoon["body"]
     missing = rendered(context(empty(), today=empty()), language, edition="14:00")
@@ -471,15 +483,19 @@ def test_the_offset_is_written_in_hours_and_only_needed_minutes(
         ("İĞNE ŞÜÖÇ \u0131ğşüöç", "07:30", "pyracast-igne-suoc-igsuoc-2026-11-26-0730.xlsx"),
         ("  Plant / Ünit #2 — East  ", None, "pyracast-plant-unit-2-east-2026-11-26.xlsx"),
         ("太陽", None, "pyracast-plant-2026-11-26.xlsx"),
-        ("\u212a", None, "pyracast-plant-2026-11-26.xlsx"),
-        ("Stra\u00dfe \u212aelvin", None, "pyracast-stra-e-elvin-2026-11-26.xlsx"),
-        ("a" * 39 + " b", None, f"pyracast-{'a' * 39}-2026-11-26.xlsx"),
+        ("\u212a", None, "pyracast-k-2026-11-26.xlsx"),
+        ("Stra\u00dfe \u212aelvin", None, "pyracast-stra-e-kelvin-2026-11-26.xlsx"),
+        ("a" * 39 + " b", None, f"pyracast-{'a' * 24}-2026-11-26.xlsx"),
     ],
 )
 def test_the_file_name_is_a_lower_case_ascii_slug_of_the_plant(
     plant: str, edition: str | None, name: str
 ) -> None:
-    assert file_name(plant, date(2026, 11, 26), edition) == name
+    from pyracast.plants.report_identity import ReportIdentity
+
+    assert file_name(
+        ReportIdentity(3, "Delta", 9, plant), date(2026, 11, 26), edition
+    ) == name.replace("pyracast-", "pyracast-w3-delta-p9-")
 
 
 @pytest.mark.parametrize(
@@ -612,3 +628,27 @@ def test_each_report_names_its_workspace_and_preserves_the_days_assumptions() ->
                 assert "90 MWp" in normalized
                 assert f"{limit}: 76 MW" in normalized
                 assert f"{limit}: 70 MW" in normalized
+
+
+@pytest.mark.parametrize("first", [None, "2026-11-15"])
+def test_a_shared_basis_omits_unrecorded_limits_and_history(first: str | None) -> None:
+    source = context(payload())
+    for day in cast(list[dict[str, object]], source["days"]):
+        day["forecast_basis"] = dict(
+            panel_capacity_mwp=90,
+            limit_mw=None,
+            limit_kind=None,
+            measurement_basis="ac_generation",
+            history_from=first,
+            history_through=None,
+            meter_days=None,
+            simulated=False,
+            configuration_assumed=None,
+        )
+    message = rendered(source)
+    for text, count in [(message["body"], 2), (workbook_text(message), 1)]:
+        assert text.count("Meter point: Inverter output") == count
+        assert text.count("History from: 15 Nov 2026") == (count if first else 0)
+        assert "Grid export limit" not in text
+        assert "Inverter capacity" not in text
+        assert "History used" not in text

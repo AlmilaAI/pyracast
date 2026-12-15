@@ -9,6 +9,12 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #, python-format
+msgid "%(count)d measured day"
+msgid_plural "%(count)d measured days"
+msgstr[0] "%(count)d ölçümlü gün"
+msgstr[1] "%(count)d ölçümlü gün"
+
+#, python-format
 msgid "%(date)s: data is missing for some hours; no daily total."
 msgstr "%(date)s: bazı saatlerin verisi eksik; günlük toplam verilmedi."
 
@@ -37,20 +43,20 @@ msgid "%(plant)s will be deleted permanently"
 msgstr "%(plant)s kalıcı olarak silinecek"
 
 #, python-format
-msgid "%(plant)s: forecast for %(date)s"
-msgstr "%(plant)s: %(date)s üretim tahmini"
+msgid "%(plant)s: forecast for %(date)s is incomplete · %(workspace)s %(tag)s"
+msgstr "%(plant)s: %(date)s tahmini eksik · %(workspace)s %(tag)s"
 
 #, python-format
-msgid "%(plant)s: forecast for %(date)s is incomplete"
-msgstr "%(plant)s: %(date)s tahmini eksik"
+msgid "%(plant)s: forecast for %(date)s · %(workspace)s %(tag)s"
+msgstr "%(plant)s: %(date)s üretim tahmini · %(workspace)s %(tag)s"
 
 #, python-format
 msgid "%(plant)s: generation forecast"
 msgstr "%(plant)s: üretim tahmini"
 
 #, python-format
-msgid "%(plant)s: no forecast for %(date)s"
-msgstr "%(plant)s: %(date)s tahmini hazırlanamadı"
+msgid "%(plant)s: no forecast for %(date)s · %(workspace)s %(tag)s"
+msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s %(tag)s"
 
 #, python-format
 msgid "%(state)s since %(day)s"
@@ -165,6 +171,14 @@ msgstr "Üretim tahmini"
 msgid "Generation forecast · Pyracast"
 msgstr "Üretim tahmini · Pyracast"
 
+#, python-format
+msgid "History from: %(first)s"
+msgstr "Geçmiş başlangıcı: %(first)s"
+
+#, python-format
+msgid "History used: %(first)s – %(last)s"
+msgstr "Kullanılan geçmiş: %(first)s – %(last)s"
+
 msgid "Hourly values"
 msgstr "Saatlik değerler"
 
@@ -181,6 +195,10 @@ msgid ""
 msgstr ""
 "Devre dışı inverter istasyonları kayıtlı. Yeniden devreye girdilerse dönüş "
 "gününü Pyracast'te kaydedin."
+
+#, python-format
+msgid "Meter point: %(basis)s"
+msgstr "Ölçüm noktası: %(basis)s"
 
 msgid "Newer forecast data was not available."
 msgstr "Daha yeni tahmin verisi alınamadı."
@@ -205,6 +223,10 @@ msgstr "Geri dönüşüm kutusunu aç"
 
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
+
+#, python-format
+msgid "Panel capacity: %(panels)s"
+msgstr "Panel gücü: %(panels)s"
 
 msgid "Pyracast approved the plant."
 msgstr "Pyracast santrali onayladı."
@@ -285,6 +307,10 @@ msgstr "Kesintileri Pyracast'te güncelle"
 
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"
+
+#, python-format
+msgid "Workspace: %(workspace)s"
+msgstr "Çalışma alanı: %(workspace)s"
 
 msgid "You are no longer the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"

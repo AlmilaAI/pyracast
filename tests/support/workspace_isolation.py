@@ -2701,9 +2701,8 @@ class Comparison:
                     for name, part in self.workbook(b64decode(message["attachment_base64"])).items()
                 }
             context = message["report_context"]
-            for key, target in (("tenant_id", Tenant), ("region_id", Region)):
-                if key in context:
-                    context[key] = self.rank(target, context[key])
+            context["tenant_id"] = self.rank(Tenant, context["tenant_id"])
+            context["region_id"] = self.rank(Region, context["region_id"])
             context["plant_id"] = self.rank(Plant, context["plant_id"])
             for day in context["days"]:
                 if day["issue_id"] is not None:

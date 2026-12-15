@@ -6,8 +6,8 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   retiring any open code proposal. Enabled meters keep their codes reserved. Operator holds and voluntary
   removals retain their restrictions and never reconnect on restore.
   An email whose transmission may have begun stays uncertain and keeps its lease, so a late outcome lands.
-- Restore works until the purge date, the end of `pyracast.trash.RETENTION`, and while no other plant of the
-  workspace holds the location. Lifting a database restore's hold moves a purge date due within a week to a
+- Restore works until the recorded purge date while no other plant in the workspace holds the
+  location. The initial period is 30 days. Lifting a database restore's hold moves a purge date due within a week to a
   week later and sends the warning again ([backups](host-supervision-and-alerting.md#backups)). It revives no stale work: email restarts from the restore, the Solcast site is validated again,
   and a reserved code is proposed again. Only the first lookup can carry the earlier acceptance, and only
   for a matching identity. A later match requires fresh confirmation ([epias-collection](epias-collection.md)).

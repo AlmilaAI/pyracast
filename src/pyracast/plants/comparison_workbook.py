@@ -5,7 +5,6 @@ from io import BytesIO
 from typing import Any, NotRequired, TypedDict, cast
 from zoneinfo import ZoneInfo
 
-from django.utils.text import slugify
 from django.utils.translation import gettext as _
 from openpyxl import Workbook
 from openpyxl.cell.cell import Cell
@@ -18,7 +17,15 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pyracast.epias import TIMEZONE
 from pyracast.plants.compared_hours import ComparedHour, energy_difference
 from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.models import MeasurementBasis
 from pyracast.plants.plan_comparison import PlanAvailability, PlanComparisonDay, PlanMode
+from pyracast.plants.report_identity import (
+    ReportIdentity,
+    clean_label,
+    export_stem,
+    limit_label,
+    workbook_heading,
+)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -34,6 +41,8 @@ type Column = tuple[str, int, str]
 
 
 class ComparisonDay(TypedDict):
+    forecast_id: int | None
+    forecast_basis: dict[str, Any] | None
     date: date
     forecast_slot_at: datetime | None
     measured_energy_mwh: float | None
@@ -52,6 +61,9 @@ class WorkbookPlanSummary(TypedDict):
 
 
 class ComparisonWorkbookData(TypedDict):
+    tenant_id: int
+    workspace_name: str
+    region_id: int
     plant_name: str
     timezone: str
     start_date: date
@@ -61,10 +73,15 @@ class ComparisonWorkbookData(TypedDict):
     display_units: NotRequired[DisplayUnits | Mapping[str, Any]]
 
 
+def _identity(data: ComparisonWorkbookData) -> ReportIdentity:
+    return ReportIdentity(
+        data["tenant_id"], data["workspace_name"], data["region_id"], data["plant_name"]
+    )
+
+
 def comparison_filename(data: ComparisonWorkbookData) -> str:
-    plant = slugify(data["plant_name"].replace("\u0131", "i"))[:60].rstrip("-_") or "plant"
     kind = _("comparison")
-    return f"pyracast-{plant}-{data['start_date']}-{data['end_date']}-{kind}.xlsx"
+    return f"{export_stem(_identity(data))}-{data['start_date']}-{data['end_date']}-{kind}.xlsx"
 
 
 def _moment_cell(local: datetime, *, show_offset: bool = False) -> MomentCell:
@@ -172,17 +189,22 @@ def _hourly_rows(
 
 
 def _sheet(
-    sheet: Worksheet, table_name: str, columns: Sequence[Column], rows: Iterable[tuple[Value, ...]]
+    sheet: Worksheet,
+    table_name: str,
+    columns: Sequence[Column],
+    rows: Iterable[tuple[Value, ...]],
+    *,
+    header_row: int = 1,
 ) -> None:
-    sheet.freeze_panes = "A2"
+    sheet.freeze_panes = f"A{header_row + 1}"
     for index, (title, width, _format) in enumerate(columns, 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
-        header = sheet.cell(1, index, title)
+        header = sheet.cell(header_row, index, title)
         header.font = _HEADER_FONT
         header.fill = _HEADER_FILL
         header.alignment = _WRAP
-    sheet.row_dimensions[1].height = 29
-    for row_index, row in enumerate(rows, 2):
+    sheet.row_dimensions[header_row].height = 29
+    for row_index, row in enumerate(rows, header_row + 1):
         for index, ((_title, _width, number_format), value) in enumerate(
             zip(columns, row, strict=True), 1
         ):
@@ -196,15 +218,15 @@ def _sheet(
                 cell_value = value.isoformat()
             else:
                 cell_value = value
-            cell.value = cell_value
+            cell.value = clean_label(cell_value) if isinstance(cell_value, str) else cell_value
             if isinstance(cell_value, str):
                 cell.data_type = "s"
                 cell.alignment = _WRAP
             else:
                 cell.number_format = number_format
-    if sheet.max_row > 1:
+    if sheet.max_row > header_row:
         end_column = get_column_letter(len(columns))
-        table = Table(displayName=table_name, ref=f"A1:{end_column}{sheet.max_row}")
+        table = Table(displayName=table_name, ref=f"A{header_row}:{end_column}{sheet.max_row}")
         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
         sheet.add_table(table)
 
@@ -337,6 +359,90 @@ def _plan_sheet(
             first_row += len(plan["hours"])
 
 
+def _forecast_type(basis: Mapping[str, object]) -> str:
+    if not basis["simulated"]:
+        return _("Issued")
+    return (
+        _("Model forecast (settings assumed)")
+        if basis["configuration_assumed"]
+        else _("Model forecast")
+    )
+
+
+def _basis_rows(
+    data: ComparisonWorkbookData, zone: ZoneInfo, units: DisplayUnits
+) -> Iterator[tuple[Value, ...]]:
+    for day in data["days"]:
+        choices: list[tuple[str, datetime | None, dict[str, Any] | None]] = [
+            (_("Daily comparison"), day["forecast_slot_at"], day["forecast_basis"])
+        ]
+        plan = day.get("plan_comparison")
+        if plan and plan["forecast_id"] != day["forecast_id"]:
+            choices.append((_("Plan comparison"), plan["forecast_slot_at"], plan["forecast_basis"]))
+        for label, slot, basis in choices:
+            if not basis or not slot:
+                continue
+            limit = basis["limit_mw"]
+            yield (
+                day["date"],
+                label,
+                _moment_cell(slot.astimezone(zone)),
+                _forecast_type(basis),
+                basis["panel_capacity_mwp"] * units.scale,
+                limit * units.scale if limit is not None else None,
+                limit_label(basis["limit_kind"]) if basis["limit_kind"] else None,
+                str(MeasurementBasis(basis["measurement_basis"]).label),
+                date.fromisoformat(basis["history_from"]) if basis["history_from"] else None,
+                date.fromisoformat(basis["history_through"]) if basis["history_through"] else None,
+                basis["meter_days"],
+            )
+
+
+def _basis_sheet(
+    workbook: Workbook, data: ComparisonWorkbookData, zone: ZoneInfo, units: DisplayUnits
+) -> None:
+    identity = _identity(data)
+    period = f"{data['start_date']}\u2013{data['end_date']}"
+    workbook.properties.creator = workbook.properties.lastModifiedBy = "Pyracast"
+    workbook.properties.title = workbook_heading(identity, " " + period)
+    sheet = workbook.create_sheet(_("Forecast basis"))
+    for index, (label, text) in enumerate(
+        (
+            (_("Workspace"), identity.workspace_label),
+            (_("Plant"), identity.plant_label),
+            (_("Period"), period),
+            (_("Time zone"), data["timezone"]),
+            (_("Unit"), units.energy),
+        ),
+        1,
+    ):
+        sheet.cell(index, 1, label).font = Font(bold=True)
+        sheet.merge_cells(start_row=index, end_row=index, start_column=2, end_column=6)
+        cell = sheet.cell(index, 2, text)
+        cell.data_type = "s"
+        cell.alignment = _WRAP
+        sheet.row_dimensions[index].height = 18 * (1 + len(text) // 80)
+    _sheet(
+        sheet,
+        "ForecastBasis",
+        (
+            (_("Date"), 18, _DATE),
+            (_("Applies to"), 26, ""),
+            (_("Forecast time"), 34, ""),
+            (_("Forecast type"), 42, ""),
+            (_("Panel capacity (%(unit)s)") % {"unit": units.dc_power}, 22, "General"),
+            (_("Power limit (%(unit)s)") % {"unit": units.power}, 22, "General"),
+            (_("Limit basis"), 26, ""),
+            (_("Meter point"), 34, ""),
+            (_("History from"), 20, _DATE),
+            (_("History through"), 20, _DATE),
+            (_("Measured history days"), 22, "0"),
+        ),
+        _basis_rows(data, zone, units),
+        header_row=7,
+    )
+
+
 def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
     units = DisplayUnits.from_payload(data.get("display_units"))
     energy_unit = {"unit": units.energy}
@@ -414,6 +520,7 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
     )
     if not automatic:
         _plan_sheet(workbook, data, zone, units)
+    _basis_sheet(workbook, data, zone, units)
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()

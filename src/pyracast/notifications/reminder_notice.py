@@ -12,8 +12,10 @@ from pyracast.notifications.rendering import (
     ForecastMail,
     no_forecast_sentence,
     no_forecast_subject,
+    workspace_line,
 )
 from pyracast.notifications.send_window import is_late
+from pyracast.plants.report_identity import ReportIdentity
 
 
 def reminder_headers(language: str) -> dict[str, str]:
@@ -59,9 +61,13 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
     tomorrow = delivery.scheduled_for.astimezone(ZoneInfo(region.timezone)).date() + timedelta(
         days=1
     )
+    identity = ReportIdentity(region.tenant_id, region.tenant.name, region.pk, plant_name(region))
     late = due_line(delivery)
     body = "\n".join(
         (
+            identity.plant_label,
+            workspace_line(identity),
+            "",
             no_forecast_sentence(tomorrow),
             *((late,) if late else ()),
             "",
@@ -72,4 +78,4 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
             reminder_footer(delivery),
         )
     )
-    return no_forecast_subject(plant_name(region), tomorrow, edition(delivery)), body
+    return no_forecast_subject(identity, tomorrow, edition(delivery)), body

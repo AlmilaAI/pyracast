@@ -11,6 +11,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.method_forecasts.issue_basis import forecast_basis_by_id
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import Plant
@@ -231,6 +232,7 @@ def test_comparison_has_a_fixed_query_budget(
         answer = production_comparison(
             read.plant,
             verify_plan_replays=verified_plan_replays,
+            forecast_basis_by_id=forecast_basis_by_id,
             official_plan_read=OFFICIAL_PLAN_READ,
             start_date=local_day(-days),
             end_date=local_day(-1),

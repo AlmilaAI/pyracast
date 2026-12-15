@@ -4,6 +4,10 @@ Customers read the issued forecast per day in the Forecast view and score it aga
 Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
+- Each forecast reports the capacity, effective limit, meter point and available history window
+  from its recorded inputs. A retrospective estimate flags settings approved later. The comparison
+  workbook identifies the workspace and plant and ends with the basis for each day, including a
+  separate entry when the plan used a different issue.
 - A read takes only paid live issues known at read time whose measurement basis matches the plant's current
   measurement basis: for a past day made before its first daylight, for today and later made at the plant's
   current location. After a measurement-basis switch, earlier-basis live issues no longer qualify, and without
