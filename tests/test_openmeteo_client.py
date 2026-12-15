@@ -301,3 +301,28 @@ def test_request_times_require_an_aware_utc_clock() -> None:
             transport=recorder(requests),
         )
     assert not requests
+
+
+@pytest.mark.parametrize("domain", ["ncep_gfs013", "ncep_gfs025"])
+def test_only_the_requested_domain_and_run_prove_absence(domain: str) -> None:
+    from pyracast.openmeteo.access import access_for
+    from pyracast.openmeteo.client import OpenMeteoError
+    from pyracast.openmeteo.fetch import fetch_run
+    from pyracast.openmeteo.series import HourWindow, Model, Point
+
+    run = datetime(2020, 1, 1, tzinfo=UTC)
+    reason = f"The requested model run is not available. Model: {domain}, run: 2020-01-01T00:00Z"
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(400, json={"error": True, "reason": reason})
+    )
+    with pytest.raises(OpenMeteoError) as caught:
+        fetch_run(
+            access_for("", production=False),
+            Model.GFS_GLOBAL,
+            Point(39, 35),
+            run,
+            HourWindow(run, run + timedelta(days=3)),
+            now=clock,
+            transport=transport,
+        )
+    assert caught.value.code == "provider_run_unavailable"
