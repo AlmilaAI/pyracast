@@ -192,6 +192,24 @@ def matching_plants(plants: tuple[EpiasPlant, ...], eic: str | None) -> tuple[Ep
     return tuple(plant for plant in plants if plant.eic == eic)
 
 
+def canonical_decimal(value: Decimal) -> str:
+    if not value:
+        return "0"
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+@dataclass(frozen=True)
+class EpiasPageEvidence:
+    number: int
+    size: int
+    item_count: int
+    reported_total: int | None
+    http_status: int
+    body_bytes: int
+    body_sha256: str
+
+
 @dataclass(frozen=True)
 class EpiasReading:
     timestamp: datetime
@@ -218,6 +236,8 @@ class EpiasDay:
     endpoint: str = f"{BASE_URL}/realtime-generation"
     source_kind: SourceKind = "realtime_generation"
     end_day: date | None = None
+    pages: tuple[EpiasPageEvidence, ...] = ()
+    supplied_revision: str = ""
 
 
 @dataclass(frozen=True)

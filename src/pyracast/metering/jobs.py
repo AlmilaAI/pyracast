@@ -210,25 +210,37 @@ def _finish_failure(
         now = clock.now()
         if job is None or not _owns(job, lease, now):
             return
-        job.attempt_ended_at = now
-        job.last_error = error
-        job.last_call, job.last_call_status = refused_call(cause)
-        pause, rate_limited = provider_cooldown(now, cause)
-        if rate_limited:
-            job.attempts -= 1
-            _schedule_retry(job, now, pause or now, pause_until=pause)
-        elif waiting:
-            job.attempts -= 1
-            back_off_ends = now + BACK_OFF
-            _schedule_retry(job, now, back_off_ends, pause_until=back_off_ends)
-        elif not retryable:
-            job.status = EpiasJobStatus.FAILED
-        else:
-            _schedule_retry(job, now, _failure_retry_at(job, now, retry_after), pause_until=pause)
-        if not _current(job):
-            job.status = EpiasJobStatus.SUPERSEDED
-        release(job)
-        job.save()
+        _fail_private_job(job, now, retry_after, error, retryable, waiting, cause)
+
+
+def _fail_private_job(
+    job: EpiasCollectionJob,
+    now: datetime,
+    retry_after: int | None,
+    error: EpiasJobError,
+    retryable: bool,
+    waiting: bool,
+    cause: Exception | None,
+) -> None:
+    job.attempt_ended_at = now
+    job.last_error = error
+    job.last_call, job.last_call_status = refused_call(cause)
+    pause, rate_limited = provider_cooldown(now, cause)
+    if rate_limited:
+        job.attempts -= 1
+        _schedule_retry(job, now, pause or now, pause_until=pause)
+    elif waiting:
+        job.attempts -= 1
+        back_off_ends = now + BACK_OFF
+        _schedule_retry(job, now, back_off_ends, pause_until=back_off_ends)
+    elif not retryable:
+        job.status = EpiasJobStatus.FAILED
+    else:
+        _schedule_retry(job, now, _failure_retry_at(job, now, retry_after), pause_until=pause)
+    if not _current(job):
+        job.status = EpiasJobStatus.SUPERSEDED
+    release(job)
+    job.save()
 
 
 def _failure_retry_at(job: EpiasCollectionJob, now: datetime, retry_after: int | None) -> datetime:
@@ -331,54 +343,7 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
         else:
-            configuration = job.configuration
-            refuse_implausible_energy(
-                configuration,
-                ((reading.period_start, reading.total) for reading in data.readings),
-                EpiasCall(job.source_kind),
-            )
-            start = datetime.combine(
-                configuration.production_start, time.min, ZoneInfo(configuration.timezone)
-            ).astimezone(UTC)
-            daily = _daily_production(data, raw, start)
-            for day in daily:
-                digest = hashlib.sha256(
-                    json.dumps(day.raw_payload, sort_keys=True, separators=(",", ":")).encode()
-                ).hexdigest()
-                EpiasSnapshot.objects.get_or_create(
-                    job=job,
-                    attempt=job.attempts,
-                    target_date=day.target_date,
-                    defaults={
-                        "connection_id": job.connection_id,
-                        "configuration_id": job.configuration_id,
-                        "source_kind": job.source_kind,
-                        "provider_plant": job.provider_plant,
-                        "endpoint": data.endpoint,
-                        "collected_at": data.collected_at,
-                        "available_at": now,
-                        "raw_payload": day.raw_payload,
-                        "readings": day.readings,
-                        "content_sha256": digest,
-                        "complete": day.complete,
-                    },
-                )
-            if not daily:
-                job.status = EpiasJobStatus.SUPERSEDED
-                job.last_error = ""
-            elif all(day.complete for day in daily):
-                job.status = EpiasJobStatus.SUCCEEDED
-                job.last_error = ""
-            elif job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
-                job.status = EpiasJobStatus.AWAITING_PUBLICATION
-                job.last_error = (
-                    EpiasJobError.UNPUBLISHED_DATA
-                    if not any(day.readings for day in daily)
-                    else EpiasJobError.PARTIAL_DATA
-                )
-            else:
-                job.last_error = EpiasJobError.PARTIAL_DATA
-                _schedule_retry(job, now, _partial_data_retry_at(job, now))
+            _apply_private_projection(job, data, raw, now)
         release(job)
         job.save()
         if job.status != EpiasJobStatus.SUPERSEDED:
@@ -386,6 +351,59 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
 
             request_preparation([job.plant_id])
         return job.status == EpiasJobStatus.SUCCEEDED
+
+
+def _apply_private_projection(
+    job: EpiasCollectionJob, data: EpiasDay, raw: dict[str, object], now: datetime
+) -> None:
+    configuration = job.configuration
+    refuse_implausible_energy(
+        configuration,
+        ((reading.period_start, reading.total) for reading in data.readings),
+        EpiasCall(job.source_kind),
+    )
+    start = datetime.combine(
+        configuration.production_start, time.min, ZoneInfo(configuration.timezone)
+    ).astimezone(UTC)
+    daily = _daily_production(data, raw, start)
+    for day in daily:
+        digest = hashlib.sha256(
+            json.dumps(day.raw_payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        EpiasSnapshot.objects.get_or_create(
+            job=job,
+            attempt=job.attempts,
+            target_date=day.target_date,
+            defaults={
+                "connection_id": job.connection_id,
+                "configuration_id": job.configuration_id,
+                "source_kind": job.source_kind,
+                "provider_plant": job.provider_plant,
+                "endpoint": data.endpoint,
+                "collected_at": data.collected_at,
+                "available_at": now,
+                "raw_payload": day.raw_payload,
+                "readings": day.readings,
+                "content_sha256": digest,
+                "complete": day.complete,
+            },
+        )
+    if not daily:
+        job.status = EpiasJobStatus.SUPERSEDED
+        job.last_error = ""
+    elif all(day.complete for day in daily):
+        job.status = EpiasJobStatus.SUCCEEDED
+        job.last_error = ""
+    elif job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
+        job.status = EpiasJobStatus.AWAITING_PUBLICATION
+        job.last_error = (
+            EpiasJobError.UNPUBLISHED_DATA
+            if not any(day.readings for day in daily)
+            else EpiasJobError.PARTIAL_DATA
+        )
+    else:
+        job.last_error = EpiasJobError.PARTIAL_DATA
+        _schedule_retry(job, now, _partial_data_retry_at(job, now))
 
 
 def run_epias_job(
