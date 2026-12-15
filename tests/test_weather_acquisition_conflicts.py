@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -12,9 +13,10 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.hosted_weather.store import reconcile_pending_availability
+from pyracast.hosted_weather.store import reconcile_pending_availability, store_series
 from pyracast.openmeteo.client import OpenMeteoError
-from tests.support.weather_acquisitions import AT, FIXED, LATER, NAMED, purchase, series
+from tests.support.concurrency import behind_open_transaction
+from tests.support.weather_acquisitions import AT, FIXED, LATER, NAMED, POINT, purchase, series
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -80,6 +82,38 @@ def test_replacement_answers_preserve_every_conflicting_value(
     assert result.item.last_confirmed_fetched_at == (
         AT if variant == "fixed" and not late else LATER
     )
+
+
+def test_settlement_reuses_an_equal_run_committed_during_insertion() -> None:
+    attempt = purchase(NAMED, AT)
+    reply = series(NAMED, AT)
+    stored, result = behind_open_transaction(
+        lambda: store_series(NAMED, reply, POINT, clock=lambda: AT),
+        lambda: settle_acquisition_attempt(attempt.token, reply, clock=lambda: LATER),
+        expect_waiter="blocks",
+    )
+    assert stored == "stored"
+    result.refresh_from_db()
+    assert (result.status, result.outcome) == ("settled", "reused_equal")
+    assert (
+        result.stored_run_id
+        == HostedRun.objects.get().pk
+        == HostedRunAvailability.objects.get().run_id
+    )
+    assert result.item.active_claim_token is None
+
+
+def test_a_late_repair_can_supersede_an_earlier_generation() -> None:
+    started = NAMED.window.start + timedelta(hours=6)
+    first = purchase(NAMED, started)
+    settle_acquisition_attempt(first.token, series(NAMED, started, "gap"), clock=lambda: started)
+    repair = purchase(NAMED, AT, version=2)
+    assert expire_weather_claim(repair.pk, clock=lambda: LATER)
+    replacement = purchase(NAMED, LATER, version=2)
+    result = settle_acquisition_attempt(repair.token, series(NAMED, AT), clock=lambda: LATER)
+    assert result.quality_decision == "admitted"
+    assert result.stored_run_id == HostedRun.objects.get(version=2).pk
+    assert result.item.active_claim_token == replacement.token
 
 
 def test_late_absence_cannot_hide_a_replacement_or_change_its_charge() -> None:
@@ -160,8 +194,6 @@ def test_late_unusable_data_cannot_override_a_newer_negative() -> None:
 
 
 def test_an_unsupported_repair_preserves_the_last_usable_observation() -> None:
-    from datetime import timedelta
-
     started = NAMED.window.start + timedelta(hours=6)
     first = purchase(NAMED, started)
     settle_acquisition_attempt(first.token, series(NAMED, started, "gap"), clock=lambda: started)

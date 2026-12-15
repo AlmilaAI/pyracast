@@ -200,11 +200,15 @@ def _delivery_failed(
         load, sampled = locked
         attempt = failed_attempt(load.failures)
         load.failures = attempt.failures
-        retry_at = attempt.retry_at(sampled, None)
         if attempt.stopped:
             _complete(load, sampled, status=WeatherHistoryStatus.STOPPED, reason=reason)
         else:
-            _complete(load, sampled, status=WeatherHistoryStatus.QUEUED, retry_at=retry_at)
+            _complete(
+                load,
+                sampled,
+                status=WeatherHistoryStatus.QUEUED,
+                retry_at=attempt.retry_at(sampled),
+            )
 
 
 def _stop(lease: DeliveryLease, now: Callable[[], datetime], reason: WeatherHistoryStop) -> None:
@@ -307,7 +311,7 @@ def _apply_response(
                     load,
                     sampled,
                     status=WeatherHistoryStatus.QUEUED,
-                    retry_at=attempt.retry_after_until or failure.retry_at(sampled, None),
+                    retry_at=attempt.retry_after_until or failure.retry_at(sampled),
                 )
             return None
         if trial or load.next_trial_at is not None:
@@ -397,7 +401,7 @@ def _run_slice(
                 failure = failed_attempt(
                     lease.load.failures, reset=outcome is DeliveryOutcome.NEW_VERSION_STORED
                 )
-                backoff = failure.retry_at(now(), None)
+                backoff = failure.retry_at(now())
         calls += 1
         next_start = monotonic() + PACE_SECONDS
         attempt = settle_acquisition_attempt(

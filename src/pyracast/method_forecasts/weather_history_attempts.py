@@ -49,23 +49,15 @@ class FailedAttempt:
     def stopped(self) -> bool:
         return self.failures >= MAX_FAILURES
 
-    def retry_at(self, now: datetime, retry_after: int | None) -> datetime:
-        jitter = secrets.randbelow(31) if retry_after is None else 0
-        return _retry_deadline(now, max(1, self.failures), retry_after, jitter)
+    def retry_at(self, now: datetime) -> datetime:
+        start = min(now.astimezone(UTC), MAX_RETRY_AT)
+        index = min(max(0, self.failures - 1), len(RETRY_MINUTES) - 1)
+        delay = timedelta(minutes=RETRY_MINUTES[index], seconds=secrets.randbelow(31))
+        return start + min(delay, MAX_RETRY_AT - start)
 
 
 def failed_attempt(failures: int, *, reset: bool = False) -> FailedAttempt:
     return FailedAttempt(0 if reset else failures + 1)
-
-
-def _retry_deadline(now: datetime, failures: int, retry_after: int | None, jitter: int) -> datetime:
-    start = min(now.astimezone(UTC), MAX_RETRY_AT)
-    if retry_after is None:
-        delay = timedelta(minutes=RETRY_MINUTES[min(failures - 1, len(RETRY_MINUTES) - 1)])
-        delay += timedelta(seconds=jitter)
-    else:
-        delay = timedelta(seconds=retry_after)
-    return start + min(delay, MAX_RETRY_AT - start)
 
 
 def _count_first_miss(load: WeatherHistoryLoad, observed: datetime) -> None:
