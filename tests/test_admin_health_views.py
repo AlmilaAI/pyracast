@@ -31,6 +31,8 @@ from tests.support.domain import make_system
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
+from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.plant_operations import make_plant
 from tests.support.restore_hold import hold
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
@@ -791,3 +793,23 @@ def test_a_standing_restore_hold_is_the_first_health_item(
     assert first.action_url.endswith("#dispatch-title")
     page = overview.content.decode()
     assert escape(label) in page
+
+
+def test_operations_and_plant_console_roles_mfa_stop_hiding_and_bilingual_rendering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    manual_mapping(system, plant)
+    client, _ = verified_admin()
+    for lang, indicator in (
+        ("en", "In use by 1 plant"),
+        ("tr", "1 santralde kullan\u0131l\u0131yor"),
+    ):
+        page = client.get("/admin/operations/", headers={"Accept-Language": lang})
+        assert page.status_code == 200
+        assert b'id="official_schedules-title"' in page.content
+        assert indicator in page.content.decode()
+        assert "Stop unit collection" not in page.content.decode()
+        assert "Birim toplamay\u0131 durdur" not in page.content.decode()

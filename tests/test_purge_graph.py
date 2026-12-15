@@ -32,12 +32,14 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import OfficialScheduleSnapshot, PlantCodeProposal
+from pyracast.metering.official_schedules import collect_official_schedule
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
+from pyracast.orchestration.dispatcher import dispatch_epias
 from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from pyracast.plants.production_changes import ObservationInput
@@ -48,6 +50,7 @@ from tests.support.meter_periods import CODE
 from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
+from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.production_files import import_file
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
@@ -771,3 +774,19 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     assert trash.purge_expired(PLANNED + RETENTION) == {"regions": 1, "plants": 1}
     assert not RetrospectiveUnit.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_single_plant_purge_erases_private_official_rows_and_public_collection_continues_until_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    assert collect_official_schedule(mapping.pk, TODAY) is not None
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert trash.purge_expired(NOW + RETENTION)["plants"] == 1
+    assert not OfficialScheduleSnapshot.objects.exists()
+    assert dispatch_epias(register_actors(StubBroker()), now=NOW + RETENTION) == 1
+    assert apps.get_model("metering", "OfficialEdition").objects.filter(product="plan").count() == 1

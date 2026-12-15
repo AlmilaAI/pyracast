@@ -36,7 +36,13 @@ from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import (
+    OfficialScheduleJob,
+    OfficialScheduleSnapshot,
+    PlantCodeProposal,
+)
+from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import (
@@ -55,7 +61,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantRegimeEvidence
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
-from pyracast.trash import purge_expired, trash_region
+from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, USERNAME
@@ -64,7 +70,9 @@ from tests.support.metering import FixtureClient
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
+from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.openapi import components, document
+from tests.support.plant_operations import make_plant
 from tests.support.route_requests import concrete, walk_routes
 from tests.support.weather_loads import Clock, WeatherScenario
 from tests.support.weather_loads import weather as weather
@@ -1449,3 +1457,30 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_two_workspaces_share_catalogues_unit_editions_and_isolate_failures_and_purges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, left = make_plant(monkeypatch, label="first")
+    second, right = make_plant(monkeypatch, label="second")
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    a, b = manual_mapping(first, left), manual_mapping(second, right)
+    enqueue_official_schedule_jobs(NOW)
+    for index, mapping in enumerate((a, b)):
+        job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+        at = NOW + timedelta(minutes=index)
+        assert run_official_schedule_job(job.pk, now=at)
+    assert provider.requests == [TODAY]
+    assert len(provider.calls) == 3
+    saved = OfficialScheduleSnapshot.objects.get(mapping=a)
+    assert OfficialScheduleSnapshot.objects.get(mapping=b).retrieved_at >= NOW + timedelta(
+        minutes=1
+    )
+    trash_region(Member(second.member), second.tenant.pk, second.region.pk)
+    assert purge_expired(NOW + RETENTION)["plants"] == 1
+    assert OfficialScheduleSnapshot.objects.get().pk == saved.pk
+    trash_region(Member(first.member), first.tenant.pk, first.region.pk)
+    assert purge_expired(NOW + RETENTION)["plants"] == 1
+    assert not OfficialScheduleSnapshot.objects.exists()
