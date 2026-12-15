@@ -1907,3 +1907,47 @@ test("a viewer sees the current location without coordinate editors", async ({
     await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
     await expect(page.getByLabel("Longitude (°)")).toHaveCount(0);
 });
+
+test("registration names the workspace and refreshes a failed restore offer", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let failed = false;
+    const row = binned(15, "Old plant", "2026-11-10T12:00:00Z");
+    await page.route("**/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...row,
+                    ...(failed
+                        ? {
+                              purge_after: "2027-02-08T12:00:00Z",
+                              restore_blocker: "location_already_exists",
+                          }
+                        : {}),
+                },
+                { ...row, id: 16, latitude: 42 },
+            ]),
+        }),
+    );
+    await page.route("**/regions/15/restore/", (route) => {
+        failed = true;
+        return route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Try again."),
+        });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page
+        .getByRole("group")
+        .filter({ hasText: "Old plant" })
+        .last();
+    await expect(offer).toContainText("Sunfield Energy (#1)");
+    await expect(offer).toContainText("Old plant (#15)");
+    await expect(offer).toContainText(/Permanent deletion:.*2026/);
+    await offer.getByRole("button", { name: /Restore/ }).click();
+    await expect(offer).toContainText(/Permanent deletion:.*2027/);
+    await expect(offer).toContainText(/another plant|another location/i);
+    await expect(offer.getByRole("button", { name: /Restore/ })).toHaveCount(0);
+});

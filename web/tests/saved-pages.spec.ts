@@ -2786,3 +2786,45 @@ test.describe("the in-memory saved database", () => {
         expect(order).toEqual(["A", "B aborted", "C", "D"]);
     });
 });
+
+test("a saved forecast names the workspace and its measured history", async () => {
+    for (const language of ["en", "tr"]) {
+        const date = "2026-11-11";
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({
+                holder: holder({ language }),
+                days: [
+                    forecastDay(date, {
+                        assumed_state: {
+                            panels_mwp: 90,
+                            whole_plant: true,
+                            stations_in_service: null,
+                            station_count: null,
+                            since: null,
+                        },
+                        forecast_basis: {
+                            panel_capacity_mwp: 90,
+                            limit_mw: 70,
+                            limit_kind: "inverter_capacity",
+                            measurement_basis: "ac_generation",
+                            history_from: "2025-01-01",
+                            history_through: "2026-10-31",
+                            meter_days: 28,
+                            simulated: false,
+                            configuration_assumed: null,
+                        },
+                    }),
+                ],
+            }),
+        );
+        expect(body).toContain("Solar Co (#3) · #5");
+        expect(body).toContain(
+            language === "en" ? "Inverter capacity" : "İnverter gücü",
+        );
+        expect(body).toContain(
+            language === "en" ? "28 measured days" : "28 ölçümlü gün",
+        );
+        expect(body.match(/90(?:\s|&nbsp;)*MWp/g)).toHaveLength(1);
+    }
+});

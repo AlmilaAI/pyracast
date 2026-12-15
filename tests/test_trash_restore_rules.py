@@ -266,3 +266,18 @@ def test_a_delivery_trashed_while_transmitting_waits_for_its_late_outcome(
     delivery.refresh_from_db()
     assert (delivery.status, delivery.last_error) == (status, error)
     assert (delivery.lease_token, delivery.lease_expires_at) == (None, None)
+
+
+def test_restore_ignores_an_equal_location_in_another_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, _ = make_plant(monkeypatch, label="first")
+    b, _ = make_plant(monkeypatch, label="second")
+    access = Member(a.member)
+    trash.trash_region(access, a.tenant.pk, a.region.pk)
+    Region.objects.filter(pk=b.region.pk).update(
+        latitude=a.region.latitude, longitude=a.region.longitude
+    )
+    restored = trash.restore_region(access, a.tenant.pk, a.region.pk)
+    assert restored.deleted_at is None
+    assert Region.objects.active().filter(pk=b.region.pk).exists()

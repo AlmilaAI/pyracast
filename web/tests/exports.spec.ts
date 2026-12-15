@@ -788,3 +788,78 @@ test("an unlicensed plant exports scaled kWh, kW, kWp and kW AC headers and valu
         '"Doğu: array",36.9,30.7,"Europe/Istanbul",800,700,600,"Inverter output","Fixed","2025-10-01",',
     ]);
 });
+
+test("both forecast downloads distinguish equal and unsafe names across languages", async () => {
+    const vectors: string[][] = JSON.parse(
+        await readFile(
+            "../tests/fixtures/report_identity_vectors.json",
+            "utf8",
+        ),
+    );
+    const { retrospectiveExport } = await import("../src/lib/exports");
+    const { retrospectiveForecast } = await import("./support/forecast-series");
+    for (const [index, vector] of vectors.entries()) {
+        const key = index + 1;
+        const ref = {
+            ...plant,
+            tenantId: key,
+            workspaceName: vector[0]!,
+            regionId: key + 20,
+            name: vector[1]!,
+        };
+        const stem = `pyracast-w${key}-${vector[2]}-p${key + 20}-${vector[3]}`;
+        const forecast_basis = {
+            panel_capacity_mwp: 90,
+            limit_mw: 70,
+            limit_kind: "export_limit" as const,
+            measurement_basis: "net_export" as const,
+            history_from: "2025-01-01",
+            history_through: "2026-10-31",
+            meter_days: 28,
+            simulated: false,
+            configuration_assumed: null,
+        };
+        const live = forecastExport(
+            ref,
+            { date: methodDate, forecast_basis },
+            [forecastRow],
+            { file: "generation", scenario: null },
+        );
+        expect(live.filename).toBe(`${stem}-${methodDate}-generation.csv`);
+        const past = retrospectiveExport(
+            ref,
+            retrospectiveDate,
+            retrospectiveForecast(retrospectiveDate, 60).retrospective
+                .intervals,
+            "model-forecast",
+            { ...forecast_basis, simulated: true, configuration_assumed: true },
+        );
+        expect(past.filename).toBe(
+            `${stem}-${retrospectiveDate}-model-forecast.csv`,
+        );
+        for (const file of [live, past]) {
+            for (const language of ["en", "tr"] as const) {
+                const csv = written(file, language);
+                expect(csv.startsWith("\ufeff")).toBe(true);
+                const [head, values] = Papa.parse<string[]>(csv).data;
+                expect(head).toContain(
+                    language === "tr" ? "Çalışma alanı" : "Workspace",
+                );
+                expect(head).toContain(
+                    language === "tr" ? "Güç sınırı (MW)" : "Power limit (MW)",
+                );
+                expect(values).toEqual(
+                    expect.arrayContaining([
+                        "90",
+                        "70",
+                        "28",
+                        "2025-01-01",
+                        "2026-10-31",
+                    ]),
+                );
+                if (ref.workspaceName === "=1+1")
+                    expect(values).toContain(`'=1+1 (#${key})`);
+            }
+        }
+    }
+});

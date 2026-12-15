@@ -541,3 +541,74 @@ def test_a_half_cent_rounds_up_in_the_mail_as_the_file_displays_it(
     summary = book.worksheets[0]
     assert [summary.cell(11, column).value for column in (3, 4)] == [24.125, 30.125]
     assert {summary.cell(11, column).number_format for column in (3, 4)} == {"#,##0.00"}
+
+
+def test_each_report_names_its_workspace_and_preserves_the_days_assumptions() -> None:
+    from typing import Any
+
+    for language, limit in [
+        ("en", "Grid export limit"),
+        ("tr", "Şebekeye veriş s\u0131n\u0131r\u0131"),
+    ]:
+        for kind in ("complete", "incomplete", "stale", "stopped", "absent"):
+            source = context(
+                empty() if kind == "absent" else payload(missing=kind == "incomplete"),
+                payload(total=0) if kind == "stopped" else None,
+                today=empty() if kind == "absent" else payload(),
+                status="estimated",
+            )
+            source.update(
+                tenant_id=3,
+                region_id=9,
+                workspace_name="=Delta\u202e",
+                plant_name="=Ova" + "Ş" * 40,
+            )
+            days = cast(list[dict[str, Any]], source["days"])
+            for index, day in enumerate(days):
+                day["assumed_state"] = (
+                    None
+                    if kind == "absent"
+                    else dict(
+                        stations_in_service=None,
+                        station_count=None,
+                        panels_mwp=100 if index else 48,
+                        whole_plant=bool(index),
+                        since=None,
+                    )
+                )
+                day["forecast_basis"] = (
+                    None
+                    if kind == "absent"
+                    else dict(
+                        panel_capacity_mwp=100 if index else 90,
+                        limit_mw=76 if index else 70,
+                        limit_kind="export_limit",
+                        measurement_basis="net_export",
+                        history_from="2026-01-01",
+                        history_through="2026-11-12",
+                        meter_days=23,
+                        simulated=False,
+                        configuration_assumed=None,
+                    )
+                )
+            result = rendered(source, language, stale=kind == "stale")
+            assert result["subject"].endswith(" · =Delta (#3/#9)")
+            assert result["subject"].startswith("=Ova" + "Ş" * 23 + "…: ")
+            for part in ("body", "html"):
+                assert "=Delta (#3)" in result[part]
+                assert "Ş (#9)" in result[part]
+                assert "\u202e" not in result[part]
+            if kind == "absent":
+                assert "attachment_name" not in result
+                continue
+            assert (
+                result["attachment_name"]
+                == "pyracast-w3-delta-p9-ova" + "s" * 21 + "-2026-11-16.xlsx"
+            )
+            for text in [result["body"], workbook_text(result)]:
+                normalized = text.replace("\xa0", " ")
+                assert normalized.count("100 MWp") == 1
+                assert "48 MWp" in normalized
+                assert "90 MWp" in normalized
+                assert f"{limit}: 76 MW" in normalized
+                assert f"{limit}: 70 MW" in normalized

@@ -528,8 +528,8 @@ CASES: dict[str, Case] = {
     ),
     "trash_retention_expired": Case(
         400,
-        "The 30-day restore period has ended.",
-        "30 günlük geri yükleme süresi doldu.",
+        "The restore period has ended.",
+        "Geri yükleme süresi doldu.",
         domain("DomainError", "trash_retention_expired"),
     ),
     "date_out_of_range": Case(

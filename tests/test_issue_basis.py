@@ -1,0 +1,78 @@
+from datetime import time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.method_forecasts.inputs import meter_window, recorded_call
+from tests.support.domain import NOW
+from tests.support.invariants import stored_again
+from tests.support.method_issues import enrol_capacity
+from tests.support.series_reads import SeriesReads, days_by_date, local_day
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_forecast_basis_uses_the_issue_window_after_corrections(series_reads: SeriesReads) -> None:
+    read = series_reads
+    issued = read.issue(1)
+    partial = read.issue(2, partial=True)
+    historical = read.retrospective(-3, time(8, 50))
+    stored_again(
+        historical, diagnostics={"configuration_assumed": True, "method": {"meter_days": 23}}
+    )
+    assert read.forecast(-2)["forecast_basis"] is None
+    for offset, row in [(1, issued), (2, partial), (-3, historical)]:
+        answer = read.forecast(offset)
+        if offset < 0:
+            assert answer["forecast_basis"] is None
+            answer = answer["retrospective"]
+            assert "assumed_state" in answer
+        call = recorded_call(row)
+        assert (call.meter_known_by is not None) == (offset < 0)
+        window = meter_window(call.site, call.meter_known_by)
+        zone = ZoneInfo(call.site.plant.timezone)
+        through = min(
+            row.target_date - timedelta(days=METER_LAG_DAYS),
+            (window.end - timedelta(seconds=1)).astimezone(zone).date(),
+        )
+        assert answer["forecast_basis"] == {
+            "panel_capacity_mwp": 92,
+            "limit_mw": 76,
+            "limit_kind": "export_limit",
+            "measurement_basis": "net_export",
+            "simulated": offset < 0,
+            "configuration_assumed": True if offset < 0 else None,
+            "history_from": window.start.astimezone(zone).date().isoformat(),
+            "history_through": through.isoformat(),
+            "meter_days": 23 if offset < 0 else None,
+        }
+    before = read.forecast(1)["forecast_basis"]
+    enrol_capacity(read.plant, read.system.admin, NOW)
+    read.meter(-2)
+    assert read.forecast(1)["forecast_basis"] == before
+    with CaptureQueriesContext(connection) as queries:
+        days = days_by_date(read)
+    assert len(queries) <= 39
+    assert days[local_day(1).isoformat()]["forecast_basis"] == before
+
+
+def test_forecast_basis_omits_absent_history_and_isolates_bad_evidence(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    row = series_reads.issue(1)
+    stored_again(row, inputs={}, diagnostics={})
+    basis = series_reads.forecast(1)["forecast_basis"]
+    assert basis["history_from"] is basis["history_through"] is basis["meter_days"] is None
+    assert basis["panel_capacity_mwp"] == 92
+    assert "forecast_read_fault" not in caplog.text
+    assert row.payloads
+    row.payloads["60"]["configuration"]["dc_capacity_mw"] = 999
+    stored_again(row)
+    result = series_reads.forecast(1)
+    assert result["result"]
+    assert result["forecast_basis"] is None
+    assert "forecast_basis" in caplog.text

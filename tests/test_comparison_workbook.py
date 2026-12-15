@@ -695,3 +695,68 @@ def test_workbook_applies_comparison_request_validation(
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_request"
     assert "Content-Disposition" not in response.headers
+
+
+@pytest.mark.django_db(transaction=True)
+def test_comparison_identifies_the_workspace_and_each_selected_issue(
+    series_reads: SeriesReads,
+) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    read = series_reads
+    tenant = read.system.tenant
+    tenant.name = "=Delta\u202e"
+    tenant.save(update_fields=["name"])
+    read.plant.name = "=1+1 Çam\x01"
+    read.plant.save(update_fields=["name"])
+    first, last = local_day(-2), local_day(-1)
+    read.retrospective(-2, time(8, 50))
+    read.meter(-2)
+    plan = company_plan(read, -1, {12: 18}, priced=True)
+    read.issue(-1, issued_at=plan.decision_at, power_mw=10)
+    read.meter(-1, 8)
+    retrospective_plan_issue(read, -1, time(8, 50))
+    query = dict(
+        start_date=str(first), end_date=str(last), plan_mode="historical", plan_source="company"
+    )
+    with CaptureQueriesContext(connection) as queries:
+        data = read.read("performance", **query)
+    assert data["workspace_name"] == tenant.name
+    assert data["tenant_id"] == tenant.pk
+    assert data["region_id"] == read.plant.region_id
+    assert (
+        sum(
+            'FROM "plants_methodissue"' in q["sql"] and 'AS "pinned_rows"' in q["sql"]
+            for q in queries
+        )
+        == 1
+    )
+    day = data["days"][1]
+    assert not day["forecast_basis"]["simulated"]
+    assert day["plan_comparison"]["forecast_basis"]["configuration_assumed"]
+    for language, title, kind, model, limit in [
+        ("en", "Forecast basis", "comparison", "Model forecast", "Power limit (MW)"),
+        ("tr", "Tahmin temeli", "karsilastirma", "Model tahmini", "Güç s\u0131n\u0131r\u0131 (MW)"),
+    ]:
+        response = read.client.get(
+            read.path("performance/export"), query, headers={"Accept-Language": language}
+        )
+        stem = f"pyracast-w{tenant.pk}-delta-p{read.plant.region_id}-1-1-cam"
+        assert (
+            response["Content-Disposition"]
+            == f'attachment; filename="{stem}-{first}-{last}-{kind}.xlsx"'
+        )
+        book = load_workbook(BytesIO(response.content))
+        sheet = book.worksheets[-1]
+        assert sheet.title == title
+        assert sheet["B1"].value == f"=Delta (#{tenant.pk})"
+        assert sheet["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
+        assert sheet["B1"].data_type == sheet["B2"].data_type == "s"
+        assert sheet["B1"].value in str(book.properties.title)
+        assert sheet["B2"].value in str(book.properties.title)
+        assert sheet["F7"].value == limit
+        assert sheet.tables["ForecastBasis"].ref == "A7:K10"
+        assert sheet["D8"].value == model
+        assert str(sheet["D10"].value).startswith(model + " (")
+        assert sheet["F10"].value == 76

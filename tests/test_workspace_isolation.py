@@ -1449,3 +1449,150 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.models import (
+        Membership,
+        OutboundMail,
+        OutboundMailKind,
+        WorkspaceAdminChange,
+    )
+    from pyracast.notifications.scheduler import enqueue_due
+    from pyracast.regions.models import AuditEvent
+    from tests.support.notification_groups import group
+    from tests.support.notifications import SLOT
+    from tests.support.plant_operations import make_plant
+
+    a, plant = make_plant(monkeypatch, label="first")
+    b, _ = make_plant(monkeypatch, label="second")
+    a.member.email = "common@example.com"
+    a.member.save(update_fields=["email"])
+    Membership.objects.create(tenant=b.tenant, user=a.member)
+    identity = Applicant(a.member, a.tenant, Client(), plant)
+    expected = set()
+    for system in (a, b):
+        change = WorkspaceAdminChange.objects.create(
+            tenant=system.tenant, actor=a.admin, administrator=system.member
+        )
+        event = AuditEvent.objects.filter(region=system.region).latest("pk")
+        deadline = NOW + timedelta(days=2)
+        invitation = WorkspaceInvitation.objects.create(
+            tenant=system.tenant,
+            email="new@example.com",
+            created_by=system.member,
+            expires_at=deadline,
+        )
+        for kind, subject in [
+            (OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED, change),
+            (OutboundMailKind.WORKSPACE_ADMIN_RELEASED, change),
+            (OutboundMailKind.PURGE_WARNING, system.region),
+            (OutboundMailKind.PLANT_APPROVED, event),
+            (OutboundMailKind.PLANT_REJECTED, event),
+            (OutboundMailKind.PLANT_SUSPENDED, event),
+            (OutboundMailKind.WORKSPACE_INVITATION, None),
+            (OutboundMailKind.PASSWORD_CHANGED, None),
+        ]:
+            invited = kind == OutboundMailKind.WORKSPACE_INVITATION
+            intent = OutboundMail.objects.create(
+                kind=kind,
+                recipient=invitation.email if invited else a.member.email,
+                language="en",
+                created_at=NOW,
+                available_at=NOW,
+                expires_at=deadline,
+                invitation=invitation if invited else None,
+                context={"subject_id": str(subject.pk)} if subject else {},
+            )
+            if system is a and (subject or invited):
+                expected.add(intent.pk)
+    group(a, ["other@example.com"])
+    enqueue_due(SLOT)
+    NotificationDelivery.objects.filter(schedule__region=a.region).update(
+        prepared_message={"format": "plain", "body": "No forecast", "subject": "Unavailable"}
+    )
+    canonical = comparison_for(identity, a.admin)
+    assert {row["tenant_id"] for row in canonical.rows[Membership]} == {a.tenant.pk}
+    assert set(canonical.ranks[OutboundMail]) == expected
+    for intent_row in canonical.rows[OutboundMail]:
+        canonical._embedded(OutboundMail, intent_row)
+    [plain] = canonical.rows[NotificationDelivery]
+    canonical._embedded(NotificationDelivery, plain)
+    assert plain["prepared_message"]["body"] == "No forecast"
+
+
+def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts import support
+    from pyracast.accounts.models import Membership, SupportClosing, WorkspaceRole
+    from tests.support.method_issues import FACTS, enrol_capacity, enroll, neutral_plant
+    from tests.support.series_reads import ROWS, SeriesReads, company_plan, local_day
+    from tests.support.support_visits import operator_in_visit, support_headers
+
+    client = Client()
+    reads = []
+    for label, rows in [("north", ROWS), ("south", FACTS)]:
+        system, plant = neutral_plant(monkeypatch, label=label)
+        system.tenant.name = "Delta"
+        system.tenant.save(update_fields=["name"])
+        plant.name = "Ova"
+        plant.save(update_fields=["name"])
+        facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=rows)
+        read = SeriesReads(system, plant, facts, client)
+        plan = company_plan(read, -1, {12: 18}, priced=True)
+        read.issue(-1, issued_at=plan.decision_at, power_mw=10)
+        read.meter(-1, 8)
+        reads.append(read)
+    a, b = reads
+    member = a.system.member
+    other = Membership.objects.create(tenant=b.system.tenant, user=member)
+    client.force_login(member)
+    day = local_day(-1).isoformat()
+    query = {"start_date": day, "end_date": day, "plan_mode": "live", "plan_source": "company"}
+    for read, limit in [(a, 76), (b, 70)]:
+        answer = read.read("performance", **query)
+        assert answer["workspace_name"] == "Delta"
+        result = answer["days"][0]
+        assert result["forecast_basis"]["limit_mw"] == limit
+        assert (result["plan_comparison"]["hours"][0]["savings"] is not None) == (read is a)
+        download = client.get(read.path("performance/export"), query)
+        tenant = read.system.tenant.pk
+        site = read.plant.region_id
+        assert f"w{tenant}-delta-p{site}-ova" in download["Content-Disposition"]
+        sheet = load_workbook(BytesIO(download.content)).worksheets[-1]
+        assert sheet["B1"].value == f"Delta (#{tenant})"
+        assert sheet["B2"].value == f"Ova (#{site})"
+        assert sheet["F8"].value == limit
+    for region_id in (a.plant.region_id, b.plant.region_id):
+        mixed = (
+            f"/api/tenants/{a.system.tenant.pk}/regions/{region_id}/"
+            f"plants/{b.plant.pk}/performance/export/"
+        )
+        refusal = client.get(mixed, query)
+        assert refusal.status_code == 404
+        assert "Content-Disposition" not in refusal
+    before = b.forecast(-1)
+    enrol_capacity(a.plant, a.system.admin, NOW)
+    a.meter(-2)
+    assert b.forecast(-1) == before
+    Membership.objects.filter(user=member, tenant=a.system.tenant).update(role=WorkspaceRole.VIEWER)
+    assert (
+        a.read("performance", **query)["days"][0]["plan_comparison"]["hours"][0]["savings"] is None
+    )
+    other.delete()
+    assert client.get(b.path("performance/export"), query).status_code == 403
+    operator, visit = operator_in_visit(a.system.tenant)
+    headers = support_headers(operator, visit)
+    assert operator.get(a.path("performance/export"), query, headers=headers).status_code == 200
+    support.close(visit, SupportClosing.LEFT)
+    for response in (
+        operator.get(a.path("performance/export"), query, headers=headers),
+        operator.delete(
+            f"/api/tenants/{a.system.tenant.pk}/regions/{a.plant.region_id}/", headers=headers
+        ),
+    ):
+        assert response.status_code == 403
+        assert response.json()["code"] == "support_ended"

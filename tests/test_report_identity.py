@@ -1,0 +1,32 @@
+import json
+from datetime import date
+from pathlib import Path
+
+from django.utils import translation
+
+from pyracast.notifications.formats import file_name
+from pyracast.plants.comparison_workbook import ComparisonWorkbookData, comparison_filename
+
+
+def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
+    day = date(2026, 11, 16)
+    vectors = Path(__file__).parent / "fixtures" / "report_identity_vectors.json"
+    for key, (workspace, plant, ws, site) in enumerate(json.loads(vectors.read_text()), 1):
+        stem = f"pyracast-w{key}-{ws}-p{key + 20}-{site}"
+        data = ComparisonWorkbookData(
+            tenant_id=key,
+            workspace_name=workspace,
+            region_id=key + 20,
+            plant_name=plant,
+            timezone="UTC",
+            start_date=day,
+            end_date=day,
+            days=[],
+        )
+        with translation.override("en"):
+            assert comparison_filename(data) == f"{stem}-{day}-{day}-comparison.xlsx"
+        from pyracast.plants.report_identity import ReportIdentity, export_stem
+
+        identity = ReportIdentity(key, workspace, key + 20, plant)
+        assert export_stem(identity) == stem
+        assert file_name(identity, day, "09:15") == f"{stem}-{day}-0915.xlsx"

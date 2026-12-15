@@ -183,3 +183,43 @@ def test_live_plant_byte_check_detects_number_format_drift(
             mail=ForecastMail(footer="Footer", plant_url=PLANT_URL),
         )
     assert base64.b64decode(rendered["attachment_base64"]) != expected_xlsx
+
+
+@pytest.mark.django_db(transaction=True)
+def test_prepared_messages_keep_their_original_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.notifications.mail import build_message
+    from tests.support.notification_report_data import report_delivery
+
+    _, _, delivery = report_delivery(monkeypatch)
+    for kind in ("plain", "xlsx"):
+        payload = {"format": kind, "subject": "Old subject", "body": "Old body"}
+        if kind == "xlsx":
+            payload.update(
+                html="<p>Old</p>", attachment_name="original.xlsx", attachment_base64="YWJj"
+            )
+        delivery.prepared_message = payload
+        message = build_message(delivery)
+        assert (message.subject, message.body) == ("Old subject", "Old body")
+        if kind == "xlsx":
+            assert message.alternatives[0][0] == "<p>Old</p>"
+            assert message.attachments[0][:2] == ("original.xlsx", b"abc")
+        else:
+            assert not message.attachments
+            assert not message.alternatives
+
+
+@pytest.mark.django_db(transaction=True)
+def test_plain_forecast_failure_names_the_workspace_and_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.notifications.reminder_notice import reminder_footer, unavailable_text
+    from tests.support.notification_report_data import report_delivery
+
+    system, plant, delivery = report_delivery(monkeypatch)
+    for language in ("en", "tr"):
+        with translation.override(language):
+            subject, body = unavailable_text(delivery)
+            assert f"(#{system.tenant.pk}/#{system.region.pk})" in subject
+            assert f"{system.tenant.name} (#{system.tenant.pk})" in body
+            assert f"{plant.name} (#{system.region.pk})" in body
+            assert body.endswith(reminder_footer(delivery))

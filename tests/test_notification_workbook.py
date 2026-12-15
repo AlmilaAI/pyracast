@@ -556,3 +556,19 @@ def test_a_single_day_has_one_block() -> None:
     ]
     assert sheet.max_row == 18
     assert [_fill(sheet, row) for row in (10, 16, 17, 18)] == [WHITE] * 4
+
+
+def test_the_report_title_keeps_both_identifiers_and_literal_names() -> None:
+    day = _day(date(2026, 10, 26))
+    report = _report(day, replace(day, day=date(2026, 10, 27)))
+    assert report.tenant_id > 0
+    source = replace(report, plant_name="=1+1 Çam\x01", workspace_name="Delta\u202e")
+    for language in ("en", "tr"):
+        book = _book(source, language)
+        sheet = book.worksheets[0]
+        heading = f"=1+1 Çam (#{source.region_id}) · Delta (#{source.tenant_id})"
+        assert sheet["A1"].value == heading
+        assert heading in str(book.properties.title)
+        assert all(
+            cell.data_type == "s" for row in sheet for cell in row if isinstance(cell.value, str)
+        )
