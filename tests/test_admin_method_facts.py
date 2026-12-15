@@ -28,6 +28,7 @@ from pyracast.plants.capacity import (
 from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region
 from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
@@ -714,3 +715,85 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
         altitude_label: f"845 \u00b7 {admin2_corrected}",
         history_label: f"{migrated_history_text} \u00b7 {admin1_set}",
     }
+
+
+@pytest.mark.parametrize(
+    ("language", "waiting", "pending", "altitude"),
+    [
+        (
+            "en",
+            "Waiting for weather data.",
+            "Weather data ready; recording forecast details.",
+            "Altitude (m)",
+        ),
+        (
+            "tr",
+            "Hava verileri bekleniyor.",
+            "Hava verileri haz\u0131r; tahmin bilgileri kaydedilecek.",
+            "Rak\u0131m (m)",
+        ),
+    ],
+    ids=["en", "tr"],
+)
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+def test_console_distinguishes_held_weather_from_recorded_details(
+    language: str, waiting: str, pending: str, altitude: str
+) -> None:
+    system, plant = approved_plant()
+    client, _ = verified_admin()
+    path = f"/admin/plants/{plant.region_id}/"
+
+    def review() -> str:
+        page = client.get(path, HTTP_ACCEPT_LANGUAGE=language)
+        assert page.status_code == 200
+        html = page.content.decode()
+        assert ACTION not in html
+        assert _forecast_detail_entries(html) == {}
+        return html
+
+    html = review()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert pending not in html
+    seed_hosted_run(
+        model="gfs_global",
+        kind="fixed_24h",
+        first_hour=NOW.replace(hour=0, minute=0),
+        hour_count=24,
+        latitude=40,
+        longitude=29,
+        mode="paid",
+        cell_latitude=40,
+        cell_longitude=29,
+        elevation_m=810,
+        ghi=[None] * 24,
+        dni=[None] * 24,
+        dhi=[None] * 24,
+        temperature_2m=[None] * 24,
+        wind_speed_10m=[3] * 24,
+        request={},
+        fetched_at=NOW - timedelta(hours=2),
+        sha256="b" * 64,
+    )
+    html = review()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert pending not in html
+    _seed_cell_run(40, 29, 812)
+    html = review()
+    assert f'<p class="row-meta">{pending}</p>' in html
+    assert waiting not in html
+    assert "<dd>812" not in html
+    facts(plant, system.admin)
+    move(system)
+    hosted_altitude(680, NOW, "paid")
+    page = client.get(path, HTTP_ACCEPT_LANGUAGE=language)
+    html = page.content.decode()
+    assert f'<p class="row-meta">{pending}</p>' in html
+    assert _forecast_detail_entries(html)[altitude] == waiting
+    assert float(page.context["facts_form"]["altitude_m"].value()) == 680
+
+    _, berlin = approved_plant(label="berlin")
+    path = f"/admin/plants/{berlin.region_id}/"
+    Region.objects.filter(pk=berlin.region_id).update(timezone="Europe/Berlin")
+    html = client.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert waiting not in html
+    assert pending not in html
