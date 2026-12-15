@@ -112,12 +112,6 @@ msgstr "%(member)s artık çalışma alanı yöneticisi."
 msgid "%(member)s was removed from the workspace."
 msgstr "%(member)s çalışma alanından çıkarıldı."
 
-msgid "%(model)s: grid cell changed on the run of %(run)s UTC"
-msgstr "%(model)s: %(run)s UTC yayınında ızgara hücresi değişti"
-
-msgid "%(model)s: height changed on the run of %(run)s UTC"
-msgstr "%(model)s: %(run)s UTC yayınında rakım değişti"
-
 msgid "%(model)s: unreadable at the morning update of %(day)s"
 msgstr "%(model)s: %(day)s sabah güncellemesinde okunamadı"
 
@@ -295,8 +289,14 @@ msgstr "Gelişmiş seçenekler"
 msgid "Advanced reference settings"
 msgstr "Gelişmiş referans ayarları"
 
+msgid "After"
+msgstr "Sonra"
+
 msgid "After this, your authenticator app and recovery codes no longer work."
 msgstr "Bundan sonra doğrulama uygulamanız ve kurtarma kodlarınız çalışmaz."
+
+msgid "All"
+msgstr "Tümü"
 
 msgid "All operations"
 msgstr "Tüm işlemler"
@@ -467,6 +467,9 @@ msgstr "Otomatik"
 msgid "Automatic verification"
 msgstr "Otomatik doğrulama"
 
+msgid "Availability"
+msgstr "Kullanılabilirlik"
+
 msgid "Available days"
 msgstr "Verisi olan günler"
 
@@ -508,6 +511,9 @@ msgstr "Geri takip"
 
 msgid "Based on revision"
 msgstr "Esas alınan revizyon"
+
+msgid "Before"
+msgstr "Önce"
 
 msgid "Below zero"
 msgstr "Sıfırın altında"
@@ -593,6 +599,9 @@ msgstr "Kurulu güç satırı"
 
 msgid "Catalog date"
 msgstr "Katalog tarihi"
+
+msgid "Cause unknown; reviewed"
+msgstr "Nedeni bilinmiyor; incelendi"
 
 msgid "Change requests"
 msgstr "Değişiklik talepleri"
@@ -946,6 +955,9 @@ msgstr "İşlem gereken bağlantılar"
 msgid "Consumers"
 msgstr "Tüketiciler"
 
+msgid "Contract"
+msgstr "Sözleşme"
+
 msgid "Corrected by %(actor)s on %(date)s"
 msgstr "%(date)s tarihinde %(actor)s tarafından düzeltildi"
 
@@ -977,11 +989,21 @@ msgstr "Çalışma alanı oluştur"
 msgid "Current"
 msgstr "Güncel"
 
+msgid ""
+"Current active approved plants at this rounded weather point. This does not "
+"prove past forecast consumption."
+msgstr ""
+"Bu yuvarlanmış hava noktasındaki mevcut etkin onaylı santraller. Geçmiş "
+"tahmin kullanımını kanıtlamaz."
+
 msgid "Current limit"
 msgstr "Güncel sınır"
 
 msgid "Current location:"
 msgstr "Güncel konum:"
+
+msgid "Currently matching active approved plants"
+msgstr "Şu an eşleşen etkin onaylı santraller"
 
 msgid "Customers see an incomplete or paused result until you act."
 msgstr ""
@@ -1056,6 +1078,9 @@ msgstr "Montajı açıklayın (bir cümle)"
 msgid "Details"
 msgstr "Ayrıntılar"
 
+msgid "Detected"
+msgstr "Saptandı"
+
 msgid "Direction (° from north)"
 msgstr "Yön (kuzeyden °)"
 
@@ -1073,6 +1098,12 @@ msgstr "Zamanlayıcı sorunları"
 
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
+
+msgid "Distinct open series"
+msgstr "Etkilenen açık seri"
+
+msgid "Distinct reviewed series"
+msgstr "İncelenen seri"
 
 msgid "Done"
 msgstr "Tamamlandı"
@@ -1230,6 +1261,11 @@ msgstr "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonlandırın."
 msgid "End the active support visit before inspecting code holders."
 msgstr ""
 "Kod tutucularını incelemeden önce etkin destek ziyaretini sonlandırın."
+
+msgid "End the active support visit before reviewing weather grid changes."
+msgstr ""
+"Hava ızgarası değişikliklerini incelemeden önce aktif destek ziyaretini "
+"bitirin."
 
 msgid "Energy (MWh)"
 msgstr "Enerji (MWh)"
@@ -1436,6 +1472,9 @@ msgstr "Başarısız üretim verisi toplama işleri"
 msgid "Fetch missing days"
 msgstr "Eksik günleri getir"
 
+msgid "Fetched"
+msgstr "Alındı"
+
 msgid "File interpretation options"
 msgstr "Eksik dosya bilgileri"
 
@@ -1447,6 +1486,9 @@ msgstr "Dosyanın saat dilimi"
 
 msgid "File time zone, only for timestamps without an offset"
 msgstr "Dosyanın saat dilimi (dosyada belirtilmemişse)"
+
+msgid "Filter"
+msgstr "Filtrele"
 
 msgid "Filter plants"
 msgstr "Santralleri filtrele"
@@ -1638,6 +1680,15 @@ msgstr "Geçmiş günler için üretim tahmini"
 msgid "Generation type"
 msgstr "Üretim türü"
 
+msgid "Grid cell"
+msgstr "Izgara hücresi"
+
+msgid "Grid cell and height"
+msgstr "Izgara hücresi ve rakım"
+
+msgid "Grid change review recorded."
+msgstr "Izgara değişikliği incelemesi kaydedildi."
+
 msgid "Grid export limit"
 msgstr "Şebekeye veriş sınırı"
 
@@ -1703,6 +1754,9 @@ msgstr "Geçmiş veriler eksik"
 
 msgid "History window closed"
 msgstr "Geçmiş veri toplama aralığı kapandı"
+
+msgid "Hourly source unknown"
+msgstr "Saatlik kaynak bilinmiyor"
 
 msgid ""
 "I verified a horizontal reference and matching power and capacity "
@@ -1862,6 +1916,9 @@ msgstr "Anahtar reddedildi"
 msgid "Key revision"
 msgstr "Anahtar revizyonu"
 
+msgid "Kind"
+msgstr "Tür"
+
 msgid "Language"
 msgstr "Dil"
 
@@ -1931,6 +1988,9 @@ msgstr "Ayrıldı"
 
 msgid "Left today"
 msgstr "Bugün kalan"
+
+msgid "Legacy (before receipt tracking)"
+msgstr "Eski kayıt (teslim zamanı öncesi)"
 
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
@@ -2049,6 +2109,9 @@ msgstr "Sağlayıcı hesabını yönet"
 msgid "Manually verified mapping"
 msgstr "Operatör tarafından doğrulanan eşleme"
 
+msgid "Mark occurrence reviewed"
+msgstr "Kaydı incelendi olarak işaretle"
+
 msgid "Market catalog plant ID"
 msgstr "Piyasa kataloğu santral kimliği"
 
@@ -2142,6 +2205,15 @@ msgstr "Eksik mesaj kuyrukları"
 
 msgid "Mixed statuses in one hour"
 msgstr "Bir saatte farklı durumlar"
+
+msgid "Mode"
+msgstr "Mod"
+
+msgid "Model"
+msgstr "Model"
+
+msgid "Model domains"
+msgstr "Model alanları"
 
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
@@ -2240,6 +2312,9 @@ msgstr "Hayır"
 msgid "No active EPİAŞ connection."
 msgstr "Etkin EPİAŞ bağlantısı yok."
 
+msgid "No active approved plants currently use this weather point."
+msgstr "Bu hava noktasını kullanan etkin onaylı santral yok."
+
 msgid "No calibration runs match this view."
 msgstr "Bu görünüme uyan kalibrasyon çalışması yok."
 
@@ -2295,6 +2370,9 @@ msgid ""
 msgstr ""
 "%(date)s için inverter istasyonu sayısı girilmemiş. Önce Kurulu güç bölümüne"
 " girin."
+
+msgid "No open weather grid changes."
+msgstr "Açık hava ızgarası değişikliği yok."
 
 msgid "No other plant holds this EIC code."
 msgstr "Bu EIC kodunu tutan başka santral yok."
@@ -2397,6 +2475,9 @@ msgstr "Teknik bilgi yok"
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
+
+msgid "No weather grid changes match these filters."
+msgstr "Bu filtrelere uyan hava ızgarası değişikliği yok."
 
 msgid "No workspace administrator"
 msgstr "Çalışma alanı yöneticisi yok"
@@ -2550,12 +2631,19 @@ msgstr ""
 msgid "Open"
 msgstr "Aç"
 
+msgctxt "grid status"
+msgid "Open"
+msgstr "Açık"
+
 msgctxt "support ending"
 msgid "Open"
 msgstr "Açık"
 
 msgid "Open EPİAŞ settings"
 msgstr "EPİAŞ ayarlarını aç"
+
+msgid "Open occurrences"
+msgstr "Açık kayıt"
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
@@ -2568,6 +2656,9 @@ msgstr "Yükleme sınırını incelemek için santrali açın."
 
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
+
+msgid "Open weather grid review"
+msgstr "Hava ızgarası incelemesini aç"
 
 msgid "Operations"
 msgstr "İşlemler"
@@ -2626,6 +2717,9 @@ msgstr ""
 
 msgid "Outcome"
 msgstr "Sonuç"
+
+msgid "Outcomes need review"
+msgstr "İncelenmesi gereken kayıtlar"
 
 msgid "Overview"
 msgstr "Genel bakış"
@@ -2692,6 +2786,9 @@ msgstr "Bekliyor"
 
 msgid "Pending invitations to their addresses expire."
 msgstr "Adreslerine gönderilmiş bekleyen davetlerin süresi dolar."
+
+msgid "Pending publication"
+msgstr "Yayın bekleniyor"
 
 msgid "Period"
 msgstr "Dönem"
@@ -2979,6 +3076,9 @@ msgstr "Kodu öner"
 msgid "Protect the console with a passkey."
 msgstr "Konsolu bir geçiş anahtarıyla koruyun."
 
+msgid "Provenance"
+msgstr "Kaynak özeti"
+
 msgid "Provider access denied"
 msgstr "Sağlayıcı erişimi reddetti"
 
@@ -3017,6 +3117,9 @@ msgstr "Sağlayıcı beklemesinin sonu:"
 
 msgid "Provider failure"
 msgstr "Sağlayıcı hatası"
+
+msgid "Provider grid or elevation update reviewed"
+msgstr "Sağlayıcı ızgara veya rakım değişikliği incelendi"
 
 msgid "Provider invalid response"
 msgstr "Sağlayıcı geçersiz yanıt verdi"
@@ -3157,6 +3260,9 @@ msgstr "Müşteriye gösterilen gerekçe"
 msgid "Reasons"
 msgstr "Nedenler"
 
+msgid "Received"
+msgstr "Teslim alındı"
+
 msgid "Received %(received)s of %(total)s day since %(first)s."
 msgid_plural "Received %(received)s of %(total)s days since %(first)s."
 msgstr[0] ""
@@ -3169,9 +3275,6 @@ msgstr "Son etkinlikler"
 
 msgid "Recent outcomes"
 msgstr "Son sonuçlar"
-
-msgid "Recent outcomes need review"
-msgstr "Son kayıtları inceleyin"
 
 msgid "Recipient addresses cannot exceed %(limit)s characters."
 msgstr "Alıcı adresleri %(limit)s karakteri aşamaz."
@@ -3191,6 +3294,9 @@ msgstr "Alıcılar bilinmiyor"
 
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"
+
+msgid "Record review"
+msgstr "İncelemeyi kaydet"
 
 msgid ""
 "Record the authorization permitting this account to be used by this service."
@@ -3321,6 +3427,9 @@ msgctxt "calculation row"
 msgid "Replaced"
 msgstr "Yenilendi"
 
+msgid "Reported height"
+msgstr "Bildirilen rakım"
+
 msgid "Reported production"
 msgstr "Bildirilen üretim"
 
@@ -3336,6 +3445,9 @@ msgstr "Talep onaylandı"
 
 msgid "Request attempts"
 msgstr "İstek denemeleri"
+
+msgid "Request point"
+msgstr "İstek noktası"
 
 msgid "Request rejected"
 msgstr "Talep reddedildi"
@@ -3406,6 +3518,9 @@ msgstr "Yeniden deneme süresi doldu"
 msgid "Return to visit"
 msgstr "Ziyarete dön"
 
+msgid "Returned cell"
+msgstr "Dönen hücre"
+
 msgid "Review"
 msgstr "İncele"
 
@@ -3431,6 +3546,11 @@ msgstr "Kalibrasyonları incele"
 msgid "Review collections"
 msgstr "Veri toplama kayıtlarını aç"
 
+msgid "Review confirmed grid-cell and elevation changes by weather series."
+msgstr ""
+"Hava serilerine göre doğrulanan ızgara hücresi ve rakım değişikliklerini "
+"inceleyin."
+
 msgid "Review dispatcher"
 msgstr "Zamanlayıcı durumunu aç"
 
@@ -3443,6 +3563,9 @@ msgstr ""
 
 msgid "Review forecast emails"
 msgstr "Tahmin e-postası kayıtlarını aç"
+
+msgid "Review grid changes"
+msgstr "Izgara değişikliklerini incele"
 
 msgid "Review mapping"
 msgstr "Eşleşmeyi incele"
@@ -3464,6 +3587,9 @@ msgstr "İnceleme sırası"
 
 msgid "Review queues"
 msgstr "Kuyrukları incele"
+
+msgid "Review reason"
+msgstr "İnceleme nedeni"
 
 msgid "Review saved forecast coverage; missing intervals are not zero."
 msgstr "Kayıtlı tahmin kapsamını inceleyin; eksik aralıklar sıfır değildir."
@@ -3535,6 +3661,18 @@ msgstr ""
 msgid "Review the request"
 msgstr "Talebi incele"
 
+msgid "Reviewed"
+msgstr "İncelendi"
+
+msgid "Reviewed at"
+msgstr "İnceleme zamanı"
+
+msgid "Reviewed by"
+msgstr "İnceleyen"
+
+msgid "Reviewed occurrences"
+msgstr "İncelenen kayıt"
+
 msgid "Revision"
 msgstr "Revizyon"
 
@@ -3555,6 +3693,9 @@ msgstr "Dönüş sınırı (°)"
 
 msgid "Row"
 msgstr "Satır"
+
+msgid "Run time"
+msgstr "Yayın zamanı"
 
 msgid "Running"
 msgstr "Çalışıyor"
@@ -3651,6 +3792,9 @@ msgstr ""
 msgid "Select a file no larger than 7 MiB."
 msgstr "En fazla 7 MiB boyutunda bir dosya seçin."
 
+msgid "Select a review reason."
+msgstr "Bir inceleme nedeni seçin."
+
 msgid "Select an account"
 msgstr "Bir hesap seçin"
 
@@ -3680,6 +3824,9 @@ msgstr "Gönderildi"
 
 msgid "Sent for approval again by the customer"
 msgstr "Müşterinin yeniden onaya gönderdiği zaman"
+
+msgid "Series history checked; continuing"
+msgstr "Seri geçmişi incelendi; devam ediliyor"
 
 msgid "Service health"
 msgstr "Hizmet sağlığı"
@@ -3752,6 +3899,9 @@ msgstr "Oturum açan kullanıcı:"
 
 msgid "Signed out"
 msgstr "Oturum kapatıldı"
+
+msgid "Single domain"
+msgstr "Tek alan"
 
 msgid "Single-axis tracking"
 msgstr "Tek eksenli takip"
@@ -3902,6 +4052,9 @@ msgstr "Başarılı"
 
 msgid "Superseded"
 msgstr "Yerini yenisi aldı"
+
+msgid "Support"
+msgstr "Destek"
 
 msgid "Support visit"
 msgstr "Destek ziyareti"
@@ -4436,11 +4589,11 @@ msgid "The weather service can be tried again."
 msgstr "Hava servisine yeniden erişim denenebilir."
 
 msgid ""
-"The weather service changed the grid cell or height it uses for these "
-"plants' locations. Stored data stays as it is and forecasts continue."
+"The weather service changed the grid cell or reported height for a weather "
+"series. Open occurrences stay visible until reviewed."
 msgstr ""
-"Hava servisi bu santrallerin konumları için kullandığı ızgara hücresini veya"
-" rakımı değiştirdi. Kayıtlı veri olduğu gibi kalır, tahminler sürer."
+"Hava servisi bir hava serisinin ızgara hücresini veya bildirdiği rakımı "
+"değiştirdi. Açık kayıtlar incelenene kadar görünür kalır."
 
 msgid "The weather service is not responding"
 msgstr "Hava servisi yanıt vermiyor"
@@ -4661,6 +4814,11 @@ msgid ""
 msgstr ""
 "Bu ayın çağrı sınırına ulaşıldı. Yükleme %(date)s itibarıyla başlayabilir."
 
+msgid ""
+"This occurrence was already reviewed or its evidence no longer matches the "
+"page."
+msgstr "Bu kayıt zaten incelenmiş veya kanıtları sayfayla eşleşmiyor."
+
 msgid "This outage is no longer ongoing."
 msgstr "Bu kesinti artık devam etmiyor."
 
@@ -4781,6 +4939,9 @@ msgstr "UEVÇB kimliği"
 
 msgid "UEVÇB ID or EIC"
 msgstr "UEVÇB kimliği veya EIC kodu"
+
+msgid "UTC cycle"
+msgstr "UTC döngüsü"
 
 msgid "Uncertain"
 msgstr "Belirsiz"
@@ -4922,6 +5083,9 @@ msgstr "Arşivlenmiş günü yeniden doğrula"
 msgid "Verifying the EPİAŞ connection."
 msgstr "EPİAŞ bağlantısı doğrulanıyor."
 
+msgid "Version"
+msgstr "Sürüm"
+
 msgid "View all"
 msgstr "Tümünü gör"
 
@@ -4976,6 +5140,12 @@ msgstr "Hava verisi okunamadı"
 
 msgid "Weather grid cell or height changed"
 msgstr "Hava ızgara hücresi veya rakımı değişti"
+
+msgid "Weather grid changes"
+msgstr "Hava ızgarası değişiklikleri"
+
+msgid "Weather grid review"
+msgstr "Hava ızgarası incelemesi"
 
 msgid "Weather history"
 msgstr "Hava geçmişi"

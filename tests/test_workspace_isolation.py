@@ -1070,7 +1070,7 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
-def _twin(history: str) -> dict[str, Any]:
+def _twin(history: str, *, finish_review: bool = False) -> dict[str, Any]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
@@ -1087,13 +1087,28 @@ def _twin(history: str) -> dict[str, Any]:
             held_weather(OLDER_START, MORNING.date() + timedelta(days=4))
         else:
             held_weather()
+        if finish_review:
+            from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
+
+            WeatherGridDisposition.objects.create(
+                change=WeatherGridChange.objects.get(disposition__isnull=True),
+                actor=User.objects.get(username="grid-operator"),
+                reason="cause_unknown",
+                reviewed_at=clock.now,
+            )
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
         assert {table for table, _ in observations} >= {
             "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
             "hosted_weather_weatherlivefeedback",
+            "hosted_weather_weathergridchange",
+            "hosted_weather_weathergriddisposition",
         }
+        assert sum(t == "hosted_weather_weathergridchange" for t, _ in observations) == 2
+        assert sum(
+            t == "hosted_weather_weathergriddisposition" for t, _ in observations
+        ) == 1 + int(finish_review)
         assert observations
         assert observation_digests() == observations
         assert not weather_calls
@@ -1449,3 +1464,46 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    solo_run: Callable[[], dict[str, Any]],
+) -> None:
+    from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
+    from tests.support.workspace_isolation import rows_as_json
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    expected = solo_run()
+    actual = _twin("former", finish_review=True)
+    for key in expected.keys() - {"observations"}:
+        assert actual[key] == expected[key], key
+    assert expected["observations"].items() < actual["observations"].items()
+    assert len(actual["observations"]) == len(expected["observations"]) + 1
+    assert WeatherGridChange.objects.count() == WeatherGridDisposition.objects.count() == 2
+    customer = json.dumps(actual["responses"], default=str)
+    assert not any(
+        word in customer
+        for word in (
+            "grid_change",
+            "history_checked",
+            "cause_unknown",
+            "icon_global",
+            "grid-operator",
+            "weather-grid",
+            "contract_sha256",
+            "provenance_sha256",
+        )
+    )
+    plant = Plant.objects.get()
+    member = User.objects.get(username="North")
+    private = (plant.name, member.email)
+    trash_region(Member(member), plant.region.tenant_id, plant.region_id)
+    assert purge_expired(timezone.now() + timedelta(days=31)) == {"regions": 1, "plants": 1}
+    assert not Plant.objects.exists()
+    assert observation_digests() == actual["observations"]
+    retained = json.dumps(rows_as_json(frozenset(actual["observations"])), default=str)
+    assert not any(value in retained for value in private)

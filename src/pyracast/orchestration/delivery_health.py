@@ -7,8 +7,8 @@ from functools import reduce
 from operator import or_
 from typing import Any, Literal
 
-from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value, When
-from django.db.models.functions import Coalesce, Greatest, Least
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce, Greatest, JSONObject, Least
 from django.db.models.lookups import LessThan
 
 from pyracast.accounts.models import OutboundMail, OutboundMailStatus
@@ -32,7 +32,7 @@ from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.metering.status import regions_with_changed_market_responses
-from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
@@ -63,7 +63,7 @@ from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
 from pyracast.plants.layout import LAYOUT_REFUSALS
-from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
+from pyracast.plants.models import CalibrationRun, CalibrationStatus, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
 logger = logging.getLogger(__name__)
@@ -74,7 +74,9 @@ RECENT_WINDOW = timedelta(days=1)
 STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
-type Scope = Literal["plants", "collections", "deliveries", "mail", "metering", "calibrations"]
+type Scope = Literal[
+    "grid", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
+]
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,7 @@ def _plants() -> QuerySet[Region]:
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
+    "grid": grid_change_queryset,
     "plants": _plants,
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
@@ -256,11 +259,8 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         "weather_grid_cell_changed",
-        "plants",
-        lambda window: Q(
-            Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
-            Exists(grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude"))),
-        ),
+        "grid",
+        lambda _: open_grid_change_condition(),
         alarm=False,
     ),
     Check(
@@ -460,27 +460,30 @@ def listed(item: Check, window: Window) -> QuerySet[Any]:
 
 
 def _counts(window: Window) -> dict[str, int]:
-    counts: dict[str, int] = {}
+    # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
+    # independent of other scopes while reading them in one statement.
+    scopes = []
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
-        counts |= (
+        totals = {
+            item.key: Count(
+                f"{ACCOUNT}id" if item.per_account else "pk",
+                distinct=item.per_account,
+                filter=condition,
+            )
+            for item, condition in conditions.items()
+        }
+        scopes.append(
             table()
             .filter(reduce(or_, conditions.values()))
-            .annotate(
-                **{
-                    f"matched_{item.key}": Case(
-                        When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))
-                    )
-                    for item, condition in conditions.items()
-                }
-            )
-            .aggregate(
-                **{
-                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
-                    for item in conditions
-                }
-            )
+            .order_by()
+            .values(scope=Value(scope))
+            .annotate(totals=JSONObject(**totals))
+            .values_list("totals", flat=True)
         )
+    counts: dict[str, int] = {}
+    for row in scopes[0].union(*scopes[1:], all=True):
+        counts.update(row)
     return {item.key: counts[item.key] for item in CHECKS}
 
 

@@ -16,6 +16,27 @@ if TYPE_CHECKING:
     from .models import HostedRun
 
 CONTRACT_VERSION = 1
+CONTRACT_META_KEYS = frozenset(
+    {
+        "contract_version",
+        "processing_generation",
+        "mode",
+        "product",
+        "model",
+        "applicable_domains",
+        "endpoint",
+        "host",
+        "path",
+        "kind",
+        "lead_days",
+        "hour_count",
+        "requested_variables",
+        "stored_variables",
+        "units",
+        "time_semantics",
+        "elevation_treatment",
+    }
+)
 PROCESSING_GENERATION = "openmeteo_hourly_v1"
 VALUE_ARRAYS = ("ghi", "dni", "dhi", "temperature_2m", "wind_speed_10m")
 

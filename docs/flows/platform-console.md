@@ -19,6 +19,17 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - The overview, plant list and operations pages only read, without provider or mail calls; their counts
   come from the [health report](delivery-health-check.md).
 
+## Weather grid review
+- Operations links to `/admin/weather-grid/` even when all changes have been reviewed. Counts distinguish
+  occurrences from distinct series. The detail page compares the two stored versions. Its plant links
+  show current matches at the rounded request point, which cannot establish past use.
+- Each occurrence stays open until a platform administrator records a reason against that exact pair.
+  The disposition, actor and time are permanent. During a support visit all sessions of that operator
+  lose read and write access to these pages.
+- Run `pyracast inspect_weather_grid_changes --json` to inspect retained transitions without making
+  requests. Date filters apply to the later initialisation in UTC. Current neighbours can differ from
+  recorded pairs after a late insert. The archive cannot establish upstream reconstruction.
+
 ## Changing settings and workspaces
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
 - Creating or renaming a workspace, changing a platform limit and retrying a weather-history load write the

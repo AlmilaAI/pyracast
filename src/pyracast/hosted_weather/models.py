@@ -1,9 +1,11 @@
 from typing import ClassVar
 
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.functions import Cast, Mod
 from django.db.models.lookups import Exact, IContains
+from django.utils.translation import gettext_lazy as _
 
 from pyracast.db import choices_check, lease_check
 from pyracast.openmeteo.access import Mode
@@ -224,6 +226,52 @@ class HostedRunAvailability(models.Model):
         HostedRun, primary_key=True, on_delete=models.DO_NOTHING, related_name="availability"
     )
     available_at = models.DateTimeField(db_index=True)
+
+
+class WeatherGridDispositionReason(models.TextChoices):
+    PROVIDER_GRID_UPDATE = "provider_grid_update", _("Provider grid or elevation update reviewed")
+    HISTORY_CHECKED = "history_checked", _("Series history checked; continuing")
+    CAUSE_UNKNOWN = "cause_unknown", _("Cause unknown; reviewed")
+
+
+class WeatherGridChange(models.Model):
+    before = models.ForeignKey(
+        HostedRunEvidence, on_delete=models.PROTECT, related_name="grid_changes_before"
+    )
+    after = models.ForeignKey(
+        HostedRunEvidence, on_delete=models.PROTECT, related_name="grid_changes_after"
+    )
+    detected_at = models.DateTimeField()
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=("before", "after"), name="weathergridchange_pair_uniq"),
+            models.CheckConstraint(
+                condition=~models.Q(before=models.F("after")), name="weathergridchange_distinct_chk"
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=("-detected_at", "-id"), name="weathergridchange_det_idx")
+        ]
+
+
+class WeatherGridDisposition(models.Model):
+    change = models.OneToOneField(
+        WeatherGridChange, primary_key=True, on_delete=models.PROTECT, related_name="disposition"
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="weather_grid_dispositions"
+    )
+    reason = models.CharField(max_length=32, choices=WeatherGridDispositionReason.choices)
+    reviewed_at = models.DateTimeField()
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            choices_check("reason", WeatherGridDispositionReason)
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=("reviewed_at",), name="weathergriddisposition_at_idx")
+        ]
 
 
 SUBSCRIPTION_MONTHLY_CALLS = 5_000_000

@@ -10,6 +10,7 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.db import connection, models
 from django.db.models import QuerySet
 from dramatiq import Message
@@ -27,6 +28,8 @@ from pyracast.hosted_weather.models import (
     HostedRunEvidence,
     HostedRunRecheck,
     WeatherAcquisitionConflict,
+    WeatherGridChange,
+    WeatherGridDisposition,
     WeatherLiveFeedback,
     WeatherPurchaseAttempt,
 )
@@ -491,6 +494,8 @@ OBSERVATIONS = (
     HostedRunAvailability,
     WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
+    WeatherGridChange,
+    WeatherGridDisposition,
     WeatherLiveFeedback,
 )
 
@@ -502,6 +507,13 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
         for field in model._meta.concrete_fields:
             if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
+            elif model is WeatherGridChange and field.name in {"before", "after"}:
+                assert field.related_model is HostedRunEvidence
+            elif model is WeatherGridDisposition and field.name == "change":
+                assert field.related_model is WeatherGridChange
+            elif model is WeatherGridDisposition and field.name == "actor":
+                assert field.related_model is User
+                continue
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
                     HostedRunRecheck if field.name == "item" else HostedRun

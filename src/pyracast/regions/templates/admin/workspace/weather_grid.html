@@ -1,0 +1,75 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_operations' %}">{% translate "Operations" %}</a>{% endblock %}
+{% block lead %}{% if not refusal %}<p class="lead">{% translate "Review confirmed grid-cell and elevation changes by weather series." %}</p>{% endif %}{% endblock %}
+{% block content %}
+{% if refusal %}
+  <p class="notice notice--warning" role="alert">{{ refusal }}</p>
+{% else %}
+  <ul class="stats">
+    <li><span class="stat stat--focus"><span class="stat-value">{{ summary.open_occurrences }}</span><span class="stat-label">{% translate "Open occurrences" %}</span></span></li>
+    <li><span class="stat"><span class="stat-value">{{ summary.open_series }}</span><span class="stat-label">{% translate "Distinct open series" %}</span></span></li>
+    <li><span class="stat"><span class="stat-value">{{ summary.reviewed_occurrences }}</span><span class="stat-label">{% translate "Reviewed occurrences" %}</span></span></li>
+    <li><span class="stat"><span class="stat-value">{{ summary.reviewed_series }}</span><span class="stat-label">{% translate "Distinct reviewed series" %}</span></span></li>
+  </ul>
+  <section class="panel">
+    <nav class="filters-actions" aria-label="{% translate 'Status' %}">
+      <a class="btn {% if status == 'open' %}btn--primary{% else %}btn--quiet{% endif %}"{% if status == 'open' %} aria-current="page"{% endif %} href="{% querystring status='open' page=None %}">{% translate "Open" context "grid status" %}</a>
+      <a class="btn {% if status == 'reviewed' %}btn--primary{% else %}btn--quiet{% endif %}"{% if status == 'reviewed' %} aria-current="page"{% endif %} href="{% querystring status='reviewed' page=None %}">{% translate "Reviewed" %}</a>
+      <a class="btn {% if status == 'all' %}btn--primary{% else %}btn--quiet{% endif %}"{% if status == 'all' %} aria-current="page"{% endif %} href="{% querystring status='all' page=None %}">{% translate "All" %}</a>
+    </nav>
+    <details class="disclosure"{% if model or mode or kind %} open{% endif %}>
+      <summary>{% translate "Filter" %}</summary>
+      <form method="get" class="form" role="search">
+        <input type="hidden" name="status" value="{{ status }}">
+        <div class="filters">
+          <div class="field"><label for="model">{% translate "Model" %}</label>
+            <select id="model" name="model"><option value="">{% translate "All" %}</option>
+              {% for value in filters.model %}<option{% if model == value %} selected{% endif %}>{{ value }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field"><label for="mode">{% translate "Mode" %}</label>
+            <select id="mode" name="mode"><option value="">{% translate "All" %}</option>
+              {% for value in filters.mode %}<option{% if mode == value %} selected{% endif %}>{{ value }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field"><label for="kind">{% translate "Kind" %}</label>
+            <select id="kind" name="kind"><option value="">{% translate "All" %}</option>
+              {% for value in filters.kind %}<option{% if kind == value %} selected{% endif %}>{{ value }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="filters-actions">
+          <button type="submit" class="btn btn--quiet">{% translate "Filter" %}</button>
+          {% if mode or model or kind %}<a class="text-link" href="?status={{ status }}">{% translate "Clear" %}</a>{% endif %}
+        </div>
+      </form>
+    </details>
+  </section>
+  {% for change in page.items %}
+    <article class="panel">
+      <div class="panel-head">
+        <h2><a class="text-link" href="{% url 'admin:workspace_weather_grid_change' change.id %}">#{{ change.id|unlocalize }} · {{ change.model }} · {% include "admin/workspace/weather_grid_kind.html" %}</a></h2>
+        {% if change.disposition %}<span class="badge badge--healthy">{% translate "Reviewed" %}</span>{% else %}<span class="badge badge--needs-attention">{% translate "Open" context "grid status" %}</span>{% endif %}
+      </div>
+      <p class="row-meta">{% translate "Request point" %} {{ change.latitude|unlocalize }}, {{ change.longitude|unlocalize }} · {{ change.mode }} · {{ change.kind }} · {{ change.utc_cycle|stringformat:"02d" }}:00 UTC</p>
+      <dl class="facts">
+        <div><dt>{% translate "Before" %}</dt><dd>{{ change.before.cell_latitude|unlocalize }}, {{ change.before.cell_longitude|unlocalize }} · {{ change.before.elevation_m|unlocalize }} m</dd><dd class="row-meta">{{ change.before.first_hour|date:"j M Y, H:i" }} UTC · v{{ change.before.version }}</dd></div>
+        <div><dt>{% translate "After" %}</dt><dd>{{ change.after.cell_latitude|unlocalize }}, {{ change.after.cell_longitude|unlocalize }} · {{ change.after.elevation_m|unlocalize }} m</dd><dd class="row-meta">{{ change.after.first_hour|date:"j M Y, H:i" }} UTC · v{{ change.after.version }}</dd></div>
+        <div class="facts-wide"><dt>{% translate "Detected" %}</dt><dd>{{ change.detected_at|date:"j M Y, H:i:s" }} UTC</dd></div>
+      </dl>
+    </article>
+  {% empty %}
+    <p class="empty">{% if status == "open" and not model and not mode and not kind %}{% translate "No open weather grid changes." %}{% else %}{% translate "No weather grid changes match these filters." %}{% endif %}</p>
+  {% endfor %}
+  {% if page.pages > 1 %}
+    <nav class="pagination">
+      {% if page.number > 1 %}<a rel="prev" class="btn btn--quiet" href="{% querystring page=page.number|add:'-1' %}">{% translate "Previous" %}</a>{% endif %}
+      <span>{% blocktranslate with number=page.number total=page.pages %}Page {{ number }} of {{ total }}{% endblocktranslate %}</span>
+      {% if page.number < page.pages %}<a rel="next" class="btn btn--quiet" href="{% querystring page=page.number|add:'1' %}">{% translate "Next" %}</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endif %}
+{% endblock %}

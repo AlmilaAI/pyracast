@@ -50,6 +50,8 @@ from pyracast.hosted_weather.models import (
     HostedRunEvidence,
     HostedRunRecheck,
     WeatherAcquisitionConflict,
+    WeatherGridChange,
+    WeatherGridDisposition,
     WeatherLiveFeedback,
     WeatherPurchaseAttempt,
 )
@@ -2521,6 +2523,8 @@ def observation_digests() -> dict[tuple[str, str], str]:
             HostedRunAvailability,
             WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
+            WeatherGridChange,
+            WeatherGridDisposition,
             WeatherLiveFeedback,
         )
     }

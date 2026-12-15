@@ -1118,6 +1118,10 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
         nonlocal locks
         if connection.connection.info.transaction_status is TransactionStatus.IDLE:
             locks = []
+        if "pg_advisory_xact_lock(" in sql and params and params[0] == 0x50595747:
+            assert locks
+            assert locks[-1] in (3, 4)
+            locks.append(4)
         if (
             "FOR UPDATE" in sql
             and (table := re.search(r'FROM "(\w+)"', sql))
@@ -1165,7 +1169,7 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
         (1, 2, 3),
         (2, 3),
         (1, 2),
-        (3,),
+        (3, 4),
     }
 
 
@@ -1183,7 +1187,7 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
     with weather_lock_order() as transactions:
         morning.cycle(REFERENCE)
     assert morning.received
-    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3,)}
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3, 4)}
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")

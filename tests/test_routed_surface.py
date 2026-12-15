@@ -135,6 +135,8 @@ CONSOLE_ROUTES = sorted(
         "admin/login/",
         "admin/logout/",
         "admin/operations/",
+        "admin/weather-grid/",
+        "admin/weather-grid/<int:change_id>/",
         "admin/passkeys/",
         "admin/passkeys/<int:authenticator_id>/removal/",
         "admin/passkeys/new/",

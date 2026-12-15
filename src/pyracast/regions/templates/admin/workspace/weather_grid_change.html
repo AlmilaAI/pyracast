@@ -1,0 +1,85 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }} #{{ change.id|unlocalize }}{% endblock %}
+{% block heading %}{% include "admin/workspace/weather_grid_kind.html" %} · #{{ change.id|unlocalize }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_weather_grid' %}{% if change.disposition %}?status=reviewed{% endif %}">{% translate "Weather grid changes" %}</a>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Detected" %} {{ change.detected_at|date:"j M Y, H:i:s" }} UTC</p>{% endblock %}
+{% block content %}
+  {% if error %}<p class="notice notice--warning" role="alert">{{ error }}</p>{% endif %}
+  <section class="panel">
+    <div class="panel-head">
+      <h2>{{ change.model }} · {{ change.kind }} · {{ change.mode }}</h2>
+      {% if change.disposition %}<span class="badge badge--healthy">{% translate "Reviewed" %}</span>{% else %}<span class="badge badge--needs-attention">{% translate "Open" context "grid status" %}</span>{% endif %}
+    </div>
+    <dl class="facts">
+      <div><dt>{% translate "Request point" %}</dt><dd>{{ change.latitude|unlocalize }}, {{ change.longitude|unlocalize }}</dd></div>
+      <div><dt>{% translate "UTC cycle" %}</dt><dd>{{ change.utc_cycle|stringformat:"02d" }}:00</dd></div>
+      <div class="facts-wide"><dt>{% translate "Contract" %} v{{ change.contract_version }}</dt><dd class="code">{{ change.contract_sha256 }}</dd></div>
+    </dl>
+  </section>
+  <div class="outcome-columns">
+    {% for title, run in observations %}
+      <section class="panel">
+        <div class="panel-head"><h2>{{ title }}</h2><span class="code">#{{ run.run_id|unlocalize }}</span></div>
+        <dl class="facts">
+          <div><dt>{% translate "Returned cell" %}</dt><dd>{{ run.cell_latitude|unlocalize }}, {{ run.cell_longitude|unlocalize }}</dd></div>
+          <div><dt>{% translate "Reported height" %}</dt><dd>{{ run.elevation_m|unlocalize }} m</dd></div>
+          <div><dt>{% translate "Run time" %}</dt><dd>{{ run.first_hour|date:"j M Y, H:i" }} UTC</dd></div>
+          <div><dt>{% translate "Version" %}</dt><dd>{{ run.version }}</dd></div>
+          <div class="facts-wide"><dt>{% translate "Fetched" %}</dt><dd>{{ run.fetched_at|date:"j M Y, H:i:s" }} UTC</dd></div>
+          <div class="facts-wide"><dt>{% translate "Received" %}</dt><dd>{% if run.legacy %}{% translate "Legacy (before receipt tracking)" %}{% else %}{{ run.received_at|date:"j M Y, H:i:s" }} UTC{% endif %}</dd></div>
+          <div class="facts-wide"><dt>{% translate "Availability" %}</dt><dd>{% if run.available_at %}{{ run.available_at|date:"j M Y, H:i:s" }} UTC{% else %}{% translate "Pending publication" %}{% endif %}</dd></div>
+          <div class="facts-wide"><dt>{% translate "Model domains" %}</dt><dd>{{ run.domain_count }} · {% if run.hourly_attribution == "single_domain" %}{% translate "Single domain" %}{% elif run.hourly_attribution %}{% translate "Hourly source unknown" %}{% else %}—{% endif %}</dd>
+            {% for instant in run.observed_runs %}<dd>{{ instant|date:"j M Y, H:i:s" }} UTC</dd>{% endfor %}
+          </div>
+          <div class="facts-wide"><dt>{% translate "Provenance" %}</dt><dd class="code">{{ run.provenance_sha256 }}</dd></div>
+        </dl>
+      </section>
+    {% endfor %}
+  </div>
+  <section class="panel">
+    {% if change.disposition %}
+      <div class="panel-head"><h2>{% translate "Reviewed" %}</h2></div>
+      <dl class="facts">
+        <div><dt>{% translate "Reviewed by" %}</dt><dd>{{ change.disposition.actor_label }}</dd></div>
+        <div><dt>{% translate "Reviewed at" %}</dt><dd>{{ change.disposition.reviewed_at|date:"j M Y, H:i:s" }} UTC</dd></div>
+        <div class="facts-wide"><dt>{% translate "Review reason" %}</dt><dd>{{ change.disposition.reason_label }}</dd></div>
+      </dl>
+    {% else %}
+      <div class="panel-head"><h2>{% translate "Record review" %}</h2></div>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="expected_before_run_id" value="{{ change.before.run_id|unlocalize }}">
+        <input type="hidden" name="expected_after_run_id" value="{{ change.after.run_id|unlocalize }}">
+        <div class="field" role="radiogroup" aria-labelledby="review-reason">
+          <strong id="review-reason">{% translate "Review reason" %}</strong>
+          {% for value, label in reasons %}
+            <label><input type="radio" name="reason" value="{{ value }}" required> {{ label }}</label>
+          {% endfor %}
+        </div>
+        <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Mark occurrence reviewed" %}</button></div>
+      </form>
+    {% endif %}
+  </section>
+  <section id="plants" class="panel">
+    <div class="panel-head"><h2>{% translate "Currently matching active approved plants" %} ({{ detail.matching_plant_count }})</h2></div>
+    <p class="row-meta">{% translate "Current active approved plants at this rounded weather point. This does not prove past forecast consumption." %}</p>
+    <ul class="rows">
+      {% for plant in detail.plants.items %}
+        <li class="row"><div class="row-main">
+          <a class="row-title" href="{% url 'admin:workspace_plant' plant.region_id %}">{{ plant.plant_name }}</a>
+          <p class="row-meta">{{ plant.workspace_name }} · {{ plant.region_name }}</p>
+        </div></li>
+      {% empty %}<li class="empty">{% translate "No active approved plants currently use this weather point." %}</li>{% endfor %}
+    </ul>
+    {% with page=detail.plants %}
+      {% if page.pages > 1 %}
+        <nav class="pagination" aria-label="{% translate 'Plant pages' %}">
+          {% if page.number > 1 %}<a class="btn btn--quiet" rel="prev" href="?plants_page={{ page.number|add:'-1' }}#plants">{% translate "Previous" %}</a>{% endif %}
+          <span>{% blocktranslate with number=page.number total=page.pages %}Page {{ number }} of {{ total }}{% endblocktranslate %}</span>
+          {% if page.number < page.pages %}<a class="btn btn--quiet" rel="next" href="?plants_page={{ page.number|add:'1' }}#plants">{% translate "Next" %}</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% endwith %}
+  </section>
+{% endblock %}

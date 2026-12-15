@@ -10,6 +10,7 @@ from pyracast.openmeteo.series import HOUR, HourWindow, Model, ModelSeries, Poin
 
 from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256, evidence_values
 from .coordination import Clock
+from .grid_changes import lock_grid_series
 from .models import (
     RUN_UNIQUE,
     AttemptOutcome,
@@ -137,6 +138,18 @@ def _retain(attempt: WeatherPurchaseAttempt, row: HostedRun, kind: ConflictKind)
 
 
 def admit_answer(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -> bool | None:
+    # A rollback to the retry savepoint must not release the series lock.
+    item = attempt.item
+    lock_grid_series(
+        item.latitude,
+        item.longitude,
+        item.mode,
+        CONTRACT_VERSION,
+        item.contract_sha256,
+        item.model,
+        item.kind,
+        item.first_hour,
+    )
     # A direct import can fill the physical slot without owning a purchase.
     retries = 2
     while True:
