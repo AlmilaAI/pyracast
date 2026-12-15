@@ -682,6 +682,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "weatherlivefeedback",
         "hostedrunevidence",
         "hostedrunavailability",
+        "weathergridchange",
+        "weathergriddisposition",
     ):
         rows = after.pop(f"hosted_weather_{table}")
         assert rows == [], table

@@ -10,6 +10,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.hosted_weather.grid_changes import GRID_CHANGE_LOCK_SPACE
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -92,6 +93,13 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
     assert sum('INSERT INTO "hosted_weather_hostedrunavailability"' in q for q in sql) == 4
     assert sum('MAX("hosted_weather_hostedrun"."version")' in q for q in sql) == 0
     assert sum('ORDER BY "hosted_weather_hostedrun"."version" DESC' in q for q in sql) == 4
+    assert sum(f"pg_advisory_xact_lock({GRID_CHANGE_LOCK_SPACE}," in q for q in sql) == 8
+    for direction in ("ASC", "DESC"):
+        neighbours = (
+            f'ORDER BY "hosted_weather_hostedrun"."first_hour" {direction}, '
+            f'"hosted_weather_hostedrun"."version" {direction}'
+        )
+        assert sum(neighbours in q for q in sql) == 4
     assert sum('INSERT INTO "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 4
     assert sum('UPDATE "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 8
     assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 2
