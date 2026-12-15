@@ -42,6 +42,7 @@ from pyracast.plants.measurement_policy import (
 from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
 )
+from pyracast.plants.measurement_policy import uses_scoped_manual_policy
 from pyracast.plants.models import (
     CalibrationRun,
     MeasurementBasis,
@@ -99,6 +100,20 @@ def _json(column: str) -> Func:
     return Func(F(column), function="to_jsonb", output_field=JSONField())
 
 
+def _current_meter_identity() -> Q:
+    return Q(
+        Q(
+            source_kind="realtime_generation",
+            provider_plant__id=_json("connection__provider_plant_id"),
+        )
+        | Q(
+            source_kind="settlement_injection",
+            provider_plant__id=_json("connection__settlement_plant_id"),
+        ),
+        provider_plant__eic=_json("connection__eic"),
+    )
+
+
 def _current_meter_snapshots(
     configurations: Sequence[PlantConfiguration],
     cutoff: datetime,
@@ -118,20 +133,12 @@ def _current_meter_snapshots(
     return query.annotate(
         current_period_start=Coalesce(current_meter_period_start(), F("connection__revision"))
     ).filter(
-        Q(
-            source_kind="realtime_generation",
-            provider_plant__id=_json("connection__provider_plant_id"),
-        )
-        | Q(
-            source_kind="settlement_injection",
-            provider_plant__id=_json("connection__settlement_plant_id"),
-        ),
+        _current_meter_identity(),
         connection__plant_id=net_export[0].plant_id,
         connection__enabled=True,
         job__connection_id=F("connection_id"),
         job__connection_revision__gte=F("current_period_start"),
         job__connection_revision__lte=F("connection__revision"),
-        provider_plant__eic=_json("connection__eic"),
     )
 
 
@@ -222,7 +229,7 @@ def latest_measurement_day(
     zone = ZoneInfo(configuration.timezone)
     run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    if policy == MEASUREMENT_POLICY:
+    if uses_scoped_manual_policy(policy):
         scope = manual_observation_scope(
             configuration.plant_id, configuration.measurement_basis, run
         )
@@ -251,7 +258,7 @@ def latest_measurement_day(
         else None
     )
     if (
-        policy == MEASUREMENT_POLICY
+        uses_scoped_manual_policy(policy)
         and configuration.measurement_basis != MeasurementBasis.NET_EXPORT
     ):
         return manual_day
@@ -420,7 +427,7 @@ def _select_sources(
             ends_at__lte=cutoff,
         ).order_by("starts_at", "id"):
             manual[observation.configuration_id].append(observation)
-    elif policy == MEASUREMENT_POLICY:
+    elif uses_scoped_manual_policy(policy):
         active_run = code_run if code_run is not None else _code_run_at(configurations[-1], cutoff)
         active_basis = configurations[-1].measurement_basis
         selected_manual = select_manual_observations(
@@ -471,7 +478,7 @@ def _select_sources(
                 fallback_manual.append(observation)
     if (
         not configuration_only
-        and policy == MEASUREMENT_POLICY
+        and uses_scoped_manual_policy(policy)
         and configurations[-1].measurement_basis != MeasurementBasis.NET_EXPORT
     ):
         providers: dict[int, tuple[list[Measurement], list[int]]] = {
@@ -913,7 +920,7 @@ def _latest_meter_snapshots(
     else:
         eligible = (
             [row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT]
-            if policy == MEASUREMENT_POLICY
+            if uses_scoped_manual_policy(policy)
             else configurations
         )
         if not eligible:
