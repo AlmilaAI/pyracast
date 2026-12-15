@@ -20,9 +20,9 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   sites and matching returned cells alone confer no access. A multi-domain response carries no claim
   about the domain of individual hours.
 - Immutable runs keep their numerical digests. Separate immutable evidence binds the returned cell,
-  height, receipt and contract to that digest. The first compatible run by availability then ID in the configured mode
-  supplies protected altitude evidence only with valid metadata and a usable daylight hour
-  (any usable hour in polar night).
+  height, receipt and contract to that digest. Altitude comes from the first compatible run in the
+  configured mode, by availability then ID, with valid metadata and a daylight hour holding all
+  required values (any such hour in polar night); it stays protected while referenced.
 - Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
   then records availability no earlier than receipt. Dispatch recovers missing publications.
   An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
