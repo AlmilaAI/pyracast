@@ -1449,3 +1449,25 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    solo_run: Callable[[], dict[str, Any]],
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = solo_run()
+    events = alone["records"]["regions.AuditEvent"]
+    approved = next(row for row in events if row["action"] == "region_approved")
+    assert "market_code" in approved["details"]
+    evidence = approved["details"]["market_code"]
+    assert evidence["proposal_state"] == "accepted"
+    assert evidence["accepted_origin"] == "workspace"
+    assert evidence["code"] == CODE
+    assert evidence["proposal_id"] == alone["records"]["metering.PlantCodeProposal"][0]["id"]
+    together = _twin("open")
+    for key, value in alone.items():
+        assert together[key] == value, key

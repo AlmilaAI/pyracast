@@ -1569,3 +1569,78 @@ test("only Withdraw code gives up a confirmed match", async ({ page }) => {
         },
     ]);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`Settings keeps a single visible code label and a compact input (${language})`, async ({
+        page,
+    }) => {
+        const t = TEXT[language];
+        await setupAdminSettings(page, { language });
+        await page.goto(SETTINGS_URL);
+        const input = page.getByLabel(t.eicLabel, { exact: true });
+        await expect(input).toBeVisible();
+        await expect(
+            page.getByRole("heading", { name: t.panelHeading, exact: true }),
+        ).toHaveAttribute("tabindex", "-1");
+        for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            const field = await input.evaluate((element) => ({
+                label: (
+                    element as HTMLInputElement
+                ).labels?.[0]?.getBoundingClientRect().width,
+                font: getComputedStyle(element).fontFamily,
+                width: element.getBoundingClientRect().width,
+                pageWidth: document.documentElement.scrollWidth,
+            }));
+            expect(field.label).toBeLessThanOrEqual(1);
+            expect(field.font).toContain("monospace");
+            expect(field.width).toBeLessThan(300);
+            expect(field.pageWidth).toBeLessThanOrEqual(width);
+        }
+    });
+
+    test(`Settings reports a refused confirmation and focuses the notice (${language})`, async ({
+        page,
+    }) => {
+        const t = TEXT[language];
+        await setupAdminSettings(page, {
+            language,
+            initialState: codeState("match", undefined, {
+                id: 10,
+                code: CODE_A,
+                registered_name: LONG_NAME,
+                state: "found",
+            }),
+            onPost: () => ({
+                status: 409,
+                json: {
+                    code: "plant_code_changed",
+                    message: t.conflict,
+                    current: codeState("next", undefined, {
+                        state: "needs_review",
+                        id: 11,
+                        code: CODE_A,
+                    }),
+                },
+            }),
+        });
+        await page.goto(SETTINGS_URL);
+        await page
+            .getByRole("button", { name: t.connect, exact: true })
+            .click();
+        await expect(page.getByText(t.conflict, { exact: true })).toBeVisible();
+        const notice = page
+            .getByText(t.conflict, { exact: true })
+            .locator("..");
+        await expect(notice).toContainText(
+            language === "en"
+                ? "The code was not confirmed."
+                : "Kod onaylanmadı.",
+        );
+        await expect(notice).toBeFocused();
+        await page.getByRole("button", { name: t.correctCode }).click();
+        await expect(
+            page.getByLabel(t.eicLabel, { exact: true }),
+        ).toBeFocused();
+    });
+}

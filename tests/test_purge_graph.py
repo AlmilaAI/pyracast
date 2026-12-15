@@ -771,3 +771,41 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     assert trash.purge_expired(PLANNED + RETENTION) == {"regions": 1, "plants": 1}
     assert not RetrospectiveUnit.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_interrupted_purge_removes_private_confirmation_and_approval_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.approval import decide_review
+    from pyracast.regions.models import AuditAction, AuditEvent
+    from tests.support.admin_setup import form_fields, setup_url
+    from tests.support.api import verified_admin
+    from tests.support.meter_periods import attach
+
+    make_plant(monkeypatch, label="retained")
+    system, plant = make_plant(monkeypatch, label="outgoing")
+    meter = attach(monkeypatch, plant, system.admin, NOW)
+    row = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
+    assert row.accepted_eic == meter.eic
+    assert row.offer_registered_name == row.accepted_registered_name == meter.name
+    assert decide_review(system.admin, plant.region_id, "suspend", reason="Check")
+    admin, _ = verified_admin()
+    url = setup_url(system)
+    seen = form_fields(admin.get(url).content, "approve")
+    assert admin.post(url, {**seen, "action": "approve"}).status_code == 302
+    event = AuditEvent.objects.filter(
+        region=system.region, action=AuditAction.REGION_APPROVED
+    ).latest("pk")
+    assert event.details["market_code"]["registered_name"] == row.accepted_registered_name
+    markers = (row.accepted_eic, row.accepted_version, row.offer_registered_name)
+    assert all(marker in _retained_data() for marker in markers)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    due = NOW + RETENTION
+    with monkeypatch.context() as limit:
+        limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+        assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    assert not AuditEvent.objects.filter(pk=event.pk).exists()
+    after = _retained_data()
+    assert all(marker not in after for marker in markers)

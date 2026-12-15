@@ -211,3 +211,52 @@ def test_the_database_refuses_audit_details_that_are_not_an_object(details: obje
     with pytest.raises(IntegrityError) as raised, transaction.atomic():
         rows.update(details=details)
     assert violated_constraint(raised.value) == "auditevent_details_chk"
+
+
+def test_market_approval_audits_only_complete_market_identities() -> None:
+    system = make_system()
+
+    def record(identity: dict[str, object]) -> AuditEvent:
+        return record_audit(
+            AuditAction.REGION_APPROVED,
+            actor=system.admin,
+            region=system.region,
+            revision=1,
+            details={"binding_id": None, "market_code": identity},
+        )
+
+    common: dict[str, object] = {
+        "code": "40W0000000000014",
+        "registered_name": "A" * 300,
+        "realtime_id": 2**31 + 7,
+        "settlement_id": 2**63 - 1,
+    }
+    live = {**common, "kind": "connection", "connection_revision": 1}
+    matched = {
+        **common,
+        "kind": "proposal",
+        "proposal_id": 2,
+        "proposal_state": "found",
+        "accepted_origin": "",
+    }
+    for valid in (
+        live,
+        matched,
+        {**matched, "proposal_state": "accepted", "accepted_origin": "support_visit"},
+    ):
+        assert record(valid).details["market_code"] == valid
+    for invalid in (
+        common,
+        {**live, "code": "wrong"},
+        {**live, "connection_revision": True},
+        {**live, "proposal_id": 1},
+        {**live, "settlement_id": 2**63},
+        {**live, "realtime_id": False},
+        {**live, "registered_name": " "},
+        {**live, "registered_name": "A" * 301},
+        {**matched, "accepted_origin": "workspace"},
+        {**matched, "proposal_state": "accepted"},
+        {**matched, "proposal_id": 0},
+    ):
+        with pytest.raises(ValueError, match="market_code"):
+            record(invalid)
