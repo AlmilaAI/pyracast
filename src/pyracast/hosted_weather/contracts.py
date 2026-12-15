@@ -1,0 +1,108 @@
+import hashlib
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from functools import cache
+from math import isfinite
+from typing import TYPE_CHECKING, cast
+
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import FIXED_PARAMS, FORECAST_PATH, HOSTS, Endpoint
+from pyracast.openmeteo.series import HOUR, VARIABLES, Model
+
+from .plan import LEAD_DAYS, Kind
+
+if TYPE_CHECKING:
+    from .models import HostedRun
+
+CONTRACT_VERSION = 1
+PROCESSING_GENERATION = "openmeteo_hourly_v1"
+VALUE_ARRAYS = ("ghi", "dni", "dhi", "temperature_2m", "wind_speed_10m")
+
+
+def _digest(value: object) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _profile(mode: str, model: str, kind: str) -> dict[str, object]:
+    lead = LEAD_DAYS.get(cast(Kind, kind))
+    endpoint = Endpoint.SINGLE_RUNS if lead is None else Endpoint.PREVIOUS_RUNS
+    suffix = "" if lead is None else f"_previous_day{lead}"
+    return {
+        "contract_version": CONTRACT_VERSION,
+        "processing_generation": PROCESSING_GENERATION,
+        "mode": mode,
+        "product": "single_run" if lead is None else "previous_runs",
+        "model": model,
+        "applicable_domains": list(Model(model).domains),
+        "endpoint": endpoint,
+        "host": HOSTS[Mode(mode), endpoint],
+        "path": FORECAST_PATH,
+        "kind": kind,
+        "lead_days": lead,
+        "hour_count": 72 if lead is None else 24,
+        "requested_variables": [f"{v}{suffix}" for v in VARIABLES],
+        "stored_variables": list(VALUE_ARRAYS),
+        "units": {v.value: v.unit for v in VARIABLES},
+        "time_semantics": {v.value: v.kind for v in VARIABLES},
+        **dict(FIXED_PARAMS),
+        "elevation_treatment": "provider_default_dem",
+    }
+
+
+@cache
+def contract_sha256(mode: str, model: str, kind: str) -> str:
+    return _digest(_profile(mode, model, kind))
+
+
+def finite_mask(values: Sequence[float | None]) -> str:
+    bits = sum(1 << i for i, v in enumerate(values) if v is not None and isfinite(v))
+    return f"{bits:0{len(values) // 4}x}"
+
+
+def evidence_values(run: HostedRun, *, received_at: datetime | None) -> dict[str, object]:
+    legacy = received_at is None
+    first = run.first_hour.astimezone(UTC)
+    contract = _profile(run.mode, run.model, run.kind)
+    contract.update(
+        latitude=f"{run.latitude:.2f}",
+        longitude=f"{run.longitude:.2f}",
+        run_time=run.run_time.astimezone(UTC).isoformat() if run.run_time else None,
+        first_hour=first.isoformat(),
+        end_hour=(first + run.hour_count * HOUR).isoformat(),
+    )
+    if legacy:
+        contract["recorded_request"] = run.request
+    domains = Model(run.model).domains
+    source = {
+        "contract_sha256": contract_sha256(run.mode, run.model, run.kind),
+        "contract": contract,
+        "domain_evidence": {
+            "configured_domains": list(domains),
+            "hourly_attribution": "single_domain"
+            if len(domains) == 1
+            else "unattributed_multi_domain",
+            "observed_runs": None,
+        },
+        "legacy": legacy,
+    }
+    provenance = _digest(
+        {
+            **source,
+            "version": run.version,
+            "numerical_sha256": run.sha256,
+            "cell_latitude": float(run.cell_latitude).hex(),
+            "cell_longitude": float(run.cell_longitude).hex(),
+            "elevation_m": float(run.elevation_m).hex(),
+            "fetched_at": run.fetched_at.astimezone(UTC).isoformat(),
+            "received_at": received_at.astimezone(UTC).isoformat() if received_at else None,
+        }
+    )
+    return {
+        **source,
+        "contract_version": CONTRACT_VERSION,
+        "provenance_sha256": provenance,
+        "received_at": received_at,
+        **{f"{name}_mask": finite_mask(getattr(run, name)) for name in VALUE_ARRAYS},
+    }

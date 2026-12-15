@@ -1281,7 +1281,16 @@ class OutageScenarioField(serializers.JSONField):
         return scenario
 
 
+class AssumedStateOutput(serializers.Serializer[dict[str, Any]]):
+    stations_in_service = serializers.IntegerField(allow_null=True)
+    station_count = serializers.IntegerField(allow_null=True)
+    panels_mwp = serializers.FloatField()
+    since = serializers.DateField(allow_null=True)
+    whole_plant = serializers.BooleanField()
+
+
 class PlantForecastOutput(SelectedForecastEnvelope):
+    assumed_state = AssumedStateOutput(allow_null=True, default=None)
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
     as_of = serializers.DateTimeField()

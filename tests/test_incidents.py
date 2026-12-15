@@ -424,3 +424,58 @@ def test_active_incident_update_requires_current_configuration() -> None:
     with pytest.raises(ValidationError, match="no current technical details"):
         save_incident(*parent, incident_id=incident.pk, expected_revision=1, **values)
     assert IncidentRevision.objects.filter(incident=incident).count() == 1
+
+
+def test_open_partial_scope_filters_before_pagination_and_exposes_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from tests.support.domain import NOW
+    from tests.support.method_issues import count_stations
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    count_stations(plant, system.admin, NOW)
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
+    start = local_day_bounds(NOW.date(), system.region.timezone)[0]
+
+    def save(effect: str, days: int, **changes: Any) -> PlantIncident:
+        values = {"stations_out": [], "available_dc_mw": None, "ends_at": None, **changes}
+        return save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind="inverter",
+            title="Fault",
+            notes="",
+            starts_at=start - timedelta(days=days),
+            effect=effect,
+            **values,
+        )
+
+    panels = save("reduced_capacity", 4, available_dc_mw=80)
+    station = save("stations_out", 3, stations_out=[3])
+    save("plant_stopped", 1)
+    cancelled = save("stations_out", 2, stations_out=[2])
+    assert (
+        client.post(
+            f"{url}{cancelled.pk}/cancel/",
+            {"expected_revision": 1},
+            content_type="application/json",
+        ).status_code
+        == 200
+    )
+    for _ in range(53):
+        save("reduced_capacity", 2, available_dc_mw=70, ends_at=start)
+    filtered = client.get(url, {"scope": "open_partial"}).json()
+    assert [row["id"] for row in filtered["results"]] == [station.pk, panels.pk]
+    assert filtered["count"] == 2
+    assert filtered["next"] is None
+    assert filtered["morning_update"] == "08:40"
+    assert client.get(url, {"scope": "invalid"}).status_code == 400
+    assert (
+        client.get(url).json()["count"] == client.get(url, {"scope": "all"}).json()["count"] == 57
+    )

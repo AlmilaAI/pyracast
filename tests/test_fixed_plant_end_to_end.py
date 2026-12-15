@@ -32,6 +32,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     ThermalClass,
 )
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.weather_loads import DAY, HOUR, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
@@ -136,7 +137,7 @@ def _seed_solar_items(plant: Plant, items: list[HistoryItem], fetched_at: dateti
                 sha256=digest,
             )
         )
-    HostedRun.objects.bulk_create(rows, ignore_conflicts=True)
+    seed_hosted_runs(rows, ignore_conflicts=True)
 
 
 def _seed_year_observations(

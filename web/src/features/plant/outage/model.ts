@@ -1,7 +1,5 @@
-import type { PlantScope } from "@/lib/api";
-import { api } from "@/lib/api/client";
-import { ApiError } from "@/lib/api/errors";
-import { outstandingAfter, serverTrim } from "@/lib/idempotency";
+import { outstandingAfter } from "@/lib/idempotency";
+import { contentOf } from "./change";
 import type { components } from "@/lib/schema";
 
 export type Outage = components["schemas"]["IncidentOutput"];
@@ -297,29 +295,6 @@ export function reduceOutages(
 }
 
 // The server strips the reason before it compares a proposal with an earlier one.
-function contentOf(change: OutageChange) {
-    return {
-        action: change.action,
-        reason: serverTrim(change.reason),
-        ...(change.action === "create"
-            ? {}
-            : { incident_id: change.outage.id }),
-        ...(change.action === "create" || change.action === "update"
-            ? { values: change.values }
-            : {}),
-        ...(change.action === "resolve" ? { ends_at: change.ends_at } : {}),
-    };
-}
-
-function proposalBody(change: OutageChange) {
-    return {
-        ...contentOf(change),
-        ...(change.action === "create"
-            ? {}
-            : { expected_revision: change.outage.revision }),
-    };
-}
-
 // The configuration the server validates a change against: the plant's current one for a new or ongoing outage,
 // the outage's own once it has an end, none for a resolution or a cancellation.
 function configurationOf(change: OutageChange, current: number | null) {
@@ -389,80 +364,6 @@ function lostAnswerApplied({ change, current, direct }: SendFailed): boolean {
             ),
         )
     );
-}
-
-export async function submitOutageChange(
-    scope: PlantScope,
-    change: OutageChange,
-    { key, direct }: { key: string; direct: boolean },
-) {
-    if (!direct)
-        return api.post(
-            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/change-requests/incidents/",
-            {
-                path: scope,
-                body: { ...proposalBody(change), idempotency_key: key },
-            },
-        );
-    if (change.action === "create") {
-        await api.post(
-            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
-            { path: scope, body: { ...change.values, idempotency_key: key } },
-        );
-        return null;
-    }
-    const path = { ...scope, incident_id: change.outage.id };
-    const expected_revision = change.outage.revision;
-    if (change.action === "update")
-        await api.put(
-            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/",
-            {
-                path,
-                body: { ...change.values, expected_revision },
-            },
-        );
-    else if (change.action === "resolve")
-        await api.post(
-            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/resolve/",
-            {
-                path,
-                body: { expected_revision, ends_at: change.ends_at },
-            },
-        );
-    else
-        await api.post(
-            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/cancel/",
-            {
-                path,
-                body: { expected_revision },
-            },
-        );
-    return null;
-}
-
-function isOutage(value: unknown): value is OutageRow {
-    return (
-        !!value &&
-        typeof value === "object" &&
-        "id" in value &&
-        typeof value.id === "number" &&
-        "revision" in value &&
-        typeof value.revision === "number"
-    );
-}
-
-// The outage as it now stands, with the member's own pending request, from a conflict answer about this outage.
-export function staleVersion(error: unknown, id: number): OutageRow | null {
-    if (
-        !(error instanceof ApiError) ||
-        error.code !== "incident_revision_changed" ||
-        !error.body ||
-        typeof error.body !== "object" ||
-        !("current" in error.body)
-    )
-        return null;
-    const current = error.body.current;
-    return isOutage(current) && current.id === id ? current : null;
 }
 
 const OUTAGE_FIELDS = [

@@ -584,6 +584,13 @@ export async function mockApi(
                 days: [],
                 intervals: [],
             });
+        else if (path.endsWith("/outages/") && method === "GET")
+            data = answer("IncidentPage", {
+                ...paged([]),
+                morning_update: "08:40",
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            });
         else if (path.endsWith("/outage-candidates/"))
             data = answer("OutageCandidatePage", {
                 ...paged([]),

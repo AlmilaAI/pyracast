@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Literal, cast
 
+from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.plants.display_units import DisplayUnits
 
 
@@ -39,6 +40,8 @@ class ForecastReport:
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
+    assumed_state: AssumedState | None = None
+    open_losses: tuple[str, ...] = ()
 
     @property
     def unit(self) -> str:
@@ -174,7 +177,18 @@ def present_report(
         )
         for row in cast(list[dict[str, object]], context["days"])
     ]
+    state = cast(dict[str, Any] | None, context.get("assumed_state"))
     return ForecastReport(
+        assumed_state=AssumedState(
+            stations_in_service=state["stations_in_service"],
+            station_count=state["station_count"],
+            panels_mwp=state["panels_mwp"],
+            since=date.fromisoformat(state["since"]) if state["since"] else None,
+            whole_plant=state["whole_plant"],
+        )
+        if state
+        else None,
+        open_losses=tuple(cast(list[str], context.get("open_losses", []))),
         plant_name=cast(str, context["plant_name"]),
         timezone=cast(str, context["timezone"]),
         prepared_at=prepared_at,

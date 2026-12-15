@@ -5,7 +5,7 @@ from importlib import import_module
 import pytest
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
-from django.test import Client
+from django.test import Client, override_settings
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
@@ -32,7 +32,8 @@ from pyracast.regions.operations import approve_location_change, request_locatio
 from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, provider_key
+from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -94,13 +95,13 @@ def move(system: System, *, reapprove: bool = True) -> None:
 
 def hosted_altitude(elevation: float, fetched_at: datetime, mode: str) -> None:
     day_start = NOW.replace(hour=0, minute=0)
-    HostedRun.objects.create(
+    seed_hosted_run(
         model="icon_global",
         kind="fixed_24h",
         first_hour=day_start,
         hour_count=24,
-        latitude="39.93",
-        longitude="32.86",
+        latitude=coordinate_decimal(39.93),
+        longitude=coordinate_decimal(32.86),
         mode=mode,
         cell_latitude=39.93,
         cell_longitude=32.86,
@@ -156,6 +157,7 @@ def test_forecast_details_show_the_existing_altitude_and_save_a_located_revision
 
 
 @pytest.mark.parametrize("weather_held", [True, False])
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
 def test_the_altitude_proposal_follows_the_approved_cell(weather_held: bool) -> None:
     system, plant = approved_plant()
     facts(plant, system.admin)
@@ -170,7 +172,11 @@ def test_the_altitude_proposal_follows_the_approved_cell(weather_held: bool) -> 
     assert b"Edit forecast details" in page.content
     form = page.context["facts_form"]
     altitude = form["altitude_m"].value()
-    assert (None if altitude is None else float(altitude)) == (640 if weather_held else None)
+    assert (None if altitude is None else float(altitude)) == (680 if weather_held else None)
+    if weather_held:
+        with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
+            free = client.get(path)
+        assert float(free.context["facts_form"]["altitude_m"].value()) == 640
     assert str(form["history_from"].value()) == HISTORY.isoformat()
     if not weather_held:
         refused = client.post(
@@ -440,7 +446,7 @@ def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> Non
 
 def _seed_cell_run(latitude: float, longitude: float, elevation: float) -> HostedRun:
     lat, lon = coordinate_decimal(latitude), coordinate_decimal(longitude)
-    return HostedRun.objects.create(
+    return seed_hosted_run(
         model="icon_global",
         kind="fixed_24h",
         first_hour=NOW.replace(hour=0, minute=0),
@@ -553,6 +559,7 @@ def _forecast_detail_entries(html: str) -> dict[str, str]:
         ),
     ],
 )
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
 def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     monkeypatch: pytest.MonkeyPatch,
     language: str,

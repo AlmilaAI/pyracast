@@ -53,6 +53,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, System
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import collected
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import (
@@ -712,7 +713,7 @@ def test_reconcile_skips_unchanged_held_history_until_inputs_or_publication_chan
                 sha256="f" * 64,
             )
         )
-    HostedRun.objects.bulk_create(held, batch_size=100)
+    seed_hosted_runs(held, batch_size=100)
     assert [len(acquisition_scopes(cycle)) for _ in range(3)] == [1, 0, 0]
     loads = weather_rows()
     assert loads is not None

@@ -493,7 +493,11 @@ def retrospective_plan_issue(
         inputs={
             **issue.inputs,
             "as_of": issue.issued_at.isoformat(),
-            "site": {"latitude": site[0], "longitude": site[1]},
+            "site": {
+                "latitude": site[0],
+                "longitude": site[1],
+                "timezone": read.system.region.timezone,
+            },
             "target_runs": runs,
         },
         diagnostics={**issue.diagnostics, "configuration_assumed": assumed},

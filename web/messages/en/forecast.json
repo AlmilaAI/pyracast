@@ -25,7 +25,14 @@
         "collected_at": "Forecast data: {time}",
         "stale_reason": {
             "collection_overdue": "Newer forecast data was not available."
-        }
+        },
+        "assumes": "Assumes: {state}",
+        "apartFromOutage": "Apart from the recorded full outage: {state}",
+        "stateSince": "{state} since {day}",
+        "wholeWithStations": "whole plant in service ({count, plural, one {# inverter station} other {# inverter stations}}, {panels} of panel capacity)",
+        "wholePanels": "whole plant in service ({panels} of panel capacity)",
+        "inServiceWithStations": "{working} of {count, plural, one {# inverter station} other {# inverter stations}} and {panels} of panel capacity in service",
+        "panelsInService": "{panels} of panel capacity in service"
     },
     "ForecastIntervals": {
         "model_forecast": "Model forecast",

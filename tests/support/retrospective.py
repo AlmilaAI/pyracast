@@ -8,6 +8,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 from tests.support.domain import System
+from tests.support.hosted_weather import seed_hosted_run
 from tests.support.method_issues import VERSION, capacity_of, enroll, neutral_plant
 
 NOW = datetime(2026, 12, 1, 10, tzinfo=UTC)
@@ -40,7 +41,7 @@ def held_run(
     version: int = 1,
 ) -> HostedRun:
     count = 24 if fixed else 72
-    return HostedRun.objects.create(
+    return seed_hosted_run(
         model=member,
         kind="fixed_24h" if fixed else "single_run",
         first_hour=start,

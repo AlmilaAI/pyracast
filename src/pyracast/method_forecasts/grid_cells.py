@@ -5,6 +5,8 @@ from django.db.models.functions import ExtractHour
 
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal_sql
+from pyracast.hosted_weather.selection import admissible_runs
+from pyracast.openmeteo.access import Mode
 
 GRID_CHANGE_AGE = timedelta(days=14)
 
@@ -13,18 +15,21 @@ def grid_cell_changes(
     now: datetime, latitude: OuterRef, longitude: OuterRef
 ) -> QuerySet[HostedRun]:
     cycle_hour = ExtractHour("first_hour", tzinfo=UTC)
-    seen = HostedRun.objects.alias(cycle_hour=cycle_hour).filter(
-        latitude=coordinate_decimal_sql(latitude),
-        longitude=coordinate_decimal_sql(longitude),
-        fetched_at__lte=now,
+    seen = (
+        admissible_runs(Mode.PAID, now)
+        .alias(cycle_hour=cycle_hour)
+        .filter(
+            latitude=coordinate_decimal_sql(latitude),
+            longitude=coordinate_decimal_sql(longitude),
+        )
     )
-    same_series = HostedRun.objects.filter(
+    same_series = admissible_runs(Mode.PAID, now).filter(
         latitude=OuterRef("latitude"),
         longitude=OuterRef("longitude"),
         mode=OuterRef("mode"),
+        evidence__contract_sha256=OuterRef("evidence__contract_sha256"),
         model=OuterRef("model"),
         kind=OuterRef("kind"),
-        fetched_at__lte=now,
     )
     previous = (
         same_series.alias(cycle_hour=cycle_hour)

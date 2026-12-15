@@ -1,9 +1,10 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import OperationalError, transaction
-from django.db.models import Exists, F, OuterRef, QuerySet
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -17,6 +18,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import history_horizon, publication_boundary
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.store import reconcile_pending_availability
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.layout import served_plant_ids
@@ -49,7 +51,7 @@ logger = logging.getLogger(__name__)
 class _NoWork:
     site: HistorySite
     meter: MeterEvidence
-    last_acquisition: int | None
+    last_acquisition: dict[str, object] | None
     reconsider_at: datetime
 
 
@@ -109,10 +111,18 @@ class _Planner:
                 point = site.point
                 lat, lon = coordinate_decimal(point.latitude), coordinate_decimal(point.longitude)
                 last_acquisition = (
-                    HostedRun.objects.filter(latitude=lat, longitude=lon, mode=Mode.PAID)
-                    .order_by("-pk")
-                    .values_list("pk", flat=True)
-                    .first()
+                    HostedRun.objects.filter(latitude=lat, longitude=lon, mode=Mode.PAID).aggregate(
+                        published=Count(
+                            "availability", filter=Q(availability__available_at__lte=now)
+                        ),
+                        last=Max("availability__run_id"),
+                        latest=Max("availability__available_at"),
+                        pending=Count(
+                            "evidence",
+                            filter=Q(availability__isnull=True)
+                            | Q(availability__available_at__gt=now),
+                        ),
+                    )
                     if days
                     else None
                 )
@@ -135,6 +145,8 @@ class _Planner:
                 _, publication = publication_boundary(now)
                 _, midnight = local_day_bounds(site.today, site.zone.key)
                 reconsider_at = min(publication, midnight, plan.deferred_until or midnight)
+                if last_acquisition and last_acquisition["pending"]:
+                    reconsider_at = now
                 self.no_work[plant.pk] = _NoWork(site, meter, last_acquisition, reconsider_at)
         except OperationalError as error:
             if not isinstance(error.__cause__, LockNotAvailable):
@@ -225,6 +237,12 @@ def _cancel_invalid(load_id: int, scope: _PlantIdentity, now: datetime) -> None:
         now = _fresh_time(now)
         if load is not None and delivery_scope(load, plant, now, remember_meter_days=True) is None:
             cancel_load(load, now)
+
+
+def reconcile_weather_availability(
+    _now: datetime | None = None, *, clock: Callable[[], datetime] | None = None
+) -> int:
+    return reconcile_pending_availability(clock=clock)
 
 
 def reconcile_weather_history(now: datetime) -> None:

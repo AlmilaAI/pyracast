@@ -22,8 +22,6 @@ import {
     isEnding,
     outageControls,
     reduceOutages,
-    staleVersion,
-    submitOutageChange,
     type Hold,
     type Live,
     type OutageChange,
@@ -32,6 +30,8 @@ import {
     type OutageScreen,
     type Workflow,
 } from "./outage/model";
+import { staleVersion } from "./outage/change";
+import { LossQuestions } from "./loss-questions";
 import { OutageEditor, type Ceilings } from "./outage/outage-editor";
 
 const OutageCard = dynamic(() =>
@@ -94,6 +94,7 @@ export function Outages({
     const [reconciled, setReconciled] = useState<Live>();
     const [reloads, setReloads] = useState(0);
     const [reviewId, setReviewId] = useState<number | null>(null);
+    const [answering, setAnswering] = useState(false);
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
         { path: scope },
@@ -115,7 +116,10 @@ export function Outages({
     const controls = outageControls(screen, live);
     const derived =
         direct || propose
-            ? { ...controls, acts: controls.acts && reviewId === null }
+            ? {
+                  ...controls,
+                  acts: controls.acts && reviewId === null && !answering,
+              }
             : { ...controls, acts: false, offered: new Set<number>() };
     const { workflow } = screen;
     const section = useRef<HTMLElement>(null);
@@ -149,12 +153,14 @@ export function Outages({
         if (next === screen || phase?.status !== "sending") return;
         setScreen(next);
         const { change, key } = phase.sent;
-        let proposal: Awaited<ReturnType<typeof submitOutageChange>>;
+        let status: OutageScreen["receipt"];
         try {
-            proposal = await submitOutageChange(scope, change, {
+            const { submitOutageChange } = await import("./outage/submit");
+            const proposal = await submitOutageChange(scope, change, {
                 key,
                 direct,
             });
+            status = proposal?.status ?? null;
         } catch (error) {
             const current =
                 change.action === "create"
@@ -179,7 +185,7 @@ export function Outages({
             throw new DisplayError(t("staleEdit"));
         }
         apply({ type: "answered" });
-        return () => finishSent(proposal?.status ?? null);
+        return () => finishSent(status);
     }
     async function finishSent(receipt: OutageScreen["receipt"]) {
         try {
@@ -293,6 +299,7 @@ export function Outages({
                     outage={
                         editing.kind === "create" ? undefined : editing.outage
                     }
+                    morningUpdate={offer?.morning_update}
                     stale={editing.stale}
                     timezone={timezone}
                     ceilings={ceilings}
@@ -307,12 +314,20 @@ export function Outages({
             {lost && !editing && !(carded && resource.data) && (
                 <UnconfirmedNotice repeatable={false} />
             )}
+            <LossQuestions
+                resource={resource}
+                scope={scope}
+                timezone={timezone}
+                locked={!!workflow || !!lost || reviewId !== null}
+                onChanged={reload}
+                onEditing={setAnswering}
+            />
             <OutageCandidates
                 scope={scope}
                 timezone={timezone}
                 direct={direct}
                 propose={propose}
-                locked={!!workflow || !!lost}
+                locked={!!workflow || !!lost || answering}
                 outages={resource.data?.results}
                 ceilings={ceilings}
                 reviewId={reviewId}

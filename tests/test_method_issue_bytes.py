@@ -86,6 +86,12 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
     job_id = morning.job().pk
     with CaptureQueriesContext(connection) as queries:
         deliver_method_issue(job_id)
+    sql = [query["sql"] for query in queries]
+    assert sum('INSERT INTO "hosted_weather_hostedrunevidence"' in q for q in sql) == 4
+    assert sum('FROM "hosted_weather_hostedrunevidence"' in q for q in sql) == 4
+    assert sum('INSERT INTO "hosted_weather_hostedrunavailability"' in q for q in sql) == 4
+    assert sum('MAX("hosted_weather_hostedrun"."version")' in q for q in sql) == 4
+    assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 2
     rows = list(morning.rows())
     assert len(rows) == 3
     assert all(row.status == "issued" for row in rows)
@@ -109,3 +115,33 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
         + "\n"
     )
     assert actual == GOLDEN.read_text(encoding="utf-8")
+
+
+def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) -> None:
+    from pyracast.notifications.mail import render_message
+    from pyracast.notifications.preparation import compose
+
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK)
+    when = REFERENCE + 20 * MINUTE
+    morning.cycle(when)
+    delivery = NotificationDelivery.objects.get(
+        schedule__region_id=morning.system.region.pk, scheduled_for=when
+    )
+    context = compose(delivery, when).context
+    for language, line in (
+        ("en", "Assumes: whole plant in service (100 MWp of panel capacity) since 30 Nov 2026"),
+        (
+            "tr",
+            "Varsay\u0131m: 30 Kas\u0131m 2026 tarihinden beri santralin tamam\u0131 devrede "
+            "(100 MWp panel gücü)",
+        ),
+    ):
+        delivery.language = language
+        message = render_message(delivery, context, prepared_at=when, stale=False)
+        assert line in message.body
+        day = "30 Nov 2026" if language == "en" else "30 Kas\u0131m 2026"
+        formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
+        assert formatted in str(message.alternatives[0][0])
+        assert "/outages/" not in message.body

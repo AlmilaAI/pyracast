@@ -346,24 +346,31 @@ def _stand_in_arm(
     *,
     capacity_known_at: datetime,
     outages_known_at: datetime,
+    prepared: Prepared | None = None,
 ) -> tuple[_Arm, Prepared | None]:
     records = outage_records_known_at(
         site, outages_known_at, target_days=(day,), meter_known_by=span.now
     )
-    try:
-        prepared = prepare(
-            site,
-            span.now,
-            {},
-            target_days=(day,),
-            meter_known_by=span.now,
-            incident_revision_ids=_ids(records),
-        )
-    except ValueError as error:
-        failed = _Arm(
-            _METHOD_ERROR, type(error).__name__, site.capacity, capacity_known_at, outages_known_at
-        )
-        return failed, None
+    revisions = _ids(records)
+    if prepared is None or prepared.manifest["incident_revision_ids"] != revisions:
+        try:
+            prepared = prepare(
+                site,
+                span.now,
+                {},
+                target_days=(day,),
+                meter_known_by=span.now,
+                incident_revision_ids=revisions,
+            )
+        except ValueError as error:
+            failed = _Arm(
+                _METHOD_ERROR,
+                type(error).__name__,
+                site.capacity,
+                capacity_known_at,
+                outages_known_at,
+            )
+            return failed, None
     selected = choose_version(prepared.inputs.plant.layouts_by_date) if version is None else version
     output = run_arm(selected, prepared, site)
     arm = _from_output(output, day, site.capacity, capacity_known_at, outages_known_at)
@@ -397,6 +404,7 @@ def _stand_in_b(
         span.arms.candidate,
         capacity_known_at=known_at,
         outages_known_at=known_at,
+        prepared=prepared if capacity.pk == site.capacity.pk else None,
     )
     return arm
 

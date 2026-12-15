@@ -45,6 +45,7 @@ from .inputs import facts_in_cell_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .readiness import ever_issued_live_paid
 from .slots import WAITING, claimable_slots, issuable, morning_to_open
+from .weather_history_reconcile import reconcile_weather_availability
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
@@ -268,6 +269,7 @@ def pending_method_job_ids(now: datetime) -> list[int]:
 
 
 def dispatch_method_issues(actor: Actor[[int], None], now: datetime) -> PhaseOutcome:
+    reconcile_weather_availability()
     try:
         published = publish_after(
             partial(_schedule_enrolled, now),

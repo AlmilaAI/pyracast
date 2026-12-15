@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 
 from django.core.exceptions import ValidationError
@@ -32,6 +32,7 @@ def plant_outlook(
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
+    assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
@@ -61,6 +62,7 @@ def plant_outlook(
             if chosen.issue is None and target_date >= today and prepare is not None:
                 plant = with_latest_known_configuration(prepare(plants, now), now).get()
             outlook = day_outlook(plant, target_date, resolution_minutes, now, chosen=chosen)
+            outlook["assumed_state"] = assumed_state(chosen) if assumed_state else None
             outlook["retrospective"] = None
             if (
                 mode == "auto"

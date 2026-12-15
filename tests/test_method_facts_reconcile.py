@@ -5,6 +5,7 @@ from threading import Barrier
 from typing import Any
 
 import pytest
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import connection, connections
 from django.test.utils import CaptureQueriesContext
@@ -72,6 +73,8 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.delivery_health import answering_broker
+from tests.support.domain import provider_key
+from tests.support.hosted_weather import seed_hosted_run
 from tests.support.method_issues import capacity_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -82,6 +85,11 @@ QUIET_NOW = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
 START = date(2025, 10, 23)
 CELL_A = (39.0, 35.0)
 CELL_B = (39.9334, 32.8597)
+
+
+@pytest.fixture(autouse=True)
+def paid_weather(settings: LazySettings) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
 
 
 def _actors() -> dict[str, Actor[[int], None]]:
@@ -116,10 +124,12 @@ def _seed_run(
     first_hour: datetime = datetime(2026, 12, 9, 0, 0, tzinfo=UTC),
     model: str = "icon_global",
     version: int = 1,
+    legacy: bool = False,
 ) -> HostedRun:
     lat = coordinate_decimal(latitude)
     lon = coordinate_decimal(longitude)
-    return HostedRun.objects.create(
+    return seed_hosted_run(
+        legacy=legacy,
         model=model,
         kind="fixed_24h",
         first_hour=first_hour,
@@ -242,12 +252,14 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
 
-    # Tracker at .004 rounding boundary -> cell (39.00, 35.00), earliest free run beats later paid.
+    # The earlier free run must not supply paid facts.
     _, _, _, tracker_region, tracker = _make_site(
         latitude=39.004, longitude=35.004, first_day=date(2025, 1, 1), label="tracker"
     )
-    earliest = _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
-    _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
+    _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
+    earliest = _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
+
+    assert proposed_facts(tracker, now.date()).source_run_id == earliest.pk
 
     # Declared fixed roof at .005 boundary -> cell (39.01, 35.01), fetched_at tie broken by pk.
     _, _, _, roof_region, roof = _make_site(
@@ -276,7 +288,7 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
     _run_phase("reconcile", now)
 
     tracker_facts = PlantMethodFacts.objects.get(plant=tracker, revision=1)
-    assert tracker_facts.altitude_m == 812.0
+    assert tracker_facts.altitude_m == 850.0
     assert tracker_facts.history_from == date(2025, 12, 10)
     assert (tracker_facts.latitude, tracker_facts.longitude) == (
         tracker_region.latitude,
@@ -623,7 +635,7 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
         pk=1, defaults={"calls_per_load": 2500, "calls_per_month": 10000}
     )
     _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="bad-elev")
-    bad_run = _seed_run(37.5, 30.5, elevation_m=50_000.0, fetched_at=now - HOUR)
+    bad_run = _seed_run(37.5, 30.5, elevation_m=50_000.0, fetched_at=now - HOUR, legacy=True)
     _, _, _, _, good_plant = _make_site(latitude=39.0, longitude=35.0, label="good-peer")
     history_calls = 0
     real_reconcile_history = weather_history_reconcile.reconcile_weather_history
@@ -830,6 +842,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
         clamp_plant.pk,
         PlantParameters(name=clamp_plant.name, production_start=later_start),
     )
+    _seed_run(*CELL_B, elevation_m=640.0, fetched_at=now, first_hour=now.replace(hour=0, minute=0))
     _move_and_reapprove(cm, ca, ct, cr, CELL_B[0], CELL_B[1], at=now + timedelta(minutes=2))
     _run_phase("reconcile", now + timedelta(minutes=5))
     clamped = PlantMethodFacts.objects.get(plant=clamp_plant, revision=2)
@@ -960,6 +973,34 @@ def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_p
 
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.get(plant=plant, revision=1).altitude_m == 812.0
+
+
+def test_unavailable_access_cannot_supply_automatic_altitude(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test import override_settings
+
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    *_, plant = _make_site()
+    _seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
+        assert proposed_facts(plant, QUIET_NOW.date()).source_run_id is None
+        assert not _run_phase("reconcile", QUIET_NOW).error
+    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+
+
+def test_free_access_uses_free_weather_for_proposal_and_reconciliation(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    settings.DEBUG = True
+    settings.PYRACAST_OPENMETEO_API_KEY = ""
+    *_, plant = _make_site()
+    _seed_run(*CELL_A, elevation_m=850, fetched_at=QUIET_NOW - 2 * HOUR)
+    free = _seed_run(*CELL_A, elevation_m=812, mode="free")
+    assert proposed_facts(plant, QUIET_NOW.date()).source_run_id == free.pk
+    assert not _run_phase("reconcile", QUIET_NOW).error
+    assert PlantMethodFacts.objects.get(plant=plant).source_run_id == free.pk
 
 
 @pytest.mark.parametrize("queued", [False, True])

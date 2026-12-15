@@ -140,6 +140,7 @@ type PreparationState = Literal[
     "month_limit",
     "stopped",
     "ready",
+    "partial",
     "not_needed",
 ]
 type _StateDetails = tuple[PreparationState, datetime | None, str]
@@ -212,6 +213,8 @@ def _preparation_state(
         if due > now:
             return "next_attempt", due, ""
         return "queued", None, ""
+    if quote.ready < quote.total:
+        return "partial", None, ""
     if quote.waiting:
         return "waiting", None, ""
     return ("ready" if quote.total else "not_needed"), None, ""

@@ -249,6 +249,7 @@
     },
     "forecast": {
       "as_of": "2026-11-09T13:00:00+00:00",
+      "assumed_state": null,
       "configuration_id": 1,
       "date": "2026-11-09",
       "forecast_reasons": [
@@ -423,6 +424,7 @@
     "outages": {
       "can_propose": false,
       "count": 1,
+      "morning_update": "08:40",
       "next": null,
       "previous": null,
       "proposal_unavailable_reason": "admin_edits_directly",
@@ -1549,6 +1551,7 @@
     },
     "forecast": {
       "as_of": "2026-11-09T13:00:00+00:00",
+      "assumed_state": null,
       "configuration_id": 1,
       "date": "2026-11-09",
       "forecast_reasons": [
@@ -1733,6 +1736,7 @@
     "outages": {
       "can_propose": true,
       "count": 1,
+      "morning_update": "08:40",
       "next": null,
       "previous": null,
       "proposal_unavailable_reason": null,

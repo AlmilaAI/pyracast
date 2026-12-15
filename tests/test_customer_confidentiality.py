@@ -137,6 +137,7 @@ CUSTOMER_FIELDS = {
     "arrays",
     "array_overrides",
     "as_of",
+    "assumed_state",
     "attention",
     "automatic",
     "availability",
@@ -240,14 +241,18 @@ CUSTOMER_FIELDS = {
     "number",
     "other_description",
     "other_generation",
+    "panels_mwp",
     "permitted_power_mw",
     "placement",
     "position",
     "power_mw",
     "present",
     "seller_source",
+    "since",
     "site_equipment",
+    "station_count",
     "stations",
+    "stations_in_service",
     "storage",
     "surplus_to_grid",
     "thermal_class",
@@ -535,6 +540,7 @@ CUSTOMER_FIELDS = {
     "version",
     "voltage_level",
     "warnings",
+    "whole_plant",
     "windows",
     "workspace",
     "workspace_member_count",
@@ -1659,3 +1665,27 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
             assert disclosures == [], (role, field_name)
             for hidden in hidden_tokens:
                 assert hidden not in encoded, (role, field_name, hidden)
+
+
+def test_forecast_assumptions_and_open_outage_filter_have_a_public_contract() -> None:
+    output = StringIO()
+    call_command("spectacular", format="openapi-json", stdout=output)
+    schema = json.loads(output.getvalue())
+    types = schema["components"]["schemas"]
+    forecast = types["PlantForecastOutput"]["properties"]
+    assert forecast["assumed_state"]["nullable"] is True
+    fields = types["AssumedStateOutput"]["properties"]
+    assert {key: field["type"] for key, field in fields.items()} == {
+        "stations_in_service": "integer",
+        "station_count": "integer",
+        "panels_mwp": "number",
+        "whole_plant": "boolean",
+        "since": "string",
+    }
+    assert fields["since"]["format"] == "date"
+    assert fields["since"]["nullable"]
+    assert set(fields) | {"assumed_state"} <= CUSTOMER_FIELDS
+    assert types["IncidentPage"]["properties"]["morning_update"]["type"] == "string"
+    path = next(path for path in schema["paths"] if path.endswith("/plants/{plant_id}/outages/"))
+    params = schema["paths"][path]["get"]["parameters"]
+    assert "scope" in {item["name"] for item in params}

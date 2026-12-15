@@ -15,6 +15,9 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
+from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.weather_selection import daylight_starts
+from pyracast.hosted_weather.completeness import SETTLED_AFTER
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     HISTORY_NO_DATA_THRESHOLD,
@@ -25,11 +28,11 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem, run_published_at
 from pyracast.hosted_weather.rechecks import record_fixed_recheck, record_named_recheck
-from pyracast.hosted_weather.selection import history_item_key
+from pyracast.hosted_weather.selection import history_item_key, metadata_valid
 from pyracast.hosted_weather.store import SeriesMismatch, store_series
 from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.series import ModelSeries, Point
+from pyracast.openmeteo.series import Model, ModelSeries, Point, Variable
 from pyracast.plants.models import Plant
 from pyracast.update_clock import in_update_window
 
@@ -270,6 +273,23 @@ def _end_trial_claim(
     _finish_load(load, sampled, outcome, more=more)
 
 
+def _usable_response(point: Point, series: ModelSeries) -> bool:
+    if not metadata_valid(series.cell.latitude, series.cell.longitude, series.cell.elevation_m):
+        return False
+    site = Site(point.latitude, point.longitude, series.cell.elevation_m)
+    daylight = daylight_starts(site, tuple(hour.start for hour in series.hours))
+    required = (
+        Variable.SHORTWAVE_RADIATION,
+        Variable.DIRECT_NORMAL_IRRADIANCE,
+        Variable.DIFFUSE_RADIATION,
+        Variable.TEMPERATURE_2M,
+    )
+    return any(
+        hour.start in daylight and all(hour.values[field] is not None for field in required)
+        for hour in series.hours
+    )
+
+
 def _record_series(
     lease: DeliveryLease,
     now: Callable[[], datetime],
@@ -285,9 +305,24 @@ def _record_series(
             stored = store_series(
                 purchase.item, series, point, version=purchase.reservation.version
             )
-            if _checked_response_at(lease, load, now, purchase.item) is None:
+            usable = stored != "slot_blocked" and _usable_response(point, series)
+            item = purchase.item
+            if not usable and stored == "stored" and item.run_time is not None:
+                if series.requests[0].fetched_at - item.run_time >= SETTLED_AFTER:
+                    record_named_recheck(load, item, now())
+                else:
+                    _defer_item(load, item, _grace_end(item.model, item.run_time))
+            sampled = _checked_response_at(lease, load, now, item)
+            if sampled is None:
                 transaction.set_rollback(True)
                 return None
+            if not usable:
+                if stored == "stored" and not purchase.reservation.recheck:
+                    _count_first_miss(load, sampled)
+                if load.next_trial_at is not None:
+                    _end_trial_claim(lease, load, now)
+                    return None
+                return DeliveryOutcome.NEUTRAL
             if load.no_data_count:
                 load.no_data_count = 0
                 load.next_trial_at = None
@@ -306,11 +341,20 @@ def _record_series(
         return None
 
 
+def _grace_end(model: Model, run_time: datetime) -> datetime:
+    return run_published_at(model, run_time) + NAMED_RUN_GRACE
+
+
 def _deferral(item: HistoryItem, attempted_at: datetime) -> datetime | None:
     if item.run_time is None:
         return None
-    cutoff = run_published_at(item.model, item.run_time) + NAMED_RUN_GRACE
+    cutoff = _grace_end(item.model, item.run_time)
     return cutoff if attempted_at < cutoff else None
+
+
+def _defer_item(load: WeatherHistoryLoad, item: HistoryItem, until: datetime) -> None:
+    load.set_aside.setdefault(history_item_key(item), {})["deferred_until"] = until.isoformat()
+    load.save(update_fields=("set_aside",))
 
 
 def _count_first_miss(load: WeatherHistoryLoad, sampled: datetime) -> None:
@@ -353,10 +397,7 @@ def _handle_missing(
             return False
         load, sampled = locked
         if cutoff is not None:
-            load.set_aside.setdefault(history_item_key(purchase.item), {})["deferred_until"] = (
-                cutoff.isoformat()
-            )
-            load.save(update_fields=("set_aside",))
+            _defer_item(load, purchase.item, cutoff)
         elif not _record_mature_miss(lease, load, now, purchase, sampled):
             return False
         if load.next_trial_at is not None:

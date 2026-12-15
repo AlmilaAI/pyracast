@@ -1074,6 +1074,15 @@ export interface components {
          * @enum {string}
          */
         ArrayPlacementEnum: "ground" | "roof";
+        AssumedStateOutput: {
+            stations_in_service: number | null;
+            station_count: number | null;
+            /** Format: double */
+            panels_mwp: number;
+            /** Format: date */
+            since: string | null;
+            whole_plant: boolean;
+        };
         /**
          * @description * `region_created` - Plant sent for approval
          *     * `region_renamed` - Plant renamed
@@ -2126,6 +2135,7 @@ export interface components {
             readonly updated_at: string;
         };
         IncidentPage: {
+            morning_update: string;
             count: number;
             /** Format: uri */
             next: string | null;
@@ -3089,6 +3099,7 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
             /** Format: date-time */
@@ -7330,8 +7341,12 @@ export interface operations {
     tenants_regions_plants_outages_list: {
         parameters: {
             query?: {
-                /** @description A page number within the paginated result set. */
                 page?: number;
+                /**
+                 * @description * `all` - all
+                 *     * `open_partial` - open_partial
+                 */
+                scope?: "all" | "open_partial";
             };
             header?: never;
             path: {
@@ -7349,6 +7364,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IncidentPage"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Sign-in is required. */

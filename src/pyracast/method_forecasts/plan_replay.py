@@ -1,15 +1,20 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.contract import Member, Site
+from pyracast.forecast_method.weather_selection import daylight_starts, hours_on, newest_complete
 from pyracast.forecasts.faults import CALCULATION_FAULTS, decoding, log_fault
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.method_forecasts.gate import target_candidates
+from pyracast.method_forecasts.inputs import pinned_ids
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.issued_forecasts import plan_replay_issues
 from pyracast.plants.models import MethodIssue
+from pyracast.update_clock import qualified_zone
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,18 +32,31 @@ class _RetrospectiveEvidence:
     longitude: Decimal
     as_of: datetime
     weather: tuple[_RetrospectiveWeather, ...]
+    site: Site
+    timezone: str
+    day: date
+    pins: frozenset[int]
 
     def supported_by(self, archive: dict[int, HostedRun]) -> bool:
-        return all(
-            (row := archive.get(run.run_id)) is not None
-            and row.model == run.member.value
-            and row.run_time == run.run_time
-            and row.sha256 == run.sha256
+        daylight = daylight_starts(self.site, hours_on(self.day, self.timezone))
+        candidates = [
+            summary(row)
+            for pk in self.pins
+            if (row := archive.get(pk)) is not None
             and row.latitude == self.latitude
             and row.longitude == self.longitude
-            and row.fetched_at <= self.as_of
-            for run in self.weather
-        )
+            and row.availability.available_at <= self.as_of
+        ]
+        for run in self.weather:
+            versions = (
+                row
+                for row in candidates
+                if row.member == run.member and row.first_hour == run.run_time
+            )
+            chosen = newest_complete(versions, lambda _: daylight)
+            if chosen is None or chosen.id != run.run_id or chosen.sha256 != run.sha256:
+                return False
+        return True
 
 
 def _retrospective_weather(
@@ -67,7 +85,9 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
             as_of = datetime.fromisoformat(issue.inputs["as_of"])
             target_runs = issue.inputs["target_runs"]
             if (
-                type(assumed) is not bool
+                issue.mode != Mode.PAID
+                or not qualified_zone(site["timezone"])
+                or type(assumed) is not bool
                 or as_of.utcoffset() is None
                 or not isinstance(target_runs, dict)
                 or len(target_runs) < 2
@@ -83,6 +103,12 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
                 coordinate_decimal(site["longitude"]),
                 as_of,
                 weather,
+                Site(site["latitude"], site["longitude"], issue.facts.altitude_m),
+                site["timezone"],
+                issue.target_date,
+                frozenset(pinned_ids(issue.inputs["weather_ids"]))
+                if "weather_ids" in issue.inputs
+                else frozenset(run.run_id for run in weather),
             )
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, "plan_comparison", error)
@@ -95,12 +121,15 @@ def verified_plan_replays(plant_id: int, ids: set[int]) -> dict[int, bool]:
         for issue in plan_replay_issues(plant_id, ids)
         if (recorded := _retrospective_evidence(issue)) is not None
     }
-    weather_ids = {run.run_id for recorded in evidence.values() for run in recorded.weather}
-    archive = (
-        HostedRun.objects.filter(kind="single_run", mode="paid")
-        .only("model", "run_time", "sha256", "latitude", "longitude", "fetched_at")
-        .in_bulk(weather_ids)
+    if not evidence:
+        return {}
+    weather_ids = {pk for recorded in evidence.values() for pk in recorded.pins}
+    cutoff = max(recorded.as_of for recorded in evidence.values())
+    cycles = {run.run_time for recorded in evidence.values() for run in recorded.weather}
+    rows = admissible_runs(Mode.PAID, cutoff).filter(
+        kind="single_run", pk__in=weather_ids, first_hour__in=cycles
     )
+    archive = {row.pk: row for row in summaries(rows)}
     return {
         pk: recorded.configuration_assumed
         for pk, recorded in evidence.items()
