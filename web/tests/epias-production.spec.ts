@@ -11,6 +11,8 @@ import {
     region,
     sessionIdentity,
     tenantRow,
+    unlicensed800KwUnits,
+    licensed100MwUnits,
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
 
@@ -3909,3 +3911,132 @@ test("row holding another basis labels missing current values and the editor fie
         ),
     ).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const)
+    for (const width of [390, 1280])
+        for (const units of [unlicensed800KwUnits, licensed100MwUnits])
+            test(`corrected meter readings keep distinct intervals and export only visible data in ${language} at ${width} in ${units.energy}`, async ({
+                page,
+            }) => {
+                const errors: string[] = [];
+                page.on("console", (message) => {
+                    if (message.type() === "error") errors.push(message.text());
+                });
+                await page.setViewportSize({ width, height: 844 });
+                await page.addInitScript((lang) => {
+                    document.cookie = `pyracast_lang=${lang}; path=/`;
+                }, language);
+                const state = await productionApi(page);
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: {
+                            ...sessionIdentity(state.account.current),
+                            language,
+                        },
+                    }),
+                );
+                const sitePlant = { ...plant, display_units: units };
+                await page.route("**/api/tenants/1/sites/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            { ...region, plant: sitePlant, reminder: null },
+                        ]),
+                    }),
+                );
+                await page.route(
+                    "**/api/tenants/1/regions/11/plants/",
+                    (route) => route.fulfill({ json: paged([sitePlant]) }),
+                );
+                const history = oneInterval(0.25);
+                const at = (time: string) => `2026-11-09T${time}:00+03:00`;
+                const settled = {
+                    starts_at: at("10:00"),
+                    ends_at: at("11:00"),
+                    energy_mwh: 0.1,
+                    quality: "valid",
+                    source_kind: "settlement_injection",
+                    provisional: false,
+                };
+                const next = {
+                    ...settled,
+                    starts_at: at("11:00"),
+                    ends_at: at("12:00"),
+                    energy_mwh: 0.2,
+                };
+                const observation = {
+                    id: 1,
+                    energy_mwh: 0.25,
+                    quality: "valid",
+                    source: "operator",
+                };
+                const corrected = {
+                    ...history.intervals[0],
+                    starts_at: at("10:30"),
+                    ends_at: at("11:30"),
+                    revision_id: 1,
+                    observation,
+                    effective: {
+                        ...observation,
+                        source_kind: "manual",
+                        aggregated: false,
+                        provisional: false,
+                    },
+                    provider_originals: [settled, next],
+                };
+                const alternative = {
+                    ...next,
+                    source_kind: "realtime_generation",
+                    provisional: true,
+                    energy_mwh: 0.3,
+                };
+                await page.route("**/api/**/production/?*", (route) =>
+                    route.fulfill({
+                        json: {
+                            ...history,
+                            intervals: [
+                                corrected,
+                                {
+                                    ...corrected,
+                                    starts_at: at("11:30"),
+                                    ends_at: at("12:00"),
+                                    revision_id: 2,
+                                    observation: { ...observation, id: 2 },
+                                    provider_originals: [next, alternative],
+                                },
+                            ],
+                        },
+                    }),
+                );
+                await page.goto(
+                    "/app/w/1/plants/11/production/?date=2026-11-09",
+                );
+                const originals = page.locator(".production-original");
+                await expect(originals).toHaveCount(4);
+                await expect(originals.first()).toContainText("10:00–11:00");
+                await expect(originals.last()).toContainText(units.energy);
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBeLessThanOrEqual(width);
+                const download = page.waitForEvent("download");
+                await page
+                    .getByRole("button", {
+                        name: language === "tr" ? "CSV indir" : "Download CSV",
+                    })
+                    .click();
+                const file = await download;
+                const csv = await readFile(await file.path(), "utf8");
+                const [head, first] = Papa.parse<string[]>(csv, {
+                    skipEmptyLines: true,
+                }).data;
+                expect(head).toHaveLength(5);
+                expect(head?.[2]).toContain(`(${units.energy})`);
+                expect(first?.[2]?.replace(",", ".")).toBe(
+                    String(0.25 * units.scale),
+                );
+                expect(csv + file.suggestedFilename()).not.toMatch(
+                    /snapshot|collected|available_at|sha256|retrieved/i,
+                );
+                expect(errors).toEqual([]);
+            });

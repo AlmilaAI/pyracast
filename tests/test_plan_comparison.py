@@ -12,6 +12,7 @@ from django.utils.dateparse import parse_datetime
 from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.epias import (
     EpiasClient,
@@ -28,16 +29,20 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
     OFFICIAL_SCHEDULE,
     OFFICIAL_SCHEDULE_DISCOVERY,
     register_actors,
 )
+from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
     MeasurementBasis,
     ProductionObservation,
 )
+from pyracast.plants.performance import plant_production_comparison
+from pyracast.plants.plan_comparison import PlanMode, PlanSource
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.metering import connect
@@ -214,6 +219,71 @@ def _comparison(read: SeriesReads, mode: str = "live") -> tuple[dict[str, Any], 
 
 def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> datetime:
     return official_day(read, official_mapping(read, basis), -1)
+
+
+@pytest.mark.parametrize(
+    ("mode", "source"),
+    [
+        ("automatic", "epias_first_kgup"),
+        ("live", "epias_first_kgup"),
+        ("historical", "epias_first_kgup"),
+        ("live", "company"),
+        ("historical", "company"),
+    ],
+)
+def test_plan_results_only_carry_customer_dates(
+    series_reads: SeriesReads, mode: PlanMode, source: PlanSource
+) -> None:
+    read = series_reads
+    target = local_day(-1)
+    cutoff = plan_day_start(read, -1) - 12 * HOUR
+    read.issue(-1, issued_at=cutoff - HOUR)
+    retrospective_plan_issue(read, -1, time(9))
+    read.meter(-1)
+    company = source == "company"
+    if company:
+        company_plan(read, -1, {12: 15}, priced=True)
+    else:
+        _official_snapshot(read, MeasurementBasis.AC_GENERATION)
+    result = plant_production_comparison(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        start_date=local_day(-2),
+        end_date=target,
+        verify_plan_replays=verified_plan_replays,
+        official_plan_read=OFFICIAL_PLAN_READ,
+        plan_mode=mode,
+        plan_source=None if mode == "automatic" else source,
+    )
+    missing, day = result["days"]
+    assert missing["plan_comparison"] is None
+    plan = day["plan_comparison"]
+    assert plan["source"] == source
+    assert plan["measurement_basis_matches"] is company
+    assert plan["comparison_cutoff_at"] == cutoff
+    assert plan["decision_at"] == (cutoff if company else None)
+    assert set(plan) == {
+        "source",
+        "measurement_basis",
+        "measurement_basis_matches",
+        "decision_at",
+        "comparison_cutoff_at",
+        "forecast_slot_at",
+        "forecast_issued_at",
+        "forecast_calculated_at",
+        "forecast_configuration_assumed",
+        "planned_hours",
+        "matched_hours",
+        "planned_energy_mwh",
+        "plan_error_mwh",
+        "plan_hourly_mae_mwh",
+        "forecast_hourly_mae_mwh",
+        "hours",
+    }
+    [public] = read.compare(-1, -1, plan_mode=mode)
+    assert set(public["plan_comparison"]) == set(plan)
 
 
 def test_automatic_kgup_compares_only_the_selected_forecast_available_by_noon(
