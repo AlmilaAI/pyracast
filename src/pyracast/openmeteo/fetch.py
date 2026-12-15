@@ -150,7 +150,7 @@ def _weather(
         FORECAST_PATH,
         params,
         now,
-        expected_run_absence=(model.domains, run) if run else None,
+        expected_run_absence=(model.run_refusal_domains, run) if run else None,
     )
     return decode_forecast(payload, window, first_stamp, suffix), record
 

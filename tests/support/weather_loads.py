@@ -43,6 +43,7 @@ from tests.support.hosted_weather import refuse_socket, seed_hosted_runs
 from tests.support.meter_periods import collected
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import recorded_access
+from tests.support.openmeteo import body
 from tests.support.plant_operations import saved_actuals
 
 DAY = timedelta(days=1)
@@ -134,15 +135,9 @@ def weather_answer(request: httpx.Request, *, empty: bool = False) -> httpx.Resp
 
 def verified_absence(request: httpx.Request) -> httpx.Response:
     key = request_key(request)
-    domain = key.model.domains[0]
-    stamp = key.first_hour.strftime("%Y-%m-%dT%H:%MZ")
-    return httpx.Response(
-        400,
-        json={
-            "error": True,
-            "reason": f"The requested model run is not available. Model: {domain}, run: {stamp}",
-        },
-    )
+    recorded = body(f"run-unavailable-{key.model}")
+    stamp = key.first_hour.strftime("%Y-%m-%dT%H:%MZ").encode()
+    return httpx.Response(400, content=recorded.replace(b"2020-01-01T00:00Z", stamp))
 
 
 def missing_weather(request: httpx.Request) -> httpx.Response:

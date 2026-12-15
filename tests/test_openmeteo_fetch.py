@@ -83,6 +83,14 @@ def test_named_run_returns_recorded_hours_and_lists_provider_nulls(
 
 
 @pytest.mark.parametrize("model", list(Model))
+def test_recorded_refusal_name_precedes_unconfirmed_domains(model: Model) -> None:
+    recorded, *unconfirmed = model.run_refusal_domains
+    reason = payload(f"run-unavailable-{model}")["reason"]
+    assert f"Model: {recorded}, run: " in reason
+    assert unconfirmed == [domain for domain in model.domains if domain != recorded]
+
+
+@pytest.mark.parametrize("model", list(Model))
 def test_newest_returns_exact_hours_and_observed_model_runs(model: Model) -> None:
     requests: list[httpx.Request] = []
     result = fetch_newest(
