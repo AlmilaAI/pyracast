@@ -4007,6 +4007,22 @@ for (const language of ["en", "tr"] as const)
                 await expect(originals).toHaveCount(4);
                 await expect(originals.first()).toContainText("10:00–11:00");
                 await expect(originals.last()).toContainText(units.energy);
+                const realtime =
+                    language === "tr"
+                        ? "Gerçek zamanlı · Geçici"
+                        : "Real-time · Provisional";
+                const [settledValue, provisionalValue] =
+                    units.energy === "kWh"
+                        ? ["200 kWh", "300 kWh"]
+                        : language === "tr"
+                          ? ["0,2 MWh", "0,3 MWh"]
+                          : ["0.2 MWh", "0.3 MWh"];
+                await expect(originals.nth(2)).toContainText(
+                    `11:00–12:00: ${settledValue} · UEVM`,
+                );
+                await expect(originals.last()).toContainText(
+                    `11:00–12:00: ${provisionalValue} · ${realtime}`,
+                );
                 expect(
                     await page.evaluate(
                         () => document.documentElement.scrollWidth,
