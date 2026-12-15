@@ -20,7 +20,7 @@ PROCESSING_GENERATION = "openmeteo_hourly_v1"
 VALUE_ARRAYS = ("ghi", "dni", "dhi", "temperature_2m", "wind_speed_10m")
 
 
-def _digest(value: object) -> str:
+def contract_digest(value: object) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -53,7 +53,7 @@ def _profile(mode: str, model: str, kind: str) -> dict[str, object]:
 
 @cache
 def contract_sha256(mode: str, model: str, kind: str) -> str:
-    return _digest(_profile(mode, model, kind))
+    return contract_digest(_profile(mode, model, kind))
 
 
 def finite_mask(values: Sequence[float | None]) -> str:
@@ -61,17 +61,21 @@ def finite_mask(values: Sequence[float | None]) -> str:
     return f"{bits:0{len(values) // 4}x}"
 
 
+def run_contract_fields(run: HostedRun) -> dict[str, str | None]:
+    first = run.first_hour.astimezone(UTC)
+    return {
+        "latitude": f"{run.latitude:.2f}",
+        "longitude": f"{run.longitude:.2f}",
+        "run_time": run.run_time.astimezone(UTC).isoformat() if run.run_time else None,
+        "first_hour": first.isoformat(),
+        "end_hour": (first + run.hour_count * HOUR).isoformat(),
+    }
+
+
 def evidence_values(run: HostedRun, *, received_at: datetime | None) -> dict[str, object]:
     legacy = received_at is None
-    first = run.first_hour.astimezone(UTC)
     contract = _profile(run.mode, run.model, run.kind)
-    contract.update(
-        latitude=f"{run.latitude:.2f}",
-        longitude=f"{run.longitude:.2f}",
-        run_time=run.run_time.astimezone(UTC).isoformat() if run.run_time else None,
-        first_hour=first.isoformat(),
-        end_hour=(first + run.hour_count * HOUR).isoformat(),
-    )
+    contract.update(run_contract_fields(run))
     if legacy:
         contract["recorded_request"] = run.request
     domains = Model(run.model).domains
@@ -87,7 +91,7 @@ def evidence_values(run: HostedRun, *, received_at: datetime | None) -> dict[str
         },
         "legacy": legacy,
     }
-    provenance = _digest(
+    provenance = contract_digest(
         {
             **source,
             "version": run.version,
