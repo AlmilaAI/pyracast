@@ -227,6 +227,44 @@ def test_cutover_resolves_other_receipts_before_carrying_the_active_claim(
     assert not weather.requests
 
 
+def test_cutover_refund_keeps_the_charge_of_a_purged_load(weather: WeatherScenario) -> None:
+    from pyracast.hosted_weather.coordination import expire_weather_claim
+    from tests.support.weather_acquisitions import FIXED, NAMED, purchase
+
+    # The old plant's load is gone, but its armed request still counts.
+    sent = purchase(NAMED, AS_OF - 35 * DAY)
+    assert expire_weather_claim(sent.pk, clock=lambda: AS_OF - 34 * DAY)
+    plant = weather.plant()
+    unsent = purchase(FIXED, AS_OF - HOUR, arm=False)
+    assert expire_weather_claim(unsent.pk, clock=lambda: AS_OF)
+    months = list(WeatherHistoryAllowance.objects.order_by("month").values())
+    try:
+        apps = migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
+        loads = apps.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
+        loads.create(
+            plant_id=plant.pk,
+            latitude=39,
+            longitude=35,
+            mode="paid",
+            region_revision=1,
+            first_day=ANNUAL_FLOOR,
+            until=AS_OF,
+            planned=10,
+            calls=1,
+            status="queued",
+            created_at=AS_OF - 2 * HOUR,
+            pending_attempt_token=unsent.token,
+        )
+    finally:
+        forward()
+    weather.reconcile()
+    weather.reconcile()
+    assert WeatherPointSpend.objects.get().entry_calls == 1
+    assert WeatherFeed.objects.get().pending_attempt_token is None
+    assert list(WeatherHistoryAllowance.objects.order_by("month").values()) == months
+    assert not weather.requests
+
+
 def test_capped_cutover_and_rollover_wait_for_the_morning_deadline(
     weather: WeatherScenario, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -403,11 +441,18 @@ def test_rehearsal_counts_only_daylight_inside_each_plants_private_history(
 def test_cutover_retains_an_independent_stop_and_skips_expired_or_unserved_sites(
     weather: WeatherScenario,
 ) -> None:
+    from pyracast.plants.models import PlantCapacity, PlantCapacityArray, PlantCapacityRow
+
     stopped = weather.plant()
     expired = weather.plant("Past retention", longitude=36)
     Region.objects.filter(pk=expired.region_id).update(deleted_at=AS_OF - 31 * DAY)
     weather.plant("Fixed", longitude=37, mounting="fixed")
     weather.plant("No previous history", longitude=38)
+    missing = weather.plant("No capacity", longitude=39)
+    empty = weather.plant("Empty capacity", longitude=40)
+    PlantCapacityArray.objects.filter(row__capacity__plant__in=[missing, empty]).delete()
+    PlantCapacityRow.objects.filter(capacity__plant__in=[missing, empty]).delete()
+    PlantCapacity.objects.filter(plant=missing).delete()
     try:
         apps = migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
         loads = apps.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager

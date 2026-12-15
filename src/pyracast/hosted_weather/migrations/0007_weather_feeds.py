@@ -77,7 +77,6 @@ def _receipts(
     }
     if not buyers:
         return 0
-    # Leave one receipt for the ordinary buyer, preferring an unsettled claim.
     history = list(
         attempts.filter(token__in=buyers)
         .select_related("item", "stored_run__evidence")
@@ -87,10 +86,11 @@ def _receipts(
     if len(active) > 1 or len(history) != len(buyers):
         raise RuntimeError("Reconcile outstanding weather claims before migrating this point.")
     carried = active[0] if active else history[-1]
+    # Refund before applying the billed minimum. A later refund could erase a purged load's charge.
     refunds = {
         attempt.token
         for attempt in history
-        if attempt != carried and attempt.status in ("cancelled_unsent", "abandoned_unsent")
+        if attempt.status in ("cancelled_unsent", "abandoned_unsent")
     }
     if trial.pending_attempt_trial and trial.pending_attempt_token in refunds:
         feed.next_trial_at = trial.pending_attempt_prev_trial_at
@@ -99,6 +99,8 @@ def _receipts(
             apply_history_response(
                 feed, attempt, recheck=buyers[attempt.token].pending_attempt_recheck
             )
+    if carried.token in refunds:
+        return len(refunds)
     receipt = buyers[carried.token]
     feed.pending_attempt_bucket = "entry"
     feed.pending_attempt_token = carried.token

@@ -61,8 +61,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
   service delays follow the item. Live forecasts keep their own budget. A hold allows completion
   from stored data. Only a platform administrator can retry a displayed stop in Settings.
-- Drain workers and sweep expired claims before cutover. Each point inherits the larger of
-  summed load charges and unrefunded history attempts. Unsent receipts refund once.
+- Drain workers and sweep expired claims before cutover. After refunding unsent requests,
+  cutover takes the larger of each point's load charges and unrefunded history attempts.
   The month stays unchanged. Run `rehearse_weather_feeds --username USER` on the migrated copy.
   Resolve any entry, repair or combined monthly shortfall before release. Recovery requires a
   forward fix or restoring the prerelease backup.
