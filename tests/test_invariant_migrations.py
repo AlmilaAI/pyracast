@@ -36,6 +36,7 @@ from tests.support.invariants import (
     OBSERVATION_CODE_RUN_LINEAGE_RULE,
     OBSERVATION_LINEAGE_RULE,
     PLANT_AUTOMATION_RULE,
+    PLANT_NOTICE_RULE,
     PROVIDER_ACCOUNT_RULE,
     SITE_BINDING_RULE,
     STORED_RULES,
@@ -122,6 +123,10 @@ OBSERVATION_CODE_RUNS = ("plants", "0029_plant_code_run")
 IMPORT_JOBS = "plants_productionimportjob"
 # A stored rule holds from the migration that adds its table or column.
 RULE_MIGRATIONS = {
+    ("notifications_outboundmail", PLANT_NOTICE_RULE): (
+        "notifications",
+        "0023_plant_notice_authority",
+    ),
     (IMPORT_JOBS, LEASE_RULES[IMPORT_JOBS]): ("plants", "0034_production_import_job"),
     (REVISIONS, METER_PERIOD_RULE): METER_PERIODS,
     (REVISIONS, CODE_RUN_RULE): CODE_RUNS,
@@ -816,3 +821,15 @@ def test_the_meter_period_rule_is_audited_from_the_migration_that_adds_its_colum
         )
         assert set(audit()) == {f"{REVISIONS}: {METER_PERIOD_RULE}"}
         transaction.set_rollback(True)
+
+
+@pytest.mark.usefixtures("leaf")
+def test_the_plant_notice_rule_is_audited_only_after_its_links_exist() -> None:
+    rule = ("notifications_outboundmail", PLANT_NOTICE_RULE)
+    migrate(("notifications", "0022_restored_delivery_and_mail"))
+    assert rule not in _held_rules()
+    assert audit() == {}
+
+    migrate(("notifications", "0023_plant_notice_authority"))
+    assert rule in _held_rules()
+    assert audit() == {}

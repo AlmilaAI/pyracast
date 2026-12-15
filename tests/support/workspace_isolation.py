@@ -29,18 +29,22 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import RESEND
 from pyracast.accounts.models import (
+    PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
+    OutboundMailKind,
     SupportChange,
     SupportRead,
     SupportVisit,
     Tenant,
+    WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceRole,
 )
 from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
+from pyracast.connections.models import SiteBinding
 from pyracast.epias import AUTH_URL, TIMEZONE
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.contracts import contract_sha256
@@ -2541,8 +2545,26 @@ def _references(model: Table) -> dict[str, Table]:
     }
 
 
+def _workspace_mail(a: Applicant, row: Record, selected: dict[Table, set[int]]) -> bool:
+    kind = row["kind"]
+    if kind in PLANT_NOTICE_MAIL:
+        return (
+            row["tenant_id"] == a.tenant.pk
+            or row["audit_event_id"] in selected.get(AuditEvent, ())
+            or row["plant_id"] in selected.get(Plant, ())
+        )
+    if kind in (
+        OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED,
+        OutboundMailKind.WORKSPACE_ADMIN_RELEASED,
+    ):
+        return int(row["context"]["subject_id"]) in selected.get(WorkspaceAdminChange, ())
+    if kind == OutboundMailKind.WORKSPACE_INVITATION:
+        return row["invitation_id"] in selected.get(WorkspaceInvitation, ())
+    return str(row["recipient"]) == a.member.email
+
+
 def _workspace_rows(a: Applicant) -> Rows:
-    roots = (a.member, a.tenant, a.plant.region, a.plant)
+    roots = (a.tenant, a.plant.region, a.plant)
     selected: dict[Table, set[int]] = {type(obj): {obj.pk} for obj in roots}
     rows: Rows = {}
     with connection.cursor() as cursor:
@@ -2550,7 +2572,7 @@ def _workspace_rows(a: Applicant) -> Rows:
             if (
                 not model._meta.managed
                 or model._meta.proxy
-                or (not _references(model) and model not in selected)
+                or (not _references(model) and model not in selected and model is not User)
             ):
                 continue
             cursor.execute(
@@ -2572,12 +2594,20 @@ def _workspace_rows(a: Applicant) -> Rows:
                 key = record[_primary_key(model)]
                 if key in selected.get(model, ()):
                     continue
-                if (model is OutboundMail and record["recipient"] == a.member.email) or any(
-                    record[column] in selected.get(target, ())
-                    for column, target in references.items()
-                ):
+                if model is OutboundMail:
+                    owned = _workspace_mail(a, record, selected)
+                elif references.get("tenant_id") is Tenant:
+                    owned = record["tenant_id"] == a.tenant.pk
+                else:
+                    owned = any(
+                        record[column] in selected.get(target, ())
+                        for column, target in references.items()
+                    )
+                if owned:
                     selected.setdefault(model, set()).add(key)
                     pending = True
+    # Members are endpoints. Following a person back to memberships crosses workspaces.
+    selected[User] = {row["user_id"] for row in rows[Membership] if row["tenant_id"] == a.tenant.pk}
     return {
         model: [row for row in rows[model] if row[_primary_key(model)] in keys]
         for model, keys in selected.items()
@@ -2651,8 +2681,9 @@ class Comparison:
                 checkpoint["meter_identity"] = self.rank(
                     EpiasConnectionRevision, checkpoint["meter_identity"]
                 )
-        if model is NotificationDelivery and row["prepared_message"]:
-            context = row["prepared_message"]["report_context"]
+        if model is NotificationDelivery and (
+            context := (row["prepared_message"] or {}).get("report_context")
+        ):
             context["plant_id"] = self.rank(Plant, context["plant_id"])
             for day in context["days"]:
                 if day["issue_id"] is not None:
@@ -2674,10 +2705,26 @@ class Comparison:
             ):
                 if details.get(key) is not None:
                     details[key] = self.rank(target, details[key])
-        if model is OutboundMail and "subject_id" in row["context"]:
-            row["context"]["subject_id"] = str(
-                self.rank(AuditEvent, int(row["context"]["subject_id"]))
-            )
+        if model is AuditEvent:
+            details = row["details"]
+            for key, target in (
+                ("interrupted_proposal_id", PlantCodeProposal),
+                ("acceptance_source_id", PlantCodeProposal),
+                ("binding_id", SiteBinding),
+                ("request_id", RegionLocationChangeRequest),
+            ):
+                if details.get(key) is not None:
+                    details[key] = self.rank(target, details[key])
+        if model is OutboundMail:
+            if row["tenant_id"] is not None:
+                row["tenant_id"] = self.rank(Tenant, row["tenant_id"])
+            if row["kind"] in (
+                OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED,
+                OutboundMailKind.WORKSPACE_ADMIN_RELEASED,
+            ):
+                row["context"]["subject_id"] = str(
+                    self.rank(WorkspaceAdminChange, int(row["context"]["subject_id"]))
+                )
 
     def snapshot(self) -> dict[str, list[Record]]:
         result = {}

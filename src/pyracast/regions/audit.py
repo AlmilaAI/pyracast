@@ -32,7 +32,10 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
     AuditAction.REGION_REJECTED: REVIEW_REASON,
     AuditAction.REGION_SUSPENDED: REVIEW_REASON,
     AuditAction.REGION_RESUBMITTED: {},
-    AuditAction.REGION_TRASHED: {},
+    AuditAction.REGION_TRASHED: {
+        "interrupted_proposal_id": OPTIONAL_INTEGER,
+        "acceptance_source_id": OPTIONAL_INTEGER,
+    },
     AuditAction.REGION_RESTORED: {},
     AuditAction.COLLECTION_SCHEDULE_UPDATED: {},
     AuditAction.REMINDER_SCHEDULE_UPDATED: {

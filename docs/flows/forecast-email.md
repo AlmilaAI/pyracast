@@ -51,6 +51,8 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
   while composing still ends failed instead of coming back forever; only a wait for the morning forecast
   spends none.
+- Deletion cancels waiting mail. Purge defers while the sender holds its delivery lock, preserving a
+  late result. Restore resumes future slots only.
 - An address placed in Bcc never appears in To or Cc: the composed message is checked against the placement
   before sending, and a mismatch skips the email.
 - `pyracast preview_forecast_email` sends the exact scheduled composition to the platform administrator's own

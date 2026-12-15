@@ -1232,3 +1232,52 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+@pytest.mark.parametrize("warning", [False, True])
+def test_plant_notice_waits_for_authority_and_observes_a_committed_demotion(
+    warning: bool,
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+    from pyracast.plants.approval import decide_review
+    from pyracast.purge_warning import warn_before_purge
+    from pyracast.trash import purge_due_of, trash_region
+    from tests.support.concurrency import behind_open_transaction
+
+    system = make_system()
+    person = system.member
+    person.email = "original@example.com"
+    person.save(update_fields=["email"])
+    EmailAddress.objects.create(user=person, email=person.email, primary=True, verified=True)
+    Plant.objects.create(region=system.region, name="North")
+    if warning:
+        region = trash_region(Member(person), system.tenant.pk, system.region.pk)
+        now = purge_due_of(region) - timedelta(days=1)
+        assert warn_before_purge(now) == 1
+    else:
+        assert decide_review(system.admin, system.region.pk, "reject", reason="Check position")
+        now = timezone.now()
+    notice = OutboundMail.objects.get()
+
+    def demote() -> None:
+        Tenant.objects.select_for_update().get(pk=system.tenant.pk)
+        Membership.objects.filter(user=person, tenant=system.tenant).update(
+            role=WorkspaceRole.VIEWER
+        )
+
+    def send() -> bool:
+        with lock_order() as order:
+            sent = send_outbound_mail(notice.pk, now)
+        assert order.late == []
+        assert {PERSON, *WORKSPACE} <= order.locked
+        return sent
+
+    _, sent = behind_open_transaction(demote, send, expect_waiter="blocks")
+    assert not sent
+    notice.refresh_from_db()
+    assert (notice.status, notice.last_error, notice.transmit_started_at) == (
+        "skipped",
+        "recipient_unavailable",
+        None,
+    )

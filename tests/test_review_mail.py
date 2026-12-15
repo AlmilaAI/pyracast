@@ -187,11 +187,14 @@ def test_a_review_decision_writes_one_intent_for_the_administrator_in_its_transa
         inside = intents()
 
     event = AuditEvent.objects.filter(action=action).latest("pk")
-    assert (
-        inside
-        == intents()
-        == [(f"plant_{decision}", ADMIN_ADDRESS, "tr", {"subject_id": str(event.pk)})]
+    notice = OutboundMail.objects.get()
+    assert (notice.audit_event_id, notice.plant_id, notice.tenant_id, notice.recipient_user_id) == (
+        event.pk,
+        Plant.objects.get(region=system.region).pk,
+        system.tenant.pk,
+        system.member.pk,
     )
+    assert inside == intents() == [(f"plant_{decision}", ADMIN_ADDRESS, "tr", {})]
 
 
 @pytest.mark.parametrize("decision", sorted(TRIGGERS))
@@ -329,7 +332,7 @@ def test_no_outbox_row_holds_the_reason_a_link_or_another_address() -> None:
 
     assert "notifications_outboundmail" not in tables_holding(REASON)
     assert "notifications_outboundmail" not in tables_holding("/app/")
-    assert OutboundMail.objects.get().context.keys() == {"subject_id"}
+    assert OutboundMail.objects.get().context == {}
 
 
 @pytest.mark.parametrize("change", ["removed", "deactivated"])
@@ -763,3 +766,63 @@ def test_review_mail_cancels_on_bin_and_preserves_late_outcomes_across_marker(
     assert notice.status == ("skipped" if outcome == "before" else outcome)
     assert deliver_mail() == 0
     assert len(recorder.sent) == int(outcome == "sent")
+
+
+@pytest.mark.parametrize("change", ["address", "workspace", "status", "revision", "kind", "erased"])
+def test_review_mail_requires_the_bound_scope_current_revision_and_address(
+    change: str, recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = plant_system()
+    decide(system, ReviewDecision.REJECT)
+    mail = OutboundMail.objects.get()
+    if change == "address":
+        User.objects.filter(pk=system.member.pk).update(email="new@example.com")
+    elif change == "workspace":
+        OutboundMail.objects.update(tenant_id=Tenant.objects.create(name="Other").pk)
+    elif change == "status":
+        Region.objects.filter(pk=system.region.pk).update(status="pending")
+    elif change == "revision":
+        Region.objects.filter(pk=system.region.pk).update(revision=system.region.revision + 1)
+    elif change == "kind":
+        OutboundMail.objects.update(kind="plant_approved")
+    else:
+        monkeypatch.setattr(
+            recorder, "open", lambda _backend: OutboundMail.objects.filter(pk=mail.pk).delete()
+        )
+    assert deliver_mail() == 0
+    assert recorder.sent == []
+    if change == "erased":
+        assert not OutboundMail.objects.exists()
+    else:
+        mail.refresh_from_db()
+        assert mail.status == "skipped"
+        assert mail.last_error == (
+            "recipient_unavailable" if change == "address" else "subject_unavailable"
+        )
+
+
+def test_approval_notice_requires_the_approved_revision_at_transmission(
+    recorder: type[Recorder],
+) -> None:
+    system = plant_system()
+    assert approve(system)
+    Region.objects.filter(pk=system.region.pk).update(approved_revision=system.region.revision + 1)
+    assert deliver_mail() == 0
+    assert recorder.sent == []
+    assert OutboundMail.objects.values_list("status", "last_error").get() == (
+        "skipped",
+        "subject_unavailable",
+    )
+
+
+@pytest.mark.parametrize("missing", ["tenant_id", "audit_event_id", "recipient_user_id"])
+def test_composition_refuses_a_notice_without_its_complete_authority(missing: str) -> None:
+    from pyracast.notifications.event_messages import compose_event_mail
+
+    system = plant_system()
+    decide(system, ReviewDecision.REJECT)
+    notice = OutboundMail.objects.get()
+    setattr(notice, missing, None)
+    assert compose_event_mail(notice) == (
+        "recipient_unavailable" if missing == "recipient_user_id" else "subject_unavailable"
+    )

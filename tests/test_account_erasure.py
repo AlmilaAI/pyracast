@@ -139,6 +139,7 @@ ERASED = frozenset(
         "accounts.Membership.user",
         "accounts.UserLanguagePreference.user",
         "accounts.WorkspaceInvitation.accepted_by",
+        "notifications.OutboundMail.recipient_user",
     }
 )
 KEPT = {

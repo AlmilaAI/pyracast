@@ -170,6 +170,7 @@ def require_acceptable_new_code(
     value: str,
     *,
     own_connection_code: str = "",
+    admitted_code: str = "",
     confirmed_as_registered: bool = False,
     allow_confirmation: bool = False,
     field: str = "code",
@@ -182,7 +183,7 @@ def require_acceptable_new_code(
             return code, False
         case refused:
             if refused.reason == EicRefusal.MISTYPED:
-                if own_connection_code and normalized == own_connection_code:
+                if normalized in (own_connection_code, admitted_code):
                     return normalized, False
                 if confirmed_as_registered and allow_confirmation:
                     return normalized, True
@@ -313,11 +314,14 @@ def propose_restored_code(
     *,
     by: ActedBy,
     restored_from: PlantCodeProposal | None,
+    admitted_code: str = "",
 ) -> PlantCodeProposal:
     lock_metering_codes(plant, code)
     connection = locked_connection(plant)
     own_code = connection.eic if connection is not None else ""
-    canonical, _ = require_acceptable_new_code(code, own_connection_code=own_code, field="code")
+    canonical, _ = require_acceptable_new_code(
+        code, own_connection_code=own_code, admitted_code=admitted_code
+    )
     open_proposal = locked_open_proposal(plant)
     now = timezone.now()
     if open_proposal is not None:

@@ -781,3 +781,27 @@ def test_physical_purge_scrubs_inflight_purge_warning_and_accepts_original_late_
     assert (notice.status, notice.lease_token) == ("sent", None)
     assert not send_outbound_mail(notice.pk, due)
     assert len(relay.transactions) == 1
+
+
+def test_purge_settles_an_interrupted_forecast_after_its_sender_session_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delivery = reminder(lease("sending", NOW + SECOND, MARKED))
+    trash_the_region(delivery)
+    due = timezone.now() + trash.RETENTION + timedelta(days=1)
+    with sender_at_work(delivery_id=delivery.pk) as lock:
+        with transaction.atomic():
+            lock.take()
+        connection.close()
+    assert sender_locks() == 0
+    monkeypatch.setattr(trash, "PURGE_STATEMENT_BUDGET", 1)
+    assert trash.purge_expired(due)["regions"] == 0
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error, delivery.lease_token) == (
+        "uncertain",
+        "interrupted_send",
+        None,
+    )
+    monkeypatch.undo()
+    assert trash.purge_expired(due)["regions"] == 1
+    assert not NotificationDelivery.objects.filter(pk=delivery.pk).exists()

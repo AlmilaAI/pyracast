@@ -7,12 +7,13 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Workspace administrators confirm a named, unrestricted match with one real-time and at most one settlement
   result. Only local evidence affects confirmation and approval. PostgreSQL permits one enabled or held
   connection per code.
-- An approved, confirmed match can connect in the next dispatcher cycle, which starts 30 s after the
-  previous one ends. The card refreshes every 30 s. Held codes wait outside the batch. The original
+- Approved, confirmed matches can connect next cycle, 30 s after the
+  previous cycle ends. The card refreshes every 30 s. Held codes wait outside the batch. The
   decision and current service survive the wait, even across administrator changes.
-- Withdrawal or changed local evidence ends consent. A restored proposal carrying an earlier person's
-  acceptance can connect once its region is approved again.
-- A platform disconnect holds the code until platform resolution or replacement. Console rechecks of a
+- Restore rechecks the interrupted code. Only an equivalent first match preserves consent. Withdrawal,
+  changed evidence, absence, ambiguity or failure ends it across retries and restorations.
+  Confirmation still requires approval.
+- A platform disconnect holds the code until resolution or replacement. Console rechecks of a
   live connection keep collecting and stay hidden from the workspace.
 
 ## The shared market account
@@ -62,7 +63,7 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 
 ## Checks
 - Platform administrators run read-only checks through collection, one logical call per console permit.
-  Checks yield to due work and print only counts and fixed outcomes.
+  Checks yield to due work, printing counts and fixed outcomes.
 - `check_market_responses` compares the given realtime day, plan day and settlement month against what
   the current meter period and plan link stored (newest copy, or newest before `--stored-before DAY`, so
   a change the nightly re-read already stored is still seen). `check_settlement_corrections` bounds

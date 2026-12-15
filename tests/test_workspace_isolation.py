@@ -1499,3 +1499,79 @@ def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
         assert attempts == [item for plant, item in market.calls if plant == a.plant.pk]
         assert _forecast_message(a, comparison_for(a, operator)) == message
         assert _comparison_workbook(a) == workbook
+
+
+def test_shared_addresses_and_subject_ids_do_not_cross_an_interrupted_plant_purge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from allauth.account.models import EmailAddress
+
+    from pyracast.accounts.models import (
+        Membership,
+        OutboundMail,
+        WorkspaceAdminChange,
+        WorkspaceRole,
+    )
+    from pyracast.accounts.operations import reassign_workspace_admin
+    from pyracast.metering.models import EicVerification
+    from pyracast.notifications.models import ReminderSchedule
+    from pyracast.purge_warning import warn_before_purge
+    from pyracast.regions.models import AuditEvent, Region
+
+    call_command("flush", verbosity=0, interactive=False)
+    clock = Clock(CONNECTION_TIME)
+    control_run(monkeypatch, clock)
+    _, operator = verified_admin()
+    _creation_step(0)
+    a = applicant("North", CODE, FIRST_DAY)
+    b = applicant("South", OTHER_CODE, FIRST_DAY)
+    Membership.objects.create(tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER)
+    b.bin()
+    b.restore()
+    b.bin()
+    assert warn_before_purge(clock.now + timedelta(days=24)) == 1
+    warning = OutboundMail.objects.get(plant=b.plant)
+    assert warning.recipient_user_id == b.member.pk
+    for member, address in ((b.member, "changed@example.com"), (a.member, warning.recipient)):
+        EmailAddress.objects.filter(user=member).update(email=address)
+        member.email = address
+        member.save(update_fields=["email"])
+    before = comparison_for(a, operator).snapshot()
+    assert reassign_workspace_admin(
+        operator, b.tenant.pk, a.member.pk, expected_admin_id=b.member.pk
+    )
+    change = WorkspaceAdminChange.objects.get()
+    assert change.pk == a.plant.region_id == AuditEvent.objects.earliest("pk").pk
+    schedule, _ = ReminderSchedule.objects.get_or_create(
+        region_id=b.plant.region_id, defaults={"effective_from": clock.now}
+    )
+    sentinel = "private-southern-forecast"
+    NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=clock.now,
+        available_at=clock.now,
+        preparation_deadline=clock.now,
+        region_revision=1,
+        prepared_message={"format": "plain", "body": sentinel},
+    )
+    neighbor = comparison_for(b, operator).snapshot()
+    assert sentinel in json.dumps(neighbor)
+    assert len(neighbor[OutboundMail._meta.label]) == 3
+    assert comparison_for(a, operator).snapshot() == before
+    proposals = list(PlantCodeProposal.objects.filter(plant=b.plant).values_list("pk", flat=True))
+    assert len(proposals) == 2
+    due = clock.now + timedelta(days=31)
+    with monkeypatch.context() as cut:
+        cut.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 2)
+        assert purge_expired(due)["regions"] == 0
+    scrubbed = OutboundMail.objects.get(pk=warning.pk)
+    assert (scrubbed.recipient, scrubbed.context, scrubbed.recipient_user_id) == ("", {}, None)
+    assert (scrubbed.plant_id, scrubbed.audit_event_id, scrubbed.tenant_id) == (None, None, None)
+    assert comparison_for(a, operator).snapshot() == before
+    assert purge_expired(due)["regions"] == 1
+    assert not Region.objects.filter(pk=b.plant.region_id).exists()
+    assert not PlantCodeProposal.objects.filter(pk__in=proposals).exists()
+    assert not EicVerification.objects.filter(lookup_id__in=proposals).exists()
+    assert not NotificationDelivery.objects.filter(schedule_id=schedule.pk).exists()
+    assert sentinel not in json.dumps(rows_as_json(frozenset(database_fingerprint())))
+    assert comparison_for(a, operator).snapshot() == before
