@@ -1444,8 +1444,7 @@ for (const language of ["en", "tr"] as const) {
                 turkish ? "Bağlı" : "Connected",
                 { exact: true },
             );
-            for (const failed of [false, true, false]) {
-                state.updateFailed = failed;
+            async function openHistory() {
                 await page.goto("/app/");
                 await page
                     .getByRole("button", {
@@ -1458,9 +1457,50 @@ for (const language of ["en", "tr"] as const) {
                         exact: true,
                     })
                     .click();
+            }
+            const { promise: pending, resolve: release } =
+                Promise.withResolvers<void>();
+            await page.route(
+                "**/production-source/",
+                async (route) => {
+                    await pending;
+                    await route.fallback();
+                },
+                { times: 1 },
+            );
+            state.connected = false;
+            await openHistory();
+            const loading = details.getByRole("status");
+            const disconnected = details.getByText(
+                turkish ? "Bağlı değil" : "Not connected",
+                { exact: true },
+            );
+            async function expectFits(status: typeof loading) {
+                for (const width of [390, 1280]) {
+                    await page.setViewportSize({ width, height: 844 });
+                    await expect(status).toBeVisible();
+                    expect(
+                        await page.evaluate(
+                            () => document.documentElement.scrollWidth,
+                        ),
+                    ).toBeLessThanOrEqual(width);
+                }
+            }
+            await expect(loading).toHaveText(
+                turkish ? "Kaynak yükleniyor…" : "Loading source…",
+            );
+            await expectFits(loading);
+            release();
+            await expectFits(disconnected);
+            await expect(failure).toHaveCount(0);
+            state.connected = true;
+            for (const failed of [false, true, false]) {
+                state.updateFailed = failed;
+                await openHistory();
                 await expect(connected).toBeVisible();
                 if (failed) await expect(failure).toBeVisible();
                 else await expect(failure).toHaveCount(0);
+                await expectFits(failed ? failure : connected);
                 await expect(details).not.toContainText(
                     /EPİAŞ|epias|edition|publication/i,
                 );
