@@ -1089,6 +1089,11 @@ def _twin(history: str) -> dict[str, Any]:
             held_weather()
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
+        assert {table for table, _ in observations} >= {
+            "hosted_weather_weatherpurchaseattempt",
+            "hosted_weather_weatheracquisitionconflict",
+            "hosted_weather_weatherlivefeedback",
+        }
         assert observations
         assert observation_digests() == observations
         assert not weather_calls
@@ -1260,7 +1265,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
         workbook = _comparison_workbook(a)
-        issues = list(MethodIssue.objects.filter(plant=a.plant).values())
+        issues = list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values())
         _creation_step(100)
         state = a.code()
         checking = a.code(operation="propose", code=OTHER_CODE, expected_version=state["version"])
@@ -1331,7 +1336,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             reviews.append(_review(a, admin, operator))
             snapshots.append(comparison_for(a, operator).snapshot())
         assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
-        assert list(MethodIssue.objects.filter(plant=a.plant).values()) == issues
+        assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
         assert _comparison_workbook(a) == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
         return {

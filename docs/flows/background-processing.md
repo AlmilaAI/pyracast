@@ -11,6 +11,10 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   that cannot be read publishes nothing.
 - A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
+- Dispatch publishes pending weather first, then expires bounded batches of claims even without
+  plants. Unarmed calls refund the original month. Armed calls retain the charge. A surviving load
+  consumes the recorded outcome once. In quiet periods, fulfilled loads close even behind a hold
+  or limit, skipping plants with queued or active production imports.
 - Background loads (production file imports, weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
 - `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks it at tier −1,

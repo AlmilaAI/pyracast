@@ -53,7 +53,15 @@ from .checking import (
     next_catch_up,
     next_check,
 )
-from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
+from .fetching import (
+    COMPUTE_START_LIMIT,
+    KEY_REFUSED,
+    Fetches,
+    LeaseLostError,
+    RunCheck,
+    RunOutcome,
+    RunRecord,
+)
 from .inputs import (
     WeatherSite,
     history_refusal,
@@ -132,6 +140,10 @@ class Lease:
     started_at: datetime
     check_at: datetime
     paid_check: bool
+
+    def deadline(self) -> datetime | None:
+        current = self.current()
+        return current[0].lease_expires_at if current else None
 
     def current(self) -> tuple[MethodSlotJob, datetime] | None:
         job = self.scope.lock()
@@ -377,10 +389,6 @@ def _claim(scope: Scope) -> Lease | None:
             check_at,
             paid_check,
         )
-
-
-class LeaseLostError(Exception):
-    pass
 
 
 class ComputationError(Exception):
@@ -650,6 +658,9 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         site,
         lease.check_at,
         elapsed,
+        lease_deadline=lease.deadline,
+        clock=timezone.now,
+        wait=time.sleep,
         refuse_key=partial(_remember, lease),
         block_requests=partial(_remember, lease),
         key_refused=job.key_refused,

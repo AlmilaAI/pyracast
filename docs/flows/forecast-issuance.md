@@ -45,6 +45,7 @@ per plant for today and the following two days.
   site's time zone and refuse unsupported zones. Repairs use request-point daylight and computation
   uses site daylight. Hours a model never delivers
   (`src/pyracast/hosted_weather/completeness.py`) are final gaps, not reasons to wait.
+- Buyers join without locks or charges, share refusals and rate limits by mode and slot, and recheck leases before sending and publishing.
 - A refused weather key stops requests for the rest of the morning and computes from stored weather; a
   provider wait is never shortened.
 - Live forecasts (`origin='live'`) are immutable. [Past-day estimates](retrospective-values.md)

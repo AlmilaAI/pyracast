@@ -1165,7 +1165,9 @@ def test_morning_guard_refuses_without_request_when_only_earlier_basis_values_ex
 
     transport = httpx.MockTransport(handle)
     monkeypatch.setattr(
-        openmeteo_fetch, "open_client", lambda _=None: open_client(transport=transport)
+        openmeteo_fetch,
+        "open_client",
+        lambda _=None, **hooks: open_client(transport=transport, **hooks),
     )
 
     member, tenant, plant, facts = _seed_guard_tracker_with_net_export_history(

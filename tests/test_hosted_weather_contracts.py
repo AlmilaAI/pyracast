@@ -1,6 +1,8 @@
+import json
 from dataclasses import replace
 from datetime import timedelta
 from math import inf, nan
+from pathlib import Path
 
 import httpx
 import pytest
@@ -10,7 +12,7 @@ from pyracast.forecast_method.weather_selection import RunSummary, newest_comple
 from pyracast.hosted_weather.contracts import contract_sha256, evidence_values, finite_mask
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
-from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.plan import KINDS, HistoryItem
 from pyracast.hosted_weather.rows import row_sha256, row_values
 from pyracast.hosted_weather.selection import admissible_runs, at_point, evaluate_held_weather
 from pyracast.hosted_weather.store import store_series
@@ -22,6 +24,16 @@ from tests.support.weather_loads import weather_answer
 
 HOUR = timedelta(hours=1)
 NOW = RUN + 10 * HOUR
+
+
+def test_stored_weather_contracts_keep_their_digests() -> None:
+    fixture = Path(__file__).parent / "fixtures" / "hosted_weather_contracts.json"
+    assert {
+        f"{mode}/{model}/{kind}": contract_sha256(mode, model, kind)
+        for mode in Mode
+        for model in Model
+        for kind in KINDS
+    } == json.loads(fixture.read_bytes())
 
 
 def _answer(fixed: bool = False) -> tuple[HistoryItem, ModelSeries]:

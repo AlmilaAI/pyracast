@@ -1,11 +1,10 @@
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from functools import cached_property
-from typing import cast
+from uuid import UUID
 
 from pyracast.hosted_weather.completeness import SETTLED_AFTER
-from pyracast.hosted_weather.models import HostedRunRecheck, WeatherHistoryLoad
+from pyracast.hosted_weather.models import RecheckCause, WeatherHistoryLoad
 from pyracast.hosted_weather.plan import (
     EVENING_MODELS,
     NAMED_RUN_LOOKBACK,
@@ -16,17 +15,13 @@ from pyracast.hosted_weather.plan import (
     run_published_at,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.rechecks import HISTORY_RECHECK_INTERVAL
 from pyracast.hosted_weather.selection import (
-    SetAsideEntry,
-    active_contracts,
+    HeldItem,
     evaluate_held_weather,
-    history_item_key,
-    marker_time,
 )
 from pyracast.metering.models import EpiasConnection
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import HOUR, Point
+from pyracast.openmeteo.series import HOUR
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 
 from .weather_history_eligibility import (
@@ -39,7 +34,6 @@ from .weather_history_eligibility import (
 )
 
 RECENT_DAYS = 30 * DAY
-type ItemKey = tuple[str, str, datetime]
 
 
 @dataclass(frozen=True)
@@ -72,13 +66,6 @@ class WeatherHistoryQuote:
 
 
 @dataclass(frozen=True, slots=True)
-class _Markers:
-    deferred: dict[str, datetime]
-    recovery: set[str]
-    recheck: dict[str, datetime]
-
-
-@dataclass(frozen=True, slots=True)
 class PendingPurchase:
     item: HistoryItem
     version: int
@@ -89,70 +76,15 @@ class PendingPurchase:
 class _PendingSelection:
     deliverable: list[PendingPurchase]
     ready: int
+    retry_at: datetime | None
+    deferred_count: int
+    pending_publication_count: int
     awaiting_recheck: int = 0
     deferred_until: datetime | None = None
 
-
-def _item_key(item: HistoryItem) -> ItemKey:
-    return item.model, item.kind, item.window.start
-
-
-def _merge_latest(deadlines: dict[str, datetime], key: str, until: datetime | None) -> None:
-    if until is not None:
-        deadlines[key] = max(deadlines.get(key, until), until)
-
-
-def _scope_markers(
-    plant_id: int,
-    scope: WeatherScope,
-    mode: Mode,
-    now: datetime,
-    load: WeatherHistoryLoad | None,
-    *,
-    only_key: str | None,
-) -> _Markers:
-    point = scope.site.point
-    previous = WeatherHistoryLoad.objects.filter(
-        plant_id=plant_id,
-        latitude=coordinate_decimal(point.latitude),
-        longitude=coordinate_decimal(point.longitude),
-        mode=mode,
-    ).exclude(set_aside={})
-    if only_key is not None:
-        previous = previous.filter(set_aside__has_key=only_key)
-    today = now.astimezone(scope.site.zone).date()
-    deferred: dict[str, datetime] = {}
-    recovery: set[str] = set()
-    recheck: dict[str, datetime] = {}
-    for identifier, markers in previous.values_list("pk", "set_aside"):
-        same_load = load is not None and load.pk == identifier
-        for key, entry in cast(dict[str, SetAsideEntry], markers).items():
-            _merge_latest(deferred, key, marker_time(entry.get("deferred_until")))
-            _merge_latest(recheck, key, marker_time(entry.get("recheck_at")))
-            if (attempt := marker_time(entry.get("recovered_at"))) is not None and (
-                same_load or attempt.astimezone(scope.site.zone).date() == today
-            ):
-                recovery.add(key)
-    return _Markers(deferred, recovery, recheck)
-
-
-def _named_rechecks(
-    items: Iterable[HistoryItem], point: Point, mode: Mode
-) -> dict[ItemKey, datetime]:
-    named = {item.window.start for item in items if item.run_time is not None}
-    if not named:
-        return {}
-    rows = HostedRunRecheck.objects.filter(
-        active_contracts(mode, ""),
-        latitude=coordinate_decimal(point.latitude),
-        longitude=coordinate_decimal(point.longitude),
-        mode=mode,
-        first_hour__in=named,
-    ).values_list("model", "kind", "first_hour", "recorded_at")
-    return {
-        (model, kind, first_hour): recorded_at.astimezone(UTC) + HISTORY_RECHECK_INTERVAL
-        for model, kind, first_hour, recorded_at in rows
-    }
+    @property
+    def outstanding(self) -> bool:
+        return bool(self.deliverable or self.pending_publication_count or self.retry_at)
 
 
 def _eligible_items(
@@ -196,13 +128,40 @@ def _required_days(
     )
 
 
+def _eligible(held: HeldItem, before: datetime) -> bool:
+    receipt = held.coordination
+    if held.invalid_fetched_at is not None:
+        if not receipt or not receipt.due_at:
+            return False
+        if held.invalid_fetched_at - receipt.first_hour < SETTLED_AFTER:
+            return (
+                receipt.cause == RecheckCause.YOUNG_DEFERRAL
+                and receipt.due_at > held.invalid_fetched_at
+            )
+        return bool(
+            receipt.cause != RecheckCause.YOUNG_DEFERRAL
+            and receipt.recorded_at
+            and receipt.recorded_at >= held.invalid_fetched_at
+        )
+    if held.buyable(before):
+        return True
+    return bool(
+        receipt
+        and receipt.cause
+        and receipt.cause != RecheckCause.YOUNG_DEFERRAL
+        and receipt.recorded_at
+        and held.effective_fetched_at
+        and receipt.recorded_at >= held.effective_fetched_at
+    )
+
+
 def _select_pending(
     scope: WeatherScope,
-    plant_id: int,
     plan: tuple[HistoryItem, ...],
     now: datetime,
     *,
     load: WeatherHistoryLoad | None,
+    own: UUID | None = None,
 ) -> _PendingSelection:
     point = scope.site.point
     mode = Mode.PAID if load is None else Mode(load.mode)
@@ -214,61 +173,68 @@ def _select_pending(
     )
     required = {item: _required_days(scope, item, through_latest) for item in plan}
     held = evaluate_held_weather(point, mode, required, cutoff=now, zone=scope.site.zone.key)
-    ready = sum(status.ready for status in held.values())
-    missing = [
-        item
-        for item, status in held.items()
-        if not status.ready and not status.awaiting_publication and not status.slot_blocked
-    ]
-    named_rechecks = _named_rechecks(missing, point, mode)
-    pending = [
-        (item, held[item].next_version)
-        for item in missing
-        if held[item].buyable(before)
-        or held[item].invalid_fetched_at is not None
-        or (
-            _item_key(item) in named_rechecks
-            and (latest := held[item].latest) is not None
-            and latest.fetched_at <= named_rechecks[_item_key(item)] - HISTORY_RECHECK_INTERVAL
-        )
-    ]
-    if not pending:
-        return _PendingSelection([], ready)
-    only_key = history_item_key(pending[0][0]) if len(pending) == 1 else None
-    markers = _scope_markers(plant_id, scope, mode, now, load, only_key=only_key)
     deliverable = []
-    awaiting_recheck = 0
+    ready = young = publishing = awaiting = 0
+    retries: list[datetime] = []
     deferred: list[datetime] = []
-    for item, version in pending:
-        identity = history_item_key(item)
-        recheck_at = (
-            markers.recheck.get(identity)
-            if item.run_time is None
-            else named_rechecks.get(_item_key(item))
-        )
-        deadline = markers.deferred.get(identity)
-        invalid_at = held[item].invalid_fetched_at
-        if invalid_at is not None:
-            # Invalid metadata alone never authorizes a new purchase.
-            if invalid_at - item.window.start < SETTLED_AFTER:
-                if deadline is None or deadline <= invalid_at:
-                    continue
-            elif recheck_at is None or recheck_at - HISTORY_RECHECK_INTERVAL < invalid_at:
+    today = now.astimezone(scope.site.zone).date()
+    for item, status in held.items():
+        if status.ready:
+            ready += 1
+            continue
+        receipt = status.coordination
+        if (
+            receipt
+            and receipt.active_claim_token != own
+            and receipt.active_claim_expires_at
+            and receipt.active_claim_expires_at > now
+        ):
+            retries.append(receipt.active_claim_expires_at)
+            continue
+        if status.awaiting_publication:
+            publishing += 1
+            continue
+        if status.slot_blocked or not _eligible(status, before):
+            continue
+        recheck = False
+        if receipt:
+            if receipt.retry_after_until and receipt.retry_after_until > now:
+                retries.append(receipt.retry_after_until)
                 continue
-        if recheck_at is not None and recheck_at > now:
-            awaiting_recheck += 1
-            deferred.append(max(markers.deferred.get(identity, recheck_at), recheck_at))
-        elif deadline is not None and deadline > now:
-            deferred.append(deadline)
-        elif version == 1 or identity not in markers.recovery:
-            deliverable.append(PendingPurchase(item, version, recheck=recheck_at is not None))
-    return _PendingSelection(deliverable, ready, awaiting_recheck, min(deferred, default=None))
+            recheck = bool(receipt.cause and receipt.cause != RecheckCause.YOUNG_DEFERRAL)
+            if receipt.due_at and receipt.due_at > now:
+                if recheck:
+                    awaiting += 1
+                else:
+                    young += 1
+                deferred.append(receipt.due_at)
+                continue
+            recovered = receipt.recovery_observed_at
+            if (
+                status.next_version > 1
+                and recovered
+                and (
+                    recovered.astimezone(scope.site.zone).date() == today
+                    or (load and recovered >= load.created_at)
+                )
+            ):
+                continue
+        deliverable.append(PendingPurchase(item, status.next_version, recheck))
+    return _PendingSelection(
+        deliverable=deliverable,
+        ready=ready,
+        retry_at=min(retries, default=None),
+        deferred_count=young,
+        pending_publication_count=publishing,
+        awaiting_recheck=awaiting,
+        deferred_until=min((*deferred, *retries), default=None),
+    )
 
 
 def _quote(
-    scope: WeatherScope, plant_id: int, plan: tuple[HistoryItem, ...], now: datetime
+    scope: WeatherScope, plan: tuple[HistoryItem, ...], now: datetime
 ) -> WeatherHistoryQuote:
-    selection = _select_pending(scope, plant_id, plan, now, load=None)
+    selection = _select_pending(scope, plan, now, load=None)
     return WeatherHistoryQuote(
         scope.first_day,
         tuple(purchase.item for purchase in selection.deliverable),
@@ -279,7 +245,7 @@ def _quote(
     )
 
 
-def quote_scope(scope: WeatherScope, plant_id: int, now: datetime) -> WeatherHistoryQuote:
+def quote_scope(scope: WeatherScope, now: datetime) -> WeatherHistoryQuote:
     first = scope.first_day
     if first is None:
         return WeatherHistoryQuote()
@@ -287,7 +253,7 @@ def quote_scope(scope: WeatherScope, plant_id: int, now: datetime) -> WeatherHis
     plan = _eligible_items(
         scope, first, until, now, through_latest=_has_current_coverage(scope, until)
     )
-    return _quote(scope, plant_id, plan, now)
+    return _quote(scope, plan, now)
 
 
 def quote_weather_history(
@@ -304,7 +270,7 @@ def quote_weather_history(
             or EpiasConnection.objects.filter(plant=plant, enabled=False).exists()
         )
         return WeatherHistoryQuote(waiting=waiting)
-    return quote_scope(WeatherScope(site, days), plant.pk, now)
+    return quote_scope(WeatherScope(site, days), now)
 
 
 def delivery_scope(
@@ -359,20 +325,24 @@ def item_in_scope(scope: WeatherScope, load: WeatherHistoryLoad, item: HistoryIt
 
 
 def pending_purchase(
-    scope: WeatherScope, load: WeatherHistoryLoad, item: HistoryItem, now: datetime
+    scope: WeatherScope,
+    load: WeatherHistoryLoad,
+    item: HistoryItem,
+    now: datetime,
+    *,
+    own: UUID | None = None,
 ) -> PendingPurchase | None:
-    selection = _select_pending(scope, load.plant_id, (item,), now, load=load)
+    selection = _select_pending(scope, (item,), now, load=load, own=own)
     return selection.deliverable[0] if selection.deliverable else None
 
 
-def _remaining(
+def remaining_work(
     scope: WeatherScope, load: WeatherHistoryLoad, now: datetime, first: date
-) -> tuple[HistoryItem, ...]:
+) -> _PendingSelection:
     plan = _eligible_items(
         scope, first, load.until, load.created_at, through_latest=_extends_to_horizon(scope, load)
     )
-    selection = _select_pending(scope, load.plant_id, plan, now, load=load)
-    return tuple(purchase.item for purchase in selection.deliverable)
+    return _select_pending(scope, plan, now, load=load)
 
 
 def _recent_start(scope: WeatherScope, load: WeatherHistoryLoad) -> date:
@@ -381,7 +351,11 @@ def _recent_start(scope: WeatherScope, load: WeatherHistoryLoad) -> date:
 
 def has_recent_weather(load: WeatherHistoryLoad, plant: Plant, now: datetime) -> bool:
     scope = delivery_scope(load, plant, now)
-    return bool(scope and scope.days and _remaining(scope, load, now, _recent_start(scope, load)))
+    return bool(
+        scope
+        and scope.days
+        and remaining_work(scope, load, now, _recent_start(scope, load)).deliverable
+    )
 
 
 def delivery_items(
@@ -399,7 +373,7 @@ def delivery_items(
             through_latest=_extends_to_horizon(scope, load),
         )
     )
-    remaining = _remaining(scope, load, now, load.first_day)
+    remaining = (p.item for p in remaining_work(scope, load, now, load.first_day).deliverable)
     newest = sorted(remaining, key=lambda item: item.window.start, reverse=True)
     return (
         *[item for item in newest if item in recent],

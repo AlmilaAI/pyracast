@@ -20,8 +20,9 @@ from django.utils.html import strip_tags
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
+from pyracast.hosted_weather import plan
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
+from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck, WeatherPurchaseAttempt
 from pyracast.hosted_weather.plan import HistoryItem, Kind
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -58,6 +59,7 @@ from tests.support.admin_setup import form_fields
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
+from tests.support.openmeteo import body
 from tests.support.production_changes import edit
 from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
@@ -80,6 +82,8 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
+    store_answer,
+    verified_absence,
     weather_answer,
 )
 from tests.support.weather_loads import (
@@ -504,7 +508,7 @@ def test_weather_reuses_meter_days_until_a_committed_correction(weather: Weather
     assert HostedRun.objects.filter(
         model=first_request.model, first_hour=first_request.first_hour
     ).exists()
-    assert not HostedRun.objects.filter(
+    assert HostedRun.objects.filter(
         model=second_request.model, first_hour=second_request.first_hour
     ).exists()
     assert scans <= 2
@@ -658,7 +662,9 @@ def test_weather_delivery_yields_on_the_morning_boundary(weather: WeatherScenari
     assert (load.status, load.failures, load.calls) == ("queued", 0, len(weather.requests))
 
 
-def test_expired_weather_worker_cannot_store_or_start_again(weather: WeatherScenario) -> None:
+def test_expired_weather_worker_stores_the_answer_and_cannot_start_again(
+    weather: WeatherScenario,
+) -> None:
     load = _new_load(weather, _annual_plant(weather))
 
     def lose_lease(request: httpx.Request) -> httpx.Response:
@@ -668,7 +674,7 @@ def test_expired_weather_worker_cannot_store_or_start_again(weather: WeatherScen
     weather.answer = lose_lease
     weather.slice(load.pk)
     assert len(weather.requests) == 1
-    assert not HostedRun.objects.exists()
+    assert HostedRun.objects.count() == 1
     load.refresh_from_db()
     assert (load.calls, load.failures, _allowance(AS_OF)) == (1, 0, 1)
 
@@ -779,7 +785,7 @@ def test_history_waits_through_the_final_minute_of_the_utc_month(weather: Weathe
     assert _allowance(midnight_utc) == 1
 
 
-def test_admission_before_the_month_end_guard_is_charged_even_if_http_stalls(
+def test_a_month_rollover_before_handoff_refunds_the_original_month(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyracast.openmeteo import fetch
@@ -791,19 +797,19 @@ def test_admission_before_the_month_end_guard_is_charged_even_if_http_stalls(
     next_month = datetime(2027, 1, 1, tzinfo=UTC)
     weather.clock.now = next_month - timedelta(seconds=61)
 
-    def open_at_midnight(transport: httpx.BaseTransport | None) -> httpx.Client:
-        client = open_client(transport or httpx.MockTransport(weather.transport))
+    def open_at_midnight(transport: httpx.BaseTransport | None, **hooks: Any) -> httpx.Client:
+        client = open_client(transport or httpx.MockTransport(weather.transport), **hooks)
         weather.clock.now = next_month
         return client
 
     with monkeypatch.context() as rollover:
         rollover.setattr(fetch, "open_client", open_at_midnight)
         weather.slice(first.pk)
-    assert [at for at, _ in weather.requests] == [next_month]
-    assert (_allowance(next_month - SECOND), _allowance(next_month)) == (1, 0)
+    assert not weather.requests
+    assert (_allowance(next_month - SECOND), _allowance(next_month)) == (0, 0)
     weather.slice(second.pk)
-    assert len(weather.requests) == 2
-    assert (_allowance(next_month - SECOND), _allowance(next_month)) == (1, 1)
+    assert len(weather.requests) == 1
+    assert (_allowance(next_month - SECOND), _allowance(next_month)) == (0, 1)
 
 
 @pytest.mark.parametrize("statement", ["SELECT", "UPDATE"], ids=["lock-allowance", "charge-call"])
@@ -1419,6 +1425,8 @@ def _observe_missing_run(
         kind=key.kind,
         first_hour=key.first_hour,
         recorded_at=recorded_at,
+        cause="mature_confirmed_absence",
+        due_at=recorded_at + RECHECK_INTERVAL,
     )
 
 
@@ -1466,7 +1474,7 @@ def test_mature_missing_pair_finishes_and_leaves_the_plant_free_for_new_work(
     def respond(request: httpx.Request) -> httpx.Response:
         if first_answer == "readable-empty" and request_key(request) == missing[0]:
             return weather_answer(request, empty=True)
-        return httpx.Response(400, json=REFUSED_RUN)
+        return verified_absence(request)
 
     weather.answer = respond
     weather.slice(load.pk)
@@ -1624,7 +1632,6 @@ def test_weather_quote_and_reservation_agree_on_item_eligibility(
     weather: WeatherScenario, state: str, expected_version: int | None
 ) -> None:
     from pyracast.hosted_weather.plan import history_horizon
-    from pyracast.hosted_weather.selection import SetAsideEntry, history_item_key
     from pyracast.method_forecasts.weather_history_planning import (
         delivery_items,
         quote_weather_history,
@@ -1664,16 +1671,11 @@ def test_weather_quote_and_reservation_agree_on_item_eligibility(
     }:
         seed_held(plant, {key}, fetched_at=hour + 6 * HOUR, missing_hour=12)
 
-    entry: SetAsideEntry = {}
     if state in {"deferred", "defer-expired"}:
-        entry["deferred_until"] = (now + SECOND if state == "deferred" else now).isoformat()
-    elif state.startswith("recover") or state == "partial-with-reserved-recovery":
-        entry["recovered_at"] = (now - DAY if state == "recovered-yesterday" else now).isoformat()
-    elif state == "mixed-deadlines":
-        entry["deferred_until"] = (now + HOUR).isoformat()
-    if entry:
-        history_load(plant, "finished", finished_at=now, set_aside={history_item_key(item): entry})
-
+        _observe_missing_run(plant, key, now)
+        HostedRunRecheck.objects.update(
+            cause="young_deferral", due_at=now + SECOND if state == "deferred" else now
+        )
     if has_observation:
         observed = WeatherKey(Model.GFS_GLOBAL, hour) if state.startswith("other-model") else key
         ages = {
@@ -1690,6 +1692,18 @@ def test_weather_quote_and_reservation_agree_on_item_eligibility(
             mode="free" if state == "different-mode" else "paid",
         )
 
+    if state.startswith("recover") or state == "partial-with-reserved-recovery":
+        receipt, _ = HostedRunRecheck.objects.get_or_create(
+            latitude=39,
+            longitude=35,
+            mode="paid",
+            kind=key.kind,
+            model=key.model,
+            first_hour=key.first_hour,
+            contract_sha256=contract_sha256("paid", key.model, key.kind),
+        )
+        receipt.recovery_observed_at = now - DAY if state == "recovered-yesterday" else now
+        receipt.save()
     quote = _quote(plant, now)
     assert _quote_has(quote, key) == (expected_version is not None)
     assert _quote_has(
@@ -1713,8 +1727,15 @@ def test_weather_quote_and_reservation_agree_on_item_eligibility(
     if expected_version is None:
         assert result is ReservationDecision.SKIP
     else:
+        assert isinstance(result, ReservedCall)
+        load.refresh_from_db()
+        assert load.pending_attempt_token == result.token
         assert result == ReservedCall(
-            expected_version, now, recheck=state == "exact-observation-at-expiry"
+            expected_version,
+            now,
+            result.token,
+            now.date().replace(day=1),
+            recheck=state == "exact-observation-at-expiry",
         )
     assert _allowance(now) - before == int(expected_version is not None)
 
@@ -1738,7 +1759,7 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
     _observe_missing_run(plant, repaired_elsewhere, AS_OF - 10 * DAY)
     first = _new_load(weather, plant)
     ready = _quote(plant, AS_OF).ready
-    weather.answer = lambda _: httpx.Response(400, json=REFUSED_RUN)
+    weather.answer = verified_absence
     weather.slice(first.pk)
 
     quote = _quote(plant, AS_OF)
@@ -1819,7 +1840,7 @@ def test_mature_miss_is_not_rechecked_after_its_production_coverage_ages_out(
     plant = _missing_keys(weather, {missing}, first=first)
     load = _new_load(weather, plant)
     observed = weather.clock.now
-    weather.answer = lambda _: httpx.Response(400, json=REFUSED_RUN)
+    weather.answer = verified_absence
     weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.status, load.calls) == ("finished", 1)
@@ -1838,8 +1859,91 @@ def test_mature_miss_is_not_rechecked_after_its_production_coverage_ages_out(
     assert _allowance(weather.clock.now) == 0
 
 
+def _plant_for_recorded_answer(weather: WeatherScenario, key: WeatherKey) -> Plant:
+    # The refusal includes its UTC run stamp, which predates the named archive.
+    if key.kind == "single_run":
+        weather.monkeypatch.setattr(plan, "SINGLE_RUNS_FROM", key.first_hour)
+        weather.monkeypatch.setattr(plan, "FIXED_THROUGH", key.first_hour.date() + 2 * DAY)
+    now = key.first_hour + 3 * DAY + 9 * HOUR
+    weather.clock.now = now
+    first = key.first_hour.date() + DAY
+    plant = weather.plant(first=first, production_start=first)
+    weather.connect(plant)
+    keys = {
+        WeatherKey(item.model, item.window.start, item.kind) for item in _quote(plant, now).keys
+    }
+    assert key in keys
+    seed_held(plant, keys - {key}, fetched_at=now)
+    return plant
+
+
+@pytest.mark.parametrize("model", list(Model))
+def test_missing_mature_run_defers_history_for_thirty_days(
+    weather: WeatherScenario, model: Model
+) -> None:
+    key = WeatherKey(model, datetime(2020, 1, 1, tzinfo=UTC))
+    plant = _plant_for_recorded_answer(weather, key)
+    load = _new_load(weather, plant)
+    now = weather.clock.now
+    weather.answer = lambda _: httpx.Response(400, content=body(f"run-unavailable-{model}"))
+    weather.slice(load.pk)
+
+    assert [request_key(request) for _, request in weather.requests] == [key]
+    attempt = WeatherPurchaseAttempt.objects.get()
+    assert attempt.outcome == "verified_absence"
+    assert attempt.refusal_reason_class == ""
+    assert attempt.item.cause == "mature_confirmed_absence"
+    assert attempt.item.due_at == now + RECHECK_INTERVAL
+    load.refresh_from_db()
+    assert (load.status, load.stop_reason, load.calls) == ("finished", "", 1)
+    assert load.no_data_count == _allowance(now) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["initial", "reopened"])
+def test_all_null_previous_run_fills_the_fixed_slot_once(
+    weather: WeatherScenario, legacy: bool
+) -> None:
+    key = WeatherKey(Model.ICON_GLOBAL, datetime(2020, 1, 1, tzinfo=UTC), "fixed_24h")
+    plant = _plant_for_recorded_answer(weather, key)
+    now = weather.clock.now
+    if legacy:
+        HostedRunRecheck.objects.create(
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
+            mode="paid",
+            model=key.model,
+            kind=key.kind,
+            first_hour=key.first_hour,
+            contract_sha256=contract_sha256("paid", key.model, key.kind),
+            cause="legacy_ambiguous_recheck",
+            recorded_at=now - DAY,
+            due_at=now,
+        )
+    load = _new_load(weather, plant)
+    weather.answer = lambda _: httpx.Response(
+        200, content=body("previous-runs-before-archive-icon_global")
+    )
+    weather.slice(load.pk)
+
+    attempt = WeatherPurchaseAttempt.objects.get()
+    assert attempt.purpose == ("recheck" if legacy else "initial")
+    assert attempt.outcome == "stored_unusable"
+    assert attempt.stored_run is not None
+    assert attempt.stored_run.ghi == [None] * 24
+    assert (attempt.item.cause, attempt.item.due_at) == ("", None)
+    load.refresh_from_db()
+    assert (load.status, load.stop_reason, load.calls) == ("finished", "", 1)
+    assert load.no_data_count == int(not legacy)
+    assert _allowance(now) == 1
+    assert _quote(plant, now).planned == 0
+    assert not _quote_has(_quote(plant, now + RECHECK_INTERVAL), key)
+    weather.reconcile()
+    assert weather.loads(plant).count() == 1
+    assert [request_key(request) for _, request in weather.requests] == [key]
+
+
 @pytest.mark.parametrize("answer", ["reason-bearing-400", "readable-empty"])
-def test_one_mature_fixed_lead_finishes_and_rechecks_only_for_its_plant(
+def test_only_an_empty_fixed_lead_sets_a_shared_recheck(
     weather: WeatherScenario, answer: str
 ) -> None:
     first = date(2026, 4, 1)
@@ -1851,14 +1955,19 @@ def test_one_mature_fixed_lead_finishes_and_rechecks_only_for_its_plant(
     def respond(request: httpx.Request) -> httpx.Response:
         if answer == "readable-empty":
             return weather_answer(request, empty=True)
-        return httpx.Response(400, json=REFUSED_RUN)
+        return verified_absence(request)
 
     weather.answer = respond
     weather.slice(load.pk)
     load.refresh_from_db()
+    if answer == "reason-bearing-400":
+        assert (load.status, load.stop_reason, load.calls) == ("stopped", "request_refused", 1)
+        assert HostedRunRecheck.objects.get().due_at is None
+        assert _quote_has(_quote(plant, AS_OF), refused)
+        return
     assert (load.status, load.calls, load.failures) == ("finished", 1, 0)
     deadline = AS_OF + RECHECK_INTERVAL
-    assert list(load.set_aside.values()) == [{"recheck_at": deadline.isoformat()}]
+    assert HostedRunRecheck.objects.get().due_at == deadline
 
     weather.clock.advance(HOUR)
     quote = _quote(plant, weather.clock.now)
@@ -1880,15 +1989,15 @@ def test_one_mature_fixed_lead_finishes_and_rechecks_only_for_its_plant(
     ]
     assert weather.publish() == []
     assert [request_key(request) for _, request in weather.requests] == [refused]
-    assert not HostedRunRecheck.objects.exists()
+    assert HostedRunRecheck.objects.get().cause == "mature_confirmed_absence"
     assert _allowance(AS_OF) == 1
     health = delivery_health(weather.clock.now)
     assert health.counts["weather_history_stopped"] == health.counts["weather_history_no_data"] == 0
 
     neighbor = _annual_plant(weather, name="Another plant at the same point")
     neighbor_quote = _quote(neighbor, weather.clock.now)
-    assert _quote_has(neighbor_quote, refused)
-    assert neighbor_quote.awaiting_recheck == 0
+    assert not _quote_has(neighbor_quote, refused)
+    assert neighbor_quote.awaiting_recheck == 1
 
 
 @pytest.mark.parametrize("code", [429, 503])
@@ -1927,9 +2036,7 @@ def test_weather_storage_faults_consume_the_bounded_failure_budget(
     def fail_to_store(*args: object, **kwargs: object) -> None:
         raise fault("weather storage invariant details")
 
-    weather.monkeypatch.setattr(
-        "pyracast.method_forecasts.weather_history_delivery.store_series", fail_to_store
-    )
+    weather.monkeypatch.setattr("pyracast.hosted_weather.answers.insert_run", fail_to_store)
     for count in range(1, attempts + 1):
         weather.slice(load.pk)
         load.refresh_from_db()
@@ -1998,6 +2105,8 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
                     payload["hourly"] = {"time": payload["hourly"]["time"]}
                     return httpx.Response(200, json=payload)
                 return response
+            if answer == "unavailable" and kind == "single_run":
+                return verified_absence(request)
             reason = {
                 "unavailable": REFUSED_RUN["reason"],
                 "invalid-variable": "Invalid hourly variable",
@@ -2010,7 +2119,7 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
             quote = _quote(plant, weather.clock.now)
             before_sibling.append((_quote_has(quote, refused), quote.deferred_until, quote.ready))
         if series == "held":
-            committed_elsewhere(lambda: seed_held(plant, {success}, fetched_at=weather.clock.now))
+            committed_elsewhere(lambda: store_answer(request, weather.clock.now))
         if series == "partial":
             payload = weather_answer(request).json()
             payload["hourly"]["direct_normal_irradiance"][13] = None
@@ -2020,13 +2129,31 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
     weather.answer = respond
     weather.slice(load.pk)
     load.refresh_from_db()
+    if not answer.startswith("empty-") and not (answer == "unavailable" and kind == "single_run"):
+        sent_keys = expected[: expected.index(refused) + 1]
+        assert (load.status, load.stop_reason, load.calls) == (
+            "stopped",
+            "request_refused",
+            len(sent_keys),
+        )
+        assert [request_key(r) for _, r in weather.requests] == sent_keys
+        assert _allowance(AS_OF) == len(sent_keys)
+        assert not HostedRunRecheck.objects.filter(due_at__isnull=False).exists()
+        assert _quote_has(_quote(plant, weather.clock.now), refused)
+        assert not HostedRun.objects.filter(
+            model=refused.model, first_hour=refused.first_hour, kind=kind
+        ).exists()
+        return
     assert (load.status, load.failures, load.calls) == ("finished", 0, len(expected))
     sent = {request_key(request): at for at, request in weather.requests}
     assert list(sent) == expected
     assert _allowance(AS_OF) == len(expected)
     deadline = sent[refused] + RECHECK_INTERVAL
     if order == "miss-first" and series != "none":
-        assert before_sibling == [(False, deadline, ready)]
+        from pyracast.hosted_weather.coordination import ARMED_CLAIM_TTL
+
+        assert before_sibling == [(False, sent[success] + ARMED_CLAIM_TTL, ready)]
+        assert HostedRunRecheck.objects.get(cause="mature_confirmed_absence").due_at == deadline
     quote = _quote(plant, weather.clock.now)
     assert (quote.deferred_until, quote.awaiting_recheck) == (deadline, 1)
     assert not _quote_has(_quote(plant, deadline - timedelta(microseconds=1)), refused)
@@ -2042,12 +2169,12 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
         assert sibling.dni[12] == (None if series == "partial" else 15.0)
     neighbor = weather.plant("Same point", first=first)
     weather.connect(neighbor)
-    assert _quote_has(_quote(neighbor, weather.clock.now), refused) == (kind == "fixed_24h")
+    assert _quote_has(_quote(neighbor, weather.clock.now), refused) is False
     elsewhere = weather.plant("Different point", first=first, longitude=36)
     weather.connect(elsewhere)
     assert _quote_has(_quote(elsewhere, weather.clock.now), refused)
     if kind == "single_run":
-        observation = HostedRunRecheck.objects.get()
+        observation = HostedRunRecheck.objects.get(cause="mature_confirmed_absence")
         assert (observation.mode, observation.latitude, observation.longitude) == (
             "paid",
             Decimal("39.00"),
@@ -2065,7 +2192,7 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
             sent[refused],
         )
     else:
-        assert not HostedRunRecheck.objects.exists()
+        assert HostedRunRecheck.objects.get(cause="mature_confirmed_absence").kind == kind
 
 
 @pytest.mark.parametrize(
@@ -2115,7 +2242,7 @@ def test_weather_permanent_faults_stop_without_recording_a_recheck(
     assert (load.status, load.stop_reason, load.calls) == ("stopped", expected, 1)
     assert [request_key(request) for _, request in weather.requests] == [faulty]
     assert _allowance(AS_OF) == 1
-    assert not HostedRunRecheck.objects.exists()
+    assert not HostedRunRecheck.objects.filter(due_at__isnull=False).exists()
     assert _quote_has(_quote(plant, weather.clock.now), faulty)
 
 
@@ -2140,7 +2267,7 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
         if request_key(request) != young:
             return weather_answer(request)
         if young_answer == "reason-bearing-400":
-            return httpx.Response(400, json=REFUSED_RUN)
+            return verified_absence(request)
         return weather_answer(request, empty=True)
 
     weather.answer = respond
@@ -2153,8 +2280,8 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     assert [request_key(request) for _, request in weather.requests] == expected[order]
     load.refresh_from_db()
     assert (load.status, load.failures, load.calls) == ("finished", 0, len(keys))
-    assert len(load.set_aside) == 1
-    assert not HostedRunRecheck.objects.exists()
+    assert HostedRunRecheck.objects.filter(cause="young_deferral").count() == 1
+    assert not HostedRunRecheck.objects.filter(cause="mature_confirmed_absence").exists()
     assert "weather_history_stopped" not in delivery_health(weather.clock.now).alarms
     deadline = GATE_DAY + DAY + 5 * HOUR
     for language, copy in (
@@ -2189,9 +2316,11 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     assert (retry.stop_reason, retry.calls, retry.status) == ("", 1, "finished")
     assert (weather.requests[-1][0], request_key(weather.requests[-1][1])) == (deadline, young)
     assert _allowance(AS_OF) == len(keys) + 1
-    assert list(HostedRunRecheck.objects.values_list("model", "first_hour", "recorded_at")) == [
-        (young.model, young.first_hour, deadline)
-    ]
+    assert list(
+        HostedRunRecheck.objects.filter(cause="mature_confirmed_absence").values_list(
+            "model", "first_hour", "recorded_at"
+        )
+    ) == [(young.model, young.first_hour, deadline)]
     assert delivery_health(deadline).counts["weather_history_stopped"] == 0
     assert 'value="retry_weather_history"' not in weather.page(plant)
     neighbor = _new_load(weather, _annual_plant(weather, name="Unblocked neighbor", longitude=36))
@@ -2202,7 +2331,7 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
 
 
 @pytest.mark.parametrize("outcome", ["success", "timeout", "refusal", "pre-send-crash", "rollback"])
-def test_partial_weather_recovery_is_reserved_at_most_once_across_deliveries(
+def test_only_validated_recovery_suppresses_another_delivery(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, outcome: str
 ) -> None:
     from pyracast.openmeteo import fetch
@@ -2221,7 +2350,7 @@ def test_partial_weather_recovery_is_reserved_at_most_once_across_deliveries(
                 lambda: (
                     _allowance(AS_OF),
                     weather.loads(plant).get().calls,
-                    len(weather.loads(plant).get().set_aside),
+                    int(weather.loads(plant).get().pending_attempt_token is not None),
                 )
             )
             assert observation == (1, 1, 1)
@@ -2231,12 +2360,12 @@ def test_partial_weather_recovery_is_reserved_at_most_once_across_deliveries(
                 return httpx.Response(501)
         return weather_answer(request)
 
-    def before_send(_: httpx.BaseTransport | None) -> httpx.Client:
+    def before_send(_: httpx.BaseTransport | None, **hooks: Any) -> httpx.Client:
         committed = committed_elsewhere(
             lambda: (
                 _allowance(AS_OF),
                 weather.loads(plant).get().calls,
-                len(weather.loads(plant).get().set_aside),
+                int(weather.loads(plant).get().pending_attempt_token is not None),
             )
         )
         assert committed == (1, 1, 1)
@@ -2269,7 +2398,7 @@ def test_partial_weather_recovery_is_reserved_at_most_once_across_deliveries(
             weather.slice(load.pk)
         load.refresh_from_db()
         assert (load.calls, _allowance(AS_OF)) == (0, 0)
-        assert not load.set_aside
+        assert load.pending_attempt_token is None
         assert weather.requests == []
     else:
         weather.slice(load.pk)
@@ -2283,16 +2412,18 @@ def test_partial_weather_recovery_is_reserved_at_most_once_across_deliveries(
         else:
             weather.clock.advance(301 * SECOND)
         connections.close_all()
+        weather.answer = weather_answer
         weather.slice(load.pk)
     load.refresh_from_db()
     sent = [request_key(request) for _, request in weather.requests]
-    assert sent.count(partial) == (0 if outcome == "pre-send-crash" else 1)
+    expected = 2 if outcome in {"timeout", "refusal"} else 1
+    assert sent.count(partial) == expected
     assert sent.count(other) == 1
-    assert (load.status, load.calls, _allowance(AS_OF)) == ("finished", 2, 2)
-    assert len(load.set_aside) == 1
-    assert not HostedRunRecheck.objects.exists()
+    assert (load.status, load.calls, _allowance(AS_OF)) == ("finished", expected + 1, expected + 1)
+    assert HostedRunRecheck.objects.filter(recovery_observed_at__isnull=False).count() == 1
+    assert not HostedRunRecheck.objects.filter(due_at__isnull=False).exists()
     versions = HostedRun.objects.filter(model=partial.model, first_hour=partial.first_hour).count()
-    assert versions == (2 if outcome in {"success", "rollback"} else 1)
+    assert versions == 2
     weather.reconcile()
     assert weather.publish() == []
     assert weather.loads(plant).count() == 1
@@ -2330,9 +2461,9 @@ def test_trash_fences_weather_during_http_and_restore_replans_remaining_gaps(
         assert not weather.loads(plant).filter(status="queued").exists()
         assert not EpiasConnection.objects.get(plant=plant).enabled
         restored_page = weather.page(plant)
-        weather.connect(plant)
+        weather.connect(plant, measured=False)
         weather.reconcile()
-        assert weather.loads(plant).filter(status="queued").exists()
+        assert not weather.loads(plant).filter(status="queued").exists()
         assert weather.publish() == []
         return weather_answer(request)
 
@@ -2347,20 +2478,13 @@ def test_trash_fences_weather_during_http_and_restore_replans_remaining_gaps(
         2,
     )
     assert HostedRun.objects.filter(model=ready.model, first_hour=ready.first_hour).exists()
-    assert not HostedRun.objects.filter(
+    assert HostedRun.objects.filter(
         model=still_missing.model, first_hour=still_missing.first_hour
     ).exists()
     weather.reconcile()
-    replacement = weather.loads(plant).latest("pk")
-    assert (replacement.planned, replacement.calls) == (1, 0)
-    assert replacement.pk != load.pk
-    weather.answer = weather_answer
-    weather.slice(replacement.pk)
-    assert [request_key(request) for _, request in weather.requests] == [
-        ready,
-        still_missing,
-        still_missing,
-    ]
+    assert weather.loads(plant).count() == 1
+    assert weather.publish() == []
+    assert [request_key(request) for _, request in weather.requests] == [ready, still_missing]
 
 
 @pytest.mark.parametrize(
@@ -2457,7 +2581,7 @@ def test_pinned_weather_continues_after_the_horizon_and_purge_preserves_shared_e
 
 
 @pytest.mark.parametrize("status", [400, 401, 429, 501, 503])
-def test_expired_weather_lease_cannot_apply_a_late_provider_failure(
+def test_expired_weather_lease_only_applies_shared_feedback(
     weather: WeatherScenario, status: int
 ) -> None:
     load = _new_load(weather, _annual_plant(weather))
@@ -2471,13 +2595,14 @@ def test_expired_weather_lease_cannot_apply_a_late_provider_failure(
     load.refresh_from_db()
     hold = history_rows("WeatherHistoryHold").get()
     assert (load.status, load.failures, load.stop_reason, load.calls) == ("loading", 0, "", 1)
-    assert (hold.until, hold.access_refused) == (None, False)
-    assert not HostedRunRecheck.objects.exists()
+    assert hold.access_refused == (status in (401, 403))
+    assert hold.until == (weather.clock.now + 60 * SECOND if status == 429 else None)
+    assert not HostedRunRecheck.objects.filter(due_at__isnull=False).exists()
     assert _allowance(AS_OF) == len(weather.requests) == 1
 
 
 @pytest.mark.parametrize("status", [403, 429])
-def test_a_lease_that_expires_while_locking_the_provider_hold_cannot_change_it(
+def test_expiry_while_locking_the_provider_hold_preserves_feedback(
     weather: WeatherScenario, status: int
 ) -> None:
     load = _new_load(weather, _annual_plant(weather))
@@ -2496,7 +2621,8 @@ def test_a_lease_that_expires_while_locking_the_provider_hold_cannot_change_it(
         weather.slice(load.pk)
     load.refresh_from_db()
     hold = history_rows("WeatherHistoryHold").get()
-    assert (hold.until, hold.access_refused) == (None, False)
+    assert hold.access_refused == (status in (401, 403))
+    assert hold.until == (AS_OF + 60 * SECOND if status == 429 else None)
     assert (load.status, load.calls, load.failures) == ("loading", 1, 0)
 
 
@@ -2520,8 +2646,10 @@ def test_another_acquisition_can_fill_missing_weather_while_history_is_queued_or
         def another_acquisition(request: httpx.Request) -> httpx.Response:
             if len(weather.requests) == 1:
                 committed_elsewhere(
-                    lambda: seed_held(
-                        plant, {second if arrival == "during-first-request" else first}
+                    lambda: (
+                        seed_held(plant, {second})
+                        if arrival == "during-first-request"
+                        else store_answer(request, weather.clock.now)
                     )
                 )
             return weather_answer(request)
@@ -2578,6 +2706,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     weather: WeatherScenario, change: str, decision: str
 ) -> None:
     from pyracast.method_forecasts.weather_history_reservations import (
+        BusyItem,
         ReservationDecision,
         ReservedCall,
         reserve_weather_call,
@@ -2603,7 +2732,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     elif change == "recheck-not-due":
         _observe_missing_run(plant, WeatherKey(item.model, item.window.start), AS_OF - DAY)
 
-    def reserve() -> ReservationDecision | ReservedCall:
+    def reserve() -> ReservationDecision | ReservedCall | BusyItem:
         return reserve_weather_call(load_id, token, item, now=lambda: AS_OF)
 
     def publish_meter_while_count_is_locked(
@@ -2662,7 +2791,7 @@ def test_weather_worker_observes_the_morning_boundary_after_a_slow_database_step
     load.refresh_from_db()
     assert load.status == "queued"
     assert load.dispatched_at is None
-    assert load.calls == _allowance(AS_OF) == int(stage == "after-reservation")
+    assert load.calls == _allowance(AS_OF) == 0
     assert weather.requests == []
 
 
@@ -2771,7 +2900,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
     if initial == "stopped-empty":
         weather.answer = lambda request: weather_answer(request, empty=True)
     else:
-        weather.answer = lambda _: httpx.Response(400, json=REFUSED_RUN)
+        weather.answer = verified_absence
     weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.status, load.calls, load.attempts, load.failures, load.stop_reason) == (
@@ -2929,7 +3058,7 @@ def test_history_cancellation_keeps_its_first_completion_time(weather: WeatherSc
     assert (load.status, load.finished_at, load.calls) == ("cancelled", AS_OF, 0)
 
 
-def test_a_weather_load_removed_during_http_cannot_record_the_response(
+def test_removing_a_weather_load_keeps_the_platform_response(
     weather: WeatherScenario,
 ) -> None:
     load = _new_load(weather, _annual_plant(weather))
@@ -2941,7 +3070,7 @@ def test_a_weather_load_removed_during_http_cannot_record_the_response(
     weather.answer = remove_load
     weather.slice(load.pk)
     assert not weather.loads(load.plant).exists()
-    assert not HostedRun.objects.exists()
+    assert HostedRun.objects.count() == 1
     assert _allowance(AS_OF) == len(weather.requests) == 1
 
 
@@ -3001,27 +3130,26 @@ def test_reconciliation_tolerates_a_region_purged_after_open_loads_are_listed(
     assert weather.requests == []
 
 
-def test_a_worker_losing_its_lease_during_storage_leaves_the_acquisition_to_redelivery(
+def test_a_worker_losing_its_lease_during_storage_keeps_the_acquisition(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pyracast.hosted_weather.store import store_series
-    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.hosted_weather import answers
+    from pyracast.hosted_weather.store import insert_run
 
     key = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
     plant = _missing_keys(weather, {key}, first=TODAY - 3 * DAY)
     load = _new_load(weather, plant)
 
-    def slow_store(*args: Any, **kwargs: Any) -> str:
-        result = store_series(*args, **kwargs)
+    def slow_store(*args: Any, **kwargs: Any) -> None:
+        insert_run(*args, **kwargs)
         weather.clock.advance(301 * SECOND)
-        return result
 
     with monkeypatch.context() as slow:
-        slow.setattr(delivery, "store_series", slow_store)
+        slow.setattr(answers, "insert_run", slow_store)
         weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.status, load.calls) == ("loading", 1)
-    assert not HostedRun.objects.filter(
+    assert HostedRun.objects.filter(
         model=key.model, kind=key.kind, first_hour=key.first_hour
     ).exists()
     assert _allowance(AS_OF) == 1
@@ -3029,9 +3157,9 @@ def test_a_worker_losing_its_lease_during_storage_leaves_the_acquisition_to_rede
     load.refresh_from_db()
     assert (load.status, load.calls, len(weather.requests), _allowance(AS_OF)) == (
         "finished",
-        2,
-        2,
-        2,
+        1,
+        1,
+        1,
     )
     assert (
         HostedRun.objects.get(model=key.model, kind=key.kind, first_hour=key.first_hour).version

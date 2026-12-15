@@ -4,19 +4,38 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import TypedDict
 
-from django.utils import timezone
+from django.db import transaction
 
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.weather_selection import RunSummary
+from pyracast.hosted_weather.coordination import (
+    arm_attempt,
+    expire_weather_claim,
+    lock_attempt,
+    lock_feedback,
+    lock_item,
+    reserve_attempt,
+)
+from pyracast.hosted_weather.models import (
+    ACTIVE_CLAIMS,
+    AttemptBuyer,
+    AttemptOutcome,
+    AttemptPurpose,
+    AttemptStatus,
+    HostedRunRecheck,
+    RecheckCause,
+    WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
+)
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
-from pyracast.hosted_weather.store import store_series
+from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.hosted_weather.store import publish_availability
 from pyracast.openmeteo.access import Access
-from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
-from pyracast.provider_retry import MAX_RETRY_AT
 from pyracast.update_clock import window_checks
 
 from .assemble import daylight_starts
@@ -46,10 +65,20 @@ class RunOutcome(StrEnum):
 COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
 SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
 LATE = (RunOutcome.REFUSED, RunOutcome.PARTIAL, RunOutcome.EMPTY)
-SCHEMA_OUTCOMES = {
-    "provider_run_empty": RunOutcome.EMPTY,
-    "invalid_provider_schema": RunOutcome.INVALID,
-}
+
+
+class LeaseLostError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Observation:
+    fault: RunOutcome | None = None
+    until: datetime | None = None
+    version: int | None = None
+    requested: bool = False
+    yielded: bool = False
+    lost: bool = False
 
 
 class RunRecord(TypedDict):
@@ -130,6 +159,10 @@ class Fetches:
     key_refused: bool
     blocked: bool
     paid_check: bool
+    lease_deadline: Callable[[], datetime | None]
+    clock: Callable[[], datetime]
+    wait: Callable[[float], None]
+    yielded: set[HistoryItem] = field(default_factory=set)
     outcomes: dict[str, str] = field(default_factory=dict)
 
     def _held(self, item: HistoryItem, days: tuple[date, ...]) -> HeldItem:
@@ -137,7 +170,7 @@ class Fetches:
             self.site.point,
             self.access.mode,
             {item: days},
-            cutoff=timezone.now(),
+            cutoff=self.clock(),
             zone=self.site.plant.timezone,
             calculate=daylight_starts,
         )[item]
@@ -172,29 +205,170 @@ class Fetches:
             for check in checks
         )
 
-    def _request(self, model: Model, run: datetime, version: int) -> RunOutcome | None:
-        window = HourWindow(run, run + 3 * DAY)
-        try:
-            series = fetch_run(self.access, model, self.site.point, run, window, now=timezone.now)
-        except OpenMeteoError as error:
-            self.outcomes[f"{model.value}/{run.isoformat()}"] = error.code
-            self.key_refused = error.code == KEY_REFUSED
-            if self.key_refused:
-                self.outcomes["access"] = KEY_REFUSED
-                self.refuse_key()
-                return RunOutcome.KEY_REFUSED
-            if error.retry_after_seconds is not None:
-                now = timezone.now()
-                limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
-                self.block_requests(now + timedelta(seconds=min(error.retry_after_seconds, limit)))
-                self.blocked = True
-            if error.status_code == 400:
-                return RunOutcome.REFUSED
-            return SCHEMA_OUTCOMES.get(error.code, RunOutcome.TRANSIENT)
-        store_series(
-            HistoryItem(model, "single_run", run, window), series, self.site.point, version=version
-        )
+    def _record_key_refusal(self) -> None:
+        self.key_refused = True
+        self.outcomes["access"] = KEY_REFUSED
+        self.refuse_key()
+
+    def _record_request_block(self, blocked_until: datetime) -> None:
+        self.block_requests(blocked_until)
+        self.blocked = True
+
+    def _gate(
+        self,
+        held: HeldItem,
+        feedback: WeatherLiveFeedback,
+        receipt: HostedRunRecheck,
+    ) -> Observation | None:
+        now = self.clock()
+        if feedback.access_refused:
+            return Observation(RunOutcome.KEY_REFUSED)
+        if feedback.blocked_until and feedback.blocked_until > now:
+            return Observation(RunOutcome.BLOCKED, feedback.blocked_until)
+        if receipt.retry_after_until and receipt.retry_after_until > now:
+            return Observation(RunOutcome.BLOCKED)
+        if (
+            receipt.cause == RecheckCause.MATURE_CONFIRMED_ABSENCE
+            and receipt.due_at
+            and receipt.due_at > now
+        ):
+            return Observation(RunOutcome.REFUSED)
+        if not held.buyable(self.check_at):
+            return Observation()
+        if self.elapsed() >= LAST_REQUEST_START:
+            return Observation(RunOutcome.TRANSIENT, yielded=True)
         return None
+
+    @transaction.atomic(durable=True)
+    def _claim(
+        self, item: HistoryItem, days: tuple[date, ...]
+    ) -> Observation | tuple[WeatherPurchaseAttempt, bool]:
+        deadline = self.lease_deadline()
+        if deadline is None:
+            return Observation(lost=True)
+        feedback = lock_feedback(self.access.mode, self.site.slot)
+        receipt = lock_item(self.site.point, self.access.mode, item)
+        held = self._held(item, days)
+        veto = self._gate(held, feedback, receipt)
+        if self.clock() >= deadline:
+            return Observation(lost=True)
+        if veto:
+            return veto
+        if receipt.active_claim_token:
+            return WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token), False
+        version = held.next_version
+        purpose = AttemptPurpose.REPAIR if version > 1 else AttemptPurpose.INITIAL
+        if item.run_time != gate_run(Member(item.model), self.site.slot):
+            purpose = AttemptPurpose.FALLBACK
+        return reserve_attempt(
+            receipt,
+            version,
+            self.clock(),
+            purpose=purpose,
+            slot=self.site.slot,
+            opportunity=self.check_at,
+        ), True
+
+    @transaction.atomic(durable=True)
+    def _arm(
+        self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
+    ) -> Observation | None:
+        deadline = self.lease_deadline()
+        feedback = lock_feedback(self.access.mode, self.site.slot)
+        attempt = lock_attempt(claim.token)
+        veto = self._gate(self._held(item, days), feedback, attempt.item) if deadline else None
+        sampled = self.clock()
+        if deadline is None or sampled >= deadline:
+            veto = Observation(lost=True)
+        if arm_attempt(attempt, sampled, allowed=veto is None):
+            return None
+        return veto or Observation(RunOutcome.TRANSIENT, yielded=True)
+
+    def _response(self, result: WeatherPurchaseAttempt, *, sent: bool) -> Observation:
+        if result.stored_run_id:
+            if not sent:
+                publish_availability(result.stored_run_id, clock=self.clock)
+            return Observation(
+                requested=sent,
+                version=result.stored_run.version if sent and result.stored_run else None,
+            )
+        if result.buyer == AttemptBuyer.HISTORY and result.outcome in (
+            AttemptOutcome.ACCESS_REFUSED,
+            AttemptOutcome.RATE_LIMITED,
+        ):
+            return Observation(RunOutcome.TRANSIENT, yielded=True)
+        fault = {
+            AttemptOutcome.EXPLICIT_EMPTY: RunOutcome.EMPTY,
+            AttemptOutcome.VERIFIED_ABSENCE: RunOutcome.REFUSED,
+            AttemptOutcome.UNSUPPORTED_REQUEST: RunOutcome.REFUSED,
+            AttemptOutcome.ACCESS_REFUSED: RunOutcome.KEY_REFUSED,
+            AttemptOutcome.MALFORMED_RESPONSE: RunOutcome.INVALID,
+            AttemptOutcome.RATE_LIMITED: RunOutcome.TRANSIENT if sent else RunOutcome.BLOCKED,
+            AttemptOutcome.TRANSIENT_FAILURE: RunOutcome.TRANSIENT,
+        }.get(AttemptOutcome(result.outcome))
+        until = result.retry_after_until
+        if not sent and until and until > self.clock():
+            fault = RunOutcome.BLOCKED
+        return Observation(
+            fault,
+            until if sent or result.outcome == AttemptOutcome.RATE_LIMITED else None,
+            requested=sent,
+        )
+
+    def _request(
+        self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
+    ) -> Observation:
+        veto = None
+
+        def before_send() -> None:
+            nonlocal veto
+            veto = self._arm(item, days, claim)
+            if veto:
+                raise RequestNotSentError
+
+        run = item.window.start
+        try:
+            response = fetch_run(
+                self.access,
+                item.model,
+                self.site.point,
+                run,
+                item.window,
+                now=self.clock,
+                before_send=before_send,
+            )
+        except RequestNotSentError:
+            if veto is None:
+                raise
+            return veto
+        except OpenMeteoError as error:
+            self.outcomes[f"{item.model.value}/{run.isoformat()}"] = error.code
+            result = settle_acquisition_attempt(claim.token, error, clock=self.clock)
+        else:
+            result = settle_acquisition_attempt(claim.token, response, clock=self.clock)
+        return self._response(result, sent=True)
+
+    def _purchase(self, item: HistoryItem, days: tuple[date, ...]) -> Observation:
+        for _ in range(3):
+            decision = self._claim(item, days)
+            if isinstance(decision, Observation):
+                return decision
+            claim, owned = decision
+            if owned:
+                return self._request(item, days, claim)
+            while claim.status in ACTIVE_CLAIMS:
+                remaining = LAST_REQUEST_START - self.elapsed()
+                if remaining <= 0:
+                    return Observation(RunOutcome.TRANSIENT, yielded=True)
+                expires = (claim.claim_expires_at - self.clock()).total_seconds()
+                if expires <= 0:
+                    expire_weather_claim(claim.pk, clock=self.clock)
+                else:
+                    self.wait(min(remaining, expires, 0.25))
+                claim.refresh_from_db()
+            if claim.status == AttemptStatus.SETTLED:
+                return self._response(claim, sent=False)
+        return Observation(RunOutcome.TRANSIENT, yielded=True)
 
     def _member(
         self, member: Member, run: datetime, days: tuple[date, ...]
@@ -205,20 +379,22 @@ class Fetches:
         missing = {row.day for row in initial if row.outcome == RunOutcome.PARTIAL}
         if not missing or held.awaiting_publication or held.slot_blocked:
             return initial
-        fault: RunOutcome | None
-        version = None
         if self.key_refused:
-            fault = RunOutcome.KEY_REFUSED
+            result = Observation(RunOutcome.KEY_REFUSED)
         elif self.blocked:
-            fault = RunOutcome.BLOCKED
+            result = Observation(RunOutcome.BLOCKED)
         elif self.paid_check and held.buyable(self.check_at):
-            if self.elapsed() >= LAST_REQUEST_START:
-                fault = RunOutcome.TRANSIENT
-            else:
-                version = held.next_version
-                fault = self._request(item.model, run, version)
-                if fault is None:
-                    held = self._held(item, days)
+            result = self._purchase(item, days)
+            if result.lost:
+                raise LeaseLostError
+            if result.yielded:
+                self.yielded.add(item)
+            if result.fault == RunOutcome.KEY_REFUSED:
+                self._record_key_refusal()
+            if result.until is not None:
+                self._record_request_block(result.until)
+            if result.fault is None:
+                held = self._held(item, days)
         else:
             return initial
         return tuple(
@@ -227,9 +403,9 @@ class Fetches:
                 run,
                 day,
                 held,
-                requested=version is not None and day in missing,
-                requested_version=version,
-                fault=fault,
+                requested=result.requested and day in missing,
+                requested_version=result.version,
+                fault=result.fault,
             )
             for day in days
         )
@@ -249,7 +425,7 @@ class Fetches:
             return gates
         previous_checks: list[RunCheck] = []
         for gate in gates:
-            if gate.outcome in COMPLETE:
+            if gate.outcome in COMPLETE or _item(gate.member, gate.run) in self.yielded:
                 continue
             previous = previous_run(gate.member, self.site.slot)
             if (

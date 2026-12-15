@@ -1165,6 +1165,51 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         for table in ("hostedrunevidence", "hostedrunavailability")
     ),
     RowTrigger(
+        "weatheracquisitionconflict_immutable",
+        "hosted_weather_weatheracquisitionconflict",
+        "BEFORE DELETE OR UPDATE",
+        "refuse_weather_conflict_change",
+        """
+        BEGIN
+            RAISE EXCEPTION 'Weather conflicts are immutable' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0006_weather_acquisition_coordination"),
+    ),
+    RowTrigger(
+        "weatherpurchaseattempt_lifecycle",
+        "hosted_weather_weatherpurchaseattempt",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weather_acquisition",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR
+                (OLD.status, NEW.status) NOT IN (
+                    ('reserved','armed'), ('reserved','cancelled_unsent'),
+                    ('reserved','abandoned_unsent'), ('armed','settled'),
+                    ('armed','expired_in_flight'), ('expired_in_flight','settled')
+                ) OR
+                (OLD.id, OLD.token, OLD.item_id, OLD.generation, OLD.target_version,
+                 OLD.buyer, OLD.purpose, OLD.opportunity_at, OLD.slot_at, OLD.reserved_at,
+                 OLD.debit_month)
+                IS DISTINCT FROM
+                (NEW.id, NEW.token, NEW.item_id, NEW.generation, NEW.target_version,
+                 NEW.buyer, NEW.purpose, NEW.opportunity_at, NEW.slot_at, NEW.reserved_at,
+                 NEW.debit_month)
+                OR (OLD.armed_at IS NOT NULL AND
+                    (OLD.armed_at IS DISTINCT FROM NEW.armed_at OR
+                     OLD.claim_expires_at IS DISTINCT FROM NEW.claim_expires_at OR
+                     NEW.charge_refunded_at IS NOT NULL))
+                OR (OLD.expired_at IS NOT NULL AND OLD.expired_at IS DISTINCT FROM NEW.expired_at)
+            THEN
+                RAISE EXCEPTION 'Invalid weather attempt transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0006_weather_acquisition_coordination"),
+    ),
+    RowTrigger(
         "supportvisit_close_once",
         "accounts_supportvisit",
         "BEFORE DELETE OR UPDATE",

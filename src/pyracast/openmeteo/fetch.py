@@ -56,10 +56,11 @@ def fetch_by_lead(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    before_send: Callable[[], None] | None = None,
 ) -> ModelSeries:
     if type(lead_days) is not int or not 1 <= lead_days <= 7:
         raise ValueError("The forecast lead must be between 1 and 7 days.")
-    with open_client(transport) as client:
+    with open_client(transport, before_send=before_send) as client:
         weather, record = _weather(
             client,
             access,
@@ -82,12 +83,13 @@ def fetch_run(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    before_send: Callable[[], None] | None = None,
 ) -> ModelSeries:
     validate_utc_hour(run)
     if run > window.start:
         raise ValueError("The run must start at or before the first requested hour.")
     validate_hour_count((window.end - run) // HOUR + 1)
-    with open_client(transport) as client:
+    with open_client(transport, before_send=before_send) as client:
         weather, record = _weather(
             client, access, Endpoint.SINGLE_RUNS, model, point, window, now, run=run
         )
@@ -141,7 +143,15 @@ def _weather(
     run: datetime | None = None,
 ) -> tuple[_Weather, RequestRecord]:
     first_stamp, params = weather_parameters(model, point, window, suffix=suffix, run=run)
-    payload, record = get_json(client, access, endpoint, FORECAST_PATH, params, now)
+    payload, record = get_json(
+        client,
+        access,
+        endpoint,
+        FORECAST_PATH,
+        params,
+        now,
+        expected_run_absence=(model.run_refusal_domains, run) if run else None,
+    )
     return decode_forecast(payload, window, first_stamp, suffix), record
 
 

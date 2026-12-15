@@ -43,6 +43,7 @@ from tests.support.hosted_weather import refuse_socket, seed_hosted_runs
 from tests.support.meter_periods import collected
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import recorded_access
+from tests.support.openmeteo import body
 from tests.support.plant_operations import saved_actuals
 
 DAY = timedelta(days=1)
@@ -130,6 +131,43 @@ def weather_answer(request: httpx.Request, *, empty: bool = False) -> httpx.Resp
             },
         },
     )
+
+
+def verified_absence(request: httpx.Request) -> httpx.Response:
+    key = request_key(request)
+    recorded = body(f"run-unavailable-{key.model}")
+    stamp = key.first_hour.strftime("%Y-%m-%dT%H:%MZ").encode()
+    return httpx.Response(400, content=recorded.replace(b"2020-01-01T00:00Z", stamp))
+
+
+def missing_weather(request: httpx.Request) -> httpx.Response:
+    return (
+        verified_absence(request)
+        if "run" in request.url.params
+        else weather_answer(request, empty=True)
+    )
+
+
+def store_answer(request: httpx.Request, at: datetime) -> None:
+    from pyracast.hosted_weather.fetching import fetch_history_item
+    from pyracast.hosted_weather.plan import HistoryItem, Kind
+    from pyracast.hosted_weather.store import store_series
+    from pyracast.openmeteo.access import configured_access
+    from pyracast.openmeteo.series import HourWindow, Point
+
+    key = request_key(request)
+    named = key.kind == "single_run"
+    window = HourWindow(key.first_hour, key.first_hour + (3 if named else 1) * DAY)
+    item = HistoryItem(key.model, cast(Kind, key.kind), key.first_hour if named else None, window)
+    point = Point(float(request.url.params["latitude"]), float(request.url.params["longitude"]))
+    series = fetch_history_item(
+        item,
+        configured_access(),
+        point,
+        now=lambda: at,
+        transport=httpx.MockTransport(weather_answer),
+    )
+    assert store_series(item, series, point, clock=lambda: at) == "stored"
 
 
 def addressed_to(plant: Plant, request: httpx.Request) -> bool:
@@ -381,7 +419,9 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
     monkeypatch.setattr(
         fetch,
         "open_client",
-        lambda transport: open_client(transport or httpx.MockTransport(scenario.transport)),
+        lambda transport, **hooks: open_client(
+            transport or httpx.MockTransport(scenario.transport), **hooks
+        ),
     )
     for module in ("jobs", "lookup", "official_schedules", "settlement_directory"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", refuse_socket)

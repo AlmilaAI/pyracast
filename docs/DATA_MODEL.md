@@ -2115,8 +2115,39 @@ erDiagram
         varchar_30 model
         varchar_10 kind
         timestamp_with_time_zone first_hour
-        timestamp_with_time_zone recorded_at
+        timestamp_with_time_zone recorded_at "nullable"
         varchar_64 contract_sha256
+        timestamp_with_time_zone active_claim_expires_at "nullable"
+        uuid active_claim_token "nullable"
+        varchar_28 cause
+        timestamp_with_time_zone due_at "nullable"
+        smallint last_attempted_version "nullable"
+        timestamp_with_time_zone last_confirmed_fetched_at "nullable"
+        integer last_validated_generation
+        varchar_28 last_validated_outcome
+        integer next_generation
+        timestamp_with_time_zone recovery_observed_at "nullable"
+        timestamp_with_time_zone retry_after_until "nullable"
+    }
+    hosted_weather_weatheracquisitionconflict {
+        bigint attempt_id PK, FK "references hosted_weather_weatherpurchaseattempt.id"
+        varchar_24 conflict_kind
+        smallint hour_count
+        double_precision cell_latitude
+        double_precision cell_longitude
+        double_precision elevation_m
+        double_precision_array ghi
+        double_precision_array dni
+        double_precision_array dhi
+        double_precision_array temperature_2m
+        double_precision_array wind_speed_10m
+        jsonb request
+        varchar_64 contract_sha256
+        jsonb domain_evidence
+        varchar_64 sha256
+        varchar_64 provenance_sha256
+        timestamp_with_time_zone fetched_at
+        timestamp_with_time_zone received_at
     }
     hosted_weather_weatherhistoryallowance {
         bigint id PK
@@ -2140,7 +2171,6 @@ erDiagram
         date_array production_days
         integer planned
         integer calls
-        jsonb set_aside
         varchar_9 status
         varchar_24 stop_reason
         smallint failures
@@ -2155,15 +2185,54 @@ erDiagram
         timestamp_with_time_zone finished_at "nullable"
         smallint no_data_count
         timestamp_with_time_zone next_trial_at "nullable"
+        timestamp_with_time_zone pending_attempt_prev_trial_at "nullable"
+        boolean pending_attempt_recheck
+        uuid pending_attempt_token "nullable"
+        boolean pending_attempt_trial
     }
     hosted_weather_weatherhistorysettings {
         smallint key PK
         integer calls_per_load
         integer calls_per_month
     }
+    hosted_weather_weatherlivefeedback {
+        bigint id PK
+        varchar_4 mode
+        timestamp_with_time_zone slot_at
+        boolean access_refused
+        timestamp_with_time_zone blocked_until "nullable"
+    }
+    hosted_weather_weatherpurchaseattempt {
+        bigint id PK
+        uuid token UK
+        integer generation
+        smallint target_version
+        varchar_10 buyer
+        varchar_10 purpose
+        timestamp_with_time_zone opportunity_at
+        timestamp_with_time_zone slot_at "nullable"
+        varchar_20 status
+        timestamp_with_time_zone reserved_at
+        timestamp_with_time_zone claim_expires_at
+        timestamp_with_time_zone armed_at "nullable"
+        timestamp_with_time_zone expired_at "nullable"
+        timestamp_with_time_zone received_at "nullable"
+        timestamp_with_time_zone settled_at "nullable"
+        date debit_month "nullable"
+        timestamp_with_time_zone charge_refunded_at "nullable"
+        varchar_28 outcome
+        varchar_24 refusal_reason_class
+        timestamp_with_time_zone retry_after_until "nullable"
+        varchar_24 quality_decision
+        bigint item_id FK "references hosted_weather_hostedrunrecheck.id"
+        bigint stored_run_id FK "nullable; references hosted_weather_hostedrun.id"
+    }
     hosted_weather_hostedrun ||--o| hosted_weather_hostedrunavailability : "run_id"
     hosted_weather_hostedrun ||--o| hosted_weather_hostedrunevidence : "run_id"
+    hosted_weather_weatherpurchaseattempt ||--o| hosted_weather_weatheracquisitionconflict : "attempt_id"
     plants_plant ||--o{ hosted_weather_weatherhistoryload : "plant_id"
+    hosted_weather_hostedrunrecheck ||--o{ hosted_weather_weatherpurchaseattempt : "item_id"
+    hosted_weather_hostedrun |o--o{ hosted_weather_weatherpurchaseattempt : "stored_run_id"
 ```
 
 ### Constraints and indexes
@@ -2213,12 +2282,39 @@ erDiagram
 
 #### `hosted_weather_hostedrunrecheck`
 
+- `hostedrunrecheck_cause_chk`: `CHECK ("cause" IN ('', 'mature_confirmed_absence', 'mature_unusable_stored', 'young_deferral', 'legacy_ambiguous_recheck'))`
+- `hostedrunrecheck_claim_chk`: `CHECK ((("active_claim_expires_at" IS NULL AND "active_claim_token" IS NULL) OR ("active_claim_expires_at" IS NOT NULL AND "active_claim_token" IS NOT NULL)))`
 - `hostedrunrecheck_contract_sha256_chk`: `CHECK ("contract_sha256"::text ~ '^[0-9a-f]{64}$')`
+- `hostedrunrecheck_cycle_chk`: `CHECK ((("kind" = 'single_run' AND MOD(EXTRACT(EPOCH FROM "first_hour"), 21600) = 0) OR (NOT ("kind" = 'single_run') AND MOD(EXTRACT(EPOCH FROM "first_hour"), 86400) = 0)))`
+- `hostedrunrecheck_due_chk`: `CHECK ((("cause" = '' AND "due_at" IS NULL) OR (NOT ("cause" = '') AND "due_at" IS NOT NULL)))`
+- `hostedrunrecheck_generation_chk`: `CHECK (("last_attempted_version" >= 1 AND "next_generation" >= 1))`
 - `hostedrunrecheck_key_uniq`: `UNIQUE ("latitude", "longitude", "mode", "model", "kind", "first_hour", "contract_sha256")`
-- `hostedrunrecheck_kind_chk`: `CHECK ("kind" = 'single_run')`
+- `hostedrunrecheck_kind_chk`: `CHECK ("kind" IN ('single_run', 'fixed_24h', 'fixed_48h'))`
+- `hostedrunrecheck_last_validated_outcome_chk`: `CHECK ("last_validated_outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
 - `hostedrunrecheck_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
 - `hostedrunrecheck_model_chk`: `CHECK ("model" IN ('icon_global', 'ecmwf_ifs025', 'ecmwf_aifs025_single', 'gfs_global'))`
 - `hostedrunrecheck_point_chk`: `CHECK (("latitude" BETWEEN  -90 AND 90 AND "longitude" BETWEEN  -180 AND 180))`
+- `hostedrunrecheck_point_due_idx`: `INDEX ("latitude", "longitude", "mode", "due_at")`
+- column check (name generated by PostgreSQL): `CHECK ("last_attempted_version" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("last_validated_generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("next_generation" >= 0)`
+
+#### `hosted_weather_weatheracquisitionconflict`
+
+- `weatheracquisitionconflict_conflict_kind_chk`: `CHECK ("conflict_kind" IN ('unordered_named_conflict', 'fixed_slot_conflict'))`
+- `weatheracquisitionconflict_contract_sha256_chk`: `CHECK ("contract_sha256"::text ~ '^[0-9a-f]{64}$')`
+- `weatheracquisitionconflict_dhi_chk`: `CHECK ((cardinality("dhi") = ("hour_count") AND array_ndims("dhi") = 1 AND array_lower("dhi", 1) = 1))`
+- `weatheracquisitionconflict_dni_chk`: `CHECK ((cardinality("dni") = ("hour_count") AND array_ndims("dni") = 1 AND array_lower("dni", 1) = 1))`
+- `weatheracquisitionconflict_domain_evidence_chk`: `CHECK (NOT (UPPER(("domain_evidence")::text::text) LIKE UPPER('%apikey%')))`
+- `weatheracquisitionconflict_ghi_chk`: `CHECK ((cardinality("ghi") = ("hour_count") AND array_ndims("ghi") = 1 AND array_lower("ghi", 1) = 1))`
+- `weatheracquisitionconflict_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_weather_conflict_change()`
+- `weatheracquisitionconflict_provenance_sha256_chk`: `CHECK ("provenance_sha256"::text ~ '^[0-9a-f]{64}$')`
+- `weatheracquisitionconflict_request_chk`: `CHECK (NOT (UPPER(("request")::text::text) LIKE UPPER('%apikey%')))`
+- `weatheracquisitionconflict_sha256_chk`: `CHECK ("sha256"::text ~ '^[0-9a-f]{64}$')`
+- `weatheracquisitionconflict_shape_chk`: `CHECK ((("conflict_kind" = 'fixed_slot_conflict' AND "hour_count" = 24) OR ("conflict_kind" = 'unordered_named_conflict' AND "hour_count" = 72)))`
+- `weatheracquisitionconflict_temperature_2m_chk`: `CHECK ((cardinality("temperature_2m") = ("hour_count") AND array_ndims("temperature_2m") = 1 AND array_lower("temperature_2m", 1) = 1))`
+- `weatheracquisitionconflict_wind_speed_10m_chk`: `CHECK ((cardinality("wind_speed_10m") = ("hour_count") AND array_ndims("wind_speed_10m") = 1 AND array_lower("wind_speed_10m", 1) = 1))`
+- column check (name generated by PostgreSQL): `CHECK ("hour_count" >= 0)`
 
 #### `hosted_weather_weatherhistoryallowance`
 
@@ -2236,6 +2332,7 @@ erDiagram
 - `weatherhistoryload_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('loading')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('loading')))))`
 - `weatherhistoryload_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
 - `weatherhistoryload_open_plant_uniq`: `UNIQUE INDEX ("plant_id") WHERE "status" IN ('queued', 'loading', 'limit', 'stopped')`
+- `weatherhistoryload_pending_attempt_chk`: `CHECK ((("pending_attempt_prev_trial_at" IS NULL AND NOT "pending_attempt_recheck" AND "pending_attempt_token" IS NULL AND NOT "pending_attempt_trial") OR ("pending_attempt_token" IS NOT NULL AND "status" IN ('queued', 'loading', 'limit', 'stopped'))))`
 - `weatherhistoryload_point_chk`: `CHECK (("latitude" BETWEEN  -90 AND 90 AND "longitude" BETWEEN  -180 AND 180))`
 - `weatherhistoryload_status_chk`: `CHECK ("status" IN ('queued', 'loading', 'limit', 'stopped', 'finished', 'cancelled'))`
 - `weatherhistoryload_stop_reason_chk`: `CHECK ("stop_reason" IN ('', 'provider_unavailable', 'request_refused', 'unreadable_response', 'provider_run_empty', 'processing_failed'))`
@@ -2255,6 +2352,32 @@ erDiagram
 - column check (name generated by PostgreSQL): `CHECK ("calls_per_load" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("calls_per_month" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("key" >= 0)`
+
+#### `hosted_weather_weatherlivefeedback`
+
+- `weatherlivefeedback_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `weatherlivefeedback_mode_slot_uniq`: `UNIQUE ("mode", "slot_at")`
+
+#### `hosted_weather_weatherpurchaseattempt`
+
+- `weatherpurchaseattempt_armed_chk`: `CHECK ((("armed_at" IS NULL AND "status" IN ('reserved', 'cancelled_unsent', 'abandoned_unsent')) OR ("armed_at" IS NOT NULL AND "status" IN ('armed', 'expired_in_flight', 'settled'))))`
+- `weatherpurchaseattempt_buyer_chk`: `CHECK ("buyer" IN ('history', 'morning'))`
+- `weatherpurchaseattempt_due_idx`: `INDEX ("claim_expires_at", "id") WHERE "status" IN ('reserved', 'armed')`
+- `weatherpurchaseattempt_generation_chk`: `CHECK (("generation" >= 1 AND "target_version" >= 1))`
+- `weatherpurchaseattempt_item_gen_uniq`: `UNIQUE ("item_id", "generation")`
+- `weatherpurchaseattempt_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_weather_acquisition()`
+- `weatherpurchaseattempt_one_active_uniq`: `UNIQUE INDEX ("item_id") WHERE "status" IN ('reserved', 'armed')`
+- `weatherpurchaseattempt_outcome_chk`: `CHECK ("outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
+- `weatherpurchaseattempt_purpose_chk`: `CHECK ("purpose" IN ('initial', 'repair', 'recheck', 'fallback'))`
+- `weatherpurchaseattempt_quality_decision_chk`: `CHECK ("quality_decision" IN ('', 'admitted', 'reused_equal', 'strict_coverage_gain', 'withheld_conflict', 'fixed_conflict_retained', 'slot_blocked'))`
+- `weatherpurchaseattempt_refund_chk`: `CHECK ((("charge_refunded_at" IS NOT NULL AND "debit_month" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) OR (NOT ("debit_month" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) AND "charge_refunded_at" IS NULL)))`
+- `weatherpurchaseattempt_refusal_chk`: `CHECK ((("outcome" = 'unsupported_request' AND NOT ("refusal_reason_class" = '')) OR (NOT ("outcome" = 'unsupported_request') AND "refusal_reason_class" = '')))`
+- `weatherpurchaseattempt_refusal_reason_class_chk`: `CHECK ("refusal_reason_class" IN ('', 'non_400_refusal', 'missing_error_payload', 'endpoint_unverified', 'literal_mismatch', 'domain_mismatch', 'run_mismatch'))`
+- `weatherpurchaseattempt_scope_chk`: `CHECK ((("buyer" = 'morning' AND "debit_month" IS NULL AND "slot_at" IS NOT NULL) OR ("buyer" = 'history' AND EXTRACT(DAY FROM "debit_month") = 1 AND "debit_month" IS NOT NULL AND "slot_at" IS NULL)))`
+- `weatherpurchaseattempt_settlement_chk`: `CHECK ((("outcome" = '' AND "settled_at" IS NULL AND "status" IN ('reserved', 'armed', 'expired_in_flight')) OR ("outcome" = '' AND "settled_at" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) OR ("settled_at" IS NOT NULL AND "status" = 'settled' AND NOT ("outcome" = ''))))`
+- `weatherpurchaseattempt_status_chk`: `CHECK ("status" IN ('reserved', 'armed', 'expired_in_flight', 'settled', 'cancelled_unsent', 'abandoned_unsent'))`
+- column check (name generated by PostgreSQL): `CHECK ("generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("target_version" >= 0)`
 
 ## method_forecasts (`pyracast.method_forecasts`)
 

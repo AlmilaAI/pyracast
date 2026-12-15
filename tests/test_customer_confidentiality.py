@@ -623,6 +623,7 @@ PROVIDER_NAMES = sorted(
             *[member.value for member in Member],
             *[model.value for model in Model],
             *[domain for model in Model for domain in model.domains],
+            *[domain for model in Model for domain in model.run_refusal_domains],
             *ForecastSeries.values,
             *ForecastSeries.labels,
             *OutageReferenceSource.values,

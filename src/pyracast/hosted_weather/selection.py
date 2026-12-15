@@ -1,8 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
-from typing import TypedDict
+from datetime import date, datetime
 
 from django.db.models import Q, QuerySet
 
@@ -14,11 +13,11 @@ from pyracast.forecast_method.weather_selection import (
     newest_complete,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import Model, Point
+from pyracast.openmeteo.series import Model, ModelSeries, Point, Variable
 
 from .completeness import can_complete
 from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256
-from .models import HostedRun
+from .models import HostedRun, HostedRunRecheck
 from .plan import KINDS, HistoryItem
 from .points import coordinate_decimal
 
@@ -124,6 +123,8 @@ class HeldItem:
     awaiting_publication: bool
     slot_blocked: bool
     invalid_fetched_at: datetime | None
+    coordination: HostedRunRecheck | None
+    effective_fetched_at: datetime | None
 
     @property
     def ready(self) -> bool:
@@ -136,9 +137,8 @@ class HeldItem:
     def buyable(self, before: datetime) -> bool:
         if self.awaiting_publication or self.slot_blocked or self.invalid_fetched_at is not None:
             return False
-        latest = self.latest
-        return latest is None or (
-            latest.fetched_at < before and any(d.repairable for d in self.days.values())
+        return self.effective_fetched_at is None or (
+            self.effective_fetched_at < before and any(d.repairable for d in self.days.values())
         )
 
 
@@ -203,6 +203,7 @@ def _day_selection(
     rows: tuple[RunSummary, ...],
     day: date,
     light: dict[float, dict[date, frozenset[datetime]]],
+    confirmed: datetime | None,
 ) -> DaySelection:
     def needed(row: RunSummary) -> frozenset[datetime]:
         hours = light[row.elevation_m][day]
@@ -215,7 +216,9 @@ def _day_selection(
         return DaySelection(selected, False)
     latest = max(rows, key=lambda row: row.version)
     missing = latest.missing(needed(latest))
-    return DaySelection(None, can_complete(item.model, item.run_time, latest.fetched_at, missing))
+    return DaySelection(
+        None, can_complete(item.model, item.run_time, confirmed or latest.fetched_at, missing)
+    )
 
 
 def evaluate_held_weather(
@@ -247,10 +250,27 @@ def evaluate_held_weather(
         )
         for altitude, days in geometries.items()
     }
+    state = {
+        (r.model, r.kind, r.first_hour): r
+        for r in HostedRunRecheck.objects.filter(
+            active_contracts(mode, ""),
+            latitude=coordinate_decimal(point.latitude),
+            longitude=coordinate_decimal(point.longitude),
+            mode=mode,
+            first_hour__in={item.window.start for item in required},
+        )
+    }
     held = {}
     for item, key in groups.items():
         versions = tuple(inventory.versions[key])
-        days = {day: _day_selection(item, versions, day, light) for day in required[item]}
+        receipt = state.get(key)
+        latest = max(versions, key=lambda row: row.version, default=None)
+        effective = latest.fetched_at if latest else None
+        if effective and receipt and receipt.last_confirmed_fetched_at:
+            effective = max(effective, receipt.last_confirmed_fetched_at)
+        days = {
+            day: _day_selection(item, versions, day, light, effective) for day in required[item]
+        }
         invalid = inventory.invalid.get(key)
         held[item] = HeldItem(
             versions,
@@ -259,20 +279,24 @@ def evaluate_held_weather(
             key in inventory.pending,
             key in inventory.blocked,
             invalid[1] if invalid and all(row.version < invalid[0] for row in versions) else None,
+            receipt,
+            effective,
         )
     return held
 
 
-class SetAsideEntry(TypedDict, total=False):
-    recovered_at: str
-    deferred_until: str
-    recheck_at: str
-
-
-def history_item_key(item: HistoryItem) -> str:
-    first_hour = item.window.start.astimezone(UTC)
-    return f"{item.model}/{item.kind}/{first_hour.isoformat()}"
-
-
-def marker_time(value: str | None) -> datetime | None:
-    return None if value is None else datetime.fromisoformat(value)
+def usable_response(point: Point, series: ModelSeries) -> bool:
+    if not metadata_valid(series.cell.latitude, series.cell.longitude, series.cell.elevation_m):
+        return False
+    site = Site(point.latitude, point.longitude, series.cell.elevation_m)
+    daylight = daylight_starts(site, tuple(hour.start for hour in series.hours))
+    required = (
+        Variable.SHORTWAVE_RADIATION,
+        Variable.DIRECT_NORMAL_IRRADIANCE,
+        Variable.DIFFUSE_RADIATION,
+        Variable.TEMPERATURE_2M,
+    )
+    return any(
+        hour.start in daylight and all(hour.values[field] is not None for field in required)
+        for hour in series.hours
+    )

@@ -134,6 +134,25 @@
     "sha256": "63fb49a1de9ed90c2f0357f3a5ec44b5709d70626fd70440934a5cbd1fa01d01",
     "status": 200
   },
+  "previous-runs-before-archive-icon_global.json": {
+    "fetched_at": "2026-12-15T09:38:31.950812+00:00",
+    "host": "customer-previous-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "end_hour": "2020-01-02T00:00",
+      "hourly": "shortwave_radiation_previous_day1,direct_normal_irradiance_previous_day1,diffuse_radiation_previous_day1,direct_radiation_previous_day1,temperature_2m_previous_day1,wind_speed_10m_previous_day1,cloud_cover_previous_day1,cloud_cover_low_previous_day1,cloud_cover_mid_previous_day1,cloud_cover_high_previous_day1",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "icon_global",
+      "start_hour": "2020-01-01T01:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "0fb3b98216887a810f6d838962ea21952abfa9a7aee70126480a33e1c990d740",
+    "status": 200
+  },
   "refused.json": {
     "fetched_at": "2026-11-30T12:16:56.399739+00:00",
     "host": "single-runs-api.open-meteo.com",
@@ -191,5 +210,81 @@
     "path": "/v1/forecast",
     "sha256": "8e88283e0474c3bbfc1b91c8180c0311f27e1424422dc761071566cba20f2ab7",
     "status": 200
+  },
+  "run-unavailable-ecmwf_aifs025_single.json": {
+    "fetched_at": "2026-12-15T09:38:31.734918+00:00",
+    "host": "customer-single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "forecast_hours": "25",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "ecmwf_aifs025_single",
+      "run": "2020-01-01T00:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "7f102c5e6df7065ef55205d783287b71e7c1a6e86fb0f72c5ac8046ce4b609d3",
+    "status": 400
+  },
+  "run-unavailable-ecmwf_ifs025.json": {
+    "fetched_at": "2026-12-15T09:38:31.626118+00:00",
+    "host": "customer-single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "forecast_hours": "25",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "ecmwf_ifs025",
+      "run": "2020-01-01T00:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "e57fb6d5049271609fa028ac3ac7b9d6b3eedab5097472068d894014a34ca833",
+    "status": 400
+  },
+  "run-unavailable-gfs_global.json": {
+    "fetched_at": "2026-12-15T09:38:31.861856+00:00",
+    "host": "customer-single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "forecast_hours": "25",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "gfs_global",
+      "run": "2020-01-01T00:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "ed9f942d2723296bcfea1a4afd4f7e24e18eaefaee29093b98dcc2a312e31586",
+    "status": 400
+  },
+  "run-unavailable-icon_global.json": {
+    "fetched_at": "2026-12-15T09:23:44.502182+00:00",
+    "host": "customer-single-runs-api.open-meteo.com",
+    "params": {
+      "cell_selection": "land",
+      "forecast_hours": "25",
+      "hourly": "shortwave_radiation,direct_normal_irradiance,diffuse_radiation,direct_radiation,temperature_2m,wind_speed_10m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high",
+      "latitude": "39.0",
+      "longitude": "35.0",
+      "models": "icon_global",
+      "run": "2020-01-01T00:00",
+      "timeformat": "iso8601",
+      "timezone": "GMT",
+      "wind_speed_unit": "ms"
+    },
+    "path": "/v1/forecast",
+    "sha256": "a7746ee36f7c34734218dbfd8ae3cf686d3df0ad6d1aaae979ff58fbfaef0500",
+    "status": 400
   }
 }

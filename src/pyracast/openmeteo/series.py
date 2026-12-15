@@ -22,12 +22,22 @@ class Model(StrEnum):
     def domains(self) -> tuple[str, ...]:
         return _DOMAINS[self]
 
+    @property
+    def run_refusal_domains(self) -> tuple[str, ...]:
+        return _RUN_REFUSAL_DOMAINS[self]
+
 
 _DOMAINS = {
     Model.ICON_GLOBAL: ("dwd_icon",),
     Model.ECMWF_IFS025: ("ecmwf_ifs025",),
     Model.ECMWF_AIFS025_SINGLE: ("ecmwf_aifs025_single",),
     Model.GFS_GLOBAL: ("ncep_gfs013", "ncep_gfs025"),
+}
+
+# Single Runs can name a native grid that is absent from the metadata contract.
+_RUN_REFUSAL_DOMAINS = {
+    **_DOMAINS,
+    Model.ICON_GLOBAL: ("dwd_icon_global_native_model_level", *_DOMAINS[Model.ICON_GLOBAL]),
 }
 
 type VariableKind = Literal["mean_of_hour", "instant_at_end"]

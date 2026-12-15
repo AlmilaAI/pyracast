@@ -83,14 +83,14 @@ def test_migration_preserves_immutable_runs_and_recorded_editions(
     assert {row["origin"] for row in before} == {"live", "retrospective"}
     try:
         apps = migrate_schema(("hosted_weather", "0004_weather_history_rechecks"))
-        historical_rows(apps, HostedRunRecheck).create(
+        historical_rows(apps, HostedRunRecheck).update_or_create(
             latitude=39,
             longitude=35,
             mode="paid",
             model="icon_global",
             kind="single_run",
             first_hour=midnight,
-            recorded_at=READ_AT,
+            defaults={"recorded_at": READ_AT},
         )
         arrays = _raw_runs()
     finally:
@@ -98,9 +98,9 @@ def test_migration_preserves_immutable_runs_and_recorded_editions(
     assert arrays == _raw_runs()
     assert list(MethodIssue.objects.order_by("pk").values()) == before
     assert list(PlantMethodFacts.objects.values()) == facts
-    assert HostedRunRecheck.objects.get().contract_sha256 == contract_sha256(
-        "paid", "icon_global", "single_run"
-    )
+    assert HostedRunRecheck.objects.get(
+        first_hour=midnight, model="icon_global"
+    ).contract_sha256 == contract_sha256("paid", "icon_global", "single_run")
     for run in HostedRun.objects.select_related("evidence", "availability"):
         assert run.evidence.legacy
         assert run.evidence.received_at is None

@@ -343,3 +343,39 @@ def test_paid_results_and_logs_never_expose_the_key(
         assert "apikey" not in dict(record.params)
     assert "***" in wire_logs.text
     assert_logs_are_safe(wire_logs)
+
+
+def test_request_hook_can_veto_without_receiving_provider_credentials(
+    wire_logs: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.openmeteo.client import RequestNotSentError
+    from pyracast.openmeteo.fetch import fetch_run
+
+    events = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        events.append("sent")
+        return httpx.Response(503)
+
+    def veto() -> None:
+        events.append("veto")
+        raise RequestNotSentError
+
+    for hook, error in [
+        (veto, RequestNotSentError),
+        (lambda: events.append("armed"), OpenMeteoError),
+    ]:
+        with pytest.raises(error) as caught:
+            fetch_run(
+                access_for(DEMO_KEY, production=False),
+                Model.ICON_GLOBAL,
+                POINT,
+                START,
+                WINDOW,
+                transport=httpx.MockTransport(send),
+                now=lambda: START,
+                before_send=hook,
+            )
+        assert DEMO_KEY not in repr(caught.value)
+    assert events == ["veto", "armed", "sent"]
+    assert_logs_are_safe(wire_logs)

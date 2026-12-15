@@ -6,6 +6,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.weather_history_planning import quote_weather_history
@@ -70,7 +71,7 @@ def test_rechecks_never_cross_contracts(weather: WeatherScenario) -> None:
     weather.connect(plant)
     before = quote_weather_history(plant, AS_OF)
     item = next(key for key in before.keys if key.kind == "single_run")
-    HostedRunRecheck.objects.create(
+    receipt = HostedRunRecheck.objects.create(
         latitude=39,
         longitude=35,
         mode="paid",
@@ -79,8 +80,16 @@ def test_rechecks_never_cross_contracts(weather: WeatherScenario) -> None:
         first_hour=item.window.start,
         contract_sha256="a" * 64,
         recorded_at=AS_OF,
+        cause="mature_confirmed_absence",
+        due_at=AS_OF + timedelta(days=30),
     )
     assert quote_weather_history(plant, AS_OF) == before
+    receipt.contract_sha256 = contract_sha256("paid", item.model, item.kind)
+    receipt.save()
+    after = quote_weather_history(plant, AS_OF)
+    assert after.keys == tuple(key for key in before.keys if key != item)
+    assert after.awaiting_recheck == 1
+    assert after.deferred_until == receipt.due_at
 
 
 def test_settled_gaps_keep_the_ready_count_and_label_honest(weather: WeatherScenario) -> None:

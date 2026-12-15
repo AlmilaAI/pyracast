@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from django.utils import timezone
 
 from pyracast.forecast_method.chain import cell_temperature
 from pyracast.forecast_method.contract import HourlyWeather, Member, Site
@@ -128,6 +129,9 @@ def test_private_sunrise_gap_never_requests_a_shared_repair(weather: WeatherScen
         key_refused=False,
         blocked=False,
         paid_check=True,
+        lease_deadline=lambda: timezone.now() + DAY,
+        clock=timezone.now,
+        wait=lambda _: None,
     )
     (check,) = fetches.run({SLOT.date(): {Member.ICON_GLOBAL}})
     assert check.outcome == RunOutcome.HELD

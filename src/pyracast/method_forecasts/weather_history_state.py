@@ -35,18 +35,35 @@ def lock_history_plant(
     return plant
 
 
+PENDING_FIELDS = (
+    "pending_attempt_token",
+    "pending_attempt_trial",
+    "pending_attempt_recheck",
+    "pending_attempt_prev_trial_at",
+)
+
+
+def clear_pending(load: WeatherHistoryLoad) -> None:
+    load.pending_attempt_token = None
+    load.pending_attempt_trial = False
+    load.pending_attempt_recheck = False
+    load.pending_attempt_prev_trial_at = None
+
+
 def cancel_load(load: WeatherHistoryLoad, now: datetime) -> None:
     if load.status not in OPEN_WEATHER_HISTORY_STATUSES:
         return
     if load.lease_expires_at is not None and load.lease_expires_at > now:
         load.fenced_token = load.lease_token
         load.fenced_until = load.lease_expires_at
+    clear_pending(load)
     release(load)
     load.dispatched_at = None
     load.status = WeatherHistoryStatus.CANCELLED
     load.finished_at = now
     load.save(
         update_fields=(
+            *PENDING_FIELDS,
             "status",
             "finished_at",
             "fenced_token",

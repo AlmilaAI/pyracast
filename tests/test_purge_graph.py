@@ -26,6 +26,9 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    WeatherAcquisitionConflict,
+    WeatherLiveFeedback,
+    WeatherPurchaseAttempt,
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
@@ -34,7 +37,7 @@ from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, Retrosp
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.openmeteo.series import Model
+from pyracast.openmeteo.series import Model, Point
 from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from pyracast.plants.production_changes import ObservationInput
@@ -48,6 +51,7 @@ from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.production_files import import_file
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
+from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import WeatherKey, midnight, seed_held
 from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
@@ -480,7 +484,15 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
-OBSERVATIONS = (HostedRun, HostedRunRecheck, HostedRunEvidence, HostedRunAvailability)
+OBSERVATIONS = (
+    HostedRun,
+    HostedRunRecheck,
+    HostedRunEvidence,
+    HostedRunAvailability,
+    WeatherPurchaseAttempt,
+    WeatherAcquisitionConflict,
+    WeatherLiveFeedback,
+)
 
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
@@ -490,6 +502,12 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
         for field in model._meta.concrete_fields:
             if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
+            elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
+                assert field.related_model is (
+                    HostedRunRecheck if field.name == "item" else HostedRun
+                )
+            elif model is WeatherAcquisitionConflict and field.name == "attempt":
+                assert field.related_model is WeatherPurchaseAttempt
             else:
                 assert not field.is_relation
             assert not set(field.name.split("_")) & {
@@ -550,6 +568,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     (facts,) = reconcile_method_facts(NOW)
     assert (facts.plant_id, facts.origin, facts.source_run_id) == (plant.pk, "system", run.pk)
     assert facts.history_from == NOW.date() - timedelta(days=365)
+    platform_observations(Point(float(run.latitude), float(run.longitude)))
     start, _ = local_day_bounds(facts.history_from, system.binding.timezone)
     hour = timedelta(hours=1)
     import_file(
@@ -687,6 +706,7 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
         first_hour=run.first_hour,
         recorded_at=NOW,
     )
+    platform_observations(Point(float(run.latitude), float(run.longitude)))
     protected = {
         key: value
         for key, value in database_fingerprint().items()

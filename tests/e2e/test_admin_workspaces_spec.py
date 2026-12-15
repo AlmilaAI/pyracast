@@ -1,7 +1,6 @@
 import socket
 from datetime import date
 
-import httpx
 import pytest
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
@@ -17,6 +16,7 @@ from tests.support.weather_loads import (
     WeatherScenario,
     complete_horizon,
     history_load,
+    missing_weather,
     seed_held,
 )
 from tests.support.weather_loads import weather as weather
@@ -76,7 +76,7 @@ def test_weather_history_preparation_reflows_in_both_languages(
     first = TODAY - 7 * DAY
     horizon = complete_horizon(first)
     oldest = sorted(horizon, key=lambda key: (key.first_hour, key.model))
-    weather.answer = lambda _: httpx.Response(400, json={"error": True, "reason": "Unavailable"})
+    weather.answer = missing_weather
 
     def settle_history(name: str, longitude: float, count: int) -> Plant:
         tracked = weather.plant(name, longitude=longitude, first=first)

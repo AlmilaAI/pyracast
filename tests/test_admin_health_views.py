@@ -2,7 +2,6 @@ from datetime import timedelta
 from html import escape
 from uuid import uuid4
 
-import httpx
 import pytest
 from django.urls import reverse
 from django.utils import timezone
@@ -44,6 +43,7 @@ from tests.support.weather_loads import (
     history_load,
     history_rows,
     midnight,
+    missing_weather,
     seed_held,
 )
 from tests.support.weather_loads import weather as weather
@@ -499,6 +499,8 @@ def test_weather_history_counts_the_window_and_lets_held_data_win_over_a_recheck
             kind=key.kind,
             first_hour=key.first_hour,
             recorded_at=AS_OF - HOUR,
+            cause="mature_confirmed_absence",
+            due_at=AS_OF - HOUR + timedelta(days=30),
         )
     seed_held(plant, keys[:1], fetched_at=AS_OF - HOUR)
     history_load(plant, "queued", planned=6, calls=2)
@@ -559,7 +561,7 @@ def test_only_current_load_calls_are_labelled_current_and_refusals_show_the_rech
 
     weather.reconcile()
     load = weather.loads(plant).get()
-    weather.answer = lambda _: httpx.Response(400, json={"error": True, "reason": "Unavailable"})
+    weather.answer = missing_weather
     weather.slice(load.pk)
     settled = weather.page(plant, language)
     assert f"{totals} · {previous_calls}" in settled
@@ -598,7 +600,7 @@ def test_no_data_alarm_lists_only_the_latest_approved_history_scope(
     seed_held(plant, horizon - set(missed), fetched_at=AS_OF - HOUR)
     weather.reconcile()
     load = weather.loads(plant).get()
-    weather.answer = lambda _: httpx.Response(400, json={"error": True, "reason": "Unavailable"})
+    weather.answer = missing_weather
     weather.slice(load.pk)
 
     key = "weather_history_no_data"

@@ -139,7 +139,9 @@ def _install_transport(
 
     transport = httpx.MockTransport(handle)
     monkeypatch.setattr(
-        openmeteo_fetch, "open_client", lambda _=None: open_client(transport=transport)
+        openmeteo_fetch,
+        "open_client",
+        lambda _=None, **hooks: open_client(transport=transport, **hooks),
     )
     return received
 

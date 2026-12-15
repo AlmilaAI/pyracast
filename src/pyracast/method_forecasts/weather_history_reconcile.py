@@ -4,15 +4,24 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import OperationalError, transaction
-from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet, Sum
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
+from pyracast.background.lease import holding, release
+from pyracast.hosted_weather.coordination import (
+    expire_weather_claim,
+)
+from pyracast.hosted_weather.coordination import (
+    sweep_expired_weather_claims as sweep,
+)
 from pyracast.hosted_weather.models import (
+    ACTIVE_CLAIMS,
     OPEN_WEATHER_HISTORY_STATUSES,
     WEATHER_HISTORY_LATEST_FIRST,
     HostedRun,
+    HostedRunRecheck,
     WeatherHistoryLoad,
     WeatherHistoryStatus,
 )
@@ -28,6 +37,7 @@ from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES
 
 from .background_admission import quiet_for_planning
+from .weather_history_attempts import pending_attempt, reconcile_pending_load_attempt
 from .weather_history_eligibility import (
     HistorySite,
     MeterEvidence,
@@ -41,6 +51,7 @@ from .weather_history_planning import (
     delivery_items,
     delivery_scope,
     quote_scope,
+    remaining_work,
 )
 from .weather_history_state import cancel_load, lock_history_plant
 
@@ -65,6 +76,7 @@ class _PlantIdentity:
 class _Planner:
     def __init__(self) -> None:
         self.last_plant_id = 0
+        self.last_load_id = 0
         self.no_work: dict[int, _NoWork] = {}
         self.failures = Deferrals(BACK_OFF)
 
@@ -126,6 +138,18 @@ class _Planner:
                     if days
                     else None
                 )
+                if last_acquisition is not None:
+                    last_acquisition.update(
+                        HostedRunRecheck.objects.filter(
+                            latitude=lat, longitude=lon, mode=Mode.PAID
+                        ).aggregate(
+                            generations=Sum("next_generation"),
+                            active=Count("active_claim_token"),
+                            validated=Sum("last_validated_generation"),
+                            last_receipt=Max("recorded_at"),
+                            last_delay=Max("retry_after_until"),
+                        )
+                    )
                 previous = self.no_work.get(plant.pk)
                 if previous is not None and (
                     previous.site,
@@ -160,7 +184,7 @@ _planner = _Planner()
 def _plan_load(
     plant: Plant, scope: WeatherScope, now: datetime
 ) -> WeatherHistoryLoad | WeatherHistoryQuote:
-    quote = quote_scope(scope, plant.pk, now)
+    quote = quote_scope(scope, now)
     if not quote.keys or quote.first_day is None:
         return quote
     site = scope.site
@@ -178,7 +202,7 @@ def _plan_load(
     )
     if delivery_items(load, plant, now):
         return load
-    quote = quote_scope(scope, plant.pk, now)
+    quote = quote_scope(scope, now)
     if quote.keys:
         raise RuntimeError("The weather history quote disagrees with the pinned delivery.")
     return quote
@@ -239,6 +263,102 @@ def _cancel_invalid(load_id: int, scope: _PlantIdentity, now: datetime) -> None:
             cancel_load(load, now)
 
 
+def sweep_expired_weather_claims() -> None:
+    affected = sweep()
+    if affected:
+        for pk, decision in tuple(_planner.no_work.items()):
+            point = decision.site.point
+            if (
+                coordinate_decimal(point.latitude),
+                coordinate_decimal(point.longitude),
+                Mode.PAID,
+            ) in affected:
+                _planner.no_work.pop(pk, None)
+
+
+@transaction.atomic
+def _close_fulfilled(load_id: int, identity: _PlantIdentity, now: datetime) -> int | None:
+    plant = lock_history_plant(
+        identity.tenant_id, identity.region_id, identity.plant_id, nowait=True
+    )
+    if (
+        plant is None
+        or ProductionImportJob.objects.filter(
+            plant=plant, status__in=(ImportStatus.QUEUED, ImportStatus.WRITING)
+        ).exists()
+    ):
+        return None
+    now = _fresh_time(now)
+    load = (
+        _open_loads()
+        .exclude(holding(WeatherHistoryStatus.LOADING, now))
+        .select_for_update(nowait=True)
+        .filter(pk=load_id, plant=plant)
+        .first()
+    )
+    if load is None:
+        return None
+    if previous := pending_attempt(load):
+        if previous.status in ACTIVE_CLAIMS:
+            return previous.pk if previous.claim_expires_at <= now else None
+        reconcile_pending_load_attempt(load, previous)
+    scope = delivery_scope(load, plant, now, remember_meter_days=True)
+    if scope is None:
+        cancel_load(load, now)
+        return None
+    if scope.days:
+        work = remaining_work(scope, load, now, load.first_day)
+        if not work.outstanding and not work.deferred_count:
+            release(load)
+            load.status = WeatherHistoryStatus.FINISHED
+            load.stop_reason = ""
+            load.failures = 0
+            load.dispatched_at = None
+            load.next_attempt_at = None
+            load.finished_at = now
+            load.save()
+    return None
+
+
+def _reconcile_open_loads(now: datetime, failed: set[int]) -> None:
+    point = {field: OuterRef(field) for field in ("latitude", "longitude", "mode")}
+    candidates = (
+        _open_loads()
+        .filter(
+            Exists(HostedRun.objects.filter(**point))
+            | Exists(HostedRunRecheck.objects.filter(**point))
+        )
+        .exclude(pk__in=failed)
+        .exclude(holding(WeatherHistoryStatus.LOADING, now))
+        .order_by("pk")
+        .values_list("pk", "plant_id", "plant__region_id", "plant__region__tenant_id")
+    )
+    batch = list(candidates.filter(pk__gt=_planner.last_load_id)[:20]) or list(candidates[:20])
+
+    def close(row: tuple[int, int, int, int]) -> None:
+        pk, plant, region, tenant = row
+        if not quiet_for_planning(_fresh_time(now)):
+            return
+        _planner.last_load_id = pk
+        identity = _PlantIdentity(plant, region, tenant)
+        try:
+            if expired := _close_fulfilled(pk, identity, now):
+                expire_weather_claim(expired, clock=lambda: _fresh_time(now))
+                _close_fulfilled(pk, identity, now)
+        except OperationalError as error:
+            if not isinstance(error.__cause__, LockNotAvailable):
+                raise
+
+    isolate(
+        batch,
+        close,
+        logger=logger,
+        event="weather_history_close_failed",
+        name=lambda row: str(row[0]),
+        back_off=lambda _: None,
+    )
+
+
 def reconcile_weather_availability(
     _now: datetime | None = None, *, clock: Callable[[], datetime] | None = None
 ) -> int:
@@ -252,6 +372,7 @@ def reconcile_weather_history(now: datetime) -> None:
         .values_list("pk", "plant_id", "plant__region_id", "plant__region__tenant_id")
     )
     failures = 0
+    failed: set[int] = set()
     try:
         isolate(
             list(open_loads),
@@ -259,11 +380,16 @@ def reconcile_weather_history(now: datetime) -> None:
             logger=logger,
             event="weather_history_cancel_failed",
             name=lambda row: str(row[0]),
-            back_off=lambda _: None,
+            back_off=lambda row: failed.add(row[0]),
         )
     except ItemsFailedError as error:
         failures = error.count
     now = _fresh_time(now)
+    if quiet_for_planning(now):
+        try:
+            _reconcile_open_loads(now, failed)
+        except ItemsFailedError as error:
+            failures += error.count
     if quiet_for_planning(now) and (candidate := _planner.candidate(now)) is not None:
         try:
             isolate(
