@@ -1341,3 +1341,38 @@ def test_corrections_refuse_before_any_request(site: Site) -> None:
     result = corrections(site)
     assert (result.returncode, result.message) == (2, "market account busy")
     assert site.market.requests == []
+
+
+def test_read_plan_reports_withheld_and_ignores_withheld_or_superseded_stored_snapshots(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored(site)
+
+    def split(observer: market_checks.AnswerRecorder) -> EpiasClient:
+        return EpiasClient(
+            httpx.Client(transport=httpx.MockTransport(site.market.handle)),
+            username=USERNAME,
+            password=PASSWORD,
+            observer=observer,
+            page_size=12,
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(market_checks, "observed_epias_client", split)
+        result = check_responses(site, *ALL_PERIODS)
+        assert result.outcomes()["plan"] == "withheld"
+        assert result.returncode == 1
+        line = result.lines()["plan"]
+        assert "rows 24" in line
+        assert "gunes: number 24" in line
+        assert "hours compared" not in line
+    assert not site.mapping.receipts.filter(outcome="withheld").exists()
+    with httpx.Client(transport=httpx.MockTransport(site.market.handle)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD, page_size=12)
+        receipt = official_schedules.collect_official_schedule(
+            site.mapping.pk, TODAY, client=client
+        )
+        assert receipt is not None
+        assert receipt.outcome == "withheld"
+    assert market_checks.stored_plan_hours(site.mapping.pk, TODAY, None) == {}
+    assert check_responses(site, *ALL_PERIODS).outcomes()["plan"] == "not compared"
