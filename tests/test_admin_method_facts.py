@@ -12,6 +12,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
+from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -28,11 +29,12 @@ from pyracast.plants.capacity import (
 from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region
 from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import System, make_system, provider_key
+from tests.support.domain import FakeAdapter, System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -299,10 +301,27 @@ def test_forecast_details_cannot_be_edited_before_enrolment_or_for_fixed_panels(
 def test_initial_history_starts_within_the_last_year_and_after_production(
     start: date, expected: date
 ) -> None:
-    _, plant = approved_plant(first_day=start)
+    system = make_system()
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(name="Tracker", production_start=start),
+        Values(80, 100, start, mounting_type="tracking"),
+    )
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+    plant.refresh_from_db()
     operator = import_module("pyracast.method_forecasts.operator")
 
-    assert operator.proposed_facts(plant, NOW.date()).history_from == expected
+    assert (
+        operator.proposed_facts(
+            plant, NOW.date(), as_of=NOW, mode=operator.configured_facts_mode()
+        ).history_from
+        == expected
+    )
 
 
 def test_forecast_details_have_no_management_command() -> None:
@@ -439,7 +458,7 @@ def test_a_plant_without_a_declaration_has_no_proposed_forecast_details() -> Non
     operator = import_module("pyracast.method_forecasts.operator")
 
     with pytest.raises(DomainError) as refused:
-        operator.proposed_facts(plant, NOW.date())
+        operator.proposed_facts(plant, NOW.date(), as_of=NOW, mode=operator.configured_facts_mode())
 
     assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
@@ -714,3 +733,85 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
         altitude_label: f"845 \u00b7 {admin2_corrected}",
         history_label: f"{migrated_history_text} \u00b7 {admin1_set}",
     }
+
+
+@pytest.mark.parametrize(
+    ("language", "waiting", "pending", "altitude"),
+    [
+        (
+            "en",
+            "Waiting for weather data.",
+            "Weather data ready; recording forecast details.",
+            "Altitude (m)",
+        ),
+        (
+            "tr",
+            "Hava verileri bekleniyor.",
+            "Hava verileri haz\u0131r; tahmin bilgileri kaydedilecek.",
+            "Rak\u0131m (m)",
+        ),
+    ],
+    ids=["en", "tr"],
+)
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+def test_console_distinguishes_held_weather_from_recorded_details(
+    language: str, waiting: str, pending: str, altitude: str
+) -> None:
+    system, plant = approved_plant()
+    client, _ = verified_admin()
+    path = f"/admin/plants/{plant.region_id}/"
+
+    def review() -> str:
+        page = client.get(path, HTTP_ACCEPT_LANGUAGE=language)
+        assert page.status_code == 200
+        html = page.content.decode()
+        assert ACTION not in html
+        assert _forecast_detail_entries(html) == {}
+        return html
+
+    html = review()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert pending not in html
+    seed_hosted_run(
+        model="gfs_global",
+        kind="fixed_24h",
+        first_hour=NOW.replace(hour=0, minute=0),
+        hour_count=24,
+        latitude=40,
+        longitude=29,
+        mode="paid",
+        cell_latitude=40,
+        cell_longitude=29,
+        elevation_m=810,
+        ghi=[None] * 24,
+        dni=[None] * 24,
+        dhi=[None] * 24,
+        temperature_2m=[None] * 24,
+        wind_speed_10m=[3] * 24,
+        request={},
+        fetched_at=NOW - timedelta(hours=2),
+        sha256="b" * 64,
+    )
+    html = review()
+    assert f'<p class="row-meta">{waiting}</p>' in html
+    assert pending not in html
+    _seed_cell_run(40, 29, 812)
+    html = review()
+    assert f'<p class="row-meta">{pending}</p>' in html
+    assert waiting not in html
+    assert "<dd>812" not in html
+    facts(plant, system.admin)
+    move(system)
+    hosted_altitude(680, NOW, "paid")
+    page = client.get(path, HTTP_ACCEPT_LANGUAGE=language)
+    html = page.content.decode()
+    assert f'<p class="row-meta">{pending}</p>' in html
+    assert _forecast_detail_entries(html)[altitude] == waiting
+    assert float(page.context["facts_form"]["altitude_m"].value()) == 680
+
+    _, berlin = approved_plant(label="berlin")
+    path = f"/admin/plants/{berlin.region_id}/"
+    Region.objects.filter(pk=berlin.region_id).update(timezone="Europe/Berlin")
+    html = client.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert waiting not in html
+    assert pending not in html

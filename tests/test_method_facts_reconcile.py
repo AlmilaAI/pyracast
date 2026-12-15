@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import connection, connections
+from django.core.management import call_command
+from django.db import OperationalError, connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq import Actor
@@ -18,29 +19,43 @@ from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
+from pyracast.forecasts.models import (
+    CollectionJob,
+    CollectionJobStatus,
+    DispatcherPhase,
+    DispatcherStatus,
+)
+from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun, WeatherHistorySettings
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.method_forecasts import weather_history_reconcile
+from pyracast.method_forecasts import operator, weather_history_reconcile
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.inputs import WeatherSite, history_refusal, prepare
+from pyracast.method_forecasts.issue import HISTORY_THRESHOLDS
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.operator import proposed_facts, store_facts
+from pyracast.method_forecasts.retrospective import computable_period
+from pyracast.method_forecasts.retrospective_runtime import past_weather_site
 from pyracast.method_forecasts.runtime import Scope, _claim
 from pyracast.method_forecasts.slots import plant_morning_to_open
 from pyracast.method_forecasts.weather_history_eligibility import history_site
 from pyracast.notifications.overview import _morning_update
+from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
+from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import (
+    Add,
     CapacityArray,
+    Correct,
     DeclareLayout,
     OtherGenerationSpec,
     Row,
     StorageSpec,
     Values,
     assumed_array_for_mounting,
+    history_start,
     record_capacity,
 )
 from pyracast.plants.models import (
@@ -52,10 +67,12 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
+    ProductionObservation,
     ThermalClass,
 )
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.platform_admin.read_models import not_forecast_yet_reasons
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import (
@@ -63,19 +80,22 @@ from pyracast.regions.operations import (
     request_location_change,
     submit_region,
 )
+from pyracast.trash import restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
 from tests.support.concurrency import (
     behind_open_transaction,
     committed_elsewhere,
+    paused_in,
     row_locked_elsewhere,
     short_lock_timeout,
 )
 from tests.support.delivery_health import answering_broker
-from tests.support.domain import provider_key
-from tests.support.hosted_weather import seed_hosted_run
+from tests.support.domain import FakeAdapter, System, make_system, provider_key
+from tests.support.hosted_weather import seed_hosted_run, seed_hosted_runs
 from tests.support.method_issues import capacity_of
+from tests.support.production_files import import_file
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -157,6 +177,7 @@ def _make_site(
     latitude: float = CELL_A[0],
     longitude: float = CELL_A[1],
     first_day: date = START,
+    capacity_start: date | None = None,
     mounting_type: str = MountingType.TRACKING,
     fixed_declared: bool = False,
     approved: bool = True,
@@ -179,7 +200,7 @@ def _make_site(
         tenant.pk,
         region.pk,
         PlantParameters(production_start=first_day, name=f"Plant {label}"),
-        Values(80, 100, first_day, mounting_type=mounting_type),
+        Values(80, 100, capacity_start or first_day, mounting_type=mounting_type),
     )
     if approved:
         approve_region(admin, region.pk, None, approved_at, verified_market_code=False)
@@ -254,12 +275,18 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
 
     # The earlier free run must not supply paid facts.
     _, _, _, tracker_region, tracker = _make_site(
-        latitude=39.004, longitude=35.004, first_day=date(2025, 1, 1), label="tracker"
+        latitude=39.004,
+        longitude=35.004,
+        first_day=date(2025, 1, 1),
+        approved_at=now,
+        label="tracker",
     )
     _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
     earliest = _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
 
-    assert proposed_facts(tracker, now.date()).source_run_id == earliest.pk
+    assert (
+        proposed_facts(tracker, now.date(), as_of=now, mode=Mode.PAID).source_run_id == earliest.pk
+    )
 
     # Declared fixed roof at .005 boundary -> cell (39.01, 35.01), fetched_at tie broken by pk.
     _, _, _, roof_region, roof = _make_site(
@@ -338,7 +365,11 @@ def test_reconcile_uses_plant_local_date_rollover_for_initial_history_from(
     monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
 
     _, _, _, _, plant = _make_site(
-        latitude=38.5, longitude=34.5, first_day=date(2024, 1, 1), label="rollover"
+        latitude=38.5,
+        longitude=34.5,
+        first_day=date(2024, 1, 1),
+        approved_at=rollover,
+        label="rollover",
     )
     _seed_run(38.5, 34.5, elevation_m=900.0, fetched_at=rollover - HOUR)
 
@@ -548,7 +579,10 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
             future.result(timeout=20)
 
     assert PlantMethodFacts.objects.filter(plant=plant_a).count() == 1
-    assert PlantMethodFacts.objects.get(plant=plant_a, revision=1).altitude_m == 812.0
+    first = PlantMethodFacts.objects.get(plant=plant_a, revision=1)
+    assert first.altitude_m == 812.0
+    assert first.origin == "system"
+    assert first.source_run_id is not None
 
     # (c) Person saves 830 after system rev 1 (812): rev 2 stays person across later passes.
     _, admin = verified_admin()
@@ -573,7 +607,9 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.filter(plant=plant_b1).count() == 1
     _move_and_reapprove(m_b1, a_b1, t_b1, r_b1, CELL_B[0], CELL_B[1], at=now)
-    _seed_run(CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10))
+    moved_run = _seed_run(
+        CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10)
+    )
 
     def person_save(plant: Plant, expected_revision: int) -> str | None:
         try:
@@ -599,7 +635,14 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert outcome1 in (ErrorCode.CONFLICT, ErrorCode.BUSY)
     assert person_save(plant_b1, 1) == ErrorCode.CONFLICT
     assert PlantMethodFacts.objects.filter(plant=plant_b1).count() == 2
-    assert PlantMethodFacts.objects.get(plant=plant_b1, revision=2).origin == "system"
+    automatic = PlantMethodFacts.objects.get(plant=plant_b1, revision=2)
+    assert automatic.origin == "system"
+    assert (automatic.source_run_id, automatic.actor_id, automatic.reason) == (
+        moved_run.pk,
+        None,
+        "",
+    )
+    assert (automatic.altitude_m, automatic.history_from) == (640, date(2025, 12, 10))
 
     # Order 2: person holds and writes rev 2; reconcile racing writes nothing.
     m_b2, a_b2, t_b2, r_b2, plant_b2 = _make_site(latitude=39.0, longitude=35.0, label="race-2")
@@ -619,7 +662,14 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     )
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.filter(plant=plant_b2).count() == 2
-    assert PlantMethodFacts.objects.get(plant=plant_b2, revision=2).origin == "person"
+    person = PlantMethodFacts.objects.get(plant=plant_b2, revision=2)
+    assert person.origin == "person"
+    assert (person.source_run_id, person.actor_id, person.reason) == (
+        None,
+        admin.pk,
+        "Person won race",
+    )
+    assert (person.altitude_m, person.history_from) == (655, START)
 
     # (d) Busy Tenant lock skips without ItemsFailedError or back-off; next pass writes rev 1.
     _, _, tenant_d, _, plant_d = _make_site(latitude=39.0, longitude=35.0, label="busy-lock")
@@ -634,8 +684,19 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     WeatherHistorySettings.objects.get_or_create(
         pk=1, defaults={"calls_per_load": 2500, "calls_per_month": 10000}
     )
-    _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="bad-elev")
-    bad_run = _seed_run(37.5, 30.5, elevation_m=50_000.0, fetched_at=now - HOUR, legacy=True)
+    _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="transient")
+    _seed_run(37.5, 30.5, elevation_m=750.0, fetched_at=now - HOUR)
+    write = operator._record_candidate_facts
+    failed = False
+
+    def fail_once(candidate: operator._FactsCandidate, now: datetime) -> PlantMethodFacts | None:
+        nonlocal failed
+        if candidate.plant_id == bad_plant.pk and not failed:
+            failed = True
+            raise OperationalError("connection lost")
+        return write(candidate, now)
+
+    monkeypatch.setattr(operator, "_record_candidate_facts", fail_once)
     _, _, _, _, good_plant = _make_site(latitude=39.0, longitude=35.0, label="good-peer")
     history_calls = 0
     real_reconcile_history = weather_history_reconcile.reconcile_weather_history
@@ -653,13 +714,6 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert not PlantMethodFacts.objects.filter(plant=bad_plant).exists()
     assert PlantMethodFacts.objects.filter(plant=good_plant).count() == 1
 
-    _seed_run(
-        37.5,
-        30.5,
-        elevation_m=750.0,
-        fetched_at=bad_run.fetched_at - timedelta(seconds=1),
-        model="gfs_global",
-    )
     _run_phase("reconcile", now + BACK_OFF - timedelta(seconds=1))
     assert not PlantMethodFacts.objects.filter(plant=bad_plant).exists()
     now = now + BACK_OFF
@@ -812,7 +866,11 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     # Second move case: production_start moved forward past carried history_from -> clamped on move.
     now = day1
     cm, ca, ct, cr, clamp_plant = _make_site(
-        latitude=CELL_A[0], longitude=CELL_A[1], first_day=date(2025, 1, 1), label="clamp"
+        latitude=CELL_A[0],
+        longitude=CELL_A[1],
+        first_day=date(2025, 1, 1),
+        approved_at=now,
+        label="clamp",
     )
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.get(plant=clamp_plant, revision=1).history_from == date(
@@ -899,7 +957,7 @@ def test_proposed_facts_keeps_values_and_expected_revision_from_one_snapshot(
             return result
 
         with connection.execute_wrapper(intercept):
-            proposal = proposed_facts(plant, now.date())
+            proposal = proposed_facts(plant, now.date(), as_of=now, mode=Mode.PAID)
         assert len(concurrent) == 1
         return proposal, concurrent[0]
 
@@ -984,7 +1042,12 @@ def test_unavailable_access_cannot_supply_automatic_altitude(
     *_, plant = _make_site()
     _seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
-        assert proposed_facts(plant, QUIET_NOW.date()).source_run_id is None
+        assert (
+            proposed_facts(
+                plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=operator.configured_facts_mode()
+            ).source_run_id
+            is None
+        )
         assert not _run_phase("reconcile", QUIET_NOW).error
     assert not PlantMethodFacts.objects.filter(plant=plant).exists()
 
@@ -998,7 +1061,12 @@ def test_free_access_uses_free_weather_for_proposal_and_reconciliation(
     *_, plant = _make_site()
     _seed_run(*CELL_A, elevation_m=850, fetched_at=QUIET_NOW - 2 * HOUR)
     free = _seed_run(*CELL_A, elevation_m=812, mode="free")
-    assert proposed_facts(plant, QUIET_NOW.date()).source_run_id == free.pk
+    assert (
+        proposed_facts(
+            plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=operator.configured_facts_mode()
+        ).source_run_id
+        == free.pk
+    )
     assert not _run_phase("reconcile", QUIET_NOW).error
     assert PlantMethodFacts.objects.get(plant=plant).source_run_id == free.pk
 
@@ -1050,3 +1118,394 @@ def test_reconciliation_has_constant_cost_with_saved_or_queued_estimates(
             assert not RetrospectiveRequest.objects.exists()
 
     assert_scale_invariant(seed, run, small=2, large=20)
+
+
+APPROVAL = datetime(2027, 7, 1, 7, tzinfo=UTC)
+PRODUCTION = date(2024, 1, 1)
+FIRST_DAY = date(2026, 7, 1)
+FIRST_HOUR = datetime(2026, 6, 30, 21, tzinfo=UTC)
+MORNING = datetime(2027, 7, 6, 5, 40, tzinfo=UTC)
+
+
+def _training_site(plant: Plant, facts: PlantMethodFacts) -> WeatherSite:
+    config = plant.current_configuration
+    assert config is not None
+    return past_weather_site(
+        plant, facts, capacity_of(plant), MORNING, Mode.PAID, config.measurement_basis
+    )
+
+
+def _weather_day(day: datetime, available: datetime, elevation: float = 810.0) -> HostedRun:
+    return HostedRun(
+        model="icon_global",
+        kind="fixed_24h",
+        first_hour=day,
+        hour_count=24,
+        latitude=39,
+        longitude=35,
+        mode="paid",
+        cell_latitude=39,
+        cell_longitude=35,
+        elevation_m=elevation,
+        ghi=[200.0] * 24,
+        dni=[200.0] * 24,
+        dhi=[50.0] * 24,
+        temperature_2m=[18.0] * 24,
+        wind_speed_10m=[2.0] * 24,
+        request={},
+        fetched_at=available,
+        sha256=f"{day.toordinal():064x}",
+    )
+
+
+def _archive(plant: Plant, available: datetime) -> None:
+    start = datetime(2024, 7, 1, tzinfo=UTC)
+    days = []
+    for offset in range((available - start).days + 1):
+        row = _weather_day(start + offset * DAY, available)
+        row.latitude = coordinate_decimal(plant.region.latitude)
+        row.longitude = coordinate_decimal(plant.region.longitude)
+        row.cell_latitude, row.cell_longitude = float(row.latitude), float(row.longitude)
+        if row.first_hour.date() == date(2026, 9, 15):
+            row.ghi[9] = None
+            row.ghi[10] = row.dni[10] = row.dhi[10] = 0.0
+        days.append(row)
+    seed_hosted_runs(days)
+
+
+def test_midnight_arrivals_keep_the_same_training_hours_and_first_past_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = APPROVAL
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    boundaries: list[tuple[date, date, date]] = []
+    training = []
+    for minute in (50, 70):
+        if boundaries:
+            call_command("flush", verbosity=0, interactive=False)
+        now = APPROVAL
+        _, _, _, _, plant = _make_site(
+            first_day=PRODUCTION, capacity_start=date(2025, 1, 1), approved_at=now
+        )
+        now = datetime(2027, 7, 2, 20, tzinfo=UTC) + timedelta(minutes=minute)
+        source = _seed_run(*CELL_A, fetched_at=now)
+        (facts,) = operator.reconcile_method_facts(now)
+        assert facts.source_run_id == source.pk
+        assert facts.recorded_at == source.availability.available_at == now
+        now = APPROVAL + 4 * DAY
+        seed_hosted_runs(
+            _weather_day(datetime(2026, 6, 30, tzinfo=UTC) + i * DAY, now) for i in range(7)
+        )
+        site = _training_site(plant, facts)
+        period = computable_period(plant, now)
+        assert period is not None
+        boundaries.append(
+            (facts.history_from, history_start(facts.history_from, site.capacity), period.first)
+        )
+        training.append(prepare(site, MORNING, {}).inputs.history)
+    assert boundaries == [(FIRST_DAY, FIRST_DAY, date(2026, 8, 30))] * 2
+    assert training[0] == training[1]
+    assert training[0][0].hours[0].start == FIRST_HOUR
+
+
+def test_first_morning_waits_for_actual_recording_at_each_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = APPROVAL
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    *_, early = _make_site(approved_at=now, label="early")
+    *_, late = _make_site(approved_at=now, label="late", latitude=CELL_B[0], longitude=CELL_B[1])
+    slot = datetime(2027, 7, 2, 5, 40, tzinfo=UTC)
+    now = slot - timedelta(minutes=25)
+    _seed_run(*CELL_A, fetched_at=now - timedelta(minutes=1))
+    (first,) = operator.reconcile_method_facts(now)
+    assert (first.plant_id, first.recorded_at) == (early.pk, now)
+    now = slot + timedelta(minutes=35)
+    _seed_run(*CELL_B, fetched_at=now)
+    (second,) = operator.reconcile_method_facts(now)
+    assert (second.plant_id, second.recorded_at) == (late.pk, now)
+    assert plant_morning_to_open(early.pk, now) == slot
+    assert plant_morning_to_open(late.pk, now) is None
+    assert plant_morning_to_open(late.pk, slot + DAY) == slot + DAY
+
+
+def _approve_binding(system: System, now: datetime) -> None:
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), now - HOUR)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, now, verified_market_code=False
+    )
+    CollectionJob.objects.filter(binding=system.binding).update(
+        status=CollectionJobStatus.SUCCEEDED
+    )
+
+
+def _register_tracker(system: System) -> Plant:
+    return create_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=PRODUCTION, name="Tracker"),
+        Values(10, 10, PRODUCTION, mounting_type=MountingType.TRACKING),
+    )
+
+
+def test_empty_location_uses_plant_creation_despite_a_later_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2024, 6, 1, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    system = make_system()
+    _approve_binding(system, now)
+    now = APPROVAL
+    plant = _register_tracker(system)
+    now += 4 * DAY
+    revise_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        PlantParameters(name="Updated tracker", production_start=PRODUCTION - DAY),
+    )
+    plant.refresh_from_db()
+    assert plant.current_configuration is not None
+    assert plant.current_configuration.created_at == now
+    now += 5 * DAY
+    _seed_run(40, 29, fetched_at=now)
+    (facts,) = operator.reconcile_method_facts(now)
+    assert facts.history_from == FIRST_DAY
+
+
+def test_reapproval_and_restore_keep_the_original_approval_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = APPROVAL - 11 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    member, admin, tenant, region, plant = _make_site(approved=False, first_day=PRODUCTION)
+    now = APPROVAL
+    approve_region(admin, region.pk, None, now, verified_market_code=False)
+    now += 3 * DAY
+    assert decide_review(admin, region.pk, "suspend", reason="Check equipment")
+    approve_region(admin, region.pk, None, now, verified_market_code=False)
+    now += 2 * DAY
+    trash_region(WorkspaceMember(member), tenant.pk, region.pk)
+    restore_region(WorkspaceMember(member), tenant.pk, region.pk)
+    region.refresh_from_db()
+    assert region.approved_at == APPROVAL
+    assert plant.created_at < APPROVAL
+    now += 4 * DAY
+    _seed_run(*CELL_A, fetched_at=now)
+    (facts,) = operator.reconcile_method_facts(now)
+    assert facts.history_from == FIRST_DAY
+
+
+def test_leap_day_approval_counts_back_exactly_365_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime(2028, 2, 29, 9, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    _make_site(first_day=PRODUCTION, approved_at=now)
+    now += 5 * DAY
+    _seed_run(*CELL_A, fetched_at=now)
+    (facts,) = operator.reconcile_method_facts(now)
+    assert facts.history_from == date(2027, 3, 1)
+
+
+def test_three_year_archive_respects_each_plants_first_capacity_and_recorded_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = APPROVAL - 400 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    _, admin, _, region, established = _make_site(
+        label="established", first_day=PRODUCTION, approved_at=now
+    )
+    saved = store_facts(
+        admin,
+        established,
+        812,
+        date(2025, 1, 1),
+        "Survey",
+        expected_revision=0,
+        region_revision=region.revision,
+    )
+    now = APPROVAL
+    *_, early = _make_site(
+        label="early", first_day=PRODUCTION, capacity_start=date(2024, 6, 1), approved_at=now
+    )
+    later = date(2026, 10, 15)
+    member, _, tenant, _, late = _make_site(
+        label="late", first_day=PRODUCTION, capacity_start=later, approved_at=now
+    )
+    now += 4 * DAY
+    _archive(early, now)
+    written = {f.plant_id: f.history_from for f in operator.reconcile_method_facts(now)}
+    assert written == {early.pk: FIRST_DAY, late.pk: later}
+    assert PlantMethodFacts.objects.get(plant=established).history_from == date(2025, 1, 1)
+    history = prepare(_training_site(established, saved), MORNING, {}).inputs.history
+    assert history[0].day == date(2025, 1, 1)
+    assert history[0].hours[12].ghi_wm2 == 200
+    save_capacity(
+        WorkspaceMember(member),
+        tenant.pk,
+        late.region_id,
+        late.pk,
+        1,
+        Add(Row(2, date(2026, 8, 1), 75, 95)),
+    )
+    assert operator.reconcile_method_facts(now) == []
+    assert PlantMethodFacts.objects.get(plant=late).history_from == later
+
+
+def test_altitude_waits_for_daylight_with_all_required_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = QUIET_NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    *_, plant = _make_site()
+    _, admin, _, region, corrected = _make_site(label="corrected")
+    manual = store_facts(
+        admin, corrected, 825, START, "Survey", expected_revision=0, region_revision=region.revision
+    )
+    client, _ = verified_admin()
+    day = now.replace(hour=0) - 10 * DAY
+    _seed_run(*CELL_A, mode="free", elevation_m=640, fetched_at=now - 3 * HOUR)
+    _seed_run(*CELL_A, elevation_m=50000, legacy=True, fetched_at=now - 2 * HOUR)
+    empty = _weather_day(day, now - HOUR)
+    wind = _weather_day(day + DAY, now - HOUR, 820)
+    for row in (empty, wind):
+        row.ghi = row.dni = row.dhi = row.temperature_2m = [None] * 24
+    empty.wind_speed_10m = [None] * 24
+    seed_hosted_runs([empty, wind])
+
+    def waiting() -> None:
+        proposal = proposed_facts(plant, now.date(), as_of=now, mode=Mode.PAID)
+        assert (proposal.source_run_id, proposal.altitude_m) == (None, None)
+        assert operator.reconcile_method_facts(now) == []
+        assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+        assert plant_morning_to_open(plant.pk, now + DAY) is None
+        for language, text in (
+            ("en", "Waiting for weather data."),
+            ("tr", "Hava verileri bekleniyor."),
+        ):
+            html = client.get(
+                f"/admin/plants/{plant.region_id}/", HTTP_ACCEPT_LANGUAGE=language
+            ).content.decode()
+            assert f'<p class="row-meta">{text}</p>' in html
+
+    assert operator._facts_candidates(now) == []
+    waiting()
+    night = _weather_day(day + 2 * DAY, now - HOUR, 830)
+    night.ghi = night.dni = night.dhi = [0.0] + [None] * 23
+    disjoint = _weather_day(day + 3 * DAY, now - HOUR, 840)
+    disjoint.ghi = disjoint.dni = disjoint.dhi = [100.0] * 12 + [None] * 12
+    disjoint.temperature_2m = [None] * 12 + [18.0] * 12
+    seed_hosted_runs([night, disjoint])
+    assert [c.plant_id for c in operator._facts_candidates(now)] == [plant.pk]
+    waiting()
+    zero = _weather_day(day + 4 * DAY, now, 745)
+    zero.ghi = zero.dni = zero.dhi = [None] * 9 + [0.0] + [None] * 14
+    seed_hosted_runs([zero, _weather_day(day + 5 * DAY, now, 900)])
+    assert [c.plant_id for c in operator._facts_candidates(now)] == [plant.pk]
+    proposal = proposed_facts(plant, now.date(), as_of=now, mode=Mode.PAID)
+    assert (proposal.source_run_id, proposal.altitude_m) == (zero.pk, 745)
+    (facts,) = operator.reconcile_method_facts(now)
+    assert (facts.source_run_id, facts.altitude_m) == (zero.pk, 745)
+    assert PlantMethodFacts.objects.get(plant=corrected) == manual
+
+
+def test_training_starts_at_private_midnight_and_preserves_missing_weather(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = APPROVAL
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    system = make_system()
+    plant = _register_tracker(system)
+    _approve_binding(system, now)
+    plant.refresh_from_db()
+    now += 4 * DAY
+    _archive(plant, now)
+    (facts,) = operator.reconcile_method_facts(now)
+    site = _training_site(plant, facts)
+
+    def readings(start: datetime, end: datetime) -> None:
+        import_file(
+            system,
+            plant,
+            [
+                ObservationInput(hour, hour + HOUR, 10.0)
+                for hour in (start + i * HOUR for i in range((end - start) // HOUR))
+            ],
+        )
+
+    readings(datetime(2025, 12, 31, 21, tzinfo=UTC), FIRST_HOUR + 3 * DAY)
+    refusal = history_refusal(site, (MORNING.date(),), HISTORY_THRESHOLDS, as_of=MORNING)
+    assert refusal is not None
+    assert refusal[MORNING.date()].status == "short_meter_history"
+    readings(FIRST_HOUR + 3 * DAY, FIRST_HOUR + 365 * DAY)
+    prepared = prepare(site, MORNING, {})
+    meter = prepared.inputs.meter
+    assert (facts.history_from, min(hour.start for hour in meter)) == (FIRST_DAY, FIRST_HOUR)
+    assert all(hour.start >= FIRST_HOUR for hour in meter)
+    assert max(count[0] for count in refusal[MORNING.date()].member_meter_counts) == 3
+    assert len(meter) == 365 * 24
+    assert (
+        ProductionObservation.objects.filter(
+            plant=plant, starts_at__lt=FIRST_HOUR, is_current=True
+        ).count()
+        == 181 * 24
+    )
+    hours = {h.start: h for run in prepared.inputs.history for h in run.hours}
+    missing = datetime(2026, 9, 15, 9, tzinfo=UTC)
+    assert hours[missing].ghi_wm2 is None
+    assert hours[missing + HOUR].ghi_wm2 == 0.0
+
+
+def test_first_record_rechecks_capacity_after_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = APPROVAL
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    member, _, tenant, region, plant = _make_site(first_day=PRODUCTION, approved_at=now)
+    source = _seed_run(*CELL_A, fetched_at=now)
+    later = date(2026, 11, 1)
+
+    def edit() -> Plant:
+        return save_capacity(
+            WorkspaceMember(member),
+            tenant.pk,
+            region.pk,
+            plant.pk,
+            1,
+            Correct(Row(1, later, 80, 100)),
+        )
+
+    written, _ = paused_in(
+        monkeypatch,
+        operator,
+        "_facts_candidates",
+        lambda: operator.reconcile_method_facts(now),
+        edit,
+        after=True,
+    )
+    (facts,) = written
+    assert (facts.revision, facts.origin, facts.source_run_id) == (1, "system", source.pk)
+    assert facts.history_from == later
+
+
+def test_polar_night_allows_a_single_complete_hour_as_altitude_evidence() -> None:
+    from pyracast.hosted_weather.points import rounded_point
+
+    row = _weather_day(QUIET_NOW.replace(hour=0) - DAY, QUIET_NOW)
+    row.latitude, row.cell_latitude = Decimal("89.00"), 89
+    row.ghi = row.dni = row.dhi = [0.0] + [None] * 23
+    seed_hosted_runs([row])
+    assert operator._select_facts_source(
+        rounded_point(89, 35), as_of=QUIET_NOW, mode=Mode.PAID
+    ) == (row.pk, row.elevation_m)
+
+
+def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    *_, plant = _make_site(mounting_type=MountingType.FIXED)
+    _seed_run(*CELL_A)
+    proposal = proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID)
+    assert proposal.history_from is None
+    assert not proposal.pending_recording
+    assert operator.reconcile_method_facts(QUIET_NOW) == []

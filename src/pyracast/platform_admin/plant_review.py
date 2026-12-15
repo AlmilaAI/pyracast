@@ -55,6 +55,7 @@ from pyracast.metering.plant_codes import (
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
     ValueOrigin,
+    configured_facts_mode,
     facts_provenance,
     proposed_facts,
     store_facts,
@@ -178,10 +179,15 @@ class PlantPage:
     epias_form: EpiasConnectionForm
     epias_version_form: EpiasVersionForm
     epias_propose_form: EpiasProposeForm
-    forecast_details: ProposedFacts | None
+    forecast_proposal: ProposedFacts | None
     facts_form: ForecastDetailsForm | None
     regime_evidence_form: RegimeEvidenceForm
     grid_level_form: UnlicensedGridLevelForm
+
+    @property
+    def forecast_details(self) -> ProposedFacts | None:
+        proposal = self.forecast_proposal
+        return proposal if proposal and proposal.revision else None
 
 
 def _has_verified_market_code(plant: Plant | None) -> bool:
@@ -269,7 +275,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     primary_plant = plants.first()
     data = form_data(request)
     code_version = plant_code_state(primary_plant).version if primary_plant is not None else ""
-    facts = None
+    proposal = None
     facts_form = None
     saves_facts = action == "save_forecast_details"
     configuration = primary_plant.current_configuration if primary_plant is not None else None
@@ -279,18 +285,18 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         and method_served_at_approved_location(primary_plant, region)
     ):
         primary_plant.region = region
-        today = local_day(timezone.now(), region.timezone)
-        proposal = proposed_facts(primary_plant, today)
+        now = timezone.now()
+        today = local_day(now, region.timezone)
+        proposal = proposed_facts(primary_plant, today, as_of=now, mode=configured_facts_mode())
         if proposal.revision:
-            facts = proposal
             facts_form = ForecastDetailsForm(
                 data if saves_facts else None,
                 prefix="facts",
                 initial={
-                    "expected_revision": facts.revision,
+                    "expected_revision": proposal.revision,
                     "region_revision": region.revision,
-                    "altitude_m": format_plain_decimal_value(facts.altitude_m) or None,
-                    "history_from": facts.history_from,
+                    "altitude_m": format_plain_decimal_value(proposal.altitude_m) or None,
+                    "history_from": proposal.history_from,
                 },
             )
             facts_form.fields["history_from"].widget.attrs.update(
@@ -333,7 +339,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             prefix="epias_propose",
             initial={"expected_version": code_version},
         ),
-        forecast_details=facts,
+        forecast_proposal=proposal,
         facts_form=facts_form,
         regime_evidence_form=RegimeEvidenceForm(
             data if action == "record_regime_evidence" else None,
@@ -878,8 +884,13 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     layout_refusal_reason = " ".join(
         text for reason in reasons if reason.first_day for text in console_reason_texts(reason)
     )
+    proposal = page.forecast_proposal
     notices = tuple(
-        text
+        _("Weather data ready; recording forecast details.")
+        if reason.code == ForecastWaitCode.WAITING_FOR_WEATHER_DATA
+        and proposal is not None
+        and proposal.pending_recording
+        else text
         for reason in reasons
         if reason.first_day is None and reason.code != ForecastWaitCode.IN_REVIEW
         for text in console_reason_texts(reason)

@@ -1,5 +1,6 @@
 import re
 from datetime import time, timedelta
+from decimal import Decimal
 
 import pytest
 from django.db import connection
@@ -105,3 +106,111 @@ def test_settled_gaps_keep_the_ready_count_and_label_honest(weather: WeatherScen
     weather.reconcile()
     assert not weather.loads(plant).exists()
     assert not weather.requests
+
+
+def test_altitude_discovery_filters_unavailable_and_unsuitable_runs_before_locking(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.contracts import contract_sha256, evidence_values
+    from pyracast.hosted_weather.models import HostedRunAvailability, HostedRunEvidence
+    from pyracast.method_forecasts.operator import (
+        _facts_candidates,
+        proposed_facts,
+        reconcile_method_facts,
+    )
+    from pyracast.method_forecasts.slots import plant_morning_to_open
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.models import PlantMethodFacts
+
+    plant = weather.plant()
+    with CaptureQueriesContext(connection) as idle:
+        assert reconcile_method_facts(AS_OF) == []
+
+    def run(version: int) -> HostedRun:
+        start = AS_OF.replace(hour=0, second=0) - 24 * HOUR
+        return HostedRun(
+            model="icon_global",
+            kind="single_run",
+            run_time=start,
+            first_hour=start,
+            version=version,
+            hour_count=72,
+            latitude=39,
+            longitude=35,
+            mode="paid",
+            cell_latitude=39,
+            cell_longitude=35,
+            elevation_m=900,
+            ghi=[100] * 72,
+            dni=[100] * 72,
+            dhi=[20] * 72,
+            temperature_2m=[15] * 72,
+            wind_speed_10m=[2] * 72,
+            request={},
+            fetched_at=AS_OF - HOUR,
+            sha256=f"{version:064x}",
+        )
+
+    for index, digest in enumerate(
+        ("f" * 64, contract_sha256("paid", "gfs_global", "fixed_48h"), None), 1
+    ):
+        row = run(index)
+        row.save()
+        evidence = evidence_values(row, received_at=AS_OF)
+        if digest:
+            evidence["contract_sha256"] = digest
+        HostedRunEvidence.objects.create(run=row, **evidence)
+        if digest:
+            HostedRunAvailability.objects.create(run=row, available_at=AS_OF)
+    other, late, empty, wind = map(run, range(4, 8))
+    other.latitude = Decimal("39.01")
+    late.fetched_at = AS_OF + HOUR
+    for row in (empty, wind):
+        row.ghi = row.dni = row.dhi = row.temperature_2m = [None] * 72
+    empty.wind_speed_10m = [None] * 72
+    seed_hosted_runs([other, late, empty, wind])
+    invalid = []
+    for i, height in enumerate((float("nan"), float("inf"), float("-inf"), -13000, 50000), 8):
+        row = run(i)
+        row.elevation_m = height
+        invalid.append(row)
+    north, east = run(13), run(14)
+    north.cell_latitude = 91
+    east.cell_longitude = float("nan")
+    seed_hosted_runs([*invalid, north, east], legacy=True)
+    assert _facts_candidates(AS_OF) == []
+    with CaptureQueriesContext(connection) as rejected:
+        assert reconcile_method_facts(AS_OF) == []
+    assert len(rejected) == len(idle)
+    assert not any("FOR UPDATE" in query["sql"] for query in rejected)
+
+    def waiting() -> None:
+        with CaptureQueriesContext(connection) as reads:
+            proposal = proposed_facts(plant, AS_OF.date(), as_of=AS_OF, mode=Mode.PAID)
+        _no_arrays(reads)
+        assert (proposal.source_run_id, proposal.altitude_m) == (None, None)
+        assert "Waiting for weather data." in weather.page(plant)
+        assert plant_morning_to_open(plant.pk, AS_OF + 24 * HOUR) is None
+        assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+        assert weather.requests == []
+
+    waiting()
+    night, split = run(15), run(16)
+    night.dhi = ([0.0] + [None] * 23) * 3
+    split.dni = [12.0] * 36 + [None] * 36
+    split.temperature_2m = [None] * 36 + [12.0] * 36
+    seed_hosted_runs([night, split])
+    assert [item.plant_id for item in _facts_candidates(AS_OF)] == [plant.pk]
+    with CaptureQueriesContext(connection) as advisory:
+        assert reconcile_method_facts(AS_OF) == []
+    locks = [query["sql"] for query in advisory if "FOR UPDATE" in query["sql"]]
+    assert len(locks) == 3
+    assert all("NOWAIT" in sql for sql in locks)
+    waiting()
+    valid = run(17)
+    seed_hosted_runs([valid], legacy=True)
+    with CaptureQueriesContext(connection) as usable:
+        selected = proposed_facts(plant, AS_OF.date(), as_of=AS_OF, mode=Mode.PAID)
+    _no_arrays(usable)
+    assert selected.source_run_id == valid.pk
+    assert weather.requests == []

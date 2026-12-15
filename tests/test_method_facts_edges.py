@@ -203,6 +203,19 @@ def test_reconcile_method_facts_defensive_rechecks_and_errors(
         )
         assert _record_candidate_facts(candidate, now) is None
 
+    with monkeypatch.context() as patch:
+        patch.setattr(operator, "history_capacity", lambda *_: None)
+        assert _record_candidate_facts(candidate, now) is None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            operator,
+            "proposed_facts",
+            lambda _plant, _today, **_kwargs: ProposedFacts(0, 50_000, START, False, 1),
+        )
+        with pytest.raises(ValueError, match="valid altitude range"):
+            _record_candidate_facts(candidate, now)
+
     # Non-lock OperationalError propagates out of _record_candidate_facts.
     def connection_dropped(*_args: object, **_kwargs: object) -> Plant:
         raise OperationalError("connection lost")
@@ -415,3 +428,26 @@ def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
         assert not WeatherHistoryLoad.objects.filter(plant_id=plant.pk).exists()
 
     assert planner.failures.active(now) == []
+
+
+@pytest.mark.parametrize(("minute", "first"), [(59, date(2026, 7, 1)), (60, date(2026, 7, 2))])
+def test_the_local_approval_day_requires_current_configuration_and_capacity(
+    monkeypatch: pytest.MonkeyPatch, minute: int, first: date
+) -> None:
+    approval = datetime(2027, 7, 1, 20, tzinfo=UTC) + timedelta(minutes=minute)
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    *_, plant = _make_site(label="midnight")
+    plant.region.approved_at = approval
+    now = approval + timedelta(days=1)
+
+    def proposal() -> ProposedFacts:
+        return operator.proposed_facts(plant, now.date(), as_of=now, mode=Mode.PAID)
+
+    assert proposal().history_from == first
+    config = plant.current_configuration
+    assert config is not None
+    config.timezone = "Europe/Berlin"
+    assert proposal().history_from is None
+    config.timezone = plant.region.timezone
+    config.production_start = START + timedelta(days=1)
+    assert proposal().history_from is None

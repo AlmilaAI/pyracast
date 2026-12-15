@@ -33,7 +33,7 @@ from rest_framework.parsers import JSONParser
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import UserLanguagePreference, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
-from pyracast.epias import EpiasClient
+from pyracast.epias import TIMEZONE, EpiasClient
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import PlantCodeProposal
@@ -51,7 +51,7 @@ from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
 from pyracast.plants.comparison_workbook import XLSX_MIME
-from pyracast.plants.models import MethodIssue, PlantRegimeEvidence
+from pyracast.plants.models import MethodIssue, Plant, PlantRegimeEvidence
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
@@ -95,6 +95,7 @@ from tests.support.workspace_isolation import (
     control_run,
     database_fingerprint,
     drain,
+    enroll_at_covered_point,
     held_weather,
     observation_digests,
     row_changes,
@@ -934,12 +935,55 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     return result
 
 
+OLDER_START = MORNING.date() - timedelta(days=80)
+
+
+def _issued_manifest(plant: Plant, clock: Clock) -> dict[str, Any]:
+    from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
+    from pyracast.method_forecasts.replay_reads import output_reproduced, run_arm
+    from pyracast.plants.comparison_figure import issued_hourly_forecast
+
+    issues = MethodIssue.objects.filter(plant=plant, origin="live", slot_at=clock.now)
+    issue = issues.filter(status="issued").order_by("target_date").first()
+    assert issue is not None, list(issues.values("status", "diagnostics"))
+    assert isinstance(issue.inputs, dict)
+    call = recorded_call(issue)
+    prepared = call.prepare()
+    assert recorded_inputs_match(issue, prepared)
+    output = run_arm(issue.version, prepared, call.site)
+    assert output_reproduced(
+        issue.steps, issued_hourly_forecast(issue, context="replay"), output.days[issue.target_date]
+    )
+    assert (
+        min(hour.start for hour in prepared.inputs.meter).astimezone(TIMEZONE).date()
+        == issue.facts.history_from
+    )
+    return issue.inputs
+
+
+def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool) -> None:
+    if together:
+        b, member = enroll_at_covered_point(operator, clock)
+        assert b.region.approved_at != a.plant.region.approved_at
+    clock.advance(MORNING + timedelta(days=2) - clock.now)
+    drain(clock)
+    north = _issued_manifest(a.plant, clock)
+    if together:
+        south = _issued_manifest(b, clock)
+        for key in ("history_sha256", "meter_sha256", "facts_sha256", "layout_sha256"):
+            assert north[key] != south[key], key
+        assert set(south["weather_ids"]) < set(north["weather_ids"])
+        trash_region(Member(member), b.region.tenant_id, b.region_id)
+        assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
+
+
 def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
     admin, operator = verified_admin()
     start = clock.now
+    extended = history in ("established", "newcomer")
     for index in (*range(15), 35, 55, 65, 75, 76, 77, 2880):
         clock.advance(start + timedelta(minutes=index) - clock.now)
         if index in (0, 2, 3, 6):
@@ -965,7 +1009,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b.code(operation="remove", code=CODE, expected_version=state["version"])
             b.bin()
         if index == 2:
-            a = applicant("North", CODE, FIRST_DAY)
+            a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
         if index == 3:
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
@@ -1009,6 +1053,9 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 assert neighbor["proposal"]["state"] == "found"
             else:
                 assert neighbor["connection"]["state"] == "connected"
+    if extended:
+        _next_morning(a, operator, clock, together=history == "newcomer")
+        reviews.append(_review(a, admin, operator))
     return a, operator, reviews
 
 
@@ -1036,7 +1083,10 @@ def _twin(history: str) -> dict[str, Any]:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         weather_calls = weather_attempts(patch, clock)
-        held_weather()
+        if history in ("established", "newcomer"):
+            held_weather(OLDER_START, MORNING.date() + timedelta(days=4))
+        else:
+            held_weather()
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
         assert observations
@@ -1170,6 +1220,20 @@ def test_private_results_survive_neighboring_plant_histories(
     together = _twin(history)
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
+        assert expected == together[key], key
+
+
+def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _twin("established")
+    together = _twin("newcomer")
+    assert alone.keys() == together.keys()
+    for key, expected in alone.items():
         assert expected == together[key], key
 
 

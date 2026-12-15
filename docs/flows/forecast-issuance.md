@@ -10,9 +10,10 @@ per plant for today and the following two days.
 - Before the first live paid issue, `src/pyracast/method_forecasts/readiness.py` explains delays to
   customers, the console and delivery health. Missing production follows the planner's `meter_evidence`
   in `weather_history_eligibility.py`. Evidence can precede usable hours.
-- Outside live priority, `reconcile` takes `altitude_m` from the cell's earliest available compatible run and
-  clamps `history_from` to the past year from production start or the previous location. Returning reuses
-  that cell's latest revision. Platform administrators can correct both values.
+- Outside live priority, `reconcile` takes the first [eligible altitude](hosted-weather.md) and starts history
+  365 days before local approval or plant creation, whichever came later, bounded by production and first
+  capacity dates. Moves carry history. Returning reuses the cell's revision. Platform administrators can
+  correct both values.
 - If daylight meter hours paired with held weather cannot qualify any target, the guard skips requests,
   records the check, writes refusals at window end and keeps scheduled catch-ups.
 - Short-history refusals store preliminary `diagnostics["history_coverage"]` or measured per-member
