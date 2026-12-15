@@ -8,7 +8,8 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
 from pyracast.eic import EIC_PATTERN
-from pyracast.metering.market_calls import MarketCall
+from pyracast.metering.market_calls import MarketCall, refusal_constraints
+from pyracast.metering.market_calls import OfficialScheduleCall as OfficialScheduleCall
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis as OfficialScheduleBasis,
 )
@@ -213,33 +214,6 @@ class EpiasJobError(models.TextChoices):
     RESPONSE_CHANGED = "epias_response_changed", gettext_lazy("Market response changed")
 
 
-class OfficialScheduleCall(models.TextChoices):
-    SIGN_IN = "sign_in", "Sign-in"
-    PLANT_LIST = "plant_list", "Plant list"
-    UNITS_BY_PLANT = "units_by_plant", "Units by plant"
-    UNITS_BY_ORG = "units_by_org", "Units by organization"
-    ORGANIZATION_LIST = "organization_list", "Organization list"
-    UNIT_CHECK = "unit_check", "Unit check"
-    PLAN = "plan", "Plan"
-
-
-def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
-    return (
-        choices_check("last_call", MarketCall, blank=True),
-        models.CheckConstraint(
-            condition=Q(
-                last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-            ),
-            name="%(class)s_last_call_status_chk",
-        ),
-        models.CheckConstraint(
-            condition=Q(last_call="", last_call_status="")
-            | (~Q(last_call="") & ~Q(last_call_status="")),
-            name="%(class)s_last_call_pair_chk",
-        ),
-    )
-
-
 class MarketAccount(models.Model):
     kind = models.CharField(max_length=32, blank=True, default="")
     work_id = models.PositiveBigIntegerField(null=True)
@@ -408,18 +382,7 @@ class OfficialScheduleJob(models.Model):
             ),
             choices_check("status", EpiasJobStatus),
             choices_check("last_error", EpiasJobError, blank=True),
-            choices_check("last_call", OfficialScheduleCall, blank=True),
-            models.CheckConstraint(
-                condition=Q(
-                    last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-                ),
-                name="%(class)s_last_call_status_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(last_call="", last_call_status="")
-                | (~Q(last_call="") & ~Q(last_call_status="")),
-                name="%(class)s_last_call_pair_chk",
-            ),
+            *refusal_constraints(OfficialScheduleCall),
             lease_check((EpiasJobStatus.RUNNING,)),
         )
 

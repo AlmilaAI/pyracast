@@ -1,4 +1,7 @@
 from django.db import models
+from django.db.models import Q
+
+from pyracast.db import choices_check
 
 
 class MarketCall(models.TextChoices):
@@ -13,3 +16,32 @@ class MarketCall(models.TextChoices):
     SETTLEMENT_DIRECTORY = "settlement_directory", "Settlement directory"
     REALTIME_GENERATION = "realtime_generation", "Realtime generation"
     SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
+
+
+class OfficialScheduleCall(models.TextChoices):
+    SIGN_IN = "sign_in", "Sign-in"
+    PLANT_LIST = "plant_list", "Plant list"
+    UNITS_BY_PLANT = "units_by_plant", "Units by plant"
+    UNITS_BY_ORG = "units_by_org", "Units by organization"
+    ORGANIZATION_LIST = "organization_list", "Organization list"
+    UNIT_CHECK = "unit_check", "Unit check"
+    PLAN = "plan", "Plan"
+
+
+def refusal_constraints(
+    calls: type[models.TextChoices] = MarketCall,
+) -> tuple[models.CheckConstraint, ...]:
+    return (
+        choices_check("last_call", calls, blank=True),
+        models.CheckConstraint(
+            condition=Q(
+                last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
+            ),
+            name="%(class)s_last_call_status_chk",
+        ),
+        models.CheckConstraint(
+            condition=Q(last_call="", last_call_status="")
+            | (~Q(last_call="") & ~Q(last_call_status="")),
+            name="%(class)s_last_call_pair_chk",
+        ),
+    )
