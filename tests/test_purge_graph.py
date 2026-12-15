@@ -771,3 +771,76 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     assert trash.purge_expired(PLANNED + RETENTION) == {"regions": 1, "plants": 1}
     assert not RetrospectiveUnit.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_purge_removes_every_meter_edition_and_reversal_without_changing_a_neighbor(
+    monkeypatch: pytest.MonkeyPatch, interrupted: bool
+) -> None:
+    from pyracast.metering.models import EpiasConnection, EpiasSnapshot
+    from pyracast.plants.measurements import select_measurements
+    from tests.support.meter_periods import OTHER_CODE
+    from tests.support.production_changes import edit, provider, revert_token, write
+    from tests.support.provisional_measurements import DAY, acquisition
+
+    neighbor, kept = make_plant(monkeypatch, label="neighbor")
+    kept_link = provider(neighbor, kept)
+    kept_source = kept.current_configuration, kept_link
+    complete = acquisition(kept_source, complete=True)
+    acquisition(kept_source, minute=1, values=["0"])
+    protected = database_fingerprint()
+    system, plant = make_plant(monkeypatch, label="outgoing")
+    link = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic=OTHER_CODE,
+        name="removed-meter-name-2389",
+        connected_by=system.member,
+    )
+    pair = (plant.current_configuration, link)
+    marker = "private-publication-4586"
+    for kind in ("realtime_generation", "settlement_injection"):
+        for minute, values in enumerate((["12"] * 24, ["0"], [])):
+            acquisition(
+                pair,
+                kind,
+                minute=minute,
+                values=list(values),
+                complete=minute == 0,
+                raw_payload={"marker": marker},
+            )
+    chain = revised_observation(system, plant, 1)
+    last = ProductionObservation.objects.get(pk=chain[-1])
+    write(
+        system,
+        plant,
+        [
+            edit(
+                last.starts_at,
+                0,
+                action="revert",
+                revision_id=last.pk,
+                expected_revert_token=revert_token(plant, last.starts_at),
+            )
+        ],
+    )
+    assert ProductionObservation.objects.filter(plant=plant, is_reverted=True).exists()
+    assert EpiasSnapshot.objects.filter(connection=link).count() == 6
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    assert marker in _retained_data()
+    due = NOW + RETENTION
+    if interrupted:
+        with monkeypatch.context() as limit:
+            limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+        assert protected.items() <= database_fingerprint().items()
+    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    assert not EpiasSnapshot.objects.filter(connection=link).exists()
+    assert not ProductionObservation.objects.filter(plant=plant).exists()
+    assert marker not in _retained_data()
+    assert protected.items() <= database_fingerprint().items()
+    start, end = local_day_bounds(DAY, kept.current_configuration.timezone)
+    rows, ids = select_measurements(kept.current_configuration, start, end, NOW)
+    assert (ids, [r.energy_mwh for r in rows]) == ([complete.pk], [26] * 24)

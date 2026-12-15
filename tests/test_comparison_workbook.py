@@ -695,3 +695,55 @@ def test_workbook_applies_comparison_request_validation(
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_request"
     assert "Content-Disposition" not in response.headers
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_comparison_exports_keep_a_complete_day_until_its_correction(
+    series_reads: SeriesReads, language: str
+) -> None:
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import acquisition
+
+    read = series_reads
+    config = read.plant.current_configuration
+    assert config is not None
+    pair = config, provider(read.system, read.plant)
+    target = local_day(-2)
+    read.issue(-2, issued_at=plan_day_start(read, -2) - 13 * HOUR, power_mw=9)
+    dates = {"start_date": target.isoformat(), "end_date": target.isoformat()}
+    viewer = User.objects.create_user("comparison-reader")
+    Membership.objects.create(tenant=read.system.tenant, user=viewer)
+    client = Client()
+    client.force_login(viewer)
+    for minute, values in enumerate((["1.5"] * 24, ["0"], [], ["2.25"] * 24)):
+        acquisition(
+            pair,
+            "settlement_injection",
+            day=target,
+            minute=minute,
+            complete=len(values) == 24,
+            values=list(values),
+        )
+        expected = 2.25 if minute == 3 else 1.5
+        for reader in (client, read.client):
+            response = reader.get(
+                read.path("performance/export"), dates, headers={"Accept-Language": language}
+            )
+            assert response.status_code == 200
+            workbook = load_workbook(BytesIO(response.content))
+            daily, hourly = workbook.worksheets
+            assert daily["B2"].value == expected * 24
+            assert [row[2] for row in _rows(hourly)[1:]] == [expected] * 11
+            content = str([_rows(daily), _rows(hourly)]).lower()
+            assert all(
+                term not in content
+                for term in (
+                    "epias",
+                    "solcast",
+                    "open-blend",
+                    "settlement_injection",
+                    "manual-over",
+                )
+            )
+            workbook.close()
