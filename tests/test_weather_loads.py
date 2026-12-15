@@ -20,8 +20,9 @@ from django.utils.html import strip_tags
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
+from pyracast.hosted_weather import plan
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
+from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck, WeatherPurchaseAttempt
 from pyracast.hosted_weather.plan import HistoryItem, Kind
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -58,6 +59,7 @@ from tests.support.admin_setup import form_fields
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
+from tests.support.openmeteo import body
 from tests.support.production_changes import edit
 from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
@@ -1855,6 +1857,89 @@ def test_mature_miss_is_not_rechecked_after_its_production_coverage_ages_out(
     assert weather.loads(plant).count() == len(weather.requests) == 1
     assert _allowance(observed) == 1
     assert _allowance(weather.clock.now) == 0
+
+
+def _plant_for_recorded_answer(weather: WeatherScenario, key: WeatherKey) -> Plant:
+    # The refusal includes its UTC run stamp, which predates the named archive.
+    if key.kind == "single_run":
+        weather.monkeypatch.setattr(plan, "SINGLE_RUNS_FROM", key.first_hour)
+        weather.monkeypatch.setattr(plan, "FIXED_THROUGH", key.first_hour.date() + 2 * DAY)
+    now = key.first_hour + 3 * DAY + 9 * HOUR
+    weather.clock.now = now
+    first = key.first_hour.date() + DAY
+    plant = weather.plant(first=first, production_start=first)
+    weather.connect(plant)
+    keys = {
+        WeatherKey(item.model, item.window.start, item.kind) for item in _quote(plant, now).keys
+    }
+    assert key in keys
+    seed_held(plant, keys - {key}, fetched_at=now)
+    return plant
+
+
+@pytest.mark.parametrize("model", list(Model))
+def test_missing_mature_run_defers_history_for_thirty_days(
+    weather: WeatherScenario, model: Model
+) -> None:
+    key = WeatherKey(model, datetime(2020, 1, 1, tzinfo=UTC))
+    plant = _plant_for_recorded_answer(weather, key)
+    load = _new_load(weather, plant)
+    now = weather.clock.now
+    weather.answer = lambda _: httpx.Response(400, content=body(f"run-unavailable-{model}"))
+    weather.slice(load.pk)
+
+    assert [request_key(request) for _, request in weather.requests] == [key]
+    attempt = WeatherPurchaseAttempt.objects.get()
+    assert attempt.outcome == "verified_absence"
+    assert attempt.refusal_reason_class == ""
+    assert attempt.item.cause == "mature_confirmed_absence"
+    assert attempt.item.due_at == now + RECHECK_INTERVAL
+    load.refresh_from_db()
+    assert (load.status, load.stop_reason, load.calls) == ("finished", "", 1)
+    assert load.no_data_count == _allowance(now) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["initial", "reopened"])
+def test_all_null_previous_run_fills_the_fixed_slot_once(
+    weather: WeatherScenario, legacy: bool
+) -> None:
+    key = WeatherKey(Model.ICON_GLOBAL, datetime(2020, 1, 1, tzinfo=UTC), "fixed_24h")
+    plant = _plant_for_recorded_answer(weather, key)
+    now = weather.clock.now
+    if legacy:
+        HostedRunRecheck.objects.create(
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
+            mode="paid",
+            model=key.model,
+            kind=key.kind,
+            first_hour=key.first_hour,
+            contract_sha256=contract_sha256("paid", key.model, key.kind),
+            cause="legacy_ambiguous_recheck",
+            recorded_at=now - DAY,
+            due_at=now,
+        )
+    load = _new_load(weather, plant)
+    weather.answer = lambda _: httpx.Response(
+        200, content=body("previous-runs-before-archive-icon_global")
+    )
+    weather.slice(load.pk)
+
+    attempt = WeatherPurchaseAttempt.objects.get()
+    assert attempt.purpose == ("recheck" if legacy else "initial")
+    assert attempt.outcome == "stored_unusable"
+    assert attempt.stored_run is not None
+    assert attempt.stored_run.ghi == [None] * 24
+    assert (attempt.item.cause, attempt.item.due_at) == ("", None)
+    load.refresh_from_db()
+    assert (load.status, load.stop_reason, load.calls) == ("finished", "", 1)
+    assert load.no_data_count == int(not legacy)
+    assert _allowance(now) == 1
+    assert _quote(plant, now).planned == 0
+    assert not _quote_has(_quote(plant, now + RECHECK_INTERVAL), key)
+    weather.reconcile()
+    assert weather.loads(plant).count() == 1
+    assert [request_key(request) for _, request in weather.requests] == [key]
 
 
 @pytest.mark.parametrize("answer", ["reason-bearing-400", "readable-empty"])

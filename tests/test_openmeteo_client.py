@@ -17,6 +17,7 @@ from tests.support.openmeteo import (
     HISTORY_END,
     HISTORY_START,
     VARIABLE_NAMES,
+    body,
     clock,
     payload,
     recorder,
@@ -27,19 +28,25 @@ def test_recordings_match_their_manifest_and_size_limit() -> None:
     manifest = payload("manifest")
     files = set(FIXTURES.glob("*.json"))
     assert {path.name for path in files} == {*manifest, "manifest.json"}
-    assert len(manifest) == 13
+    assert len(manifest) == 18
     assert sum(path.stat().st_size for path in files) <= 300_000
     for path in files:
         assert b"apikey" not in path.read_bytes().lower()
     for name, record in manifest.items():
         assert sha256((FIXTURES / name).read_bytes()).hexdigest() == record["sha256"]
         assert datetime.fromisoformat(record["fetched_at"]).tzinfo == UTC
-        assert record["host"] in {
-            "api.open-meteo.com",
-            "previous-runs-api.open-meteo.com",
-            "single-runs-api.open-meteo.com",
-        }
-        assert record["status"] == (400 if name == "refused.json" else 200)
+        unavailable = name.startswith("run-unavailable-")
+        if unavailable:
+            assert record["host"] == "customer-single-runs-api.open-meteo.com"
+        elif name == "previous-runs-before-archive-icon_global.json":
+            assert record["host"] == "customer-previous-runs-api.open-meteo.com"
+        else:
+            assert record["host"] in {
+                "api.open-meteo.com",
+                "previous-runs-api.open-meteo.com",
+                "single-runs-api.open-meteo.com",
+            }
+        assert record["status"] == (400 if unavailable or name == "refused.json" else 200)
         if record["path"] == "/v1/forecast":
             assert record["params"]["latitude"] == "39.0"
             assert record["params"]["longitude"] == "35.0"
@@ -303,26 +310,36 @@ def test_request_times_require_an_aware_utc_clock() -> None:
     assert not requests
 
 
-@pytest.mark.parametrize("domain", ["ncep_gfs013", "ncep_gfs025"])
-def test_only_the_requested_domain_and_run_prove_absence(domain: str) -> None:
+@pytest.mark.parametrize(
+    "model", ["icon_global", "ecmwf_ifs025", "ecmwf_aifs025_single", "gfs_global"]
+)
+def test_recorded_refusal_matches_the_requested_run(model: str) -> None:
     from pyracast.openmeteo.access import access_for
     from pyracast.openmeteo.client import OpenMeteoError
     from pyracast.openmeteo.fetch import fetch_run
     from pyracast.openmeteo.series import HourWindow, Model, Point
 
     run = datetime(2020, 1, 1, tzinfo=UTC)
-    reason = f"The requested model run is not available. Model: {domain}, run: 2020-01-01T00:00Z"
-    transport = httpx.MockTransport(
-        lambda _: httpx.Response(400, json={"error": True, "reason": reason})
-    )
+    name = f"run-unavailable-{model}"
+    record = payload("manifest")[f"{name}.json"]
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == record["host"]
+        assert request.url.path == record["path"]
+        assert dict(request.url.params) == {**record["params"], "apikey": DEMO_KEY}
+        return httpx.Response(400, content=body(name))
+
     with pytest.raises(OpenMeteoError) as caught:
         fetch_run(
-            access_for("", production=False),
-            Model.GFS_GLOBAL,
+            access_for(DEMO_KEY, production=True),
+            Model(model),
             Point(39, 35),
             run,
-            HourWindow(run, run + timedelta(days=3)),
+            HourWindow(run, run + timedelta(days=1)),
             now=clock,
-            transport=transport,
+            transport=httpx.MockTransport(refuse),
         )
     assert caught.value.code == "provider_run_unavailable"
+    assert caught.value.status_code == 400
+    assert caught.value.refusal_reason_class is None
+    assert not caught.value.retryable

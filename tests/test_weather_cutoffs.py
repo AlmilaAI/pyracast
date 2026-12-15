@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from pyracast.forecast_method.contract import Site
 from pyracast.hosted_weather.fetching import fetch_history_item
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.models import HostedRun, WeatherPurchaseAttempt
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts.assemble import (
@@ -37,6 +37,7 @@ from tests.support.morning import (
     Morning,
 )
 from tests.support.morning import morning as morning
+from tests.support.openmeteo import body
 from tests.support.retrospective import held_run
 from tests.support.weather_loads import weather_answer
 
@@ -64,6 +65,22 @@ def _fetches(site: WeatherSite) -> Fetches:
         clock=timezone.now,
         wait=lambda _: None,
     )
+
+
+def test_morning_records_a_missing_run_and_defers_history(morning: Morning) -> None:
+    morning.now = datetime(2020, 1, 1, 5, 40, tzinfo=UTC)
+    morning.transport(lambda _: httpx.Response(400, content=body("run-unavailable-icon_global")))
+    fetches = _fetches(replace(_site(morning), slot=morning.now))
+    (check,) = fetches.run({morning.now.date() + DAY: {ICON}})
+
+    assert len(morning.received) == 1
+    assert check.requested
+    assert check.outcome == "refused_400"
+    assert fetches.outcomes == {"icon_global/2020-01-01T00:00:00+00:00": "provider_run_unavailable"}
+    attempt = WeatherPurchaseAttempt.objects.get()
+    assert (attempt.buyer, attempt.outcome) == ("morning", "verified_absence")
+    assert attempt.item.cause == "young_deferral"
+    assert attempt.item.due_at == datetime(2020, 1, 2, 5, tzinfo=UTC)
 
 
 def _store(

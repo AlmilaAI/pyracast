@@ -28,7 +28,7 @@ from pyracast.method_forecasts.weather_history_attempts import reconcile_pending
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.fetch import fetch_run
-from pyracast.openmeteo.series import Model, ModelSeries
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries
 from pyracast.plants.models import Plant
 from tests.support.morning import (
     GATE_ICON,
@@ -41,40 +41,71 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
+from tests.support.openmeteo import payload
 from tests.support.weather_acquisitions import AT, FIXED, LATER, NAMED, POINT, purchase, series
 from tests.support.weather_loads import WeatherScenario, history_load
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
-UNAVAILABLE = "The requested model run is not available. Model: dwd_icon, run: 2026-04-02T00:00Z"
+REFUSED_RUN = datetime(2020, 1, 1, tzinfo=UTC)
+UNAVAILABLE: str = payload("run-unavailable-icon_global")["reason"]
+ICON_DOMAIN = "dwd_icon_global_native_model_level"
 OUT_OF_RANGE = "Parameter 'start_hour' is out of allowed range from 2024-01-01 to 2026-04-01"
 
 
 @pytest.mark.parametrize(
-    ("status", "reason", "classification"),
+    ("model", "status", "reason", "classification"),
     [
-        (404, "", "non_400_refusal"),
-        (400, None, "missing_error_payload"),
-        (400, OUT_OF_RANGE, "endpoint_unverified"),
-        (400, UNAVAILABLE + "\n", "run_mismatch"),
-        (400, UNAVAILABLE.replace("Model", "model"), "literal_mismatch"),
-        (400, UNAVAILABLE.replace("dwd_icon", "wrong"), "domain_mismatch"),
-        (400, UNAVAILABLE.replace("00:00", "01:00"), "run_mismatch"),
+        (Model.ICON_GLOBAL, 404, "", "non_400_refusal"),
+        (Model.ICON_GLOBAL, 400, None, "missing_error_payload"),
+        (Model.ICON_GLOBAL, 400, OUT_OF_RANGE, "endpoint_unverified"),
+        pytest.param(Model.ICON_GLOBAL, 400, UNAVAILABLE + "\n", "run_mismatch", id="trailing-lf"),
+        (Model.ICON_GLOBAL, 400, UNAVAILABLE.replace("Model", "model"), "literal_mismatch"),
+        (Model.ICON_GLOBAL, 400, UNAVAILABLE.replace(ICON_DOMAIN, "wrong"), "domain_mismatch"),
+        pytest.param(
+            Model.ICON_GLOBAL,
+            400,
+            UNAVAILABLE.replace("00:00", "01:00"),
+            "run_mismatch",
+            id="wrong-hour",
+        ),
+        (Model.GFS_GLOBAL, 400, UNAVAILABLE, "domain_mismatch"),
         *(
-            (400, UNAVAILABLE.replace("dwd_icon", domain), "")
+            pytest.param(
+                model,
+                400,
+                payload(f"run-unavailable-{model}")["reason"],
+                "",
+                id=f"recorded-{model}",
+            )
             for model in Model
-            for domain in model.domains
+        ),
+        pytest.param(
+            Model.ICON_GLOBAL,
+            400,
+            UNAVAILABLE.replace(ICON_DOMAIN, "dwd_icon"),
+            "",
+            id="unconfirmed-dwd_icon",
+        ),
+        pytest.param(
+            Model.GFS_GLOBAL,
+            400,
+            UNAVAILABLE.replace(ICON_DOMAIN, "ncep_gfs025"),
+            "",
+            id="unconfirmed-ncep_gfs025",
         ),
     ],
 )
 def test_only_verified_absence_is_recorded_across_all_model_domains(
-    status: int, reason: str | None, classification: str
+    model: Model, status: int, reason: str | None, classification: str
 ) -> None:
-    item = FIXED if reason == OUT_OF_RANGE else NAMED
-    if not classification:
-        item = replace(
-            item, model=next(m for m in Model if any(f" {d}," in str(reason) for d in m.domains))
+    item = (
+        FIXED
+        if reason == OUT_OF_RANGE
+        else HistoryItem(
+            model, "single_run", REFUSED_RUN, HourWindow(REFUSED_RUN, REFUSED_RUN + 3 * DAY)
         )
+    )
     attempt = purchase(item, AT)
     with pytest.raises(OpenMeteoError) as failure:
         fetch_history_item(
