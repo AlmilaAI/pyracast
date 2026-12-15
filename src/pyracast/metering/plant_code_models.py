@@ -74,15 +74,6 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
     def open(self) -> Self:
         return self.filter(retired_at__isnull=True)
 
-    @staticmethod
-    def other_owner() -> Exists:
-        connection_model = apps.get_model("metering", "EpiasConnection")
-        return Exists(
-            connection_model.objects.filter(
-                Q(enabled=True) | Q(reconnect_required=True), eic=OuterRef("eic")
-            ).exclude(plant_id=OuterRef("plant_id"))
-        )
-
     def needs_review(self) -> Self:
         connection_model = apps.get_model("metering", "EpiasConnection")
         own_live = connection_model.objects.filter(
@@ -107,7 +98,6 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
         matched_review = Q(outcome=LookupOutcome.MATCHED) & (
             Q(epias_name__regex=r"^\s*$")
             | Q(operator_verified=True)
-            | Q(_other_owner=True)
             | Q(_rt_differs=True)
             | (Q(settlement_plant_id__isnull=False) & Q(_st_differs=True))
             | Q(_stopped=True)
@@ -115,7 +105,6 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
         return (
             self.filter(verification__isnull=True)
             .alias(
-                _other_owner=self.other_owner(),
                 _rt_differs=rt_differs,
                 _st_differs=st_differs,
                 _stopped=stopped,
@@ -173,6 +162,17 @@ class PlantCodeProposal(models.Model):
     manual_last_call_status = models.CharField(max_length=12, blank=True)
 
     objects = PlantCodeProposalQuerySet.as_manager()
+
+    def clear_acceptance(self) -> None:
+        if self.accepted_at is None:
+            return
+        self.accepted_by = None
+        self.accepted_at = None
+        self.accepted_origin = ""
+        self.accepted_version = ""
+        self.save(
+            update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
+        )
 
     @staticmethod
     def lock_codes(*codes: str) -> None:

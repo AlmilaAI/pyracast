@@ -180,7 +180,7 @@ function invalidFields(error: unknown): string[] {
         : [];
 }
 
-function useOwner() {
+export function useOwner() {
     const owner = useContext(QueryOwner);
     if (owner === undefined)
         throw new Error("Server state needs a signed-in session.");

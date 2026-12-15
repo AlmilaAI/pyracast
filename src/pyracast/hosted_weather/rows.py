@@ -5,7 +5,8 @@ from decimal import Decimal
 from typing import TypedDict
 
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.client import HOSTS, Endpoint
+from pyracast.openmeteo.client import FORECAST_PATH, HOSTS, Endpoint
+from pyracast.openmeteo.fetch import weather_parameters
 from pyracast.openmeteo.series import HOUR, Model, ModelSeries, Point, Variable
 
 from .plan import LEAD_DAYS, HistoryItem, Kind
@@ -47,6 +48,47 @@ class RowValues(TypedDict):
     fetched_at: datetime
 
 
+def _request_point(item: HistoryItem, series: ModelSeries) -> tuple[Decimal, Decimal]:
+    (record,) = series.requests
+    endpoint = Endpoint.SINGLE_RUNS if item.kind == "single_run" else Endpoint.PREVIOUS_RUNS
+    params = dict(record.params)
+    if (
+        record.mode != series.mode
+        or record.endpoint != endpoint
+        or record.host != HOSTS[series.mode, endpoint]
+        or params.get("models") != item.model
+        or record.path != FORECAST_PATH
+        or len(params) != len(record.params)
+        or any(key.casefold() == "apikey" for key in params)
+    ):
+        raise SeriesMismatchError("The request record does not match the hourly series.")
+
+    try:
+        requested = Point(float(params["latitude"]), float(params["longitude"]))
+    except KeyError, ValueError:
+        raise SeriesMismatchError("The request record has no valid point.") from None
+    latitude = coordinate_decimal(requested.latitude)
+    longitude = coordinate_decimal(requested.longitude)
+    if any(
+        raw != rounded or (not raw and raw.is_signed())
+        for raw, rounded in (
+            (Decimal(params["latitude"]), latitude),
+            (Decimal(params["longitude"]), longitude),
+        )
+    ):
+        raise SeriesMismatchError("The request point must be rounded to a hundredth of a degree.")
+    _, expected = weather_parameters(
+        item.model,
+        requested,
+        item.window,
+        run=item.run_time,
+        suffix=f"_previous_day{series.lead_days}" if series.lead_days else "",
+    )
+    if params != dict(expected):
+        raise SeriesMismatchError("The parameters do not match the acquisition contract.")
+    return latitude, longitude
+
+
 def row_values(item: HistoryItem, series: ModelSeries) -> RowValues:
     if (
         series.model != item.model
@@ -57,27 +99,8 @@ def row_values(item: HistoryItem, series: ModelSeries) -> RowValues:
     ):
         raise SeriesMismatchError("The hourly series does not match the planned request.")
 
+    latitude, longitude = _request_point(item, series)
     (record,) = series.requests
-    endpoint = Endpoint.SINGLE_RUNS if item.kind == "single_run" else Endpoint.PREVIOUS_RUNS
-    params = dict(record.params)
-    if (
-        record.mode != series.mode
-        or record.endpoint != endpoint
-        or record.host != HOSTS[series.mode, endpoint]
-        or params.get("models") != item.model
-        or "apikey" in params
-    ):
-        raise SeriesMismatchError("The request record does not match the hourly series.")
-
-    try:
-        requested = Point(float(params["latitude"]), float(params["longitude"]))
-    except KeyError, ValueError:
-        raise SeriesMismatchError("The request record has no valid point.") from None
-    latitude = coordinate_decimal(requested.latitude)
-    longitude = coordinate_decimal(requested.longitude)
-    if requested != Point(float(latitude), float(longitude)):
-        raise SeriesMismatchError("The request point must be rounded to a hundredth of a degree.")
-
     hour_count = (item.window.end - item.window.start) // HOUR
     return {
         "model": item.model,

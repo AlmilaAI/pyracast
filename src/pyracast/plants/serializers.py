@@ -25,6 +25,7 @@ from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
+from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_codes import require_eic_format
 from pyracast.method_forecasts.readiness import (
@@ -696,7 +697,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             connection = plant.epiasconnection
         except EpiasConnection.DoesNotExist:
             return None
-        if not connection.enabled and not connection.reconnect_required:
+        if not connection.enabled and not is_operator_hold(connection):
             return None
         return {"code": connection.eic, "registered_name": connection.name}
 

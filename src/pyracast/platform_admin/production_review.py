@@ -18,13 +18,11 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.operations import (
     RECHECK_BLOCKED_BY_PROPOSAL,
-    VerifiedMeter,
-    plan_connection_write,
+    proposed_settlement_id,
 )
 from pyracast.metering.plant_codes import (
     AcceptedProposal,
     CheckingProposal,
-    EicOwnership,
     FoundProposal,
     LiveConnection,
     NeedsReviewProposal,
@@ -64,7 +62,6 @@ class ProductionReview:
     version: str = ""
     eic: str = ""
     detail: str = ""
-    related: tuple[Plant, ...] = ()
     recovery: tuple[Recovery, ...] = ()
     imported: str = ""
     error: str = ""
@@ -201,21 +198,11 @@ def _connect_proposal_option(
         isinstance(code_state.connection, LiveConnection)
         and code_state.connection.code != proposal.code
     )
-    plan = plan_connection_write(
-        connection,
-        VerifiedMeter(
-            proposal.code,
-            cast(int, proposal.realtime_id),
-            proposal.settlement_id,
-            proposal.registered_name,
-        ),
-        replace=True,
-    )
     return Recovery(
         "epias_connect_proposal",
         proposal_id=proposal.id,
         realtime_id=proposal.realtime_id,
-        settlement_id=plan.settlement_plant_id,
+        settlement_id=proposed_settlement_id(connection, proposal.code, proposal.settlement_id),
         candidate_name=proposal.registered_name,
         directory="realtime",
         code=proposal.code,
@@ -225,7 +212,6 @@ def _connect_proposal_option(
 
 def _proposal_review(
     code_state: PlantCodeState,
-    ownership: EicOwnership | None,
     connection: EpiasConnection | None,
 ) -> ProductionReview | None:
     proposal = code_state.proposal
@@ -251,23 +237,15 @@ def _proposal_review(
                 recovery=(Recovery("epias_connect", proposal_id=proposal.id, code=proposal.code),),
             )
         case needs_review:
-            return _needs_review(code_state, needs_review, ownership, connection)
+            return _needs_review(code_state, needs_review, connection)
 
 
 def _needs_review(
     code_state: PlantCodeState,
     proposal: NeedsReviewProposal,
-    ownership: EicOwnership | None,
     connection: EpiasConnection | None,
 ) -> ProductionReview:
     reason = proposal.review_reason
-    if reason == "owner":
-        related: tuple[Plant, ...] = (
-            (ownership.owner,) if ownership is not None and ownership.owner is not None else ()
-        )
-        return ProductionReview(
-            _("EIC connected to another plant:"), eic=proposal.code, related=related
-        )
     if reason == "unnamed":
         return ProductionReview(
             _("EIC matched without a registered name"),
@@ -379,7 +357,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     if plant is None:
         return ProductionReview(_("Not connected"))
     reviewed = code_review(plant)
-    code_state, ownership, connection = reviewed.state, reviewed.ownership, reviewed.connection
+    code_state, connection = reviewed.state, reviewed.connection
     approved = plant.current_configuration is not None and configuration_is_current(
         plant.current_configuration
     )
@@ -432,7 +410,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         case _:
             pass
 
-    proposal_part = _proposal_review(code_state, ownership, connection)
+    proposal_part = _proposal_review(code_state, connection)
     if proposal_part is not None:
         review = replace(
             proposal_part,

@@ -47,6 +47,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.update_clock import catch_up_checks, window_checks
 from tests.support.delivery_health import answering_broker
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import recorded_access
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -299,7 +300,7 @@ def _seed_weather_history(
                 )
             )
         utc_day += DAY
-    HostedRun.objects.bulk_create(rows, ignore_conflicts=True, batch_size=500)
+    seed_hosted_runs(rows, ignore_conflicts=True, batch_size=500)
 
 
 def _mark_healthy_dispatcher(now: datetime) -> None:

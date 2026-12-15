@@ -48,8 +48,15 @@ SITE_ID_REFUSED = _(
 )
 
 
+def canonical_coordinate_decimal(value: float) -> Decimal:
+    if not math.isfinite(value):
+        raise ValueError("A coordinate must be finite.")
+    rounded = Decimal(repr(value)).quantize(Decimal("0.000001"), ROUND_HALF_UP)
+    return rounded if rounded else rounded.copy_abs()
+
+
 def canonical_coordinate(value: float) -> float:
-    return float(Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+    return float(canonical_coordinate_decimal(value))
 
 
 def require_available_location(
@@ -67,8 +74,8 @@ def require_available_location(
         regions = regions.exclude(pk=exclude_region_id)
     occupant = (
         regions.filter(
-            location_latitude=Decimal(str(canonical_coordinate(latitude))),
-            location_longitude=Decimal(str(canonical_coordinate(longitude))),
+            location_latitude=canonical_coordinate_decimal(latitude),
+            location_longitude=canonical_coordinate_decimal(longitude),
         )
         .values_list("pk", flat=True)
         .first()

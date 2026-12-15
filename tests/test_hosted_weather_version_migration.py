@@ -15,6 +15,7 @@ from django.utils import timezone
 from pyracast.background.deadlines import LEASE
 from pyracast.db import RenameModelWithGeneratedNames
 from pyracast.forecasts.models import DispatcherStatus
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.rows import RowValues, row_sha256, row_values
@@ -454,7 +455,10 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         receipts = latest.get_model("hosted_weather", "HostedRunRecheck")._default_manager
         loads = latest.get_model("hosted_weather", "WeatherHistoryLoad")._default_manager
         allowance = latest.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
-        assert list(receipts.order_by("pk").values()) == receipts_before
+        assert list(receipts.order_by("pk").values()) == [
+            {**row, "contract_sha256": contract_sha256(row["mode"], row["model"], row["kind"])}
+            for row in receipts_before
+        ]
         assert list(allowance.values()) == allowance_before
         loads_before[0]["set_aside"] = {
             fixed_key: {**other_markers, "recheck_at": (created + 30 * DAY).isoformat()},
@@ -499,10 +503,17 @@ def test_weather_receipt_rename_carries_the_generated_names_and_reverses_them() 
         assert receipt_names("hosted_weather_hostedrunabsence") == expected_receipt_names(
             "hostedrunabsence"
         )
-        forward()
+        migrate(WITH_RECHECKS)
         assert receipt_names("hosted_weather_hostedrunrecheck") == expected_receipt_names(
             "hostedrunrecheck"
         )
+        forward()
+        assert receipt_names("hosted_weather_hostedrunrecheck") == expected_receipt_names(
+            "hostedrunrecheck"
+        ) | {
+            "hosted_weather_hostedrunrecheck_contract_sha256_not_null",
+            "hostedrunrecheck_contract_sha256_chk",
+        }
     finally:
         forward()
 

@@ -166,7 +166,12 @@ def test_an_unrecorded_day_keeps_its_forecast_and_email(
         return method_forecast(version, synthetic)
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
+    from pyracast.method_forecasts.gate import gate_run
+    from tests.support.morning import hold_run
+
     morning.hold_previous()
+    for member in Member:
+        hold_run(member, gate_run(member, REFERENCE), REFERENCE)
     with transaction.atomic():
         expected_rows, expected_message = _issue_and_send(morning)
         assert list(morning.rows().values_list("target_date", flat=True)) == list(DAYS)

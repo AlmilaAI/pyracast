@@ -10,7 +10,7 @@ per plant for today and the following two days.
 - Before the first live paid issue, `src/pyracast/method_forecasts/readiness.py` explains delays to
   customers, the console and delivery health. Missing production follows the planner's `meter_evidence`
   in `weather_history_eligibility.py`. Evidence can precede usable hours.
-- Outside live priority, `reconcile` takes `altitude_m` from the cell's earliest-fetched weather run and
+- Outside live priority, `reconcile` takes `altitude_m` from the cell's earliest available compatible run and
   clamps `history_from` to the past year from production start or the previous location. Returning reuses
   that cell's latest revision. Platform administrators can correct both values.
 - If daylight meter hours paired with held weather cannot qualify any target, the guard skips requests,
@@ -36,11 +36,13 @@ per plant for today and the following two days.
 
 ## Which weather a day uses
 - A model's run is tried only after its inferred publication time
-  (`src/pyracast/forecast_method/availability.py`). The lags come from observed arrivals, not a provider
-  promise: adjust them there when arrivals shift.
+  (`src/pyracast/forecast_method/availability.py`). Adjust inferred lags there when arrivals shift.
 - Fallbacks move from newest published run to older ones down to a fixed floor
   (`src/pyracast/method_forecasts/gate.py`).
-- A run counts once radiation and air temperature cover every daylight hour; hours a model never delivers
+- Morning checks, facts and replay use [held weather](hosted-weather.md) available by the cutoff.
+  Checks pin the same snapshot for all horizons. Plan comparisons verify daylight in the recorded
+  site's time zone and refuse unsupported zones. Repairs use request-point daylight and computation
+  uses site daylight. Hours a model never delivers
   (`src/pyracast/hosted_weather/completeness.py`) are final gaps, not reasons to wait.
 - A refused weather key stops requests for the rest of the morning and computes from stored weather; a
   provider wait is never shortened.
@@ -61,4 +63,4 @@ per plant for today and the following two days.
 - `replay_forecast_method` replays recorded inputs—including earlier-basis issues under their recorded
   measurement policy—(other days are labelled stand-ins), compares two versions or record sets per slot, and
   fails when an issue does not reproduce; run `bash deploy/one-off.sh pyracast replay_forecast_method` in a
-  one-off container that the watchdog ignores and a release waits for, never inside `api`.
+  one-off container outside `api`.

@@ -680,12 +680,10 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         epias_name="Alpha Solar",
     )
 
-    assert WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(waiting.region_id, ())
-    assert waiting_count() == 1
-    assert listed_regions() == [waiting.region_id]
-    assert actions(waiting.region_id) == [
-        ("Check the plant code", plant_page(waiting.region_id, "production-data-title"))
-    ]
+    assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(NOW).get(waiting.region_id, ())
+    assert waiting_count() == 0
+    assert listed_regions() == []
+    assert not read_models.waiting_step_actions(NOW).get(waiting.region_id)
 
     EpiasConnection.objects.filter(pk=other_conn.pk).update(enabled=False, reconnect_required=False)
     other_prop = PlantCodeProposal.objects.create(
@@ -771,8 +769,8 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     EpiasConnection.objects.filter(pk=other_conn.pk).update(
         eic=code_c, provider_plant_id=93, enabled=True
     )
-    assert listed_regions() == [waiting.region_id]
-    assert waiting_count() == 1
+    assert listed_regions() == []
+    assert waiting_count() == 0
     PlantCodeProposal.objects.filter(pk=acc_prop.pk).update(retired_at=NOW, resolution="withdrawn")
     assert waiting_count() == 0
 
@@ -844,8 +842,8 @@ def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
         ("clean", "found"),
         ("proposal", "found"),
         ("former", "found"),
-        ("owner", "needs_review"),
-        ("held", "needs_review"),
+        ("owner", "found"),
+        ("held", "found"),
         ("empty", "needs_review"),
         ("spaces", "needs_review"),
         ("tabs", "needs_review"),
@@ -895,7 +893,7 @@ def test_unresolved_code_consumers_follow_the_same_decision(
 
 
 @pytest.mark.parametrize(
-    ("case", "count"), [("proposal", 0), ("former", 0), ("owner", 1), ("spaces", 1)]
+    ("case", "count"), [("proposal", 0), ("former", 0), ("owner", 0), ("spaces", 1)]
 )
 def test_only_an_unresolved_code_adds_a_waiting_plant(
     plant: tuple[System, Plant], case: str, count: int

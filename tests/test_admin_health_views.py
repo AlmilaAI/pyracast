@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.forecasts.models import DispatcherPhase
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
@@ -490,6 +491,7 @@ def test_weather_history_counts_the_window_and_lets_held_data_win_over_a_recheck
     )
     for key in keys[:3]:
         HostedRunRecheck.objects.create(
+            contract_sha256=contract_sha256("paid", key.model, key.kind),
             latitude=plant.region.latitude,
             longitude=plant.region.longitude,
             mode="paid",

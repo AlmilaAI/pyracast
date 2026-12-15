@@ -340,8 +340,18 @@ def official_plan_issue_ids(
 
 
 def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(plant_id=plant_id, pk__in=ids).only(
-        "plant_id", "target_date", "reference_at", "inputs", "diagnostics"
+    return (
+        MethodIssue.objects.filter(plant_id=plant_id, pk__in=ids)
+        .select_related("facts")
+        .only(
+            "plant_id",
+            "target_date",
+            "reference_at",
+            "inputs",
+            "diagnostics",
+            "mode",
+            "facts__altitude_m",
+        )
     )
 
 

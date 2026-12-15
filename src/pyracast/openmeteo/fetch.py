@@ -108,18 +108,9 @@ def _metadata(
     return observations, tuple(requests)
 
 
-def _weather(
-    client: httpx.Client,
-    access: Access,
-    endpoint: Endpoint,
-    model: Model,
-    point: Point,
-    window: HourWindow,
-    now: Callable[[], datetime],
-    *,
-    suffix: str = "",
-    run: datetime | None = None,
-) -> tuple[_Weather, RequestRecord]:
+def weather_parameters(
+    model: Model, point: Point, window: HourWindow, *, suffix: str, run: datetime | None
+) -> tuple[datetime, tuple[tuple[str, str], ...]]:
     if run is None:
         first_stamp = window.start + HOUR
         time_params = (("start_hour", stamp(first_stamp)), ("end_hour", stamp(window.end)))
@@ -134,6 +125,22 @@ def _weather(
         *FIXED_PARAMS,
         *time_params,
     )
+    return first_stamp, params
+
+
+def _weather(
+    client: httpx.Client,
+    access: Access,
+    endpoint: Endpoint,
+    model: Model,
+    point: Point,
+    window: HourWindow,
+    now: Callable[[], datetime],
+    *,
+    suffix: str = "",
+    run: datetime | None = None,
+) -> tuple[_Weather, RequestRecord]:
+    first_stamp, params = weather_parameters(model, point, window, suffix=suffix, run=run)
     payload, record = get_json(client, access, endpoint, FORECAST_PATH, params, now)
     return decode_forecast(payload, window, first_stamp, suffix), record
 

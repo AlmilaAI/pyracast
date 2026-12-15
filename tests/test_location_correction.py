@@ -97,3 +97,68 @@ def test_location_correction_refusals_change_nothing() -> None:
     region = Region.objects.get(pk=system.region.pk)
     assert (region.latitude, region.revision) == (40, revision)
     assert RegionLocationChangeRequest.objects.get().status == LocationChangeStatus.PENDING
+
+
+def test_weather_point_agrees_with_registration_moves_and_corrections() -> None:
+    from decimal import Decimal
+
+    from django.db.models import Value
+
+    from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
+    from pyracast.regions.operations import submit_region, validate_location
+
+    system = make_system(approved=True)
+    access = Member(system.member)
+    raw = 40.0049996
+    region = submit_region(access, system.tenant.pk, name="Second", latitude=raw, longitude=35)
+    change = request_location_change(
+        access,
+        region.pk,
+        system.tenant.pk,
+        expected_revision=region.revision,
+        latitude=raw,
+        longitude=36,
+    )
+    correction = correct_location(
+        Platform(system.admin),
+        system.region.pk,
+        expected_revision=system.region.revision,
+        latitude=raw,
+        longitude=37,
+    )
+    for location in (region, change, correction):
+        assert (location.latitude, location.timezone) == (40.005, "Europe/Istanbul")
+    with pytest.raises(DomainError):
+        validate_location(-raw, 35)
+    for value, expected in (
+        (40.0049994, "40.00"),
+        (40.005, "40.01"),
+        (-40.005, "-40.01"),
+        (-0.004, "0.00"),
+        (-0.0000001, "0.00"),
+        (-0.0, "0.00"),
+        (0.0, "0.00"),
+        (raw, "40.01"),
+        (40.0049995, "40.01"),
+        (-raw, "-40.01"),
+        (-0.0049996, "-0.01"),
+    ):
+        sql_point = (
+            Region.objects.annotate(raw=Value(value), point=coordinate_decimal_sql("raw"))
+            .values_list("point", flat=True)
+            .get(pk=region.pk)
+        )
+        point = coordinate_decimal(value)
+        assert (point, sql_point) == (Decimal(expected), Decimal(expected))
+        if not point:
+            assert not point.is_signed()
+            assert not sql_point.is_signed()
+
+
+def test_site_zero_has_positive_sign() -> None:
+    from math import copysign
+
+    from pyracast.regions.operations import canonical_coordinate
+
+    for value in (-0.0000001, -0.0, 0.0):
+        assert copysign(1.0, canonical_coordinate(value)) == 1.0

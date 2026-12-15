@@ -40,7 +40,6 @@ from pyracast.metering import market_admission, official_schedules, scheduler
 from pyracast.metering.code_state import (
     FoundProposal,
     LiveConnection,
-    NeedsReviewProposal,
     StalePlantCodeError,
     plant_code_state,
     workspace_code_state,
@@ -246,6 +245,10 @@ def connect_workspace(space: Workspace, plant: Plant, proposal_id: int | None = 
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
+    accepted = response.json()["proposal"]
+    assert accepted["state"] == "accepted"
+    if not accepted["awaits_approval"]:
+        reconcile(pid)
     plant.refresh_from_db()
     return response.json()
 
@@ -1042,7 +1045,7 @@ def test_automatic_calibration_has_no_requester_even_with_human_recorded_reading
     assert (manual.requested_by_id, requested.actor_id) == (system.admin.pk, system.admin.pk)
 
 
-def test_the_first_workspace_to_confirm_the_match_holds_the_code(
+def test_the_first_activation_holds_the_code_without_changing_another_match(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1076,9 +1079,7 @@ def test_the_first_workspace_to_confirm_the_match_holds_the_code(
     assert 'name="action" value="epias_connect_proposal"' not in review_html
 
     connect_workspace(applicant, first, first_lookup.pk)
-    blocked = plant_code_state(second).proposal
-    assert isinstance(blocked, NeedsReviewProposal)
-    assert blocked.review_reason == "owner"
+    assert plant_code_state(second).proposal == second_state
     before_refusal = list(directories.calls)
     linked = EpiasConnection.objects.get(enabled=True, eic=EIC)
     assert linked.plant_id == first.pk
@@ -1086,9 +1087,14 @@ def test_the_first_workspace_to_confirm_the_match_holds_the_code(
         REALTIME.id,
         SETTLEMENT.id,
     )
-    assert linked.connected_by_id == applicant.member.pk
+    assert linked.connected_by_id is None
     event = PlantEvent.objects.get(plant=first, action="epias_connected")
-    assert (event.actor_id, event.details["origin"]) == (applicant.member.pk, "workspace")
+    assert (event.actor_id, event.details["origin"]) == (None, "system")
+    changed = PlantEvent.objects.get(plant=first, action="plant_code_changed")
+    assert (changed.details["accepted_by"], changed.details["accepted_origin"]) == (
+        applicant.member.pk,
+        "workspace",
+    )
     assert EpiasConnectionRevision.objects.filter(connection=linked).count() == 1
     jobs = EpiasCollectionJob.objects.filter(connection=linked, connection_revision=1)
     assert set(
@@ -1113,7 +1119,7 @@ def test_the_first_workspace_to_confirm_the_match_holds_the_code(
     ):
         response = admin.post(plant_review(second), payload)
         assert response.status_code == 400, response.content
-        assert "EIC connected to another plant" in response.content.decode()
+        assert "This code change is made in an editing support visit." in response.content.decode()
     assert directories.calls == before_refusal
     reconcile(second_lookup.pk)
     assert not EpiasConnection.objects.filter(plant=second).exists()
@@ -1166,7 +1172,7 @@ def test_platform_selects_ambiguous_settlement_candidate_and_refuses_other_works
         },
     )
     assert response.status_code == 400, response.content
-    assert "EIC connected to another plant" in response.content.decode()
+    assert "This code change is made in an editing support visit." in response.content.decode()
     assert directories.calls == before_refusal
     reconcile(second_lookup.pk)
     assert not EpiasConnection.objects.filter(plant=second).exists()
@@ -1294,7 +1300,7 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
         PlantEvent.objects.filter(plant=plant, action="epias_connected")
         .order_by("pk")
         .values_list("actor_id", "details__origin")
-    ) == [(space.member.pk, "workspace"), (operator.pk, "platform")]
+    ) == [(None, "system"), (operator.pk, "platform")]
     assert approval_artifacts() == artifacts
 
 
@@ -1330,10 +1336,9 @@ def test_legacy_blank_reconnect_verifies_the_held_feed_without_changing_its_decl
         linked.refresh_from_db()
         assert (linked.enabled, linked.reconnect_required, linked.disconnect_cause) == (
             False,
-            False,
+            True,
             "operator",
         )
-        return
     page = admin.get(plant_review(plant))
     assert b"Disconnected" in page.content
     assert b'value="epias_reconnect"' in page.content
@@ -1498,17 +1503,18 @@ def test_a_workspace_can_confirm_a_released_feed_without_losing_history(
     assert market_admission.reserve(moment, LOOKUP_ACTOR) == (LOOKUP_ACTOR, restored.pk)
     meter_lookup.run_eic_lookup(restored.pk)
     reconcile(restored.pk)
-    blocked = plant_code_state(first).proposal
-    assert isinstance(blocked, NeedsReviewProposal)
-    assert blocked.review_reason == "owner"
-
+    assert EpiasConnection.objects.get(eic=EIC, enabled=True).plant_id == first.pk
+    assert plant_code_state(second).proposal.state == "accepted"
+    remove_workspace(original, first)
+    reconcile(second_lookup.pk)
     winner = EpiasConnection.objects.get(eic=EIC, enabled=True)
-    assert (winner.plant_id, winner.connected_by_id) == (second.pk, later.member.pk)
+    assert (winner.plant_id, winner.connected_by_id) == (second.pk, None)
+    assert PlantCodeProposal.objects.get(pk=second_lookup.pk).accepted_by_id == later.member.pk
     assert list(
         EpiasConnectionRevision.objects.filter(eic=EIC)
         .order_by("connected_at", "pk")
         .values_list("connection__plant_id", flat=True)
-    ) == [first.pk, second.pk]
+    ) == [first.pk, first.pk, second.pk]
     assert not EpiasCollectionJob.objects.filter(
         connection=old, status__in=("pending", "running")
     ).exists()
@@ -1540,7 +1546,8 @@ def test_a_released_feed_can_connect_to_a_new_plant_in_the_same_workspace(
     connect_workspace(space, second, lookup.pk)
 
     owner = EpiasConnection.objects.get(eic=EIC, enabled=True)
-    assert (owner.plant_id, owner.connected_by_id) == (second.pk, space.member.pk)
+    assert (owner.plant_id, owner.connected_by_id) == (second.pk, None)
+    assert PlantCodeProposal.objects.get(pk=lookup.pk).accepted_by_id == space.member.pk
     assert directories.calls == ["realtime", "settlement"] * 2
 
 

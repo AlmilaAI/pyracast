@@ -39,7 +39,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.domain import FakeAdapter, System, seed_binding
-from tests.support.hosted_weather import refuse_socket
+from tests.support.hosted_weather import refuse_socket, seed_hosted_runs
 from tests.support.meter_periods import collected
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import recorded_access
@@ -182,7 +182,7 @@ def seed_held(
                 sha256="0" * 64,
             )
         )
-    HostedRun.objects.bulk_create(rows)
+    seed_hosted_runs(rows)
 
 
 class WeatherPlantMeter(FixtureClient):

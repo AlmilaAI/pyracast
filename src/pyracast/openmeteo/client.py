@@ -2,7 +2,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from time import monotonic
@@ -71,6 +71,7 @@ class RequestRecord:
     path: str
     params: tuple[tuple[str, str], ...]
     fetched_at: datetime
+    received_at: datetime
     call_weight: float
 
 
@@ -133,12 +134,22 @@ def get_json(
     if fetched_at.tzinfo != UTC:
         raise ValueError("The fetch clock must return UTC.")
     record = RequestRecord(
-        access.mode, endpoint, HOSTS[access.mode, endpoint], path, params, fetched_at, 1.0
+        access.mode,
+        endpoint,
+        HOSTS[access.mode, endpoint],
+        path,
+        params,
+        fetched_at,
+        fetched_at,
+        1.0,
     )
     result = _exchange(client, access, record)
     if isinstance(result, OpenMeteoError):
         raise result
-    return result, record
+    received_at = now()
+    if received_at.tzinfo != UTC:
+        raise ValueError("The receipt clock must return UTC.")
+    return result, replace(record, received_at=max(received_at, fetched_at))
 
 
 @sensitive_variables()

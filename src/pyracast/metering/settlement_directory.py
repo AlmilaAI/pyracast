@@ -11,6 +11,7 @@ from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import log_failure
 from pyracast.epias import EpiasError, EpiasPlant
 from pyracast.metering.client import get_epias_client
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.eic_directory import matching_plants
 from pyracast.metering.market_admission import (
     finish_permit,
@@ -21,7 +22,7 @@ from pyracast.metering.market_admission import (
 )
 from pyracast.metering.market_priority import SETTLEMENT
 from pyracast.metering.models import EpiasConnection
-from pyracast.metering.operations import locked_metering_plant
+from pyracast.metering.operations import locked_metering_plant, locked_open_proposal
 from pyracast.metering.plant_code_models import DirectoryCandidate
 from pyracast.metering.scheduler import (
     SETTLEMENT_RECHECK,
@@ -109,12 +110,21 @@ def _apply_result(
         if len(matches) > 1
         else []
     )
+    previous = row.settlement_plant_id, row.settlement_candidates
     row.settlement_candidates = candidates
     row.settlement_checked_at = clock.entered
     row.settlement_plant_id = matches[0].id if len(matches) == 1 else None
     row.save(
         update_fields=("settlement_checked_at", "settlement_plant_id", "settlement_candidates")
     )
+    if previous != (row.settlement_plant_id, candidates):
+        proposal = locked_open_proposal(plant)
+        if (
+            proposal is not None
+            and proposal.accepted_at is not None
+            and workspace_code_state(plant, as_unaccepted=True).version != proposal.accepted_version
+        ):
+            proposal.clear_acceptance()
     if row.settlement_plant_id is not None:
         enqueue_settlement_backfill(row, now)
 

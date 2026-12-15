@@ -717,6 +717,10 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
             )
         ]
 
+    from pyracast.method_forecasts.gate import gate_run
+
+    for member in Member:
+        hold_run(member, gate_run(member, SLOT), SLOT)
     with transaction.atomic():
         deliver_method_issue(job.pk)
         calibrated = outcome()

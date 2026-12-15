@@ -18,7 +18,13 @@ from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
-from pyracast.hosted_weather.models import HostedRun, HostedRunRecheck
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunAvailability,
+    HostedRunEvidence,
+    HostedRunRecheck,
+)
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
@@ -468,7 +474,7 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
-OBSERVATIONS = (HostedRun, HostedRunRecheck)
+OBSERVATIONS = (HostedRun, HostedRunRecheck, HostedRunEvidence, HostedRunAvailability)
 
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
@@ -476,7 +482,10 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     for model in OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
-            assert not field.is_relation
+            if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
+                assert field.related_model is HostedRun
+            else:
+                assert not field.is_relation
             assert not set(field.name.split("_")) & {
                 "tenant",
                 "workspace",
@@ -516,6 +525,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
     run = HostedRun.objects.get()
     HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(run.mode, run.model, run.kind),
         latitude=run.latitude,
         longitude=run.longitude,
         mode=run.mode,
@@ -535,6 +545,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         source_run=run,
         origin="system",
     )
+    access = Member(system.member)
+    trash_region(access, system.tenant.pk, plant.region_id)
+    trash.restore_region(access, system.tenant.pk, plant.region_id)
     markers = (
         "removed-site-347",
         "removed-array-241",
@@ -544,6 +557,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         "removed-incident-935",
         "removed-note-489",
         "removed-message-123",
+        "39.001347",
     )
     Region.objects.filter(pk=plant.region_id).update(name=markers[0])
     Plant.objects.filter(pk=plant.pk).update(name=markers[1])
@@ -586,6 +600,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     actor.send(delivery_id)
     queued = broker.queues[REMINDER.queue]
     assert queued.qsize() == 1
+    Region.objects.filter(pk=plant.region_id).update(latitude=float(markers[-1]))
     before = _retained_data()
     for marker in markers:
         assert marker in before
@@ -617,5 +632,76 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         assert message.kwargs == {}
         for marker in markers:
             assert marker.encode() not in data
+    from django.core import mail
+
     for marker in markers:
         assert marker not in stored
+        for outgoing in mail.outbox:
+            assert marker.encode() not in outgoing.message().as_bytes()
+            assert marker not in str(outgoing.attachments)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("keep_neighbor", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
+    monkeypatch: pytest.MonkeyPatch, keep_neighbor: bool, interrupted: bool
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import EicVerification, EpiasConnection
+    from pyracast.metering.operations import reconnect_epias
+    from tests.support.meter_periods import attach
+
+    if keep_neighbor:
+        make_plant(monkeypatch, label="neighbor")
+    system, plant = make_plant(monkeypatch, label="outgoing")
+    seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
+    run = HostedRun.objects.get()
+    HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(run.mode, run.model, run.kind),
+        latitude=run.latitude,
+        longitude=run.longitude,
+        model=run.model,
+        mode=run.mode,
+        kind=run.kind,
+        first_hour=run.first_hour,
+        recorded_at=NOW,
+    )
+    protected = {
+        key: value
+        for key, value in database_fingerprint().items()
+        if key[0] in {model._meta.db_table for model in OBSERVATIONS}
+    }
+    assert len(protected) >= 2
+    meter = attach(monkeypatch, plant, system.admin, NOW)
+    connected = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
+    assert connected.accepted_at is not None
+    assert connected.accepted_by_id == system.admin.pk
+    markers = (CODE, connected.accepted_version, "removed-meter-name-2389")
+    EpiasConnection.objects.filter(pk=meter.pk).update(name=markers[2])
+    assert reconnect_epias(
+        plant.pk, access=Platform(system.admin), expected_version=plant_code_state(plant).version
+    )
+    assert EicVerification.objects.filter(lookup__plant=plant).exists()
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    meter.refresh_from_db()
+    assert not meter.enabled
+    assert meter.reconnect_required
+    assert meter.disconnect_cause == "bin"
+    assert not EicVerification.objects.exists()
+    before = _retained_data()
+    assert all(marker in before for marker in markers)
+    due = NOW + RETENTION
+    if interrupted:
+        with monkeypatch.context() as limit:
+            limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+        assert protected.items() <= database_fingerprint().items()
+    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    assert protected.items() <= database_fingerprint().items()
+    assert Plant.objects.count() == int(keep_neighbor)
+    assert not EpiasConnection.objects.exists()
+    assert not PlantCodeProposal.objects.exists()
+    after = _retained_data()
+    assert all(marker not in after for marker in markers)

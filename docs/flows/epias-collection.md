@@ -4,19 +4,20 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 [production-values.md](production-values.md) says which reading counts.
 
 ## Connecting a plant
-- A code connects only after a person accepts the shown registered plant name with Connect or Switch; no lookup,
-  approval, verification, restore or technical-details save connects on its own. One code belongs to at most one
-  live or held plant in PostgreSQL.
-- A workspace administrator can confirm a named, unrestricted match with one real-time and at most one
-  settlement result if no other plant holds the code. Platform administrators review conflicts and restrictions.
-- A platform disconnect holds the code until platform resolution or another code connects. Console "Check again"
-  verifies a held connection, or an enabled connection while no other code's proposal is open — without stopping
-  collection or appearing in the workspace panel.
+- Workspace administrators confirm a named, unrestricted match with one real-time and at most one settlement
+  result. Only local evidence affects confirmation and approval. PostgreSQL permits one enabled or held
+  connection per code.
+- An approved, confirmed match can connect in the next dispatcher cycle, which starts 30 s after the
+  previous one ends. The card refreshes every 30 s. Held codes wait outside the batch. The original
+  decision and current service survive the wait, even across administrator changes.
+- Withdrawal or changed local evidence ends consent. A restored proposal carrying an earlier person's
+  acceptance can connect once its region is approved again.
+- A platform disconnect holds the code until platform resolution or replacement. Console rechecks of a
+  live connection keep collecting and stay hidden from the workspace.
 
 ## The shared market account
-- One credential pair serves every workspace, and one account row admits every EPİAŞ request, one at a time. A
-  429 pauses all of it for its Retry-After, never less than one dispatcher cycle; bad or missing credentials
-  pause it too.
+- One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429
+  pauses it for Retry-After or one dispatcher cycle, whichever is longer.
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings
@@ -60,9 +61,8 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   or recheck runs — until that day stores, another link takes over, or a day passes.
 
 ## Checks
-- `check_market_responses` and `check_settlement_corrections` are read-only host commands for platform
-  administrators. They read through the collection path under the console permit, one logical call per
-  permit, wait while collection work is due, and print counts and fixed outcomes only.
+- Platform administrators run read-only checks through collection, one logical call per console permit.
+  Checks yield to due work and print only counts and fixed outcomes.
 - `check_market_responses` compares the given realtime day, plan day and settlement month against what
   the current meter period and plan link stored (newest copy, or newest before `--stored-before DAY`, so
   a change the nightly re-read already stored is still seen). `check_settlement_corrections` bounds
