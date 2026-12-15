@@ -11,9 +11,10 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   Withdrawal or changed relevant evidence ends consent.
 - One complete platform directory per source serves every workspace. Positive matches last six hours
   from acquisition. Absence requires acquisition since the request. Earlier misses share a recheck
-  after five minutes. Incomplete answers decide nothing.
+  after five minutes. Newly listed codes also receive a settlement check. Incomplete answers decide nothing.
 - Activation checks both current editions under lock. Nightly checks can add a missing settlement ID.
   Changed identities require private platform review while existing service continues.
+  An operator's choice applies only to the verified identity.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429

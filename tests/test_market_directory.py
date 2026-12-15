@@ -1111,3 +1111,163 @@ def test_indexed_matches_preserve_external_values_and_exact_ascii_comparisons(
     edition = DirectoryEdition.objects.get(scope="realtime")
     raw = tuple(EpiasPlant(i, code, "Solar", "S") for i, code in enumerate(codes, 1))
     assert entries(edition, CODE) == matching_plants(raw, CODE) == raw[:2]
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_verified_private_review_stays_bound_to_the_chosen_identity(
+    market: Market, kept: bool
+) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    system, plant = market.site("linked")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(71, 90, CODE))
+    market.realtime.append(row(73, CODE))
+    market.propose("request", SECOND)
+    market.cycle()
+    review = PlantCodeProposal.objects.open().get(plant=plant)
+    assert review.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    verify(review, Platform(system.admin))
+    market.cycle()
+    review.refresh_from_db()
+    assert review.operator_verified
+    assert review.provider_plant_id == 71
+    checked = review.looked_up_at
+    original = plant_code_state(plant)
+
+    market.now += RECHECK
+    market.realtime = [row(71 if kept else 73, CODE), row(72, SECOND)]
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    market.cycle()
+    review = PlantCodeProposal.objects.open().get(pk=review.pk)
+    assert review.operator_verified is kept
+    if kept:
+        assert review.looked_up_at == checked
+        assert plant_code_state(plant) == original
+    else:
+        assert review.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+        assert [entry["id"] for entry in review.manual_candidates] == [73, 91]
+    linked.refresh_from_db()
+    assert (linked.provider_plant_id, linked.settlement_plant_id, linked.revision) == (71, 90, 1)
+    assert workspace_code_state(plant).proposal.state == "none"
+
+
+def test_a_previously_absent_code_can_complete_its_first_settlement_check(market: Market) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    market.propose("first")
+    market.cycle()
+    market.now += timedelta(minutes=1)
+    absent = market.propose("absent", THIRD)
+    market.now = NOW + RECHECK
+    market.cycle()
+    assert workspace_code_state(absent.plant).proposal.state == "not_found"
+    assert market.calls == [RT, ST, RT]
+
+    market.now += RECHECK
+    market.realtime.append(row(73, THIRD))
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    market.cycle()
+    assert market.calls == [RT, ST, RT, RT, ST]
+    assert workspace_code_state(absent.plant).proposal.state == "found"
+    absent.refresh_from_db()
+    assert absent.settlement_plant_id is None
+    assert absent.settlement_edition is not None
+    assert absent.settlement_edition.acquired_at == market.now
+
+
+def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) -> None:
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.metering.market_priority import METER
+    from pyracast.method_forecasts.background_candidates import (
+        ranked_background_candidates,
+        reserve_background_candidate,
+    )
+    from tests.support.metering import FixtureClient
+
+    system, plant = market.site("history")
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    linked = attach(market.patch, plant, system.admin, NOW)
+    candidate = next(ranked_background_candidates(NOW))
+    job = EpiasCollectionJob.objects.get(pk=candidate.job_id, connection=linked, background=True)
+    market.patch.setattr("pyracast.metering.jobs.get_epias_client", FixtureClient)
+    morning = True
+
+    def opportunity(start: datetime, through: datetime) -> bool:
+        assert start == NOW
+        assert through > start
+        return morning
+
+    actors = register_actors(StubBroker(), extra_live_due=opportunity)
+    with transaction.atomic():
+        assert not reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
+        morning = False
+        assert reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
+    morning = True
+    actors[METER](job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.attempts, job.dispatched_at) == ("pending", 0, None)
+    assert MarketAccount.objects.get().work_id is None
+    morning = False
+    with transaction.atomic():
+        assert reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
+    actors[METER](job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == ("succeeded", 1)
+
+
+def test_daily_readings_and_plans_win_admission_during_a_directory_backlog(market: Market) -> None:
+    from pyracast.metering.market_priority import METER, PLAN
+    from pyracast.metering.models import DirectoryRefresh, OfficialScheduleJob
+    from tests.support.metering import FixtureClient
+    from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, JobProvider, manual_mapping
+
+    system, plant = market.site("live")
+    provider = JobProvider()
+    market.patch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    market.patch.setattr("pyracast.metering.jobs.get_epias_client", FixtureClient)
+    mapping = manual_mapping(system, plant)
+    linked = attach(market.patch, plant, system.admin, NOW)
+    flood((250, 25, 25))
+    market.now = MIDNIGHT + timedelta(minutes=5)
+    provider.retrieved_at = market.now
+    market.broker = StubBroker()
+    market.actors = register_actors(market.broker, extra_live_due=lambda start, end: True)
+    assert market.dispatch() == 1
+    assert DirectoryRefresh.objects.filter(scope="realtime", status="pending").exists()
+    first = market.deliver()
+    assert market.dispatch() == 1
+    second = market.deliver()
+    assert {first, second} == {METER, PLAN}
+    assert market.calls == []
+    assert EpiasCollectionJob.objects.filter(
+        connection=linked, target_date=TODAY, status="succeeded"
+    ).exists()
+    assert OfficialScheduleJob.objects.filter(
+        mapping=mapping, target_date=market.now.date(), status="succeeded"
+    ).exists()
+
+
+def test_consistent_single_page_metadata_allows_both_directories_to_publish(market: Market) -> None:
+    def response() -> httpx.Response:
+        items = market.realtime if market.calls[-1] == RT else market.settlement
+        page = {
+            "number": 1,
+            "pageNumber": 0,
+            "size": 100,
+            "total": len(items),
+            "totalElements": len(items),
+            "totalPages": 1,
+            "hasNext": False,
+            "next": None,
+        }
+        return httpx.Response(200, json={"items": items, "page": page})
+
+    market.answer = response
+    proposal = market.propose("complete")
+    market.cycle()
+    proposal.refresh_from_db()
+    assert market.calls == [RT, ST]
+    assert (proposal.provider_plant_id, proposal.settlement_plant_id) == (71, 91)
+    assert workspace_code_state(proposal.plant).proposal.state == "found"

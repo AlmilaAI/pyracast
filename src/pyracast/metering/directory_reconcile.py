@@ -201,15 +201,16 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
             and pending.filter(_waiting_for_realtime(fresh[RT])).exists()
         ):
             demand.add(RT)
+        settlement_checks = rows.filter(
+            _needs_decision() | (Q(manual_only=False) & _different(fresh)),
+            _requires_settlement(),
+        )
         if ST not in fresh:
-            if rows.filter(
-                _needs_decision() | (~Q(manual_only=True) & _different(fresh)),
-                _requires_settlement(),
-            ).exists():
+            if settlement_checks.exists():
                 demand.add(ST)
         elif (
             negative_recheck_allowed(fresh[ST], now)
-            and pending.filter(_requires_settlement(), _waiting_for_settlement(fresh[ST])).exists()
+            and settlement_checks.filter(_waiting_for_settlement(fresh[ST])).exists()
         ):
             demand.add(ST)
     if demand:
@@ -226,6 +227,29 @@ def _fair[M: models.Model](rows: QuerySet[M], limit: int, order: str) -> list[M]
             )
         ).order_by("_rank", order, "pk")[:limit]
     )
+
+
+def _recheck_manual_choice(
+    proposal: PlantCodeProposal, matches: DirectoryMatches, now: datetime
+) -> None:
+    if matches.confirms(proposal, selected=True):
+        proposal.save(update_fields=("realtime_edition", "settlement_edition"))
+        return
+    proposal.operator_verified = False
+    proposal.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    proposal.manual_candidates = matches.candidates()
+    proposal.looked_up_at = now
+    proposal.save(
+        update_fields=(
+            "realtime_edition",
+            "settlement_edition",
+            "operator_verified",
+            "manual_error",
+            "manual_candidates",
+            "looked_up_at",
+        )
+    )
+    proposal.clear_acceptance()
 
 
 def _record_match(
@@ -267,25 +291,13 @@ def _record_match(
     matches = DirectoryMatches(realtime, settlement)
     proposal.realtime_edition = rt
     proposal.settlement_edition = st
+    if intent is None and proposal.manual_only:
+        _recheck_manual_choice(proposal, matches, now)
+        return
     proposal.save(update_fields=("realtime_edition", "settlement_edition"))
     if intent is None:
-        if proposal.operator_verified or proposal.manual_only:
+        if proposal.operator_verified:
             if matches.confirms(proposal, selected=True):
-                return
-            if proposal.manual_only:
-                proposal.operator_verified = False
-                proposal.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
-                proposal.manual_candidates = matches.candidates()
-                proposal.looked_up_at = now
-                proposal.save(
-                    update_fields=(
-                        "operator_verified",
-                        "manual_error",
-                        "manual_candidates",
-                        "looked_up_at",
-                    )
-                )
-                proposal.clear_acceptance()
                 return
         elif automatic_result(matches) == AutomaticResult(
             LookupOutcome(proposal.outcome),
@@ -348,14 +360,17 @@ def _review_identity(
         proposal = PlantCodeProposal(
             plant=plant, eic=connection.eic, manual_only=True, requested_at=now, available_at=now
         )
+    proposal.realtime_edition = connection.realtime_edition
+    proposal.settlement_edition = connection.settlement_edition
+    if proposal.operator_verified:
+        _recheck_manual_choice(proposal, matches, now)
+        return
     result = automatic_result(matches)
     proposal.outcome = result.outcome
     proposal.provider_plant_id = result.provider_plant_id
     proposal.settlement_plant_id = result.settlement_plant_id
     proposal.epias_name = result.name
     proposal.looked_up_at = now
-    proposal.realtime_edition = connection.realtime_edition
-    proposal.settlement_edition = connection.settlement_edition
     if result.outcome == LookupOutcome.MATCHED and (
         result.settlement_plant_id is not None or connection.settlement_plant_id is None
     ):
