@@ -148,8 +148,6 @@ async function productionApi(page: Page, viewer = false) {
                                   energy_mwh: energy,
                                   quality: "valid",
                                   source_kind: "settlement_injection",
-                                  snapshot_id: 1,
-                                  collected_at: "2026-11-10T00:00:00Z",
                                   provisional: false,
                               },
                           ],
@@ -1043,18 +1041,13 @@ test("native timeline preserves half-hour and offset-hour corrections with their
         ).toBe("true");
         const date = "2026-11-09";
         const at = (time: string) => `${date}T${time}:00+03:00`;
-        const provider = (
-            start: string,
-            end: string,
-            energy: number,
-            snapshot_id: number,
-        ) => ({
+        const provider = (start: string, end: string, energy: number) => ({
             starts_at: at(start),
             ends_at: at(end),
             energy_mwh: energy,
             quality: "valid",
             source_kind: "settlement_injection",
-            snapshot_id,
+            provisional: false,
         });
         const value = (energy_mwh: number, source_kind = "manual") => ({
             energy_mwh,
@@ -1125,16 +1118,16 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         observation: null,
                         effective: value(1, "settlement_injection"),
                         revert_effective: null,
-                        provider_originals: [provider("07:00", "08:00", 1, 1)],
+                        provider_originals: [provider("07:00", "08:00", 1)],
                         other_basis_observations: [],
                         can_edit: true,
                         can_revert: false,
                     },
                     manual("08:00", "08:30", 0.5, 1, [
-                        provider("08:00", "09:00", 2, 2),
+                        provider("08:00", "09:00", 2),
                     ]),
                     manual("08:30", "09:00", 0.25, 3, [
-                        provider("08:00", "09:00", 2, 2),
+                        provider("08:00", "09:00", 2),
                     ]),
                     gap("09:00", "09:30"),
                     manual(
@@ -1143,8 +1136,8 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         0.75,
                         2,
                         [
-                            provider("09:00", "10:00", 3, 3),
-                            provider("10:00", "11:00", 4, 4),
+                            provider("09:00", "10:00", 3),
+                            provider("10:00", "11:00", 4),
                         ],
                         {
                             intervals: [
@@ -1540,13 +1533,17 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
                             {
                                 starts_at: "2026-11-09T13:00:00+03:00",
                                 ends_at: "2026-11-09T14:00:00+03:00",
-                                snapshot_id: 1,
+                                source_kind: "settlement_injection",
+                                quality: "valid",
+                                provisional: false,
                                 energy_mwh: 1,
                             },
                             {
                                 starts_at: "2026-11-09T14:00:00+03:00",
                                 ends_at: "2026-11-09T15:00:00+03:00",
-                                snapshot_id: 2,
+                                source_kind: "settlement_injection",
+                                quality: "valid",
+                                provisional: false,
                                 energy_mwh: 2,
                             },
                         ],
@@ -1826,8 +1823,6 @@ test("editor shows bounded post-undo intervals and requires reload when the post
                                 source_kind: settled
                                     ? "settlement_injection"
                                     : "realtime_generation",
-                                snapshot_id: 1,
-                                collected_at: "2026-11-10T00:00:00Z",
                                 provisional: !settled,
                             },
                         ],
@@ -2373,8 +2368,6 @@ function basisSwitchHistory(
                           energy_mwh: 0.9,
                           quality: "valid",
                           source_kind: "settlement_injection",
-                          snapshot_id: 1,
-                          collected_at: "2026-11-10T00:00:00Z",
                           provisional: false,
                       },
                   ],

@@ -236,7 +236,6 @@ def _plan_rows(
             else plan["forecast_slot_at"]
         )
         reference = _moment_cell(slot.astimezone(zone)) if slot is not None else None
-        retrieved = plan["retrieved_at"]
         for hour in plan["hours"]:
             start, end = hour["start"].astimezone(zone), hour["end"].astimezone(zone)
             actual, forecast = hour["actual_energy_mwh"], hour["forecast_energy_mwh"]
@@ -255,9 +254,7 @@ def _plan_rows(
                 cutoff,
                 reference,
             )
-            if official:
-                yield *row, _moment_cell(retrieved.astimezone(zone)) if retrieved else None
-            elif priced:
+            if priced:
                 yield *row, hour["savings"], hour["currency"]
             else:
                 yield row
@@ -309,8 +306,6 @@ def _plan_sheet(
             "",
         ),
     ]
-    if official:
-        columns.append((_("Plan retrieval time"), 34, ""))
     if priced:
         columns.extend([(_("Estimated cost reduction"), 28, "#,##0.00"), (_("Currency"), 14, "")])
     _sheet(

@@ -2607,7 +2607,6 @@ class Comparison:
             b'"configuration_id":': PlantConfiguration,
             b'"configuration":{"id":': PlantConfiguration,
             b'"forecast_id":': MethodIssue,
-            b'"snapshot_id":': EpiasSnapshot,
         }
 
         def identifier(match: re.Match[bytes]) -> bytes:

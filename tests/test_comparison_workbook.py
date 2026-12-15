@@ -349,7 +349,7 @@ def test_first_kgup_and_company_keep_their_labels_values_and_access_in_compariso
             assert sheet["B1"].value == heading
             [row] = [row for row in _rows(sheet)[1:] if row[0] == noon]
             assert row[1:5] == (planned_mwh, 8, 9, planned_mwh - 9)
-            assert sheet.max_column == (8 if source == "first_kgup" else 7)
+            assert sheet.max_column == 7
         finally:
             workbook.close()
 

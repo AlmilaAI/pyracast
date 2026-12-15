@@ -17,6 +17,8 @@ The plants application owns entered values and file imports.
 - For each meter day and kind, the newest answer carrying readings wins, including zeros.
   Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
   as outages.
+- Customers see original meter values, interval bounds, source category, quality and provisional status.
+  Snapshot identifiers, acquisition and availability times, payloads and digests stay private.
 - Production, calibration, outage detection and new forecasts share the v3 observation policy.
   Legacy forecast and calibration replay keeps the recorded policy.
 

@@ -83,7 +83,16 @@ def test_correction_survives_imports_and_revert_uses_latest_provider(
     assert row["effective"]["energy_mwh"] == 3.5
     assert row["effective"]["source_kind"] == "manual"
     assert row["provider_originals"][0]["energy_mwh"] == 30
-    assert row["provider_originals"][0]["snapshot_id"] == newer.pk
+    assert row["provider_originals"] == [
+        {
+            "starts_at": slot,
+            "ends_at": slot + timedelta(hours=1),
+            "energy_mwh": 30,
+            "quality": "valid",
+            "source_kind": "realtime_generation",
+            "provisional": True,
+        }
+    ]
     assert ProductionObservation.objects.get(pk=first).recorded_by_id == system.member.pk
     assert row["can_edit"]
     assert row["can_revert"]

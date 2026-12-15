@@ -70,7 +70,7 @@ export function ProductionReading({
                 originals.map((original) => (
                     <div
                         className="production-original"
-                        key={`${original.snapshot_id}/${original.starts_at}`}
+                        key={`${original.source_kind}/${original.starts_at}/${original.ends_at}`}
                     >
                         {t(
                             originals.length > 1 || !sameInterval(original, row)

@@ -42,5 +42,7 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   official plan hours and keeps shadowed automatic links masked on its covered days until revoked (default
   Comparison falls back to any company plan only when no official hours remain in the requested range; an
   uncontradicted plant-code mismatch still shows the plan without comparing it).
+- Comparison and its Excel export keep the market decision cutoff, company submission time and
+  forecast times distinct. Market retrieval times and internal plan versions stay private.
 - A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
   conflicts.
