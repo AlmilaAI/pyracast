@@ -25,7 +25,7 @@ from pyracast.metering.models import (
     EpiasSourceKind,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import check_rows, plant_capacity
+from pyracast.plants.capacity import Row, check_rows, plant_capacity
 from pyracast.plants.layout import method_serves_plant, method_serves_rows
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
@@ -101,6 +101,19 @@ def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
     )
 
 
+def history_capacity(
+    plant: Plant, today: date, record: PlantSubmission | PlantConfiguration
+) -> tuple[int, tuple[Row, ...]] | None:
+    try:
+        revision, rows = plant_capacity(plant)
+        check_rows(rows, today, record.production_start)
+    except PlantCapacity.DoesNotExist, DomainError:
+        return None
+    if not method_serves_rows(rows, record.measurement_basis):
+        return None
+    return revision, rows
+
+
 def history_site(
     plant: Plant,
     now: datetime,
@@ -121,13 +134,10 @@ def history_site(
         return None
     zone = ZoneInfo(region.timezone)
     today = now.astimezone(zone).date()
-    try:
-        revision, rows = plant_capacity(plant)
-        check_rows(rows, today, record.production_start)
-    except PlantCapacity.DoesNotExist, DomainError:
+    capacity = history_capacity(plant, today, record)
+    if capacity is None:
         return None
-    if not method_serves_rows(rows, record.measurement_basis):
-        return None
+    revision, rows = capacity
     horizon_day = through.astimezone(zone).date() if through is not None else today
     first = max(horizon_day - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
     facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)

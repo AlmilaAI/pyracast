@@ -2,7 +2,6 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from math import isfinite
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
@@ -24,10 +23,11 @@ from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
-from pyracast.hosted_weather.selection import admissible_runs
+from pyracast.hosted_weather.points import coordinate_decimal_sql, rounded_point
+from pyracast.hosted_weather.selection import admissible_runs, at_point
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import local_day
 from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import MethodFactsOrigin, Plant, PlantMethodFacts
@@ -98,15 +98,11 @@ class FactsProvenance:
     history_from: ValueOrigin
 
 
-def _cell(latitude: float, longitude: float) -> tuple[Decimal, Decimal]:
-    return coordinate_decimal(latitude), coordinate_decimal(longitude)
-
-
 def latest_recorded_facts(plant: Plant) -> PlantMethodFacts | None:
     return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
 
 
-def _configured_facts_mode() -> Mode | None:
+def configured_facts_mode() -> Mode | None:
     try:
         return configured_access().mode
     except OpenMeteoError:
@@ -117,6 +113,12 @@ def _facts_sources(as_of: datetime, mode: Mode | None) -> QuerySet[HostedRun]:
     if mode is None:
         return HostedRun.objects.none()
     return admissible_runs(mode, as_of).order_by("availability__available_at", "pk")
+
+
+def _select_facts_source(
+    point: Point, *, as_of: datetime, mode: Mode | None
+) -> tuple[int, float] | None:
+    return at_point(_facts_sources(as_of, mode), point).values_list("pk", "elevation_m").first()
 
 
 def proposed_facts(
@@ -142,12 +144,10 @@ def proposed_facts(
             current.source_run_id,
             current,
         )
-    latitude, longitude = _cell(region.latitude, region.longitude)
-    source = (
-        _facts_sources(as_of or timezone.now(), mode or _configured_facts_mode())
-        .filter(latitude=latitude, longitude=longitude)
-        .values_list("pk", "elevation_m")
-        .first()
+    source = _select_facts_source(
+        rounded_point(region.latitude, region.longitude),
+        as_of=as_of or timezone.now(),
+        mode=mode or configured_facts_mode(),
     )
     source_run_id = None if source is None else source[0]
     altitude = None if source is None else source[1]
@@ -307,7 +307,7 @@ class _FactsCandidate:
 
 
 def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
-    mode = _configured_facts_mode()
+    mode = configured_facts_mode()
     if mode is None:
         return []
     held_run = _facts_sources(now, mode).filter(
