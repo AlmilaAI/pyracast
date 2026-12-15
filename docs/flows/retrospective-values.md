@@ -1,13 +1,21 @@
 # Past-day forecast estimates
 
-A platform administrator can have `src/pyracast/method_forecasts/` estimate the days before a plant's first
-live forecast.
+A platform administrator can request missing estimates for days before the plant's first live day-ahead
+forecast. The weather archive and training history set the earliest day. A plant can have one open request.
 
-- An estimate uses the morning reference of the day before its target and only data stored when the request
-  was made; it never calls a provider.
-- Estimates start where the weather archive and training history allow and end before the first live issue
-  day (`src/pyracast/method_forecasts/retrospective.py`); a plant has one open request at most.
-- Units run in the shared background slot ([background-processing.md](background-processing.md));
-  yielding to live work spends no attempt, and a location change during a unit stores nothing and makes it
-  due again.
-- Customers see estimates only in the Forecast view's Automatic read and in Comparison, never in email.
+- Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
+  estimates whose capacity or plant facts revision changed, even if the figures would stay the same.
+  An outage edit matters only if it changes the active revisions overlapping the estimate's training
+  history or target day. A live day-ahead issue protects its whole target day. Other live issues
+  protect their own slots. Live forecasts never change.
+- Each calculation uses records stored by the request time and weather published by the original slot
+  on the previous day. It never calls a provider. Units share the
+  [background slot](background-processing.md) and yield to live work without spending an attempt.
+- The old estimate remains visible until its replacement commits in one transaction. A change during
+  calculation can invalidate the replacement and trigger fresh planning. A location change during
+  calculation of a missing day makes that unit due again.
+- The console identifies automatic requests and counts replacements separately. If an email delivery
+  protects the estimate or calculation fails, the old result stays and the console gives the reason.
+  After a final refusal, automatic work waits for the relevant records to change. A platform
+  administrator can explicitly retry an eligible day.
+- Customers see the committed estimate in Automatic forecasts and comparisons. Estimates never trigger email.

@@ -1,0 +1,1 @@
+{% load i18n %}{% if progress.origin == "automatic" %}{% blocktranslate with time=progress.created_at|date:"j M Y H:i T" %}Started automatically · {{ time }}{% endblocktranslate %}{% else %}{% blocktranslate with user=progress.actor_name time=progress.created_at|date:"j M Y H:i T" %}Started by {{ user }} · {{ time }}{% endblocktranslate %}{% endif %}

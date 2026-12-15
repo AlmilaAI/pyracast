@@ -377,7 +377,12 @@ def select_production_measurements(
         other_basis_rows.extend(chosen)
     other_basis_rows.sort(key=lambda row: (row.starts_at, row.measurement_basis, row.pk or 0))
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
-    incidents = select_incidents(configuration.plant_id, start, end, cutoff)
+    # Only readings and their revert previews need outage labels.
+    incidents = (
+        select_incidents(configuration.plant_id, start, end, cutoff)
+        if eligible_manual or providers[0]
+        else ()
+    )
     return ProductionMeasurements(
         active_heads,
         _combine(start, end, manual, providers, incidents),

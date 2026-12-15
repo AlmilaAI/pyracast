@@ -8,6 +8,7 @@ from typing import cast
 from uuid import UUID
 
 from django.db import OperationalError, transaction
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from pyracast.background.admission import lock_admission
@@ -17,6 +18,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
+from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
@@ -41,8 +43,23 @@ from .background_admission import (
     unit_in_flight,
 )
 from .inputs import WeatherSite, prepare
-from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
-from .retrospective import issue_keys
+from .models import (
+    RequestStatus,
+    RetrospectiveRefusalReason,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+    UnitOutcome,
+    UnitStatus,
+)
+from .plan_replay import verified_plan_replays
+from .retrospective import finish_if_complete, first_day_with_history, latest_inputs
+from .retrospective_freshness import (
+    Slot,
+    SlotAssessment,
+    SlotState,
+    classify_slot,
+    replacement_stop,
+)
 from .retrospective_throttle import live_priority
 from .runtime import lock_plant_for_forecast, plant_facts, refusal
 
@@ -53,7 +70,7 @@ logger = logging.getLogger(__name__)
 class RetrospectiveResult:
     rows: list[MethodIssue]
     inputs: MethodInput | None
-    reason: MethodIssueStatus | None
+    reason: MethodIssueStatus | RetrospectiveRefusalReason | None
 
 
 @dataclass(frozen=True)
@@ -118,6 +135,8 @@ def compute_retrospective(
         prepared = prepare(site, known_by, {}, meter_known_by=known_by, target_days=(day,))
     except ValueError as error:
         log_failure(logger, "method_inputs_failed", error, plant_id=plant.pk)
+        if isinstance(error, DamagedStoredDataError) and error.kind == "incident_revision":
+            return RetrospectiveResult([], None, RetrospectiveRefusalReason.INVALID_EVIDENCE)
         return RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
     rows = issue.compute_rows(
         site, chosen.configuration, prepared, elapsed, retry_database_errors=True
@@ -161,11 +180,27 @@ class UnitLease:
 
 
 def _key_held(unit: RetrospectiveUnit) -> bool:
-    return (
-        issue_keys(unit.request.plant)
-        .filter(slot_at=unit.slot_at, target_date=unit.target_date)
-        .exists()
+    request = unit.request
+    assessment = classify_slot(
+        request.plant,
+        request.facts,
+        request.capacity,
+        Slot(unit.target_date, unit.slot_at),
+        timezone.now(),
     )
+    return assessment.state != SlotState.ABSENT
+
+
+def _replacement(unit: RetrospectiveUnit, now: datetime) -> SlotAssessment | None:
+    request = unit.request
+    plant = request.plant
+    inputs = latest_inputs(plant, now)
+    if inputs is None:
+        return None
+    facts, capacity = inputs
+    if (facts.pk, capacity.pk) != (request.facts_id, request.capacity_id):
+        return None
+    return classify_slot(plant, facts, capacity, Slot(unit.target_date, unit.slot_at), now)
 
 
 def _done(
@@ -185,17 +220,27 @@ def _done(
             "status",
             "outcome",
             "reason",
+            "replacement_key",
             "finished_at",
             "dispatched_at",
             "lease_token",
             "lease_expires_at",
         )
     )
-    request = unit.request
-    if not request.units.exclude(status=UnitStatus.DONE).exists():
-        request.status = RequestStatus.FINISHED
-        request.finished_at = now
-        request.save(update_fields=("status", "finished_at"))
+    finish_if_complete(unit.request, now)
+
+
+def _stop_before_lease(unit: RetrospectiveUnit, now: datetime) -> bool:
+    if unit.replaces_issue_id is None:
+        if not _key_held(unit):
+            return False
+        _done(unit, now, UnitOutcome.ALREADY_THERE)
+    else:
+        stop = replacement_stop(unit, _replacement(unit, now))
+        if stop is None:
+            return False
+        _done(unit, now, *stop)
+    return True
 
 
 def _claim(scope: UnitScope) -> UnitLease | None:
@@ -227,8 +272,7 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         if RETROSPECTIVE_UNIT.exhausted(unit.attempts):
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
             return None
-        if _key_held(unit):
-            _done(unit, now, UnitOutcome.ALREADY_THERE)
+        if _stop_before_lease(unit, now):
             return None
         admitted = may_claim_background(timezone.now(), BackgroundKind.PAST_DAY, unit.pk)
         now = timezone.now()
@@ -252,6 +296,82 @@ def _retry(unit: RetrospectiveUnit, at: datetime) -> None:
     )
 
 
+def _swap(
+    unit: RetrospectiveUnit, existing_id: int, new: MethodIssue
+) -> MethodIssueStatus | RetrospectiveRefusalReason | None:
+    plant_id = unit.request.plant_id
+    with transaction.atomic():
+        try:
+            with transaction.atomic():
+                deleted = MethodIssue.objects.filter(
+                    pk=existing_id,
+                    plant_id=plant_id,
+                    origin=MethodIssueOrigin.RETROSPECTIVE,
+                    slot_at=unit.slot_at,
+                    target_date=unit.target_date,
+                    status=MethodIssueStatus.ISSUED,
+                ).delete()
+                if deleted != (1, {"plants.MethodIssue": 1}):
+                    raise RuntimeError("Expected to replace exactly one past-day estimate.")
+        except ProtectedError:
+            return RetrospectiveRefusalReason.DELIVERY_PROTECTED
+        MethodIssue.objects.bulk_create([new])
+        if new.mode == Mode.PAID and new.pk not in verified_plan_replays(plant_id, {new.pk}):
+            transaction.set_rollback(True)
+            return MethodIssueStatus.METHOD_ERROR
+    return None
+
+
+def _finish_replacement(
+    unit: RetrospectiveUnit, lease: UnitLease, now: datetime, result: RetrospectiveResult
+) -> None:
+    if result.reason is not None or len(result.rows) != 1:
+        _done(unit, now, UnitOutcome.NOT_COMPUTED, result.reason or MethodIssueStatus.METHOD_ERROR)
+        return
+    plant = unit.request.plant
+    # FOR UPDATE conflicts with the FK check of a delivery committing during the swap.
+    existing = (
+        MethodIssue.objects.select_for_update()
+        .filter(plant=plant, slot_at=unit.slot_at, target_date=unit.target_date)
+        .only("origin", "status")
+        .first()
+    )
+    assessment = _replacement(unit, now)
+    stop = replacement_stop(unit, assessment)
+    if stop is not None:
+        _done(unit, now, *stop)
+        return
+    new = result.rows[0]
+    if (
+        assessment is None
+        or existing is None
+        or existing.pk != unit.replaces_issue_id
+        or existing.origin != MethodIssueOrigin.RETROSPECTIVE
+        or existing.status != MethodIssueStatus.ISSUED
+        or plant.region.revision != lease.region_revision
+        or new.inputs.get("incident_revision_ids") != list(assessment.current_incident_ids)
+    ):
+        _done(unit, now, UnitOutcome.NOT_COMPUTED, RetrospectiveRefusalReason.SUPERSEDED_INPUTS)
+        return
+    if (
+        new.origin != MethodIssueOrigin.RETROSPECTIVE
+        or new.status != MethodIssueStatus.ISSUED
+        or new.plant_id != plant.pk
+        or new.slot_at != unit.slot_at
+        or new.target_date != unit.target_date
+        or new.capacity_id != unit.request.capacity_id
+        or new.facts_id != unit.request.facts_id
+        or not isinstance(new.diagnostics.get("configuration_assumed"), bool)
+        or "target_runs" not in new.inputs
+        or (assessment.source_mode == Mode.PAID and new.mode != Mode.PAID)
+    ):
+        _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.METHOD_ERROR)
+    elif reason := _swap(unit, existing.pk, new):
+        _done(unit, now, UnitOutcome.NOT_COMPUTED, reason)
+    else:
+        _done(unit, now, UnitOutcome.REPLACED)
+
+
 def _finish(
     scope: UnitScope,
     lease: UnitLease,
@@ -262,14 +382,17 @@ def _finish(
         now = timezone.now()
         if unit is None or not owns(unit, lease.token, UnitStatus.RUNNING, now):
             return
-        if _key_held(unit):
+        creating = unit.replaces_issue_id is None
+        if creating and _key_held(unit):
             _done(unit, now, UnitOutcome.ALREADY_THERE)
-        elif unit.request.plant.region.revision != lease.region_revision:
+        elif creating and unit.request.plant.region.revision != lease.region_revision:
             # A location change voids the result without spending the attempt.
             unit.attempts -= 1
             _retry(unit, now)
         elif isinstance(result, RetrospectiveResult):
-            if result.reason is None:
+            if not creating:
+                _finish_replacement(unit, lease, now, result)
+            elif result.reason is None:
                 MethodIssue.objects.bulk_create(result.rows)
                 _done(unit, now, UnitOutcome.COMPUTED)
             else:
@@ -308,6 +431,10 @@ def deliver_retrospective_unit(
     try:
         if horizons(unit.slot_at, plant.region.timezone)[0] != unit.target_date:
             result = RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
+        elif unit.replaces_issue_id is not None and unit.target_date < first_day_with_history(
+            request.facts, request.capacity
+        ):
+            result = RetrospectiveResult([], None, MethodIssueStatus.SHORT_METER_HISTORY)
         else:
             result = compute_retrospective(
                 plant,

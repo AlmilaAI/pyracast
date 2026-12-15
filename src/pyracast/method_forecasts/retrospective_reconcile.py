@@ -1,0 +1,299 @@
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from django.db import IntegrityError, OperationalError, transaction
+from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.utils import timezone
+from psycopg.errors import LockNotAvailable
+
+from pyracast.background.failures import BACK_OFF, Deferrals, isolate
+from pyracast.db import violated_constraint
+from pyracast.forecasts.timing import update_start
+from pyracast.hosted_weather.points import coordinate_decimal_sql
+from pyracast.incidents.models import IncidentRevision
+from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    Plant,
+    PlantCapacity,
+    PlantConfiguration,
+    PlantMethodFacts,
+    active_plant,
+)
+from pyracast.regions.models import approved_at_current_revision
+from pyracast.update_clock import QUALIFIED_ZONES
+
+from . import retrospective
+from .assemble import horizons
+from .background_admission import quiet_for_planning
+from .inputs import facts_in_cell_queryset
+from .models import (
+    RequestOrigin,
+    RequestStatus,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+    UnitOutcome,
+    UnitStatus,
+)
+from .retrospective_freshness import Slot, SlotAssessment, classify_slots, replacement_stop
+from .runtime import lock_plant_for_forecast
+
+logger = logging.getLogger(__name__)
+WAITING = (UnitStatus.PENDING, UnitStatus.RETRY)
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidate:
+    plant_id: int
+    region_id: int
+    tenant_id: int
+    request_id: int | None = None
+    watermark: tuple[object, ...] = ()
+
+
+def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
+    capacity = PlantCapacity.objects.filter(
+        plant_id=OuterRef("plant_id"), recorded_at__lte=now
+    ).order_by("-revision")
+    facts = (
+        facts_in_cell_queryset(
+            coordinate_decimal_sql(OuterRef("plant__region__latitude")),
+            coordinate_decimal_sql(OuterRef("plant__region__longitude")),
+        )
+        .filter(plant_id=OuterRef("plant_id"), recorded_at__lte=now)
+        .order_by("-revision")
+    )
+    revisions = IncidentRevision.objects.filter(
+        incident__plant_id=OuterRef("plant_id"), created_at__lte=now
+    )
+    configurations = PlantConfiguration.objects.filter(plant_id=OuterRef("plant_id"))
+    waiting = RetrospectiveUnit.objects.filter(request_id=OuterRef("pk"), status__in=WAITING)
+    dirty = (
+        RetrospectiveRequest.objects.filter(
+            active_plant("plant__"),
+            Exists(waiting),
+            status=RequestStatus.OPEN,
+            origin=RequestOrigin.AUTOMATIC,
+        )
+        .exclude(plant_id__in=deferred)
+        .annotate(
+            latest_capacity=Subquery(capacity.values("pk")[:1]),
+            latest_facts=Subquery(facts.values("pk")[:1]),
+            latest_incident=Subquery(revisions.order_by("-pk").values("pk")[:1]),
+        )
+        .filter(
+            Q(latest_capacity__isnull=True)
+            | ~Q(latest_capacity=F("capacity_id"))
+            | Q(latest_facts__isnull=True)
+            | ~Q(latest_facts=F("facts_id"))
+            | Exists(revisions.filter(created_at__gt=OuterRef("created_at")))
+            | Exists(configurations.filter(created_at__gt=OuterRef("created_at")))
+            | ~approved_at_current_revision("plant__region__")
+            | Q(plant__current_configuration__isnull=True)
+        )
+        .order_by("plant_id")
+        .values_list(
+            "plant_id",
+            "plant__region_id",
+            "plant__region__tenant_id",
+            "pk",
+            "latest_capacity",
+            "latest_facts",
+            "latest_incident",
+            "plant__current_configuration_id",
+            "plant__region__revision",
+            "plant__region__status",
+        )
+    )
+    return [
+        _Candidate(plant, region, tenant, request, tuple(mark))
+        for plant, region, tenant, request, *mark in dirty
+    ]
+
+
+def _sweep(plant: Plant, request_id: int, now: datetime) -> bool:
+    waiting = list(
+        RetrospectiveUnit.objects.select_for_update(nowait=True)
+        .filter(request_id=request_id, status__in=WAITING)
+        .order_by("pk")
+    )
+    if not waiting:
+        return False
+    request = RetrospectiveRequest.objects.select_for_update(nowait=True).get(pk=request_id)
+    assessments: dict[Slot, SlotAssessment] = {}
+    slots = tuple(Slot(unit.target_date, unit.slot_at) for unit in waiting)
+    inputs = retrospective.latest_inputs(plant, now)
+    if inputs and update_start(plant.region) and plant.current_configuration_id:
+        assessments = {a.slot: a for a in classify_slots(plant, *inputs, slots, now)}
+    changes: dict[tuple[UnitOutcome, str], list[int]] = {}
+    changed_keys = []
+    for unit, slot in zip(waiting, slots, strict=True):
+        planned_key = unit.replacement_key
+        if stop := replacement_stop(unit, assessments.get(slot)):
+            changes.setdefault(stop, []).append(unit.pk)
+            if planned_key != unit.replacement_key:
+                changed_keys.append(unit)
+    if changed_keys:
+        request.units.bulk_update(changed_keys, ["replacement_key"])
+    for (outcome, reason), ids in changes.items():
+        request.units.filter(pk__in=ids).update(
+            status=UnitStatus.DONE,
+            finished_at=now,
+            dispatched_at=None,
+            outcome=outcome,
+            reason=reason,
+        )
+    retrospective.finish_if_complete(request, now)
+    return request.status == RequestStatus.OPEN
+
+
+def classify_plant_stored(
+    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, now: datetime
+) -> tuple[SlotAssessment, ...]:
+    zone = plant.region.timezone
+    rows = MethodIssue.objects.filter(
+        plant=plant,
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        target_date__lt=now.astimezone(ZoneInfo(zone)).date(),
+    )
+    if first := retrospective.first_live_issue_day(plant):
+        rows = rows.filter(target_date__lt=first)
+    if morning := retrospective.first_morning_at(plant):
+        rows = rows.filter(slot_at__lt=morning)
+    slots = tuple(
+        Slot(day, at)
+        for day, at in rows.order_by("-target_date", "-slot_at", "pk").values_list(
+            "target_date", "slot_at"
+        )
+        if horizons(at, zone)[0] == day
+    )
+    return classify_slots(plant, facts, capacity, slots, now)
+
+
+def _plan(plant: Plant, now: datetime) -> None:
+    if (
+        update_start(plant.region) is None
+        or RetrospectiveRequest.objects.filter(plant=plant, status=RequestStatus.OPEN).exists()
+    ):
+        return
+    configuration = plant.current_configuration
+    inputs = retrospective.latest_inputs(plant, now)
+    if inputs is None or configuration is None:
+        return
+    facts, capacity = inputs
+    if not method_serves_rows(capacity_rows(capacity), configuration.measurement_basis):
+        return
+    candidates = [a for a in classify_plant_stored(plant, facts, capacity, now) if not a.saved]
+    refused = set(
+        retrospective.refused_units(plant)
+        .filter(replacement_key__in=[a.replacement_key for a in candidates])
+        .exclude(replacement_key="")
+        .values_list("replacement_key", flat=True)
+    )
+    work = tuple(a for a in candidates if a.replacement_key not in refused)[
+        : retrospective.MAX_UNITS
+    ]
+    if not work or not quiet_for_planning(max(now, timezone.now())):
+        return
+    zone = ZoneInfo(plant.region.timezone)
+    request = RetrospectiveRequest(
+        plant=plant,
+        facts=facts,
+        capacity=capacity,
+        origin=RequestOrigin.AUTOMATIC,
+        first_day=work[-1].slot.target_date,
+        last_day=work[0].slot.target_date,
+        times=sorted({a.slot.slot_at.astimezone(zone).strftime("%H:%M") for a in work}),
+        created_at=now,
+    )
+    retrospective.create_locked_request(request, work)
+
+
+class _Planner:
+    def __init__(self) -> None:
+        self.last_plant_id = 0
+        self.last_sweep_plant_id = 0
+        self.checked_open: dict[int, tuple[object, ...]] = {}
+        self.failures = Deferrals(BACK_OFF)
+
+    def candidates(self, now: datetime) -> Iterator[_Candidate]:
+        dirty = _dirty_requests(now, self.failures.active(now))
+        self.checked_open = {
+            row.request_id: row.watermark
+            for row in dirty
+            if row.request_id is not None and self.checked_open.get(row.request_id) == row.watermark
+        }
+        unchecked = [row for row in dirty if row.request_id not in self.checked_open]
+        if unchecked:
+            sweep = next(
+                (row for row in unchecked if row.plant_id > self.last_sweep_plant_id), unchecked[0]
+            )
+            self.last_sweep_plant_id = sweep.plant_id
+            yield sweep
+
+        stored = MethodIssue.objects.filter(
+            plant_id=OuterRef("pk"), origin=MethodIssueOrigin.RETROSPECTIVE
+        )
+        opened = RetrospectiveRequest.objects.filter(
+            plant_id=OuterRef("pk"), status=RequestStatus.OPEN
+        )
+        plant = (
+            Plant.objects.active()
+            .filter(
+                approved_at_current_revision("region__"),
+                Exists(stored),
+                ~Exists(opened),
+                region__timezone__in=QUALIFIED_ZONES,
+            )
+            .exclude(pk__in=self.failures.active(now))
+            .alias(after_cursor=Q(pk__gt=self.last_plant_id))
+            .order_by("-after_cursor", "pk")
+            .values_list("pk", "region_id", "region__tenant_id")
+            .first()
+        )
+        if plant:
+            self.last_plant_id = plant[0]
+            yield _Candidate(*plant)
+
+    def reconcile(self, row: _Candidate, now: datetime) -> None:
+        try:
+            with transaction.atomic():
+                plant = lock_plant_for_forecast(
+                    row.tenant_id, row.region_id, row.plant_id, nowait=True
+                )
+                now = max(now, timezone.now())
+                if plant is None or not quiet_for_planning(now):
+                    return
+                if row.request_id is None:
+                    _plan(plant, now)
+                    return
+                still_open = _sweep(plant, row.request_id, now)
+            if still_open:
+                self.checked_open[row.request_id] = row.watermark
+        except OperationalError as error:
+            if not isinstance(error.__cause__, LockNotAvailable):
+                raise
+        except IntegrityError as error:
+            if violated_constraint(error) != retrospective.OPEN_REQUEST_CONSTRAINT:
+                raise
+
+
+_planner = _Planner()
+
+
+def reconcile_retrospective(now: datetime) -> None:
+    now = max(now, timezone.now())
+    if quiet_for_planning(now):
+        isolate(
+            _planner.candidates(now),
+            lambda row: _planner.reconcile(row, now),
+            logger=logger,
+            event="retrospective_plan_failed",
+            name=lambda row: str(row.plant_id),
+            back_off=lambda row: _planner.failures.defer(row.plant_id, now),
+        )

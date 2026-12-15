@@ -46,12 +46,13 @@ per plant for today and the following two days.
   (`src/pyracast/hosted_weather/completeness.py`) are final gaps, not reasons to wait.
 - A refused weather key stops requests for the rest of the morning and computes from stored weather; a
   provider wait is never shortened.
-- Issues are immutable and pin facts, capacity, weather digests, dated facts (`facts_sha256`, per change of
-  in-service panel capacity or `method_cap_mw`: a row changing only the station count adds none), canonical
-  dated layout (`layout_sha256`, checked on replay when present), and outage revisions known at the meter's
-  cutoff (slot, or a past-day estimate's time). Replays read those revisions, never a time filter, so later
-  edits never alter past issues; an issue made before outage pinning replays with the records known at its
-  cutoff.
+- Live forecasts (`origin='live'`) are immutable. [Past-day estimates](retrospective-values.md)
+  (`origin='retrospective'`) can be replaced atomically when plant records change.
+- Both pin facts, capacity, weather digests, dated facts (`facts_sha256` changes with in-service panel
+  capacity or `method_cap_mw`), canonical dated layout
+  (`layout_sha256`, checked on replay when present) and outage revisions known at the meter cutoff
+  (live slot or estimate request time). A station count change alone adds no dated fact. Replays read
+  pinned outage revisions or, for older issues without pins, the records known at the cutoff.
 - Every check, retry and reclaim reads the same outage revisions: claims and outage writers lock the plant row
   (`lock_incident_plant`) so no revision stamped by the slot appears after the first claim. A capacity save
   takes the same lock, as it is checked against partial outages. A writer that skips that lock breaks this.

@@ -1001,3 +1001,52 @@ def test_free_access_uses_free_weather_for_proposal_and_reconciliation(
     assert proposed_facts(plant, QUIET_NOW.date()).source_run_id == free.pk
     assert not _run_phase("reconcile", QUIET_NOW).error
     assert PlantMethodFacts.objects.get(plant=plant).source_run_id == free.pk
+
+
+@pytest.mark.parametrize("queued", [False, True])
+@pytest.mark.django_db(transaction=True, databases="__all__")
+def test_reconciliation_has_constant_cost_with_saved_or_queued_estimates(
+    monkeypatch: pytest.MonkeyPatch, queued: bool
+) -> None:
+    from pyracast.method_forecasts.models import RetrospectiveRequest
+    from tests.support.budgets import captured_statements
+    from tests.support.method_issues import count_stations
+    from tests.support.retrospective import NOW, held_issue
+
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    total = 0
+
+    def seed(count: int) -> None:
+        nonlocal total
+        for _ in range(count):
+            total += 1
+            _, admin, _, region, plant = _make_site(label=f"saved-{total}")
+            facts = PlantMethodFacts.objects.create(
+                plant=plant,
+                revision=1,
+                altitude_m=900,
+                latitude=region.latitude,
+                longitude=region.longitude,
+                recorded_at=NOW,
+                actor=admin,
+                reason="Meter start",
+                history_from=START,
+            )
+            held_issue(facts, inputs={"as_of": NOW.isoformat()})
+            if queued:
+                count_stations(plant, admin, QUIET_NOW)
+        if queued:
+            for _ in range(count):
+                _run_phase("reconcile", QUIET_NOW)
+            assert RetrospectiveRequest.objects.filter(status="open").count() == total
+
+    def run() -> None:
+        with captured_statements() as statements:
+            _run_phase("reconcile", QUIET_NOW)
+        if queued:
+            assert not any("FOR UPDATE" in sql and "retrospective" in sql for sql in statements)
+        else:
+            assert not RetrospectiveRequest.objects.exists()
+
+    assert_scale_invariant(seed, run, small=2, large=20)

@@ -45,7 +45,15 @@ from tests.support.method_issues import (
     pending_slot,
 )
 from tests.support.plant_operations import set_plant_mounting
-from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
+from tests.support.retrospective import (
+    DAY,
+    NOW,
+    SLOT,
+    TIMES,
+    held_inputs,
+    held_issue,
+    retrospective_plant,
+)
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import sibling_plant
 from tests.support.workspaces import verified_account
@@ -71,6 +79,15 @@ REASONS = {
     "unsupported_site_equipment": (
         "Storage or other generation on site not supported",
         "Sahada depolama veya başka üretim desteklenmiyor",
+    ),
+    "delivery_protected": (
+        "Used by a forecast email",
+        "Tahmin e-postas\u0131nda kullan\u0131l\u0131yor",
+    ),
+    "superseded_inputs": ("Plant records changed", "Santral kay\u0131tlar\u0131 değişti"),
+    "invalid_evidence": (
+        "Stored outage records invalid",
+        "Kay\u0131tl\u0131 kesinti verisi geçersiz",
     ),
     "method_error": ("Calculation error", "Hesaplama hatas\u0131"),
     "attempts_exhausted": ("Failed after 3 tries", "3 denemede hesaplanamad\u0131"),
@@ -643,7 +660,7 @@ def test_results_are_ordered_by_newest_day_and_latest_reference_time(
     system, plant, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
     fragment = progress_url(system.region.pk)
-    held_issue(facts, inputs={"energy_mwh": 86243.125})
+    held_issue(facts, inputs={**held_inputs(), "energy_mwh": 86243.125})
     clocks = ("08:50", "09:50", "10:50")
     first = DAY - timedelta(days=14)
     request = RetrospectiveRequest.objects.create(
@@ -1254,3 +1271,89 @@ def test_full_results_limit_the_read_to_fifty_rows(monkeypatch: pytest.MonkeyPat
         if 'FROM "method_forecasts_retrospectiveunit"' in row["sql"]
     ]
     assert any("LIMIT 50" in sql for sql in unit_reads), unit_reads
+
+
+def test_stale_estimates_keep_the_form_open_and_count_as_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.method_issues import count_stations
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    one_day(plant)
+    hold_first_day(facts, TIMES[0])
+    count_stations(plant, system.admin, NOW)
+    client, _ = verified_admin()
+    url = page_url(system.region.pk)
+    assert "Start calculation" in client.get(url).content.decode()
+    preview = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
+    values = body(FIRST, FIRST, facts=facts)
+    assert "To calculate: 1" in client.get(preview, values).content.decode()
+    assert client.post(url, values).status_code == 302
+    assert RetrospectiveUnit.objects.get().status == "pending"
+
+
+def test_automatic_replacements_have_their_own_counts_and_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.orchestration.reconcile import reconcile
+    from tests.support.method_issues import count_stations
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    held_issue(facts)
+    count_stations(plant, system.admin, NOW)
+    CollectionJob.objects.update(status="succeeded")
+    reconcile(NOW)
+    assert RetrospectiveRequest.objects.count() == 1
+    request = RetrospectiveRequest.objects.get()
+    finish(request, "replaced")
+    client, _ = verified_admin()
+    for language, origin, summary, state in (
+        ("en", "Started automatically", "Replaced 1", "Replaced"),
+        ("tr", "Otomatik başlat\u0131ld\u0131", "Yenilenen 1", "Yenilendi"),
+    ):
+        for url in (page_url(plant.region_id), progress_url(plant.region_id)):
+            html = client.get(url, {"all": 1}, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+            assert origin in html
+            assert summary in html
+            if url == page_url(plant.region_id):
+                assert f"{state}</span>" in html
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_invalid_outages_never_announce_a_saved_selection(
+    monkeypatch: pytest.MonkeyPatch, live: bool
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.plants.models import MethodIssue
+    from tests.support.incident_calibration import incident
+    from tests.support.method_issues import VERSION
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    held_issue(facts)
+    if live:
+        slot = SLOT - timedelta(days=1)
+        MethodIssue.objects.create(
+            plant=plant,
+            configuration=plant.current_configuration,
+            capacity=capacity_of(plant),
+            facts=facts,
+            slot_at=slot,
+            reference_at=slot,
+            issued_at=slot,
+            target_date=DAY - timedelta(days=1),
+            cutoff_at=slot + timedelta(hours=23),
+            mode="paid",
+            version=VERSION,
+            status="too_few_members",
+        )
+    row = incident(system, plant, SLOT, None)
+    IncidentRevision.objects.create(incident=row, revision=2, snapshot={}, actor=system.member)
+    client, _ = verified_admin()
+    url = page_url(plant.region_id)
+    response = client.post(url, body(DAY - timedelta(days=int(live)), DAY, facts=facts))
+    request = RetrospectiveRequest.objects.get()
+    assert response["Location"] == f"{url}?request={request.pk}"
+    html = client.get(response["Location"]).content.decode()
+    assert "The selected results are already saved." not in html
+    assert "Stored outage records invalid" in html
+    assert request.units.filter(outcome="already_there").count() == int(live)
