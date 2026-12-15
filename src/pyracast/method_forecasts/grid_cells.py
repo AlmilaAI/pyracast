@@ -11,6 +11,7 @@ from django.db.models.functions import ExtractHour
 from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext as _
 
+from pyracast.accounts.anonymization import is_erased
 from pyracast.accounts.authorization import Platform, WorkspaceAccess, lock_platform_operator
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.hosted_weather.contracts import VALUE_ARRAYS
@@ -222,7 +223,7 @@ def _item(change: WeatherGridChange) -> GridChangeItem:
         disposition = GridReviewState(
             review.reason,
             str(WeatherGridDispositionReason(review.reason).label),
-            review.actor.username if review.actor.is_active else _("Support"),
+            _("Support") if is_erased(review.actor) else review.actor.username,
             review.reviewed_at,
         )
     return GridChangeItem(

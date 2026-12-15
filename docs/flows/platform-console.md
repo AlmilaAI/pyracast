@@ -21,11 +21,13 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 
 ## Weather grid review
 - Operations links to `/admin/weather-grid/` even when all changes have been reviewed. Counts distinguish
-  occurrences from distinct series. The detail page compares the two stored versions. Its plant links
-  show current matches at the rounded request point, which cannot establish past use.
+  occurrences from distinct series. The detail page compares the two stored versions. For a fixed lead,
+  the first hour starts the stored window. The model run time is unknown. Plant links show current
+  matches at the rounded request point, which cannot establish past use.
 - Each occurrence stays open until a platform administrator records a reason against that exact pair.
-  The disposition, actor and time are permanent. During a support visit all sessions of that operator
-  lose read and write access to these pages.
+  The disposition, actor and time are permanent. Deactivating a reviewer keeps their username visible.
+  Erasing the account changes the displayed name to “Support”. During a support visit all sessions of
+  that operator lose read and write access to these pages.
 - Run `pyracast inspect_weather_grid_changes --json` to inspect retained transitions without making
   requests. Date filters apply to the later initialisation in UTC. Current neighbours can differ from
   recorded pairs after a late insert. The archive cannot establish upstream reconstruction.

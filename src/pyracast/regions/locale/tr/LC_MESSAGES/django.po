@@ -1530,6 +1530,9 @@ msgstr "İlk gün"
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
 
+msgid "First hour"
+msgstr "İlk saat"
+
 msgid "Fixed"
 msgstr "Sabit"
 
@@ -3693,9 +3696,6 @@ msgstr "Dönüş sınırı (°)"
 
 msgid "Row"
 msgstr "Satır"
-
-msgid "Run time"
-msgstr "Yayın zamanı"
 
 msgid "Running"
 msgstr "Çalışıyor"

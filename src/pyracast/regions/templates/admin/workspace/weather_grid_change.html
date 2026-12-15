@@ -24,7 +24,7 @@
         <dl class="facts">
           <div><dt>{% translate "Returned cell" %}</dt><dd>{{ run.cell_latitude|unlocalize }}, {{ run.cell_longitude|unlocalize }}</dd></div>
           <div><dt>{% translate "Reported height" %}</dt><dd>{{ run.elevation_m|unlocalize }} m</dd></div>
-          <div><dt>{% translate "Run time" %}</dt><dd>{{ run.first_hour|date:"j M Y, H:i" }} UTC</dd></div>
+          <div><dt>{% translate "First hour" %}</dt><dd>{{ run.first_hour|date:"j M Y, H:i" }} UTC</dd></div>
           <div><dt>{% translate "Version" %}</dt><dd>{{ run.version }}</dd></div>
           <div class="facts-wide"><dt>{% translate "Fetched" %}</dt><dd>{{ run.fetched_at|date:"j M Y, H:i:s" }} UTC</dd></div>
           <div class="facts-wide"><dt>{% translate "Received" %}</dt><dd>{% if run.legacy %}{% translate "Legacy (before receipt tracking)" %}{% else %}{{ run.received_at|date:"j M Y, H:i:s" }} UTC{% endif %}</dd></div>

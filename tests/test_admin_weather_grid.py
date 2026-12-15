@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from pyracast.accounts.models import Membership, UserLanguagePreference
 from pyracast.accounts.sessions import idle_seconds
 from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
 from pyracast.hosted_weather.plan import DAY
+from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts import grid_cells
 from pyracast.method_forecasts.grid_cells import (
     GridChangeSummary,
@@ -22,6 +24,7 @@ from pyracast.method_forecasts.grid_cells import (
     grid_review_summary,
     list_grid_changes,
 )
+from pyracast.openmeteo.series import HourWindow
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
@@ -33,7 +36,16 @@ from tests.support.domain import make_system
 from tests.support.method_issues import neutral_plant
 from tests.support.support_visits import operator_in_visit
 from tests.support.trash_operations import sibling_plant
-from tests.support.weather_acquisitions import AT, LATER, START, grid_change, grid_run
+from tests.support.weather_acquisitions import (
+    AT,
+    FIXED,
+    LATER,
+    POINT,
+    START,
+    grid_change,
+    grid_run,
+    series,
+)
 from tests.support.weather_loads import history_load
 
 pytestmark = pytest.mark.django_db(transaction=True, databases="__all__")
@@ -149,6 +161,28 @@ def test_unpublished_evidence_and_disposition_are_bilingual(
     assert operator.username in page
     assert reviewed in page
     assert 'name="reason"' not in page
+
+
+@pytest.mark.parametrize(("language", "label"), [("en", "First hour"), ("tr", "\u0130lk saat")])
+def test_fixed_lead_observations_show_the_first_hour(language: str, label: str) -> None:
+    later = replace(FIXED, window=HourWindow(START, START + DAY))
+    assert store_series(FIXED, series(FIXED, AT), POINT) == "stored"
+    assert store_series(later, series(later, LATER, "elevation"), POINT) == "stored"
+    client, operator = verified_admin()
+    UserLanguagePreference.objects.create(user=operator, language=language)
+    change = WeatherGridChange.objects.get()
+    page = client.get(f"{INDEX}{change.pk}/").content.decode()
+    assert page.count(f"<dt>{label}</dt>") == 2
+
+
+def test_deactivating_a_grid_reviewer_keeps_their_name_on_the_review() -> None:
+    change = grid_change()
+    url = f"{INDEX}{change.pk}/"
+    reviewer, actor = verified_admin()
+    assert reviewer.post(url, _post(change)).status_code == 302
+    User.objects.filter(pk=actor.pk).update(is_active=False)
+    reader, _ = verified_admin()
+    assert f"<dd>{actor.username}</dd>" in reader.get(url).content.decode()
 
 
 def test_disposition_lifecycle_replay_revoked_authority_expired_session_and_roles() -> None:
