@@ -1888,7 +1888,7 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
     assert len(weather.requests) == 3
 
 
-def test_mature_miss_is_rechecked_even_after_production_coverage_ages_out(
+def test_mature_miss_is_rechecked_even_after_the_private_history_start_changes(
     weather: WeatherScenario,
 ) -> None:
     weather.clock.now = datetime(2027, 3, 20, 8, tzinfo=UTC)
@@ -1906,6 +1906,20 @@ def test_mature_miss_is_rechecked_even_after_production_coverage_ages_out(
 
     weather.clock.now = observed + RECHECK_INTERVAL
     _hold_new_eligible_runs(weather, plant, first, observed.date())
+    unchanged = _quote(plant, weather.clock.now)
+    assert unchanged.first_day == first
+    assert _quote_has(unchanged, missing)
+    from pyracast.method_forecasts.operator import store_facts
+
+    store_facts(
+        weather.admin,
+        plant,
+        1000,
+        first + 3 * DAY,
+        "Corrected meter history",
+        expected_revision=1,
+        region_revision=plant.region.revision,
+    )
     quote = _quote(plant, weather.clock.now)
     assert quote.first_day is not None
     assert quote.first_day > first + 2 * DAY
