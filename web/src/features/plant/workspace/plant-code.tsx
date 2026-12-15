@@ -139,9 +139,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
               : IDLE;
     if (data && mode !== effectiveMode) setMode(effectiveMode);
 
-    const stateKey = data
-        ? `${data.version}:${data.proposal.state === "accepted" && data.proposal.awaits_approval}`
-        : undefined;
+    const stateKey = data?.version;
     const revision =
         data?.connection.state === "connected"
             ? data.connection.revision
@@ -292,13 +290,15 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                     }}
                 >
                     <fieldset disabled={submitting}>
-                        <EicField
-                            key={initial}
-                            name="code"
-                            initial={initial}
-                            required
-                            inputRef={cancelable ? codeInputRef : undefined}
-                        />
+                        <div className={styles.codeField}>
+                            <EicField
+                                key={initial}
+                                name="code"
+                                initial={initial}
+                                required
+                                inputRef={cancelable ? codeInputRef : undefined}
+                            />
+                        </div>
                         <div className="form-footer">
                             <button className="button" type="submit">
                                 {submitting

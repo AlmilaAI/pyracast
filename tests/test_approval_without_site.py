@@ -84,7 +84,7 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
     assert configuration.binding_id is None
     events = AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED)
     mail = OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED)
-    assert events.get().details == {"binding_id": None}
+    assert events.get().details == {"binding_id": None, "market_code": None}
     assert list(mail.values_list("recipient", flat=True)) == [site_free.member.email]
     assert not CollectionJob.objects.exists()
     assert not any(

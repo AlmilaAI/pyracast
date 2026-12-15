@@ -445,7 +445,7 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
                 system.binding.pk,
                 NOW,
                 seen=seen,
-                verified_market_code=True,
+                verified_market_code=False,
             )
         assert raised.value.message == DECLARATION_CHANGED
         previous_hash = changed_hash
@@ -470,7 +470,7 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
             system.binding.pk,
             NOW,
             seen=seen,
-            verified_market_code=True,
+            verified_market_code=False,
         )
     assert raised.value.message == DECLARATION_CHANGED
 
@@ -508,13 +508,22 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
     )
     assert back.status_code == 200, back.content
     assert declaration_fingerprint(system.region.pk) == mid_seen.declaration
+    from pyracast.plants.models import PlantRegimeEvidence
+
+    PlantRegimeEvidence.objects.create(
+        plant=plant,
+        checked_by=system.admin,
+        checked_at=NOW,
+        kind="epdk_licence",
+        reference="Regime",
+    )
     approval = approve_region(
         system.admin,
         system.region.pk,
         system.binding.pk,
         NOW,
         seen=mid_seen,
-        verified_market_code=True,
+        verified_market_code=False,
     )
     assert approval.changed is True
 
@@ -560,7 +569,7 @@ def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
                 system.binding.pk,
                 NOW,
                 seen=seen,
-                verified_market_code=True,
+                verified_market_code=False,
             )
         except ConflictError as error:
             return error

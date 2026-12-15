@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
+from pyracast.db import read_snapshot
 from pyracast.epias import EpiasPlant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
@@ -387,8 +389,14 @@ def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
     def edited_after_the_read(region_id: int) -> Any:
         rows = read(region_id)
         for capacity in edits:
-            customer_edit(
-                system, plant, measurement_basis="ac_generation", inverter_capacity_mw=capacity
+            _commit_separately(
+                partial(
+                    customer_edit,
+                    system,
+                    plant,
+                    measurement_basis="ac_generation",
+                    inverter_capacity_mw=capacity,
+                )
             )
         return rows
 
@@ -465,11 +473,11 @@ def test_a_review_page_whose_location_moved_to_the_trash_before_it_rendered_is_n
     system, _, _ = edited_while_approved_then_back_in_review()
     client, _ = verified_admin()
 
-    def trashed_after_the_page_loaded(region_id: int) -> Any:
+    def trashed_before_snapshot() -> Any:
         trash(system.region)
-        return approval.declarations(region_id)
+        return read_snapshot()
 
-    monkeypatch.setattr(plant_review, "declarations", trashed_after_the_page_loaded)
+    monkeypatch.setattr(plant_review, "read_snapshot", trashed_before_snapshot)
 
     assert client.get(plant_url(system.region)).status_code == 404
 
@@ -499,7 +507,9 @@ def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_
 
     def renamed_after_the_read(region_id: int) -> Any:
         rows = approval.declarations(region_id)
-        customer_edit(system, plant, name="Renamed array", inverter_capacity_mw=150)
+        _commit_separately(
+            lambda: customer_edit(system, plant, name="Renamed array", inverter_capacity_mw=150)
+        )
         return rows
 
     monkeypatch.setattr(plant_review, "declarations", renamed_after_the_read)
@@ -868,3 +878,27 @@ def test_review_page_reads_declaration_and_market_identity_from_one_snapshot(
     assert "Second name" in refused.content.decode()
     assert "Third name" not in refused.content.decode()
     assert actions_of(refused) != original
+
+
+def test_a_changed_connected_meter_refuses_reapproval_and_refreshes_the_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, admin = _market_review(False)
+    approve_region(system.admin, plant.region_id, None, NOW, verified_market_code=None)
+    plant.refresh_from_db()
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(71, None, "40W0000000000014"))
+    assert decide_review(system.admin, plant.region_id, "suspend", reason="Check")
+    url = plant_url(system.region)
+    seen = form_fields(admin.get(url).content, "approve")
+    EpiasConnection.objects.filter(pk=link.pk).update(settlement_plant_id=89)
+    refused = admin.post(url, {**seen, "action": "approve"})
+    assert refused.status_code == 400
+    assert status_of(system.region) == RegionStatus.SUSPENDED
+    assert "Settlement · 89" in refused.content.decode()
+    current = form_fields(refused.content, "approve")
+    assert current != seen
+    assert admin.post(url, {**current, "action": "approve"}).status_code == 302
+    event = AuditEvent.objects.filter(
+        region=system.region, action=AuditAction.REGION_APPROVED
+    ).latest("pk")
+    assert event.details["market_code"]["settlement_id"] == 89

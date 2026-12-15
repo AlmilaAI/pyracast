@@ -508,9 +508,18 @@ def verification_is_current(
 
 
 def proposed_settlement_id(
-    connection: EpiasConnection | None, eic: str, settlement_id: int | None
+    connection: EpiasConnection | None, eic: str, provider_plant_id: int, settlement_id: int | None
 ) -> int | None:
-    if connection is not None and connection.eic == eic and settlement_id is None:
+    if (
+        connection is not None
+        and connection.eic == eic
+        and settlement_id is None
+        and (
+            connection.provider_plant_id == provider_plant_id
+            or connection.enabled
+            or is_operator_hold(connection)
+        )
+    ):
         return connection.settlement_plant_id
     return settlement_id
 
@@ -522,7 +531,9 @@ def plan_connection_write(
     replace: bool,
 ) -> ConnectionWrite:
     """Decides what a connection write will do without writing; read under the code lock."""
-    settlement_id = proposed_settlement_id(connection, meter.eic, meter.settlement_plant_id)
+    settlement_id = proposed_settlement_id(
+        connection, meter.eic, meter.provider_plant_id, meter.settlement_plant_id
+    )
     if connection is not None and connection.enabled:
         same_meter = (connection.eic, connection.provider_plant_id) == (
             meter.eic,

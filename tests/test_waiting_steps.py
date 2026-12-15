@@ -226,7 +226,11 @@ def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
 
     def match() -> None:
         PlantCodeProposal.objects.filter(pk=lookup.pk).update(
-            outcome=LookupOutcome.MATCHED, provider_plant_id=7, epias_name="Solar plant"
+            outcome=LookupOutcome.MATCHED,
+            provider_plant_id=7,
+            epias_name="Solar plant",
+            offer_realtime_id=7,
+            offer_registered_name="Solar plant",
         )
 
     return match
@@ -678,6 +682,8 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=71,
         epias_name="Alpha Solar",
+        offer_realtime_id=71,
+        offer_registered_name="Alpha Solar",
     )
 
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(NOW).get(waiting.region_id, ())
@@ -693,6 +699,8 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=71,
         epias_name="Alpha Solar",
+        offer_realtime_id=71,
+        offer_registered_name="Alpha Solar",
     )
     assert listed_regions() == []
     assert waiting_count() == 0
@@ -742,6 +750,8 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=182,
         epias_name="Beta Solar",
+        offer_realtime_id=182,
+        offer_registered_name="Beta Solar",
         manual_only=True,
     )
     assert listed_regions() == [waiting.region_id]
@@ -760,6 +770,11 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=93,
         epias_name="Gamma Solar",
+        offer_realtime_id=93,
+        offer_registered_name="Gamma Solar",
+        accepted_eic=code_c,
+        accepted_realtime_id=93,
+        accepted_registered_name="Gamma Solar",
         accepted_by=system.member,
         accepted_at=NOW,
         accepted_origin="workspace",
@@ -783,6 +798,8 @@ def _matched_code(plant: Plant) -> PlantCodeProposal:
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=71,
         epias_name="Alpha Solar",
+        offer_realtime_id=71,
+        offer_registered_name="Alpha Solar",
     )
 
 

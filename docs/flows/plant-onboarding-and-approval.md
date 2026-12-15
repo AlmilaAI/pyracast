@@ -33,9 +33,11 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   withdraw a code before or after approval. Cancelling a correction keeps the proposal and any confirmation.
   After approval the dispatcher attempts connection while the confirmed local evidence still matches.
   An existing connection continues until a switch succeeds.
-- Approval activates exactly the technical declaration and licence-and-sales declaration (including consumption
-  sites) the operator saw; a change since the page opened refuses it. Approval leaves open EIC proposals
-  untouched.
+- One snapshot supplies the review page, declarations (including consumption sites) and market identity.
+  Approval rechecks them under lock, with or without a site. A change refuses the submission and presents
+  the current evidence for review. The approval event records that market identity or its absence.
+- A live connection takes precedence. A separate pending replacement remains outside that approval.
+  Approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first
   approval an unrestricted local match also qualifies, even before confirmation or while another plant
   holds the code. A reservation alone never qualifies.

@@ -6,7 +6,7 @@ from django.utils import timezone
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import BACK_OFF, isolate
 from pyracast.metering.models import EpiasConnection
-from pyracast.metering.plant_code_models import PlantCodeProposal
+from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
 from pyracast.metering.plant_codes import connect_accepted_proposal
 from pyracast.plants.models import active_plant
 from pyracast.regions.models import approved_at_current_revision
@@ -30,6 +30,10 @@ def reconcile_production() -> list[int]:
             active_plant("plant__"),
             approved_at_current_revision("plant__region__"),
             accepted_at__isnull=False,
+            outcome=LookupOutcome.MATCHED,
+            manual_only=False,
+            operator_verified=False,
+            manual_error="",
             plant__current_configuration__region_revision=F("plant__region__approved_revision"),
             verification__isnull=True,
             available_at__lte=now,

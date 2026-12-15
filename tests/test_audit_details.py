@@ -65,9 +65,9 @@ def test_trail_rows_are_written_only_by_their_trail_writer(model: str, writer: s
     "details",
     [
         {},
-        {"binding_id": 1, "note": "unexpected"},
-        {"binding_id": True},
-        {"binding_id": "1"},
+        {"binding_id": 1, "market_code": None, "note": "unexpected"},
+        {"binding_id": True, "market_code": None},
+        {"binding_id": "1", "market_code": None},
     ],
     ids=["missing_key", "undeclared_key", "flag_for_identifier", "text_for_identifier"],
 )
@@ -163,7 +163,8 @@ def test_binding_validation_and_approval_events_name_their_binding() -> None:
         AuditAction.REGION_APPROVED,
     ):
         assert AuditEvent.objects.get(region=system.region, action=action).details == {
-            "binding_id": system.binding.pk
+            "binding_id": system.binding.pk,
+            **({"market_code": None} if action == AuditAction.REGION_APPROVED else {}),
         }
     assert AuditEvent.objects.get(action=AuditAction.PROVIDER_ACCOUNT_CREATED).details == {}
 
@@ -260,3 +261,27 @@ def test_market_approval_audits_only_complete_market_identities() -> None:
     ):
         with pytest.raises(ValueError, match="market_code"):
             record(invalid)
+
+
+def test_reviewed_code_requires_one_source_and_an_object_in_the_audit() -> None:
+    from pyracast.plants.approval import ReviewedMarketCode
+
+    with pytest.raises(ValueError, match="Invalid reviewed market identity"):
+        ReviewedMarketCode(
+            "connection",
+            "40W0000000000014",
+            71,
+            None,
+            "Plant",
+            connection_revision=1,
+            proposal_id=2,
+        )
+    system = make_system()
+    with pytest.raises(ValueError, match="market_code"):
+        record_audit(
+            AuditAction.REGION_APPROVED,
+            actor=system.admin,
+            region=system.region,
+            revision=1,
+            details={"binding_id": None, "market_code": True},
+        )

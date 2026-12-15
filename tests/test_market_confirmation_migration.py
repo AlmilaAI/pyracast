@@ -189,3 +189,47 @@ def test_migration_validates_open_acceptances_and_preserves_history(
     connected = reconcile_production()
     assert saved["direct"][0] in connected
     assert saved["restored"][0] in connected
+
+
+def test_migration_rejects_restricted_and_unmatched_acceptances(
+    monkeypatch: pytest.MonkeyPatch, leaf: None
+) -> None:
+    cases = ("manual", "platform", "stopped", "changed", "unnamed", "failed", "new")
+    fixtures = {label: make_plant(monkeypatch, label=label) for label in cases}
+    proposals = historical_rows(migrate_schema(PREVIOUS), PlantCodeProposal)
+    for label, (system, plant) in fixtures.items():
+        if label == "new":
+            proposals.create(plant_id=plant.pk, eic=CODE, available_at=NOW)
+            continue
+        if label in ("stopped", "changed"):
+            EpiasConnection.objects.create(
+                plant=plant,
+                eic=CODE if label == "stopped" else "40W000000000123R",
+                name="Solar",
+                provider_plant_id=71,
+                enabled=False,
+                reconnect_required=True,
+                disconnect_cause="operator" if label == "stopped" else "bin",
+                connected_by=system.admin,
+            )
+        row = proposals.create(
+            plant_id=plant.pk,
+            eic="40W000000000123R" if label == "changed" else CODE,
+            outcome="failed" if label == "failed" else "matched",
+            provider_plant_id=72,
+            epias_name=" " if label == "unnamed" else "Solar",
+            available_at=NOW,
+            manual_only=label == "manual",
+        )
+        proposals.filter(pk=row.pk).update(
+            accepted_by_id=system.member.pk,
+            accepted_origin="platform" if label == "platform" else "workspace",
+            accepted_at=NOW,
+            accepted_version=_original_receipt(row, {"state": "none"}),
+        )
+    forward()
+    assert PlantCodeProposal.objects.open().count() == len(cases)
+    assert not PlantCodeProposal.objects.filter(accepted_at__isnull=False).exists()
+    assert set(
+        PlantCodeProposal.objects.filter(offer_realtime_id=72).values_list("plant_id", flat=True)
+    ) == {fixtures[label][1].pk for label in ("manual", "platform", "stopped", "changed")}

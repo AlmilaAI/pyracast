@@ -10,7 +10,11 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   workspace holds the location. Lifting a database restore's hold moves a purge date due within a week to a
   week later and sends the warning again ([backups](host-supervision-and-alerting.md#backups)). It revives no stale work: email restarts from the restore, the Solcast site is validated again,
   and a reserved code is proposed again. Only the first lookup can carry the earlier acceptance, and only
-  for a matching identity. A later match requires fresh confirmation ([epias-collection](epias-collection.md)).
+  from the connected proposal for that plant and reserved revision. Its code, real-time ID, registered
+  name and known settlement IDs must agree with the match. Earlier connected rows supply their recorded
+  identity directly. Newer rows must also agree with the frozen offer and acceptance. Restore keeps the
+  person, origin and time without creating a replay receipt. A later match requires fresh confirmation
+  ([epias-collection](epias-collection.md)).
 - A restored reservation stays private and inactive during revalidation and corrections. Trying another
   code keeps the reservation until activation, withdrawal of the open proposal, or purge.
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to

@@ -139,6 +139,8 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=10001,
         epias_name="Verified Solar Plant",
+        offer_realtime_id=10001,
+        offer_registered_name="Verified Solar Plant",
         available_at=NOW,
     )
     client, _ = verified_admin()

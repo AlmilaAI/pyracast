@@ -252,7 +252,7 @@
         "title": "EIC code",
         "loading": "Loading EIC code…",
         "registeredPlant": "Registered plant: {plant}",
-        "connectRefused": "The new code was not connected.",
+        "connectRefused": "The code was not confirmed.",
         "firstFound": "Registered plant found: {plant}.",
         "currentPlant": "Current plant: {plant}",
         "newPlant": "New plant: {plant}",

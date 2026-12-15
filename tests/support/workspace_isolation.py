@@ -56,7 +56,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
-from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -94,7 +94,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import change_production
 from pyracast.plants.regime import latest_regime, regime_rows
-from pyracast.platform_admin.plant_review import _has_verified_market_code
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from pyracast.trash import restore_region, trash_region
@@ -2251,6 +2250,15 @@ class Market:
         assert account.work_id is not None
         assert account.lease_token is not None
         retry = False
+        if account.kind == "refresh_settlement_directory":
+            from pyracast.metering.scheduler import due_settlement_connections
+            from pyracast.metering.settlement_directory import BATCH_SIZE
+
+            batch = due_settlement_connections(now, BATCH_SIZE)
+            assert batch[0].pk == account.work_id
+            shared = Attempt(endpoint, identity, period, retry, now, answer.status_code)
+            self.calls.extend((row.plant_id, shared) for row in batch)
+            return answer
         if account.kind == "look_up_eic":
             proposal = PlantCodeProposal.objects.get(pk=account.work_id)
             plant_id = proposal.plant_id
@@ -2392,7 +2400,7 @@ class Applicant:
             self.plant.region_id,
             None,
             timezone.now(),
-            verified_market_code=_has_verified_market_code(self.plant),
+            verified_market_code=reviewed_market_code(self.plant),
         )
         self.plant.refresh_from_db()
 
@@ -2664,6 +2672,12 @@ class Comparison:
                     if day[kind]:
                         configuration = day[kind]["configuration"]
                         configuration["id"] = self.rank(PlantConfiguration, configuration["id"])
+        if (
+            model is AuditEvent
+            and (market := row["details"].get("market_code"))
+            and "proposal_id" in market
+        ):
+            market["proposal_id"] = self.rank(PlantCodeProposal, market["proposal_id"])
         if model is PlantEvent:
             details = row["details"]
             for key, target in (

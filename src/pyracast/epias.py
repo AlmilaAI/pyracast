@@ -808,10 +808,13 @@ class EpiasClient:
             for item in items:
                 row = _object(item)
                 eic = row.get("eic")
+                name = row.get("name")
                 plant = EpiasPlant(
                     _integer(row.get("id")),
                     _text(eic) if eic is not None else None,
-                    _text(row.get("name")),
+                    name
+                    if call == EpiasCall.REALTIME_DIRECTORY and isinstance(name, str)
+                    else _text(name),
                     _text(row.get("shortName")),
                 )
                 if plant.id == 0 or plant.id in ids:

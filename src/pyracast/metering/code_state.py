@@ -14,6 +14,7 @@ from pyracast.metering.plant_code_models import (
     LookupOutcome,
     PlantCodeProposal,
 )
+from pyracast.plants.approval import ReviewedMarketCode
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
@@ -266,6 +267,21 @@ def _is_approved(plant: Plant) -> bool:
     return configuration is not None and configuration_is_current(configuration)
 
 
+def intact_identity(proposal: PlantCodeProposal) -> bool:
+    if (
+        proposal.offer_realtime_id != proposal.provider_plant_id
+        or proposal.offer_registered_name != proposal.epias_name
+        or proposal.offer_settlement_id != proposal.settlement_plant_id
+    ):
+        return False
+    return proposal.accepted_at is None or (
+        proposal.accepted_eic == proposal.eic
+        and proposal.accepted_realtime_id == proposal.provider_plant_id
+        and proposal.accepted_registered_name == proposal.epias_name
+        and proposal.accepted_settlement_id in (None, proposal.settlement_plant_id)
+    )
+
+
 def _proposal_state(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -333,7 +349,14 @@ def _proposal_state(
             review_reason="failed",
             manual_only=proposal.manual_only,
         )
-    if proposal.outcome != LookupOutcome.MATCHED or proposal.provider_plant_id is None:
+    if (
+        proposal.outcome != LookupOutcome.MATCHED
+        or proposal.provider_plant_id is None
+        or (
+            (proposal.offer_realtime_id is not None or proposal.epias_name.strip())
+            and not intact_identity(proposal)
+        )
+    ):
         return NeedsReviewProposal(
             id=proposal.pk,
             code=proposal.eic,
@@ -528,45 +551,83 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
 class CodeReview:
     state: PlantCodeState
     connection: EpiasConnection | None
+    proposal: PlantCodeProposal | None
 
 
 def _load_connection_and_proposal(
-    plant: Plant,
+    plant: Plant, *, lock: bool = False
 ) -> tuple[EpiasConnection | None, PlantCodeProposal | None]:
-    connection = EpiasConnection.objects.filter(plant=plant).first()
+    connections = EpiasConnection.objects.filter(plant=plant)
+    proposals = PlantCodeProposal.objects.open().select_related("verification").filter(plant=plant)
+    if lock:
+        connections = connections.select_for_update()
+        proposals = proposals.select_for_update(of=("self",))
+    connection = connections.first()
     if connection is not None:
         connection.plant = plant
-    proposal = (
-        PlantCodeProposal.objects.open().select_related("verification").filter(plant=plant).first()
-    )
-    return connection, proposal
+    return connection, proposals.first()
 
 
-def _code_state(
-    plant: Plant,
-    connection: EpiasConnection | None,
-    proposal: PlantCodeProposal | None,
-    *,
-    as_unaccepted: bool,
-) -> PlantCodeState:
-    conn_state = _connection_state(connection)
-    prop_state = _proposal_state(plant, connection, proposal, as_unaccepted=as_unaccepted)
-    return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
+def code_review(plant: Plant, *, lock: bool = False) -> CodeReview:
+    connection, proposal = _load_connection_and_proposal(plant, lock=lock)
+    live = _connection_state(connection)
+    offer = _proposal_state(plant, connection, proposal, as_unaccepted=False)
+    state = PlantCodeState(live, offer, _state_version(live, offer))
+    return CodeReview(state, connection, proposal)
 
 
-def code_review(plant: Plant) -> CodeReview:
-    connection, proposal = _load_connection_and_proposal(plant)
-    return CodeReview(_code_state(plant, connection, proposal, as_unaccepted=False), connection)
+def plant_code_state(plant: Plant) -> PlantCodeState:
+    return code_review(plant).state
 
 
-def plant_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
-    return _code_state(plant, *_load_connection_and_proposal(plant), as_unaccepted=as_unaccepted)
-
-
-def workspace_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
+def workspace_code_state(plant: Plant) -> PlantCodeState:
     connection, proposal = _load_connection_and_proposal(plant)
     visible = None if is_hidden_operator_check(connection, proposal) else proposal
-    return _code_state(plant, connection, visible, as_unaccepted=as_unaccepted)
+    live = _connection_state(connection)
+    offer = _proposal_state(plant, connection, visible, as_unaccepted=False)
+    payload = workspace_code_payload(live, offer)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return PlantCodeState(live, offer, hashlib.sha256(encoded).hexdigest())
+
+
+def reviewed_market_code_from_review(plant: Plant, review: CodeReview) -> ReviewedMarketCode | None:
+    live = review.state.connection
+    if isinstance(live, LiveConnection) and live.state == "connected":
+        if not live.registered_name.strip():
+            return None
+        return ReviewedMarketCode(
+            "connection",
+            live.code,
+            live.realtime_id,
+            live.settlement_id,
+            live.registered_name,
+            connection_revision=live.revision,
+        )
+    proposal = review.state.proposal
+    if plant.current_configuration_id is not None or not isinstance(
+        proposal, (FoundProposal, AcceptedProposal)
+    ):
+        return None
+    return ReviewedMarketCode(
+        "proposal",
+        proposal.code,
+        proposal.realtime_id,
+        proposal.settlement_id,
+        proposal.registered_name,
+        proposal_id=proposal.id,
+        proposal_state=proposal.state,
+        accepted_origin=review.proposal.accepted_origin if review.proposal else "",
+    )
+
+
+def reviewed_market_code(plant: Plant) -> ReviewedMarketCode | None:
+    return reviewed_market_code_from_review(plant, code_review(plant))
+
+
+def locked_reviewed_market_code(plant: Plant | None) -> ReviewedMarketCode | None:
+    if plant is None:
+        return None
+    return reviewed_market_code_from_review(plant, code_review(plant, lock=True))
 
 
 def batched_workspace_code_readiness(

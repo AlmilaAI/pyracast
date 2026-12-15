@@ -11,10 +11,10 @@ from django.utils.translation import ngettext
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.errors import MESSAGES, ErrorCode
+from pyracast.metering.code_state import reviewed_market_code_from_review
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasJobError,
-    PlantCodeProposal,
 )
 from pyracast.metering.operations import (
     RECHECK_BLOCKED_BY_PROPOSAL,
@@ -32,6 +32,7 @@ from pyracast.metering.plant_codes import (
     code_review,
 )
 from pyracast.metering.status import connection_reading_days
+from pyracast.plants.approval import ReviewedMarketCode
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.operations import configuration_is_current
@@ -57,6 +58,13 @@ class Recovery:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingReplacementSummary:
+    code: str
+    registered_name: str
+    state: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProductionReview:
     state: str
     version: str = ""
@@ -72,6 +80,8 @@ class ProductionReview:
     can_remove_held: bool = False
     held_code: str = ""
     connection: EpiasConnection | None = None
+    approval_market_code: ReviewedMarketCode | None = None
+    pending_replacement: PendingReplacementSummary | None = None
 
 
 def _imported_days(plant: Plant) -> int:
@@ -202,7 +212,9 @@ def _connect_proposal_option(
         "epias_connect_proposal",
         proposal_id=proposal.id,
         realtime_id=proposal.realtime_id,
-        settlement_id=proposed_settlement_id(connection, proposal.code, proposal.settlement_id),
+        settlement_id=proposed_settlement_id(
+            connection, proposal.code, cast(int, proposal.realtime_id), proposal.settlement_id
+        ),
         candidate_name=proposal.registered_name,
         directory="realtime",
         code=proposal.code,
@@ -348,11 +360,6 @@ def _needs_review(
     )
 
 
-def _open_proposal_origin(plant: Plant) -> tuple[str, str]:
-    row = PlantCodeProposal.objects.open().filter(plant=plant).values_list("eic", "origin").first()
-    return (row[0], row[1]) if row is not None else ("", "")
-
-
 def _production_summary(
     code_state: PlantCodeState,
     proposal_part: ProductionReview | None,
@@ -362,6 +369,20 @@ def _production_summary(
     shows_connection_status: bool,
 ) -> ProductionReview:
     if proposal_part is not None:
+        live = code_state.connection
+        if (
+            isinstance(live, LiveConnection)
+            and live.state == "connected"
+            and proposal_part.eic != live.code
+        ):
+            pending = PendingReplacementSummary(
+                proposal_part.eic,
+                getattr(code_state.proposal, "registered_name", ""),
+                proposal_part.state,
+            )
+            proposal_part = replace(
+                proposal_part, state=_("Connected"), eic=live.code, pending_replacement=pending
+            )
         return replace(
             proposal_part,
             detail=detail,
@@ -425,8 +446,12 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
                     for entry in live.settlement_candidates
                 )
             if approved:
-                open_eic, open_origin = _open_proposal_origin(plant)
-                if open_eic and open_eic != live.code and open_origin != ActingRole.PLATFORM:
+                other = reviewed.proposal
+                if (
+                    other is not None
+                    and other.eic != live.code
+                    and other.origin != ActingRole.PLATFORM
+                ):
                     recheck_blocked_message = str(RECHECK_BLOCKED_BY_PROPOSAL)
                 elif not (
                     isinstance(code_state.proposal, CheckingProposal)
@@ -467,6 +492,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     return replace(
         review,
         version=code_state.version,
+        approval_market_code=reviewed_market_code_from_review(plant, reviewed),
         recovery=recovery,
         imported=imported,
         can_recheck=can_recheck,

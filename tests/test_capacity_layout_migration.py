@@ -46,6 +46,7 @@ from pyracast.plants.models import (
     MethodIssue,
     Plant,
     PlantMethodFacts,
+    PlantRegimeEvidence,
     ProductionObservation,
     PublishedSeries,
 )
@@ -673,8 +674,15 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         validate_binding(
             admin_c, binding_c.pk, FakeAdapter(), REFERENCE - 4 * DAY - timedelta(hours=1)
         )
+        PlantRegimeEvidence.objects.create(
+            plant=Plant.objects.get(region=region_c),
+            checked_by=admin_c,
+            checked_at=REFERENCE - 4 * DAY,
+            kind="epdk_licence",
+            reference="Regime",
+        )
         approve_region(
-            admin_c, region_c.pk, binding_c.pk, REFERENCE - 4 * DAY, verified_market_code=True
+            admin_c, region_c.pk, binding_c.pk, REFERENCE - 4 * DAY, verified_market_code=False
         )
         CollectionJob.objects.filter(binding=binding_c).update(status="succeeded")
         plant_c = Plant.objects.select_related("region__tenant", "current_configuration").get(

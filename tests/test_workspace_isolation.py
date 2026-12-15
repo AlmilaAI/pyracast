@@ -977,6 +977,50 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
         assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
 
 
+def _while_reviewing(a: Applicant, admin: Client, operator: User, clock: Clock) -> None:
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from tests.support.admin_setup import form_fields
+
+    url = reverse("admin:workspace_plant", args=(a.plant.region_id,))
+
+    def observations() -> tuple[dict[str, str], dict[str, Any]]:
+        return form_fields(admin.get(url).content, "approve"), a.client.get(a.url + "code/").json()
+
+    before = observations()
+    assert before[1]["proposal"]["state"] == "found"
+    for code in (CODE, OTHER_CODE):
+        b = applicant("South" if code == CODE else "West", code, MORNING.date() - timedelta(days=4))
+        visitor = Membership.objects.create(
+            tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER
+        )
+        assert a.client.get(b.url + "code/").status_code == 403
+        drain(clock)
+        assert b.code()["proposal"]["state"] == "found"
+        assert observations() == before
+        b.approve(operator)
+        assert observations() == before
+        assert decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        assert observations() == before
+        PlantRegimeEvidence.objects.create(
+            plant=b.plant,
+            kind="epdk_licence",
+            reference="Licence",
+            checked_by=operator,
+            checked_at=clock.now,
+        )
+        b.approve(operator)
+        b.bin()
+        assert observations() == before
+        b.restore()
+        drain(clock)
+        assert observations() == before
+        b.bin()
+        assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        assert observations() == before
+        visitor.delete()
+        assert observations() == before
+
+
 def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
@@ -1011,6 +1055,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
         if index == 2:
             a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
         if index == 3:
+            if history == "open":
+                _while_reviewing(a, admin, operator, clock)
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
             if history == "former":

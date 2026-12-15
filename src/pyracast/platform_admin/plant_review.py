@@ -26,17 +26,17 @@ from pyracast.accounts.support import has_live_support_visit
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
+from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import (
-    AcceptedProposal,
-    FoundProposal,
     LiveConnection,
     NoProposal,
     is_bin_reservation,
+    locked_reviewed_market_code,
     other_code_holder,
 )
 from pyracast.metering.operations import (
@@ -190,17 +190,6 @@ class PlantPage:
         return proposal if proposal and proposal.revision else None
 
 
-def _has_verified_market_code(plant: Plant | None) -> bool:
-    if plant is None:
-        return False
-    state = plant_code_state(plant)
-    if isinstance(state.connection, LiveConnection) and state.connection.state == "connected":
-        return True
-    return plant.current_configuration_id is None and isinstance(
-        state.proposal, (FoundProposal, AcceptedProposal)
-    )
-
-
 def _actor(request: HttpRequest) -> User:
     return cast(User, request.user)
 
@@ -273,7 +262,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         "current_configuration", "submission"
     )
     primary_plant = plants.first()
-    data = form_data(request)
+    data = form_data(request) if action is not None else None
     code_version = plant_code_state(primary_plant).version if primary_plant is not None else ""
     proposal = None
     facts_form = None
@@ -478,7 +467,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                 )
                 if locked_plant is not None:
                     lock_metering_codes(locked_plant)
-                verified = _has_verified_market_code(locked_plant)
+                market_code = locked_reviewed_market_code(locked_plant)
                 approval = approve_region(
                     _actor(request),
                     locked_region.pk,
@@ -486,7 +475,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     timezone.now(),
                     seen=seen,
                     credential_revision=form.cleaned_data["credential_revision"],
-                    verified_market_code=verified,
+                    verified_market_code=market_code,
                 )
         except Region.DoesNotExist as missing:
             raise Http404 from missing
@@ -847,7 +836,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     shown = declarations(page.region.pk)
     if shown:
         shown[0][0].region = page.region
-    page.action_form.show_declaration(fingerprint_of(shown))
     try:
         review = review_context(page.region.pk, include_current_binding=binding is not None)
     except Region.DoesNotExist as missing:
@@ -897,10 +885,12 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     has_declaration = any(record is not None for _plant, record in shown)
-    verified_code = _has_verified_market_code(primary_plant)
+    production = production_review(primary_plant, now)
+    market_code = production.approval_market_code
+    page.action_form.show_declaration(fingerprint_of(shown, market_code=market_code))
     if approvable and regime_evidence_missing(
         [shown_plant.pk for shown_plant, _record in shown],
-        verified_market_code=verified_code,
+        verified_market_code=market_code is not None,
     ):
         blockers.append(ApprovalBlocker.REGIME_EVIDENCE_REQUIRED)
     can_approve = (not blockers) and (binding is not None or has_declaration)
@@ -956,7 +946,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if approved
         else {}
     )
-    production = production_review(primary_plant, now)
     visiting = has_live_support_visit(_actor(request).pk, now=now)
     if visiting:
         production = replace(
@@ -1111,8 +1100,9 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
     action = request.POST.get("action") if request.method == "POST" else None
     if action == "retry_weather_history":
         return _retry_history(request, region_id)
-    page = _page(request, region_id, action)
+    submitted = None
     if request.method == "POST":
+        page = _page(request, region_id, action or "")
         notice = _apply_action(request, page, action or "")
         if notice is not None:
             fragment = HISTORY_ANCHOR if action == "approve" else None
@@ -1123,7 +1113,34 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
             return redirect(
                 reverse("admin:workspace_plant", args=(page.region.pk,), fragment=fragment)
             )
-    return _render(request, site, page)
+        submitted = page
+    with read_snapshot():
+        page = _page(request, region_id, None)
+        if submitted is not None:
+            page = replace(
+                page,
+                setup_form=submitted.setup_form
+                if submitted.setup_form.is_bound
+                else page.setup_form,
+                action_form=submitted.action_form
+                if submitted.action_form.is_bound
+                else page.action_form,
+                epias_form=submitted.epias_form
+                if submitted.epias_form.is_bound
+                else page.epias_form,
+                epias_version_form=submitted.epias_version_form
+                if submitted.epias_version_form.is_bound or submitted.epias_version_form.errors
+                else page.epias_version_form,
+                epias_propose_form=submitted.epias_propose_form
+                if submitted.epias_propose_form.is_bound
+                else page.epias_propose_form,
+                facts_form=submitted.facts_form
+                if submitted.facts_form and submitted.facts_form.is_bound
+                else page.facts_form,
+                regime_evidence_form=submitted.regime_evidence_form,
+                grid_level_form=submitted.grid_level_form,
+            )
+        return _render(request, site, page).render()
 
 
 def _retry_history(request: HttpRequest, region_id: int) -> HttpResponse:

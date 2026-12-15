@@ -41,7 +41,12 @@ from pyracast.incidents.models import (
     OutageReviewStatus,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.code_state import StalePlantCodeError, plant_code_state, workspace_code_state
+from pyracast.metering.code_state import (
+    StalePlantCodeError,
+    plant_code_state,
+    reviewed_market_code,
+    workspace_code_state,
+)
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
@@ -89,7 +94,6 @@ from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ProductionChange, change_production
-from pyracast.platform_admin.plant_review import _has_verified_market_code
 from pyracast.regions.models import Region
 from pyracast.regions.operations import (
     approve_location_change,
@@ -1852,8 +1856,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
         {"operation": "propose", "code": CODE_B, "expected_version": st_u["version"]},
     )
     pid_u = pu.json()["proposal"]["id"]
-    _run_lookup(pid_u, stub)
-    PlantCodeProposal.objects.filter(pk=pid_u).update(epias_name="")
+    _run_lookup(pid_u, MarketStub(realtime=(EpiasPlant(PLANT_B.id, CODE_B, "", "B"),)))
     u_state = _get_code(ws_client, system, plant)
     assert u_state["proposal"] == {"id": pid_u, "code": CODE_B, "state": "needs_review"}
     assert (
@@ -2465,9 +2468,8 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     # Migrated connection (no recorded acceptance) -> restore -> found, waits for Connect (O3).
     stub.realtime = (PLANT_A, mistyped_plant)
     _connect_via_api(client, system, plant, CODE_A, stub)
-    PlantCodeProposal.objects.filter(plant=plant, resolution="connected").update(
-        accepted_by=None, accepted_at=None, accepted_origin="", accepted_version=""
-    )
+    for previous in PlantCodeProposal.objects.filter(plant=plant, resolution="connected"):
+        previous.clear_acceptance()
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     _run_lookup(_get_code(client, system, plant)["proposal"]["id"], stub)
@@ -2848,8 +2850,8 @@ def test_deferred_confirmation_follows_local_match_evidence(
 
     def check_acceptance() -> None:
         assert a.state() == accepted
-        assert workspace_code_state(a.plant, as_unaccepted=True).version == found["version"]
-        assert _has_verified_market_code(a.plant)
+        assert _decision(a.plant)[3] == found["version"]
+        assert reviewed_market_code(a.plant)
         proposal.refresh_from_db()
         assert (
             proposal.accepted_by_id,
@@ -2886,14 +2888,22 @@ def test_deferred_confirmation_follows_local_match_evidence(
         )
         approve_location_change(system.admin, change.pk, expected_revision=region.revision)
         check_acceptance()
-        approve_region(system.admin, region.pk, None, NOW, verified_market_code=True)
+        approve_region(
+            system.admin, region.pk, None, NOW, verified_market_code=reviewed_market_code(b.plant)
+        )
         check_acceptance()
         assert decide_review(system.admin, region.pk, "suspend", reason="Recheck")
         check_acceptance()
         approve_region(system.admin, region.pk, None, NOW, verified_market_code=False)
         assert b.state()["proposal"]["state"] == "found"
         check_acceptance()
-    approve_region(a.system.admin, a.system.region.pk, None, NOW, verified_market_code=True)
+    approve_region(
+        a.system.admin,
+        a.system.region.pk,
+        None,
+        NOW,
+        verified_market_code=reviewed_market_code(a.plant),
+    )
     if other.startswith("local-"):
         if other == "local-id":
             proposal.provider_plant_id = PLANT_A.id + 1
@@ -2902,12 +2912,9 @@ def test_deferred_confirmation_follows_local_match_evidence(
         proposal.save()
         assert reconcile_production() == []
         proposal.refresh_from_db()
-        assert (
-            proposal.accepted_by_id,
-            proposal.accepted_origin,
-            proposal.accepted_at,
-            proposal.accepted_version,
-        ) == (None, "", None, "")
+        assert proposal.resolution == "replaced"
+        assert proposal.accepted_version == found["version"]
+        assert _decision(a.plant)[:4] == (None, "", None, "")
         assert not EpiasConnection.objects.filter(plant=a.plant).exists()
     else:
         assert reconcile_production() == [proposal.pk]
@@ -2934,16 +2941,22 @@ def test_purging_a_former_holder_preserves_the_open_match(
     assert revisions.exists()
     a = _applicant("north", pending=True)
     before = a.match()
-    verified = _has_verified_market_code(a.plant)
+    verified = reviewed_market_code(a.plant)
     trash_region(Member(b.system.member), b.system.tenant.pk, b.system.region.pk)
     assert purge_expired(NOW + timedelta(days=31)) == {"regions": 1, "plants": 1}
     assert not revisions.exists()
     assert a.state() == before
     assert before["proposal"]["state"] == "found"
     assert verified
-    assert _has_verified_market_code(a.plant)
+    assert reviewed_market_code(a.plant)
     assert a.post("connect", before).json()["proposal"]["state"] == "accepted"
-    approve_region(a.system.admin, a.system.region.pk, None, NOW, verified_market_code=True)
+    approve_region(
+        a.system.admin,
+        a.system.region.pk,
+        None,
+        NOW,
+        verified_market_code=reviewed_market_code(a.plant),
+    )
     assert reconcile_production() == [before["proposal"]["id"]]
 
 
@@ -2972,7 +2985,13 @@ def test_concurrent_workspace_confirmations_have_one_holder(
 
 
 def _approve_applicant(a: CodeApplicant) -> None:
-    approve_region(a.system.admin, a.plant.region_id, None, NOW, verified_market_code=True)
+    approve_region(
+        a.system.admin,
+        a.plant.region_id,
+        None,
+        NOW,
+        verified_market_code=reviewed_market_code(a.plant),
+    )
     a.plant.refresh_from_db()
 
 
@@ -3016,12 +3035,10 @@ def _confirm_snapshot(a: CodeApplicant, found: dict[str, Any]) -> tuple[object, 
         stale.json(),
         response.status_code,
         response.json(),
-        _has_verified_market_code(a.plant),
+        reviewed_market_code(a.plant),
         waiting_steps(NOW).get(a.plant.region_id, ()),
     )
-    PlantCodeProposal.objects.open().filter(plant=a.plant).update(
-        accepted_at=None, accepted_by=None, accepted_origin="", accepted_version=""
-    )
+    PlantCodeProposal.objects.open().get(plant=a.plant).clear_acceptance()
     return result
 
 
@@ -3034,7 +3051,7 @@ def test_code_wait_preserves_the_local_match_and_approval_evidence(
     baseline = _confirm_snapshot(a, found)
     assert baseline[1] == 409
     assert baseline[3] == 200
-    assert baseline[5] is True
+    assert baseline[5] is not None
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(NOW).get(a.plant.region_id, ())
     _approve_applicant(b)
     attach(monkeypatch, b.plant, b.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
@@ -3056,7 +3073,7 @@ def test_code_wait_preserves_the_local_match_and_approval_evidence(
         b.plant.region_id,
         b.plant.pk,
         CODE_A,
-        b.state()["version"],
+        plant_code_state(b.plant).version,
     )
     assert _confirm_snapshot(a, found) == baseline
     _bin_applicant(b)
@@ -3196,7 +3213,7 @@ def test_code_wait_protects_the_restored_code_during_correction(
             c.plant.region_id,
             c.plant.pk,
             other["proposal"]["id"],
-            workspace_code_state(c.plant).version,
+            plant_code_state(c.plant).version,
         )
     assert conflict.value.code == ErrorCode.EIC_CONNECTED_ELSEWHERE
     _restore_applicant(a)
@@ -3242,11 +3259,17 @@ def _stored_confirmation(system: System, plant: Plant, code: str = CODE_A) -> Pl
         looked_up_at=NOW,
         available_at=NOW,
     )
-    proposal.accepted_by = system.member
-    proposal.accepted_at = NOW
-    proposal.accepted_origin = "workspace"
-    proposal.accepted_version = workspace_code_state(plant).version
+    proposal.freeze_offer()
     proposal.save()
+    connect_proposal(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        proposal.pk,
+        workspace_code_state(plant).version,
+    )
+    proposal.refresh_from_db()
     return proposal
 
 
@@ -3292,7 +3315,17 @@ def test_code_wait_ends_on_material_local_connection_changes(
         meter.refresh_from_db()
         assert meter.settlement_plant_id == (911 if change == "settlement" else None)
         assert len(meter.settlement_candidates) == (2 if change == "candidates" else 0)
-    assert _decision(a.plant) == (None, "", None, "", proposal.available_at)
+    if change == "disconnect":
+        assert _decision(a.plant) == (None, "", None, "", proposal.available_at)
+    else:
+        assert _decision(a.plant) == (
+            a.system.member.pk,
+            "workspace",
+            NOW,
+            proposal.accepted_version,
+            proposal.available_at,
+        )
+        assert reconcile_production() == [proposal.pk]
 
 
 @pytest.mark.parametrize("miss_first", [False, True])
@@ -3312,15 +3345,17 @@ def test_code_wait_does_not_revive_an_earlier_restore_decision(
             a.plant.pk,
             access=Platform(a.system.admin),
             proposal_id=proposal_id,
-            expected_version=a.state()["version"],
+            expected_version=plant_code_state(a.plant).version,
         )
         _run_lookup(proposal_id, MarketStub(realtime=(EpiasPlant(71, CODE_A, "Changed", "NEW"),)))
         assert _decision(a.plant)[2] is None
+        assert PlantCodeProposal.objects.get(pk=proposal_id).resolution == "replaced"
+        proposal_id = a.state()["proposal"]["id"]
     assert retry_eic_lookup(
         a.plant.pk,
         access=Platform(a.system.admin),
         proposal_id=proposal_id,
-        expected_version=a.state()["version"],
+        expected_version=plant_code_state(a.plant).version,
     )
     _run_lookup(proposal_id, MarketStub())
     assert a.state()["proposal"]["state"] == "found"
@@ -3364,7 +3399,7 @@ def test_code_wait_does_not_block_on_platform_activation_or_lose_a_confirmation(
     a, b = _applicant("north"), _applicant("south")
     left, right = a.match(), b.match()
     PlantCodeProposal.objects.filter(plant=b.plant).update(operator_verified=True)
-    version = workspace_code_state(b.plant).version
+    version = plant_code_state(b.plant).version
     _, reply = behind_open_transaction(
         lambda: connect_proposal(
             Platform(b.system.admin),
@@ -3475,35 +3510,18 @@ def test_code_wait_preserves_stored_consent_and_leaves_unconfirmed_matches_alone
     a, b = _applicant("north", pending=True), _applicant("live")
     open_match, cleared, changed = _applicant("open"), _applicant("cleared"), _applicant("changed")
     found = a.match()
-    proposal = found["proposal"]
-    payload = {
-        "connection": {"state": "none"},
-        "proposal": {
-            **proposal,
-            "realtime_id": PLANT_A.id,
-            "settlement_id": PLANT_A_ST.id,
-            "candidates": [],
-            "manual_error": "",
-            "accepted": False,
-            "review_reason": "",
-        },
-    }
-    stored = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    stored = _visible_version(found)
     assert found["version"] == stored
     assert a.post("connect", found).status_code == 200
     _approve_applicant(a)
     pending = open_match.match()
     unconfirmed = _stored_confirmation(cleared.system, cleared.plant)
-    PlantCodeProposal.objects.filter(pk=unconfirmed.pk).update(
-        accepted_by=None, accepted_origin="", accepted_version="", accepted_at=None
-    )
+    unconfirmed.clear_acceptance()
     stale = _stored_confirmation(changed.system, changed.plant, CODE_B)
     PlantCodeProposal.objects.filter(pk=stale.pk).update(epias_name="Changed")
     attach(monkeypatch, b.plant, b.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
     live = b.state()
-    assert workspace_code_state(a.plant, as_unaccepted=True).version == stored
+    assert _decision(a.plant)[3] == stored
     assert open_match.state() == pending
     assert reconcile_production() == []
     assert _decision(a.plant)[3] == stored
@@ -3542,7 +3560,7 @@ def test_identical_directory_retry_preserves_the_confirmation(
         a.plant.pk,
         access=Platform(a.system.admin),
         proposal_id=proposal_id,
-        expected_version=confirmed["version"],
+        expected_version=plant_code_state(a.plant).version,
     )
     _run_lookup(proposal_id, MarketStub())
     assert _decision(a.plant) == decision
@@ -3759,3 +3777,121 @@ def test_settlement_id_is_not_borrowed_across_realtime_ids_on_removed_or_restore
     assert meter.settlement_plant_id == (81 if route == "same" else None)
     revision = EpiasConnectionRevision.objects.get(connection=meter, revision=meter.revision)
     assert revision.provider_plant_id == identity.id
+
+
+def test_a_reserved_meter_with_an_earlier_connected_decision_restores_without_a_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = a.match()
+    assert a.post("connect", found).status_code == 200
+    pk = found["proposal"]["id"]
+    assert reconcile_production() == [pk]
+    PlantCodeProposal.objects.filter(pk=pk).update(
+        offer_realtime_id=None,
+        offer_settlement_id=None,
+        offer_registered_name="",
+        accepted_eic="",
+        accepted_realtime_id=None,
+        accepted_settlement_id=None,
+        accepted_registered_name="",
+    )
+    _bin_applicant(a)
+    _restore_applicant(a)
+    _run_lookup(a.state()["proposal"]["id"], MarketStub(settlement=()))
+    restored = PlantCodeProposal.objects.open().get(plant=a.plant)
+    assert restored.restored_from_id == pk
+    assert restored.accepted_at == NOW
+    assert restored.accepted_by == a.system.member
+    assert restored.accepted_registered_name == PLANT_A.name
+    assert restored.accepted_settlement_id == restored.offer_settlement_id == PLANT_A_ST.id
+    assert restored.accepted_version == ""
+    assert a.post("connect", found).status_code == 409
+    assert reconcile_production() == [restored.pk]
+    assert PlantCodeProposal.objects.get(pk=pk).accepted_version == found["version"]
+
+
+def test_conflicting_settlement_for_the_same_meter_requires_a_new_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    meter = attach(monkeypatch, a.plant, a.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
+    proposal = _stored_confirmation(a.system, a.plant)
+    _retry_match(a, MarketStub())
+    proposal.refresh_from_db()
+    assert proposal.offer_settlement_id == PLANT_A_ST.id
+    assert proposal.accepted_at == NOW
+    EpiasConnection.objects.filter(pk=meter.pk).update(settlement_checked_at=None)
+    EpiasCollectionJob.objects.filter(connection=meter).update(status="succeeded")
+    other = MarketStub(settlement=(EpiasPlant(912, CODE_A, "Another", "ANN"),))
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", other.client)
+    assert refresh_settlement_directory(meter.pk, now=NEXT_NIGHT + timedelta(hours=1))
+    proposal = PlantCodeProposal.objects.get(pk=proposal.pk)
+    assert proposal.accepted_at is None
+    assert (
+        proposal.accepted_eic
+        == proposal.accepted_registered_name
+        == proposal.accepted_version
+        == ""
+    )
+    assert a.state()["proposal"]["state"] == "needs_review"
+    assert reconcile_production() == []
+
+
+def test_an_unnamed_stored_match_is_replaced_before_activation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    proposal = _stored_confirmation(a.system, a.plant)
+    PlantCodeProposal.objects.filter(pk=proposal.pk).update(epias_name="")
+    assert a.state()["proposal"]["state"] == "needs_review"
+    assert reconcile_production() == []
+    proposal.refresh_from_db()
+    assert proposal.resolution == "replaced"
+    assert proposal.accepted_registered_name == PLANT_A.name
+    current = PlantCodeProposal.objects.open().get(plant=a.plant)
+    assert current.pk != proposal.pk
+    assert current.offer_realtime_id is None
+    assert current.accepted_at is None
+    assert a.state()["proposal"]["state"] == "needs_review"
+    assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+
+
+def test_an_operator_hold_discovered_at_activation_blocks_the_same_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    meter = attach(monkeypatch, a.plant, a.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
+    proposal = _stored_confirmation(a.system, a.plant)
+    EpiasConnection.objects.filter(pk=meter.pk).update(
+        enabled=False, reconnect_required=True, disconnect_cause="operator"
+    )
+    assert reconcile_production() == []
+    proposal.refresh_from_db()
+    assert proposal.accepted_at is None
+    assert a.state()["proposal"]["state"] == "needs_review"
+    assert a.state()["connection"]["state"] == "held"
+
+
+def test_restore_checks_the_original_settlement_even_when_the_reservation_has_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = a.match()
+    assert a.post("connect", found).status_code == 200
+    assert reconcile_production() == [found["proposal"]["id"]]
+    _bin_applicant(a)
+    EpiasConnection.objects.filter(plant=a.plant).update(settlement_plant_id=None)
+    _restore_applicant(a)
+    other = MarketStub(settlement=(EpiasPlant(912, CODE_A, "Other", "S"),))
+    _run_lookup(a.state()["proposal"]["id"], other)
+    current = PlantCodeProposal.objects.open().get(plant=a.plant)
+    assert current.accepted_at is None
+    assert current.offer_settlement_id == 912
+    assert a.state()["proposal"]["state"] == "found"
+    assert reconcile_production() == []

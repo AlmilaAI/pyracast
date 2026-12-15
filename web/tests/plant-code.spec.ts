@@ -1321,7 +1321,7 @@ for (const language of ["en", "tr"] as const) {
             await expect(correct).toBeFocused();
             await fits();
             mock.setState(
-                codeState("confirmed", undefined, {
+                codeState("approved", undefined, {
                     ...accepted,
                     awaits_approval: false,
                 }),
@@ -1468,7 +1468,7 @@ test("a refused switch identifies the new code and keeps the current connection"
         page.getByText(TEXT.en.conflict, { exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByText("The new code was not connected.", { exact: true }),
+        page.getByText("The code was not confirmed.", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),

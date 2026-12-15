@@ -101,7 +101,7 @@
       {% if weather_approval %}
         <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
       {% endif %}
-      {% if production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+      {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
@@ -230,7 +230,9 @@
       {% endif %}
     </ul>
     {% if approvable and layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
-    {% if approvable and production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+    {% if approvable %}
+      {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+    {% endif %}
       <form method="post" class="form-actions">
         {% csrf_token %}
         {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
