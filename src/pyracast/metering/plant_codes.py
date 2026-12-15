@@ -755,6 +755,39 @@ def record_proposal_result(
     _record_connect_verification(plant, proposal, verification, matches, now)
 
 
+@dataclass(frozen=True)
+class AutomaticResult:
+    outcome: LookupOutcome
+    provider_plant_id: int | None = None
+    settlement_plant_id: int | None = None
+    name: str = ""
+    candidates: tuple[DirectoryCandidate, ...] = ()
+
+
+def automatic_result(matches: DirectoryMatches) -> AutomaticResult:
+    if not matches.realtime:
+        return AutomaticResult(LookupOutcome.NOT_FOUND)
+    if len(matches.realtime) > 1:
+        return AutomaticResult(
+            LookupOutcome.AMBIGUOUS,
+            candidates=tuple(DirectoryMatches(matches.realtime).candidates()),
+        )
+    (realtime,) = matches.realtime
+    if len(matches.settlement) > 1:
+        return AutomaticResult(
+            LookupOutcome.AMBIGUOUS,
+            realtime.id,
+            name=realtime.name,
+            candidates=tuple(DirectoryMatches((), matches.settlement).candidates()),
+        )
+    return AutomaticResult(
+        LookupOutcome.MATCHED,
+        realtime.id,
+        matches.settlement[0].id if matches.settlement else None,
+        realtime.name,
+    )
+
+
 def _record_automatic_result(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -770,38 +803,12 @@ def _record_automatic_result(
     proposal.last_call = ""
     proposal.last_call_status = ""
     proposal.operator_verified = False
-    if not matches.realtime:
-        proposal.outcome = LookupOutcome.NOT_FOUND
-        proposal.provider_plant_id = None
-        proposal.settlement_plant_id = None
-        proposal.epias_name = ""
-        proposal.candidates = []
-    elif len(matches.realtime) > 1:
-        proposal.outcome = LookupOutcome.AMBIGUOUS
-        proposal.provider_plant_id = None
-        proposal.settlement_plant_id = None
-        proposal.epias_name = ""
-        proposal.candidates = [
-            candidate for candidate in matches.candidates() if candidate["directory"] == "realtime"
-        ]
-    elif len(matches.settlement) > 1:
-        (realtime,) = matches.realtime
-        proposal.outcome = LookupOutcome.AMBIGUOUS
-        proposal.provider_plant_id = realtime.id
-        proposal.settlement_plant_id = None
-        proposal.epias_name = realtime.name
-        proposal.candidates = [
-            candidate
-            for candidate in matches.candidates()
-            if candidate["directory"] == "settlement"
-        ]
-    else:
-        (realtime,) = matches.realtime
-        proposal.outcome = LookupOutcome.MATCHED
-        proposal.provider_plant_id = realtime.id
-        proposal.settlement_plant_id = matches.settlement[0].id if matches.settlement else None
-        proposal.epias_name = realtime.name
-        proposal.candidates = []
+    result = automatic_result(matches)
+    proposal.outcome = result.outcome
+    proposal.provider_plant_id = result.provider_plant_id
+    proposal.settlement_plant_id = result.settlement_plant_id
+    proposal.epias_name = result.name
+    proposal.candidates = list(result.candidates)
     proposal.save(
         update_fields=(
             "looked_up_at",

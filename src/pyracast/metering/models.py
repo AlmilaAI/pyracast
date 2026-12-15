@@ -8,7 +8,9 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
 from pyracast.eic import EIC_PATTERN
+from pyracast.metering.market_calls import EpiasJobError as EpiasJobError
 from pyracast.metering.market_calls import MarketCall
+from pyracast.metering.market_calls import refusal_constraints as refusal_constraints
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis as OfficialScheduleBasis,
 )
@@ -202,17 +204,6 @@ class EpiasConnectionRevision(models.Model):
         )
 
 
-class EpiasJobError(models.TextChoices):
-    RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
-    ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
-    PROVIDER_FAILURE = "epias_provider_failure", gettext_lazy("Epias provider failure")
-    CREDENTIALS_MISSING = "epias_credentials_missing", gettext_lazy("EPIAS credentials missing")
-    CREDENTIALS_REJECTED = "epias_credentials_rejected", gettext_lazy("EPIAS credentials rejected")
-    UNPUBLISHED_DATA = "unpublished_data", gettext_lazy("Unpublished data")
-    PARTIAL_DATA = "partial_data", gettext_lazy("Partial data")
-    RESPONSE_CHANGED = "epias_response_changed", gettext_lazy("Market response changed")
-
-
 class OfficialScheduleCall(models.TextChoices):
     SIGN_IN = "sign_in", "Sign-in"
     PLANT_LIST = "plant_list", "Plant list"
@@ -221,23 +212,6 @@ class OfficialScheduleCall(models.TextChoices):
     ORGANIZATION_LIST = "organization_list", "Organization list"
     UNIT_CHECK = "unit_check", "Unit check"
     PLAN = "plan", "Plan"
-
-
-def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
-    return (
-        choices_check("last_call", MarketCall, blank=True),
-        models.CheckConstraint(
-            condition=Q(
-                last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-            ),
-            name="%(class)s_last_call_status_chk",
-        ),
-        models.CheckConstraint(
-            condition=Q(last_call="", last_call_status="")
-            | (~Q(last_call="") & ~Q(last_call_status="")),
-            name="%(class)s_last_call_pair_chk",
-        ),
-    )
 
 
 class MarketAccount(models.Model):
