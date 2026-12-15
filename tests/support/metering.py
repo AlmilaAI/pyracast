@@ -21,8 +21,6 @@ from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant, EpiasRea
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import Fetcher, run_epias_job
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -46,6 +44,7 @@ from pyracast.metering.plant_codes import _connect_proposal, connect_proposal
 from pyracast.metering.scheduler import enqueue_connection
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
+from tests.support.market_directory import UNRELATED, check_proposal
 from tests.support.plant_operations import make_plant
 
 PROVIDER_PLANT = EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar")
@@ -70,7 +69,7 @@ class FixtureClient:
 
     def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         assert not connection.in_atomic_block
-        return ()
+        return (UNRELATED,)
 
     def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float | None = None) -> EpiasDay:
         assert not connection.in_atomic_block
@@ -121,11 +120,7 @@ def connect(
             EicVerification.objects.filter(lookup=open_proposal).delete()
             open_proposal.retired_at = now
             open_proposal.resolution = ProposalResolution.REPLACED
-            open_proposal.lease_token = None
-            open_proposal.lease_expires_at = None
-            open_proposal.save(
-                update_fields=("retired_at", "resolution", "lease_token", "lease_expires_at")
-            )
+            open_proposal.save(update_fields=("retired_at", "resolution"))
         proposal = PlantCodeProposal.objects.create(
             plant=locked,
             eic=meter.eic,
@@ -188,8 +183,7 @@ def verify_queued_meter(
     )
     proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
     assert proposal is not None
-    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", proposal.pk)
-    run_eic_lookup(proposal.pk, client=cast(EpiasClient, client))
+    check_proposal(proposal.pk, client=cast(EpiasClient, client))
     proposal.refresh_from_db()
     if (
         proposal.retired_at is None
@@ -222,7 +216,7 @@ def verify_queued_meter(
 def unconnected(
     monkeypatch: pytest.MonkeyPatch, *, mounting_type: str = "fixed"
 ) -> tuple[System, Plant]:
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", FixtureClient)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", FixtureClient)
     return make_plant(monkeypatch, mounting_type=mounting_type)
 
 

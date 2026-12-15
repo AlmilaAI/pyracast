@@ -66,7 +66,7 @@ CATALOGUE_CALLS = frozenset(
 )
 DISCOVERY = "discover_first_kgup"
 PLAN = "collect_first_kgup"
-LOOKUP = "look_up_eic"
+LOOKUP = "refresh_market_directory"
 TODAY = NOW.date()
 RECONNECT_DAY = TODAY - timedelta(days=2)
 FIRST_DAY = RECONNECT_DAY - timedelta(days=1)
@@ -121,7 +121,9 @@ class MarketServer:
         self.calls.append(endpoint)
         body: dict[str, Any] = json.loads(request.content) if request.content else {}
         if endpoint in ("powerplant-list", "injection-quantity-powerplant-list"):
-            directory = self.realtime if endpoint == "powerplant-list" else {}
+            directory = (
+                self.realtime if endpoint == "powerplant-list" else {90567: "40W000000000788C"}
+            )
             return _items(
                 [
                     {"id": key, "eic": code, "name": f"Plant {key}", "shortName": str(key)}
@@ -268,12 +270,19 @@ class PlanLinkWorld:
             delivered.append(work[0])
         raise AssertionError(f"Market work kept arriving: {delivered}")
 
+    def verify_directory(self) -> None:
+        from pyracast.metering.directory_reconcile import reconcile_market_directory
+
+        for _ in range(3):
+            reconcile_market_directory(self.clock.now)
+            work = reserve(self.clock.now, LOOKUP)
+            if work is None:
+                return
+            self.actors[LOOKUP](work[1])
+        pytest.fail("Directory work did not drain.")
+
     def look_up(self) -> None:
-        open_proposal = PlantCodeProposal.objects.open().filter(plant=self.plant).first()
-        if open_proposal is not None:
-            reserved = reserve(self.clock.now, LOOKUP)
-            assert reserved == (LOOKUP, open_proposal.pk), reserved
-            self.actors[LOOKUP](open_proposal.pk)
+        self.verify_directory()
         reconcile_production()
         self.plant.refresh_from_db()
         state = plant_code_state(self.plant)
@@ -338,7 +347,7 @@ class PlanLinkWorld:
             access=Platform(self.operator),
             expected_version=plant_code_state(self.plant).version,
         )
-        self.run(LOOKUP)
+        self.verify_directory()
         proposal = PlantCodeProposal.objects.open().filter(plant=self.plant).first()
         if (
             proposal is not None
@@ -372,7 +381,7 @@ class PlanLinkWorld:
             proposal_id=open_proposal.pk if open_proposal is not None else None,
             expected_version=plant_code_state(plant).version,
         )
-        self.run(LOOKUP)
+        self.verify_directory()
         proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
         assert proposal is not None
         assert proposal.eic == code

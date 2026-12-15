@@ -294,6 +294,18 @@ def _integer(value: object) -> int:
     return value
 
 
+def _check_directory_page(page: dict[str, object], count: int) -> None:
+    expected = {"total": count, "totalElements": count, "number": 1, "pageNumber": 0}
+    if (
+        any(_integer(page.get(key, value)) != value for key, value in expected.items())
+        or _integer(page.get("totalPages", 1)) not in ((1,) if count else (0, 1))
+        or _integer(page.get("size", count)) < count
+        or page.get("hasNext")
+        or page.get("next")
+    ):
+        raise EpiasError("invalid_epias_pagination")
+
+
 def _text(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise EpiasError("invalid_epias_schema")
@@ -799,12 +811,20 @@ class EpiasClient:
     def _list_plants(
         self, endpoint: str, call: EpiasCall, deadline: float | None
     ) -> tuple[EpiasPlant, ...]:
-        items = self._data(endpoint, deadline=deadline, call=call).get("items")
+        payload = self._data(endpoint, deadline=deadline, call=call)
+        items = payload.get("items")
         result: list[EpiasPlant] = []
         ids: set[int] = set()
         with _answer(call):
-            if not isinstance(items, list) or len(items) > 100_000:
+            if (
+                payload.get("errors")
+                or payload.get("error")
+                or not isinstance(items, list)
+                or len(items) > 100_000
+            ):
                 raise EpiasError("invalid_epias_schema")
+            if payload.get("page") is not None:
+                _check_directory_page(_object(payload["page"]), len(items))
             for item in items:
                 row = _object(item)
                 eic = row.get("eic")
@@ -814,7 +834,7 @@ class EpiasClient:
                     _text(row.get("name")),
                     _text(row.get("shortName")),
                 )
-                if plant.id == 0 or plant.id in ids:
+                if not 1 <= plant.id <= MAX_MARKET_ID or plant.id in ids:
                     raise EpiasError("invalid_epias_plant")
                 ids.add(plant.id)
                 result.append(plant)

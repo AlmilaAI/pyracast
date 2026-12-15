@@ -28,8 +28,6 @@ from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import claim_epias_job
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -80,6 +78,7 @@ from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
+from tests.support.market_directory import check_proposal
 from tests.support.meter_periods import (
     CODE,
     OTHER_CODE,
@@ -544,9 +543,7 @@ def verify_reconnect(
         "shortName": meter.identity.short_name,
     }
     settlement_items = (
-        [{"id": meter.settlement, "eic": meter.identity.eic, "name": meter.identity.name}]
-        if meter.settlement is not None
-        else []
+        [{**realtime_item, "id": meter.settlement}] if meter.settlement is not None else []
     )
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -555,7 +552,15 @@ def verify_reconnect(
         if request.url.path.endswith("/powerplant-list"):
             return httpx.Response(200, json={"items": [realtime_item]})
         if request.url.path.endswith("/injection-quantity-powerplant-list"):
-            return httpx.Response(200, json={"items": settlement_items})
+            return httpx.Response(
+                200,
+                json={
+                    "items": settlement_items
+                    or [
+                        {"id": 33, "eic": "40W000000000788C", "name": "Other", "shortName": "Other"}
+                    ]
+                },
+            )
         raise AssertionError(f"Unexpected market URL: {request.url}")
 
     with (
@@ -564,8 +569,7 @@ def verify_reconnect(
     ):
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
         clock.setattr(timezone, "now", lambda: afternoon)
-        assert reserve(afternoon, "look_up_eic") == ("look_up_eic", lookup.pk)
-        run_eic_lookup(lookup.pk, client=client)
+        check_proposal(lookup.pk, client=client)
         lookup.refresh_from_db()
         if (
             lookup.retired_at is None

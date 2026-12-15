@@ -10,8 +10,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Q, QuerySet
-from django.db.models.functions import Coalesce
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
@@ -27,11 +26,9 @@ from pyracast.metering.models import (
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.plants.models import PlantConfiguration, active_plant
 from pyracast.plants.operations import configuration_is_current
-from pyracast.regions.models import approved_at_current_revision
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
 INITIAL_SETTLEMENT_MONTHS = 12
-SETTLEMENT_RECHECK = timedelta(days=1)
 HISTORY_DAYS = 366
 HORIZON_DAYS = 90
 ROLLING_DAYS = 7
@@ -475,69 +472,6 @@ def enqueue_due_epias_jobs(*, now: datetime | None = None) -> list[int]:
         back_off=lambda connection: _deferrals.defer(connection.pk, now),
     )
     return list(dict.fromkeys(chain.from_iterable(batches)))
-
-
-def settlement_check_due(connection: EpiasConnection, now: datetime) -> bool:
-    configuration = connection.plant.current_configuration
-    return (
-        configuration is not None
-        and _settlement_window_due(connection, now)
-        and configuration_is_current(configuration)
-    )
-
-
-def _settlement_window_due(connection: EpiasConnection, now: datetime) -> bool:
-    return (
-        connection.enabled
-        and connection.settlement_plant_id is None
-        and (
-            connection.settlement_checked_at is None
-            or connection.settlement_checked_at <= now - SETTLEMENT_RECHECK
-        )
-        and _daily_window(connection, now) is not None
-    )
-
-
-def due_settlement_connections(now: datetime, limit: int) -> list[EpiasConnection]:
-    rows = EpiasConnection.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        Q(settlement_checked_at__isnull=True)
-        | Q(settlement_checked_at__lte=now - SETTLEMENT_RECHECK),
-        enabled=True,
-        settlement_plant_id__isnull=True,
-        plant__current_configuration__region_revision=F("plant__region__approved_revision"),
-        plant__current_configuration__region_id=F("plant__region_id"),
-        plant__current_configuration__plant_id=F("plant_id"),
-    )
-    zones = rows.order_by().values_list("plant__region__timezone", flat=True).distinct()
-    active_windows = Q()
-    for zone in zones:
-        window = _open_night(zone, now)
-        if window is not None:
-            active_windows |= Q(plant__region__timezone=zone, updated_at__lte=window[0])
-    if not active_windows:
-        return []
-    return list(
-        rows.filter(active_windows)
-        .select_related("plant__region", "plant__current_configuration")
-        .order_by(Coalesce(F("settlement_checked_at") + SETTLEMENT_RECHECK, "updated_at"), "pk")[
-            :limit
-        ]
-    )
-
-
-def settlement_candidate(now: datetime) -> tuple[datetime, int] | None:
-    candidates = due_settlement_connections(now, 1)
-    if not candidates:
-        return None
-    row = candidates[0]
-    due_at = (
-        row.settlement_checked_at + SETTLEMENT_RECHECK
-        if row.settlement_checked_at
-        else row.updated_at
-    )
-    return due_at, row.pk
 
 
 def enqueue_settlement_backfill(connection: EpiasConnection, now: datetime) -> list[int]:

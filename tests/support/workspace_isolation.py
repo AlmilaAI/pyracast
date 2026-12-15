@@ -57,6 +57,14 @@ from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.directory_models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryEntry,
+    DirectoryHead,
+    DirectoryNameNotice,
+    DirectoryRefresh,
+)
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -2204,9 +2212,8 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
 
     patch.setattr("uuid.uuid4", identifier)
     for module in (
-        "metering.lookup",
+        "metering.market_directory",
         "metering.market_admission",
-        "metering.settlement_directory",
         "hosted_weather.coordination",
         "method_forecasts.outage_runtime",
         "accounts.authorization",
@@ -2234,7 +2241,11 @@ class Attempt:
 @dataclass
 class Market:
     clock: Clock
-    calls: list[tuple[int, Attempt]] = field(default_factory=list)
+    during: Callable[[], None] | None = None
+    added: bool = False
+    renamed: bool = False
+    settlement_id: int = 91
+    calls: list[tuple[int | None, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
@@ -2244,17 +2255,26 @@ class Market:
             return httpx.Response(201, text=TICKET)
         endpoint = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
-        identity = body.get("powerPlantId")
+        identity = body.get("powerPlantId", body.get("powerplantId"))
         period = (body["startDate"], body["endDate"]) if identity is not None else None
-        answer = _market_answer(endpoint, identity, body, now)
+        answer = _market_answer(self, endpoint, identity, body, now)
         account = MarketAccount.objects.get(pk=1)
         assert account.work_id is not None
         assert account.lease_token is not None
         retry = False
-        if account.kind == "look_up_eic":
-            proposal = PlantCodeProposal.objects.get(pk=account.work_id)
-            plant_id = proposal.plant_id
-            retry = proposal.attempts > 1
+        plant_id: int | None
+        if account.kind == "refresh_market_directory":
+            refresh = DirectoryRefresh.objects.get(pk=account.work_id)
+            assert endpoint == (
+                "powerplant-list"
+                if refresh.scope == "realtime"
+                else "injection-quantity-powerplant-list"
+            )
+            plant_id = None
+            retry = refresh.attempts > 1
+            if self.during:
+                action, self.during = self.during, None
+                action()
         elif account.kind == "discover_first_kgup":
             discovery = ScheduleDiscoveryJob.objects.select_related(
                 "connection_revision__connection"
@@ -2273,19 +2293,30 @@ class Market:
 
 
 def _market_answer(
-    endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
+    market: Market, endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
 ) -> httpx.Response:
-    if endpoint == "powerplant-list":
+    if endpoint in ("powerplant-list", "injection-quantity-powerplant-list"):
+        if endpoint == "powerplant-list":
+            listing = dict(DIRECTORY)
+            if market.added:
+                listing[83] = "40W0000000000014"
+        else:
+            listing = {market.settlement_id: CODE, 92: OTHER_CODE, 93: "40W0000000000014"}
         return httpx.Response(
             200,
             json={
                 "items": [
-                    {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
-                    for i, code in DIRECTORY.items()
+                    {
+                        "id": i,
+                        "eic": code,
+                        "name": "Renamed" if i == 71 and market.renamed else f"Solar {i}",
+                        "shortName": str(i),
+                    }
+                    for i, code in listing.items()
                 ]
             },
         )
-    if endpoint in ("injection-quantity-powerplant-list", "power-plant-list-by-organization-id"):
+    if endpoint in ("injection-quantity", "power-plant-list-by-organization-id"):
         return httpx.Response(200, json={"items": []})
     assert endpoint == "realtime-generation"
     assert identity in DIRECTORY
@@ -2511,6 +2542,21 @@ type Table = type[models.Model]
 type Rows = dict[Table, list[Record]]
 
 
+def directory_digests() -> dict[tuple[str, str], str]:
+    tables = {
+        model._meta.db_table
+        for model in (
+            DirectoryContent,
+            DirectoryEntry,
+            DirectoryEdition,
+            DirectoryHead,
+            DirectoryRefresh,
+            DirectoryNameNotice,
+        )
+    }
+    return {key: value for key, value in database_fingerprint().items() if key[0] in tables}
+
+
 def observation_digests() -> dict[tuple[str, str], str]:
     shared = {
         model._meta.db_table
@@ -2690,7 +2736,11 @@ class Comparison:
                     value = row[column]
                     if value is None or target in (HostedRun, HostedRunRecheck):
                         continue
-                    if target is User and value == self.operator.pk:
+                    if target is DirectoryEdition:
+                        row[column] = DirectoryEdition.objects.values_list(
+                            "scope", "content__content_sha256"
+                        ).get(pk=value)
+                    elif target is User and value == self.operator.pk:
                         row[column] = "operator"
                     else:
                         row[column] = self.rank(target, value)

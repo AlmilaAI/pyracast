@@ -3,7 +3,7 @@ import inspect
 import json
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -12,6 +12,7 @@ from django.apps import apps
 from django.conf import LazySettings
 from django.db import connection, models
 from django.db.models import QuerySet
+from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
@@ -19,6 +20,7 @@ from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
+from pyracast.epias import EpiasClient, EpiasPlant
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
@@ -32,6 +34,15 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.directory_models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryEntry,
+    DirectoryHead,
+    DirectoryNameNotice,
+    DirectoryRefresh,
+    DirectoryScope,
+)
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
@@ -44,7 +55,9 @@ from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.domain import NOW, provider_key
+from tests.support.market_directory import publish
 from tests.support.meter_periods import CODE
+from tests.support.metering import FixtureClient
 from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
@@ -484,7 +497,32 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
+DIRECTORIES = (
+    DirectoryEntry,
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryHead,
+    DirectoryRefresh,
+    DirectoryNameNotice,
+)
+PUBLIC_KEYS = {
+    (DirectoryEntry, "provider_plant_id"),
+    (DirectoryEntry, "eic"),
+    (DirectoryEntry, "match_eic"),
+    (DirectoryNameNotice, "provider_plant_id"),
+    (DirectoryNameNotice, "eic"),
+}
+PUBLIC_REFERENCES = {
+    (DirectoryEntry, "content"): DirectoryContent,
+    (DirectoryEdition, "content"): DirectoryContent,
+    (DirectoryEdition, "previous_edition"): DirectoryEdition,
+    (DirectoryNameNotice, "edition"): DirectoryEdition,
+    (DirectoryNameNotice, "previous_edition"): DirectoryEdition,
+    (DirectoryRefresh, "published_edition"): DirectoryEdition,
+    (DirectoryHead, "current_edition"): DirectoryEdition,
+}
 OBSERVATIONS = (
+    *DIRECTORIES,
     HostedRun,
     HostedRunRecheck,
     HostedRunEvidence,
@@ -500,7 +538,9 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     for model in OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
-            if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
+            if (model, field.name) in PUBLIC_REFERENCES:
+                assert field.related_model is PUBLIC_REFERENCES[model, field.name]
+            elif model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
@@ -510,6 +550,8 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
                 assert field.related_model is WeatherPurchaseAttempt
             else:
                 assert not field.is_relation
+            if (model, field.name) in PUBLIC_KEYS:
+                continue
             assert not set(field.name.split("_")) & {
                 "tenant",
                 "workspace",
@@ -529,9 +571,56 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
             assert not field.name.endswith("_id")
 
 
-def _retained_data() -> str:
+def _seed_directories() -> None:
+    class Directory(FixtureClient):
+        name = "Public"
+
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (EpiasPlant(7, CODE, self.name, "S"),)
+
+    client = Directory()
+    for name in ("Public", "Renamed"):
+        client.name = name
+        assert (
+            publish(DirectoryScope.REALTIME, cast(EpiasClient, client), timezone.now()).status
+            == "succeeded"
+        )
+    assert all(model.objects.exists() for model in DIRECTORIES)
+
+
+def _public_payload(value: object, markers: tuple[str, ...]) -> None:
+    if isinstance(value, dict):
+        for key, part in value.items():
+            assert not set(str(key).lower().split("_")) & {
+                "tenant",
+                "workspace",
+                "plant",
+                "region",
+                "proposal",
+                "member",
+                "user",
+                "owner",
+                "email",
+                "recipient",
+                "account",
+                "customer",
+                "actor",
+            }
+            _public_payload(part, markers)
+    elif isinstance(value, list):
+        for part in value:
+            _public_payload(part, markers)
+    elif isinstance(value, str):
+        assert not any(marker in value for marker in markers)
+
+
+def _retained_data(*, include_directory: bool = True) -> str:
     # Django's administration log is operational audit metadata with independent retention.
     keys = frozenset(key for key in database_fingerprint() if key[0] != "django_admin_log")
+    if not include_directory:
+        keys = frozenset(
+            key for key in keys if key[0] not in {model._meta.db_table for model in DIRECTORIES}
+        )
     return json.dumps(rows_as_json(keys), ensure_ascii=False)
 
 
@@ -548,6 +637,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
             status=CollectionJobStatus.SUCCEEDED
         )
         revised_observation(neighbor, remaining, 2)
+    _seed_directories()
     preserved = database_fingerprint()
     system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE, mounting_type="tracking")
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
@@ -663,7 +753,12 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     after = database_fingerprint()
     assert protected.items() <= after.items()
     assert after.keys() <= baseline.keys()
-    stored = _retained_data()
+    stored = _retained_data(include_directory=False)
+    public_and_private = _retained_data()
+    assert CODE in public_and_private
+    for marker in markers:
+        if marker != CODE:
+            assert marker not in public_and_private
     for data in queued.queue:
         message = Message.decode(data)
         assert message.args == (delivery_id,)
@@ -707,6 +802,7 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
         recorded_at=NOW,
     )
     platform_observations(Point(float(run.latitude), float(run.longitude)))
+    _seed_directories()
     protected = {
         key: value
         for key, value in database_fingerprint().items()
@@ -742,8 +838,19 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     assert Plant.objects.count() == int(keep_neighbor)
     assert not EpiasConnection.objects.exists()
     assert not PlantCodeProposal.objects.exists()
-    after = _retained_data()
+    after = _retained_data(include_directory=False)
     assert all(marker not in after for marker in markers)
+    assert CODE in _retained_data()
+    assert all(marker not in _retained_data() for marker in markers[1:])
+    for model in OBSERVATIONS:
+        fields = [
+            field.name
+            for field in model._meta.concrete_fields
+            if isinstance(field, (models.JSONField, models.TextField, models.CharField))
+        ]
+        for row in model.objects.values_list(*fields):
+            for value in row:
+                _public_payload(value, markers[1:])
 
 
 @pytest.mark.django_db(transaction=True)

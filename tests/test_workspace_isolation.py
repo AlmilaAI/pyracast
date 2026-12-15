@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -26,17 +26,20 @@ from django.urls import get_resolver, reverse
 from django.urls.resolvers import RoutePattern
 from django.utils import timezone
 from django.utils.functional import cached_property
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import UserLanguagePreference, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.directory_models import DirectoryNameNotice
+from pyracast.metering.models import EicVerification, EpiasConnection, PlantCodeProposal
+from pyracast.metering.operations import connect_epias, reconnect_epias
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import (
@@ -47,6 +50,8 @@ from pyracast.orchestration.delivery_health import (
     delivery_health,
     listed,
 )
+from pyracast.orchestration.dispatcher import dispatch_epias
+from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
@@ -60,7 +65,7 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, attach, release
-from tests.support.metering import FixtureClient
+from tests.support.metering_settlement import SettlementClient
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
@@ -80,7 +85,6 @@ from tests.support.workspace_isolation import (
     SUPPORT_READS,
     Actor,
     Applicant,
-    Attempt,
     Call,
     Comparison,
     Form,
@@ -94,6 +98,7 @@ from tests.support.workspace_isolation import (
     comparison_for,
     control_run,
     database_fingerprint,
+    directory_digests,
     drain,
     enroll_at_covered_point,
     held_weather,
@@ -787,13 +792,26 @@ PENDING_HISTORIES = {
 }
 
 
+def _directory_ticks(moment: datetime) -> None:
+    broker = StubBroker()
+    actors = register_actors(broker)
+    for _ in range(6):
+        if not dispatch_epias(actors, now=moment):
+            return
+        queue = broker.queues["epias"]
+        message = Message.decode(queue.get_nowait())
+        actors[message.actor_name](*message.args)
+        queue.task_done()
+    pytest.fail("Directory work did not drain")
+
+
 def _pending_confirmation(
     monkeypatch: pytest.MonkeyPatch, history: tuple[str, ...], *, alone: bool
 ) -> list[Answer]:
     call_command("flush", verbosity=0, interactive=False)
     answers: list[Answer] = []
-    provider = FixtureClient()
-    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    provider = SettlementClient()
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: provider)
     start = NOW.date() - timedelta(days=90)
     for index, step in enumerate(history):
         moment = NOW + timedelta(minutes=index)
@@ -834,14 +852,7 @@ def _pending_confirmation(
                     if step == "a":
                         admin, path, stale = client, url, initial["version"]
                         answers.append(_answer(response))
-        for _ in range(3):
-            work = reserve(moment)
-            if work is None:
-                break
-            assert work[0] == "look_up_eic"
-            run_eic_lookup(work[1])
-        else:
-            pytest.fail("Lookup admission did not drain")
+        _directory_ticks(moment)
         if "a" in history[: index + 1]:
             answers.append(_answer(admin.get(path)))
     state = admin.get(path).json()
@@ -984,7 +995,10 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
     admin, operator = verified_admin()
     start = clock.now
     extended = history in ("established", "newcomer")
+    dedicated = history.startswith("directory_")
     for index in (*range(15), 35, 55, 65, 75, 76, 77, 2880):
+        if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 2880}:
+            continue
         clock.advance(start + timedelta(minutes=index) - clock.now)
         if index in (0, 2, 3, 6):
             _creation_step(index)
@@ -1009,7 +1023,11 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b.code(operation="remove", code=CODE, expected_version=state["version"])
             b.bin()
         if index == 2:
-            a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
+            a = applicant(
+                "North",
+                CODE,
+                OLDER_START if extended else FIRST_DAY,
+            )
         if index == 3:
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
@@ -1070,6 +1088,86 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
+def _directory_history(
+    history: str, clock: Clock, market: Market, a: Applicant, operator: User
+) -> Applicant | None:
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+
+    clock.advance(timedelta(hours=6))
+    start = clock.now
+    _creation_step(100)
+    b = None if history == "directory_alone" else applicant("South", OTHER_CODE, FIRST_DAY)
+    _creation_step(101)
+    access = Platform(operator)
+    assert connect_epias(
+        a.plant.pk,
+        access=access,
+        provider_plant_id=71,
+        expected_version=plant_code_state(a.plant).version,
+    )
+    market.renamed = True
+    if history == "directory_acquiring":
+        assert b
+        market.during = lambda: _purge_reader(b, clock)
+    before = len(market.calls)
+    _directory_ticks(start)
+    assert len([call for owner, call in market.calls[before:] if owner is None]) == 2
+    assert DirectoryNameNotice.objects.filter(provider_plant_id=71, new_name="Renamed").count() == 1
+    assert PlantCodeProposal.objects.open().get(plant=a.plant).operator_verified
+    if history == "directory_published":
+        assert b
+        assert b.code()["proposal"]["state"] == "found"
+        _purge_reader(b, clock)
+    count = len(market.calls)
+    assert reconnect_epias(
+        a.plant.pk, access=access, expected_version=plant_code_state(a.plant).version
+    )
+    reconcile_market_directory(clock.now)
+    assert not EicVerification.objects.filter(lookup__plant=a.plant).exists()
+    assert len(market.calls) == count
+    clock.advance(timedelta(minutes=1))
+    _creation_step(102)
+    state = a.code()
+    a.code(operation="propose", code="40W0000000000014", expected_version=state["version"])
+    _directory_ticks(clock.now)
+    assert a.code()["proposal"]["state"] == "checking"
+    assert len(market.calls) == count
+    market.added = True
+    clock.advance(timedelta(minutes=4))
+    _directory_ticks(clock.now)
+    assert a.code()["proposal"]["state"] == "found"
+    assert [call.endpoint for owner, call in market.calls[count:] if owner is None] == [
+        "powerplant-list"
+    ]
+    found = a.code()
+    a.code(
+        operation="withdraw", proposal_id=found["proposal"]["id"], expected_version=found["version"]
+    )
+    market.settlement_id = 94
+    clock.advance(timedelta(hours=6))
+    assert reconnect_epias(
+        a.plant.pk, access=access, expected_version=plant_code_state(a.plant).version
+    )
+    _directory_ticks(clock.now)
+    linked = EpiasConnection.objects.get(plant=a.plant)
+    assert linked.settlement_plant_id == 91
+    assert [row["id"] for row in linked.settlement_candidates] == [94]
+    assert a.code()["proposal"]["state"] == "none"
+    assert plant_code_state(a.plant).proposal.state == "needs_review"
+    return b if history == "directory_last" else None
+
+
+def _purge_reader(reader: Applicant, clock: Clock) -> None:
+    public = directory_digests()
+    assert public
+    reader.bin()
+    assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+    assert not Plant.objects.filter(pk=reader.plant.pk).exists()
+    assert not PlantCodeProposal.objects.filter(plant=reader.plant).exists()
+    assert not EpiasConnection.objects.filter(plant=reader.plant).exists()
+    assert directory_digests() == public
+
+
 def _twin(history: str) -> dict[str, Any]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
@@ -1089,6 +1187,9 @@ def _twin(history: str) -> dict[str, Any]:
             held_weather()
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
+        last = None
+        if history.startswith("directory_"):
+            last = _directory_history(history, clock, market, a, operator)
         assert {table for table, _ in observations} >= {
             "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
@@ -1102,7 +1203,7 @@ def _twin(history: str) -> dict[str, Any]:
         for page in reviews:
             for language in ("en", "tr"):
                 page[language] = canonical.text(page[language])
-        return {
+        result = {
             "code": a.responses,
             "calls": _attempts(a, market, history),
             "weather": weather_calls,
@@ -1116,9 +1217,14 @@ def _twin(history: str) -> dict[str, Any]:
             "reviews": reviews,
             "records": rows,
         }
+        if last:
+            _purge_reader(a, clock)
+            _purge_reader(last, clock)
+            assert DirectoryNameNotice.objects.exists()
+        return result
 
 
-def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
+def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     calls = [item for plant, item in market.calls if plant == a.plant.pk]
     assert market.sign_ins
     assert calls
@@ -1141,13 +1247,23 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Atte
         assert admissions[0].identity == 82
         assert admissions[0].status == 200
         assert admissions.index(failure) > 0
-    assert [attempt.endpoint for attempt in calls if attempt.at < CONNECTION_TIME] == [
+    platform = [item for owner, item in market.calls if owner is None]
+    assert [item.endpoint for item in platform if item.at < CONNECTION_TIME] == [
         "powerplant-list",
         "injection-quantity-powerplant-list",
     ]
+    assert not any(item.endpoint.endswith("powerplant-list") for item in calls)
+    assert not any(item.at < CONNECTION_TIME for item in calls)
+    applications = list(
+        PlantCodeProposal.objects.filter(plant=a.plant, realtime_edition__isnull=False)
+        .order_by("pk")
+        .values_list("eic", "outcome", "looked_up_at")
+    )
+    assert applications
     return {
-        "directory": [call for call in calls if call.endpoint.endswith("powerplant-list")],
-        "market": [call for call in calls if not call.endpoint.endswith("powerplant-list")],
+        "plant_period": calls,
+        "platform_directory": [(item.endpoint, item.retry, item.status) for item in platform],
+        "private_applications": applications,
     }
 
 

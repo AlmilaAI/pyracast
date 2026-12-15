@@ -232,23 +232,15 @@ def _retire_proposal(
     EicVerification.objects.filter(lookup=proposal).delete()
     proposal.retired_at = now
     proposal.resolution = resolution
-    proposal.lease_token = None
-    proposal.lease_expires_at = None
     proposal.manual_error = ""
     proposal.manual_candidates = []
-    proposal.manual_last_call = ""
-    proposal.manual_last_call_status = ""
     proposal.operator_verified = False
     proposal.save(
         update_fields=(
             "retired_at",
             "resolution",
-            "lease_token",
-            "lease_expires_at",
             "manual_error",
             "manual_candidates",
-            "manual_last_call",
-            "manual_last_call_status",
             "operator_verified",
         )
     )
@@ -284,7 +276,7 @@ def _queue_verification(
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
         return False
     EicVerification.objects.filter(lookup=proposal).delete()
-    EicVerification.objects.create(lookup=proposal, available_at=timezone.now(), **values)
+    EicVerification.objects.create(lookup=proposal, requested_at=timezone.now(), **values)
     return True
 
 
@@ -369,6 +361,7 @@ def connect_epias(
                 proposed_at=now,
                 origin=ActingRole.PLATFORM,
                 manual_only=True,
+                requested_at=now,
                 available_at=now,
             )
         return _queue_verification(
@@ -420,6 +413,7 @@ def reconnect_epias(
                 proposed_at=now,
                 origin=ActingRole.PLATFORM,
                 manual_only=True,
+                requested_at=now,
                 available_at=now,
             )
         return _queue_verification(
@@ -470,15 +464,16 @@ def retry_eic_lookup(
             )
         if proposal.outcome == LookupOutcome.PENDING:
             return False
+        now = timezone.now()
         return bool(
             PlantCodeProposal.objects.open()
             .filter(pk=proposal.pk, manual_only=False, verification__isnull=True)
             .update(
                 outcome=LookupOutcome.PENDING,
-                attempts=0,
-                available_at=timezone.now(),
-                lease_token=None,
-                lease_expires_at=None,
+                available_at=now,
+                requested_at=now,
+                realtime_edition=None,
+                settlement_edition=None,
                 operator_verified=False,
             )
         )

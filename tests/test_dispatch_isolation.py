@@ -11,19 +11,24 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast import trash
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.background.failures import ItemsFailedError
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import SETTLEMENT
+from pyracast.metering.market_directory import (
+    run_market_directory_refresh,
+)
+from pyracast.metering.market_priority import DIRECTORY, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     MarketAccount,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.scheduler import enqueue_due_epias_jobs, settlement_candidate
-from pyracast.metering.settlement_directory import refresh_settlement_directory
+from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.orchestration import dispatcher as command
 from pyracast.orchestration.kinds import METERING, OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants import automation
@@ -36,6 +41,7 @@ from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
+from tests.support.market_directory import UNRELATED, publish
 from tests.support.meter_periods import Meter
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected
 from tests.support.plant_operations import make_plant, snapshot_for
@@ -276,7 +282,7 @@ def epias_client(handler: httpx.MockTransport) -> EpiasClient:
     return EpiasClient(httpx.Client(transport=handler), username=USERNAME, password=PASSWORD)
 
 
-@pytest.mark.parametrize("feed_count", [25, 26])
+@pytest.mark.parametrize("feed_count", [25, 26, 51])
 def test_each_group_of_due_feeds_downloads_the_settlement_directory_once(
     monkeypatch: pytest.MonkeyPatch, feed_count: int
 ) -> None:
@@ -297,29 +303,39 @@ def test_each_group_of_due_feeds_downloads_the_settlement_directory_once(
     def respond(request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
-        assert (request.method, str(request.url)) == ("GET", LIST_URL)
-        directory_requests.append(timezone.now())
-        return httpx.Response(200, json={"items": []})
+        assert request.method == "GET"
+        if str(request.url) == LIST_URL:
+            directory_requests.append(timezone.now())
+            return httpx.Response(
+                200,
+                json={
+                    "items": [{"id": 7001, "eic": UNRELATED.eic, "name": "Other", "shortName": "S"}]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"id": i, "eic": f"40X{i:013}", "name": "M", "shortName": "S"}
+                    for i in range(1, feed_count + 1)
+                ]
+            },
+        )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
-        monkeypatch.setattr(
-            "pyracast.metering.settlement_directory.get_epias_client", lambda: client
-        )
-        for cycle, expected_checked in enumerate((25, feed_count, feed_count)):
+        reconcile_market_directory(now)
+        for scope in DirectoryScope:
+            assert publish(scope, client, now).status == "succeeded"
+        for cycle, expected_checked in enumerate((min(50, feed_count), feed_count, feed_count)):
             now = first_cycle + timedelta(seconds=30 * cycle)
-            if work := reserve(now):
-                kind, work_id = work
-                assert kind == SETTLEMENT
-                assert reserve(now) is None
-                assert refresh_settlement_directory(work_id, now=now, require_reservation=True)
-            assert EpiasConnection.objects.filter(settlement_checked_at__isnull=False).count() == (
-                expected_checked
+            reconcile_market_directory(now)
+            assert not due_directory_refreshes(now).exists()
+            assert (
+                EpiasConnection.objects.filter(settlement_checked_at__isnull=False).count()
+                == expected_checked
             )
-    expected_requests = [first_cycle]
-    if feed_count == 26:
-        expected_requests.append(first_cycle + timedelta(seconds=30))
-    assert directory_requests == expected_requests
+    assert directory_requests == [first_cycle]
 
 
 def test_due_connections_share_one_settlement_list_request(
@@ -339,6 +355,21 @@ def test_due_connections_share_one_settlement_list_request(
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
+        if str(request.url) != LIST_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": item.provider_plant_id,
+                            "eic": item.eic,
+                            "name": "RT",
+                            "shortName": "R",
+                        }
+                        for item in (first, second)
+                    ]
+                },
+            )
         assert str(request.url) == LIST_URL
         lists.append(request)
         return httpx.Response(
@@ -352,13 +383,16 @@ def test_due_connections_share_one_settlement_list_request(
         )
 
     client = epias_client(httpx.MockTransport(handler))
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", lambda: client)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: client)
     now = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=now)
     assert lists == []
     EpiasCollectionJob.objects.update(status="succeeded")
-    assert refresh_settlement_directory(first.pk, now=now)
-
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    reconcile_market_directory(now)
+    for scope in DirectoryScope:
+        publish(scope, client, now)
+    reconcile_market_directory(now)
     assert len(lists) == 1
     assert set(
         EpiasConnection.objects.filter(pk__in=(first.pk, second.pk)).values_list(
@@ -381,24 +415,26 @@ def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
         return httpx.Response(503)
 
     client = epias_client(httpx.MockTransport(handler))
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", lambda: client)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: client)
     failed_at = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=failed_at)
     assert lists == []
     EpiasCollectionJob.objects.update(status="succeeded")
-    assert not refresh_settlement_directory(linked.pk, now=failed_at)
+    monkeypatch.setattr(timezone, "now", lambda: failed_at)
+    refresh = publish(DirectoryScope.SETTLEMENT, client, failed_at)
+    assert refresh.last_call_status == "503"
     assert len(lists) == 1
-    assert "code=epias_request_failed" in pyracast_logs.text
+    assert "market_directory_refresh_failed" in pyracast_logs.text
     linked.refresh_from_db()
     assert linked.settlement_plant_id is None
-    assert linked.settlement_checked_at is not None
-
-    retry_at = failed_at + timedelta(hours=1)
-    assert settlement_candidate(retry_at - timedelta(microseconds=1)) is None
+    assert linked.settlement_checked_at is None
+    retry_at = refresh.available_at
+    assert not due_directory_refreshes(retry_at - timedelta(microseconds=1)).exists()
     assert len(lists) == 1
-    assert settlement_candidate(retry_at) == (retry_at, linked.pk)
-    assert reserve(retry_at) == ("refresh_settlement_directory", linked.pk)
-    assert not refresh_settlement_directory(linked.pk, now=retry_at, require_reservation=True)
+    assert due_directory_refreshes(retry_at).get() == refresh
+    assert reserve(retry_at) == (DIRECTORY, refresh.pk)
+    failed_at = retry_at
+    assert not run_market_directory_refresh(refresh.pk, now=retry_at, require_reservation=True)
     assert len(lists) == 2
 
 
@@ -434,9 +470,27 @@ def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
         requests.append(str(request.url))
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
+        if str(request.url) != LIST_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": item.provider_plant_id,
+                            "eic": item.eic,
+                            "name": "RT",
+                            "shortName": "R",
+                        }
+                        for item in (first, second)
+                    ]
+                },
+            )
         if change == "feed_removed":
             EpiasConnection.objects.filter(pk=first.pk).delete()
-        return httpx.Response(200, json={"items": []})
+        return httpx.Response(
+            200,
+            json={"items": [{"id": 7001, "eic": UNRELATED.eic, "name": "Other", "shortName": "S"}]},
+        )
 
     def reject_first_save(instance: EpiasConnection, **kwargs: object) -> None:
         if instance.pk == first.pk and change == "save_failed":
@@ -444,21 +498,28 @@ def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as http:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        monkeypatch.setattr(
-            "pyracast.metering.settlement_directory.get_epias_client", lambda: provider
-        )
+        monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: provider)
         pre_save.connect(reject_first_save, sender=EpiasConnection)
         try:
-            assert refresh_settlement_directory(first.pk, now=now)
+            monkeypatch.setattr(timezone, "now", lambda: now)
+            reconcile_market_directory(now)
+            for scope in DirectoryScope:
+                assert publish(scope, provider, now).status == "succeeded"
+            if change == "save_failed":
+                with pytest.raises(ItemsFailedError) as caught:
+                    reconcile_market_directory(now)
+                assert caught.value.count == 1
+            else:
+                reconcile_market_directory(now)
         finally:
             pre_save.disconnect(reject_first_save, sender=EpiasConnection)
-    assert requests == [AUTH_URL, LIST_URL]
+    assert requests == [AUTH_URL, LIST_URL.replace("injection-quantity-", ""), LIST_URL]
     second.refresh_from_db()
     assert second.settlement_checked_at == now
     if change == "save_failed":
         first.refresh_from_db()
         assert first.settlement_checked_at is None
-        assert "epias_settlement_result_failed" in pyracast_logs.text
+        assert "market_directory_application_failed" in pyracast_logs.text
     else:
         assert not EpiasConnection.objects.filter(pk=first.pk).exists()
     assert MarketAccount.objects.get().lease_token is None

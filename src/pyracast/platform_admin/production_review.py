@@ -252,12 +252,6 @@ def _needs_review(
             eic=proposal.code,
             recovery=(Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),),
         )
-    if reason == "failed":
-        return ProductionReview(
-            _("EIC check failed"),
-            eic=proposal.code,
-            recovery=(Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),),
-        )
     if reason == "not_found":
         return ProductionReview(
             _("EIC not found"),

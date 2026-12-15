@@ -4,16 +4,16 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 [production-values.md](production-values.md) says which reading counts.
 
 ## Connecting a plant
-- Workspace administrators confirm a named, unrestricted match with one real-time and at most one settlement
-  result. Only local evidence affects confirmation and approval. PostgreSQL permits one enabled or held
-  connection per code.
-- An approved, confirmed match can connect in the next dispatcher cycle, which starts 30 s after the
-  previous one ends. The card refreshes every 30 s. Held codes wait outside the batch. The original
-  decision and current service survive the wait, even across administrator changes.
-- Withdrawal or changed local evidence ends consent. A restored proposal carrying an earlier person's
-  acceptance can connect once its region is approved again.
-- A platform disconnect holds the code until platform resolution or replacement. Console rechecks of a
-  live connection keep collecting and stay hidden from the workspace.
+- Workspace administrators confirm one named realtime match with at most one settlement result.
+  PostgreSQL permits one enabled or held connection per code. Platform disconnects hold the code.
+- Approved, confirmed matches connect on a dispatcher cycle (30 s between cycles and card refreshes).
+  Held codes wait. Consent survives administrator changes, restoration and delayed refreshes.
+  Withdrawal or changed relevant evidence ends consent.
+- One complete platform directory per source serves every workspace. Positive matches last six hours
+  from acquisition. Absence requires acquisition since the request. Earlier misses share a recheck
+  after five minutes. Incomplete answers decide nothing.
+- Activation checks both current editions under lock. Nightly checks can add a missing settlement ID.
+  Changed identities require private platform review while existing service continues.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429
@@ -23,11 +23,10 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 ## Meter readings
 - Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
   is region-local. Settlement injection arrives the next month: an empty answer is unpublished, never zero.
-- The nightly window ends at 09:00 region-local. Jobs retry half-hourly, and a lost claim is retaken 30 minutes
-  later; any retry reaching 09:00 moves forward to 08:55, or to the end of a provider pause or lost lease if
-  later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch publishes one market
-  job per cycle (about ten in the final five minutes, in due order). Open jobs fail at 09:00; in-flight
-  requests still store.
+- Jobs retry half-hourly until 09:00 region-local. Lost claims return after 30 minutes.
+  Retries reaching 09:00 move to 08:55 or the later end of a pause or lease. A lease ending within
+  one cycle of 09:00 leaves no retry. Dispatch publishes one job per cycle in due order. At 09:00
+  open jobs fail while in-flight requests still store.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
 - A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one

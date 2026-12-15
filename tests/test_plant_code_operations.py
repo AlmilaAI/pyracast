@@ -42,8 +42,8 @@ from pyracast.incidents.models import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import workspace_code_state
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -64,7 +64,6 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.metering.operations import retry_eic_lookup
 from pyracast.metering.plant_codes import connect_proposal
-from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.onboarding import reconcile_eic_lookup, reconcile_production
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
@@ -102,6 +101,7 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_directory import UNRELATED, check_proposal, publish
 from tests.support.meter_periods import Meter, attach, detach, release
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import stored_snapshot
@@ -167,7 +167,7 @@ class MarketStub:
                                 "name": row.name,
                                 "shortName": row.short_name,
                             }
-                            for row in self.realtime
+                            for row in self.realtime or (UNRELATED,)
                         ]
                     },
                 )
@@ -183,7 +183,7 @@ class MarketStub:
                                 "name": row.name,
                                 "shortName": row.short_name,
                             }
-                            for row in self.settlement
+                            for row in self.settlement or (UNRELATED,)
                         ]
                     },
                 )
@@ -247,8 +247,7 @@ def _post_code(
 
 
 def _run_lookup(proposal_id: int, stub: MarketStub, *, now: datetime = NOW) -> None:
-    assert reserve(now, "look_up_eic") == ("look_up_eic", proposal_id)
-    run_eic_lookup(proposal_id, client=stub.client())
+    check_proposal(proposal_id, client=stub.client(), now=now)
 
 
 def _connect_via_api(
@@ -460,7 +459,14 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     proposals = PlantCodeProposal.objects
     lease = uuid4()
     expires = NOW + timedelta(minutes=10)
-    proposals.filter(pk=proposal_id).update(lease_token=lease, lease_expires_at=expires)
+    refresh = DirectoryRefresh.objects.create(
+        scope="realtime",
+        requested_at=NOW,
+        available_at=NOW,
+        status="running",
+        lease_token=lease,
+        lease_expires_at=expires,
+    )
     verification = EicVerification.objects.get(lookup_id=proposal_id)
 
     # Rename: 200, one rename event, no configuration, proposal/lease/verification intact.
@@ -472,7 +478,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert PlantEvent.objects.filter(plant=plant, action="plant_renamed").count() == 1
     row = proposals.get(pk=proposal_id)
     assert row.retired_at is None
-    assert row.lease_token == lease
+    assert DirectoryRefresh.objects.get(pk=refresh.pk).lease_token == lease
     assert EicVerification.objects.filter(pk=verification.pk).exists()
 
     # Physical edit on approved plant: new configuration carries eic and code_run; B survives.
@@ -491,7 +497,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert _attr(cfg, "code_run") == 1
     row.refresh_from_db()
     assert row.retired_at is None
-    assert row.lease_token == lease
+    assert DirectoryRefresh.objects.get(pk=refresh.pk).lease_token == lease
     assert EicVerification.objects.filter(pk=verification.pk).exists()
     conn_after = EpiasConnection.objects.get(plant=plant)
     assert (conn_after.revision, conn_after.reconnect_required) == (
@@ -516,7 +522,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert plant.current_configuration_id == cfg.pk
     row.refresh_from_db()
     assert row.retired_at is None
-    assert row.lease_token == lease
+    assert DirectoryRefresh.objects.get(pk=refresh.pk).lease_token == lease
     assert EicVerification.objects.filter(pk=verification.pk).exists()
 
     # Region re-approval after location move carries eic and code_run; B survives.
@@ -543,7 +549,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert (cfg_reapproved.eic, _attr(cfg_reapproved, "code_run")) == (CODE_A, 1)
     row.refresh_from_db()
     assert row.retired_at is None
-    assert row.lease_token == lease
+    assert DirectoryRefresh.objects.get(pk=refresh.pk).lease_token == lease
     assert EicVerification.objects.filter(pk=verification.pk).exists()
 
     # Initial approval of a pending plant with active lease on proposal B.
@@ -566,7 +572,14 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     assert p_prop.status_code == 200, p_prop.content
     p_id = p_prop.json()["proposal"]["id"]
     p_lease = uuid4()
-    proposals.filter(pk=p_id).update(lease_token=p_lease, lease_expires_at=expires)
+    settlement = DirectoryRefresh.objects.create(
+        scope="settlement",
+        requested_at=NOW,
+        available_at=NOW,
+        status="running",
+        lease_token=p_lease,
+        lease_expires_at=expires,
+    )
     validate_binding(
         pending_sys.admin, pending_sys.binding.pk, FakeAdapter(), NOW - timedelta(hours=1)
     )
@@ -585,7 +598,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     ) == ("", 0)
     p_row = proposals.get(pk=p_id)
     assert p_row.retired_at is None
-    assert p_row.lease_token == p_lease
+    assert DirectoryRefresh.objects.get(pk=settlement.pk).lease_token == p_lease
 
 
 def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
@@ -783,15 +796,14 @@ def test_p3_first_code_connects_only_after_explicit_connect_of_shown_result(
     system, plant = make_plant(monkeypatch, eic=CODE_A)
     client = _login(system.member)
 
-    lookup_id = reserve(NOW, "look_up_eic")
-    assert lookup_id is not None
-    run_eic_lookup(lookup_id[1], client=stub.client())
+    lookup_id = PlantCodeProposal.objects.open().get(plant=plant).pk
+    check_proposal(lookup_id, client=stub.client())
     reconcile_production()
     assert not EpiasConnection.objects.filter(plant=plant, enabled=True).exists()
 
     found = _get_code(client, system, plant)
     assert found["proposal"] == {
-        "id": lookup_id[1],
+        "id": lookup_id,
         "code": CODE_A,
         "state": "found",
         "registered_name": PLANT_A.name,
@@ -2306,9 +2318,8 @@ def test_p11_restore_does_not_reconnect_without_registry_read(
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
     system, plant = make_plant(monkeypatch, eic=CODE_A)
-    lookup_id = reserve(NOW, "look_up_eic")
-    assert lookup_id is not None
-    run_eic_lookup(lookup_id[1], client=stub.client())
+    lookup_id = PlantCodeProposal.objects.open().get(plant=plant).pk
+    check_proposal(lookup_id, client=stub.client())
     connect(plant, system.admin, client=stub.client(), identity=PLANT_A)
 
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -3207,7 +3218,7 @@ def test_code_wait_protects_the_restored_code_during_correction(
         ][0]["market_code"]
         is None
     )
-    tried = _match_code(a, CODE_B, MarketStub(realtime=()))
+    tried = _match_code(a, CODE_B, MarketStub(realtime=(PLANT_A,)))
     assert tried["proposal"]["state"] == "not_found"
     assert reconcile_production() == []
     meter.refresh_from_db()
@@ -3230,6 +3241,9 @@ def test_code_wait_protects_the_restored_code_during_correction(
 
 def _stored_confirmation(system: System, plant: Plant, code: str = CODE_A) -> PlantCodeProposal:
     identity = PLANT_A if code == CODE_A else PLANT_B
+    if not DirectoryRefresh.objects.exists():
+        for scope in DirectoryScope:
+            publish(scope, MarketStub(settlement=(UNRELATED,)).client(), NOW)
     proposal = PlantCodeProposal.objects.create(
         plant=plant,
         eic=code,
@@ -3285,10 +3299,12 @@ def test_code_wait_ends_on_material_local_connection_changes(
         if change == "candidates":
             matches += (EpiasPlant(912, CODE_A, "Another", "ANN"),)
         directory = MarketStub(settlement=matches)
-        monkeypatch.setattr(
-            "pyracast.metering.settlement_directory.get_epias_client", directory.client
-        )
-        assert refresh_settlement_directory(meter.pk, now=NEXT_NIGHT + timedelta(hours=1))
+        monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", directory.client)
+        night = NEXT_NIGHT + timedelta(hours=1)
+        monkeypatch.setattr(timezone, "now", lambda: night)
+        for scope in DirectoryScope:
+            publish(scope, directory.client(), night)
+        reconcile_market_directory(night)
         meter.refresh_from_db()
         assert meter.settlement_plant_id == (911 if change == "settlement" else None)
         assert len(meter.settlement_candidates) == (2 if change == "candidates" else 0)

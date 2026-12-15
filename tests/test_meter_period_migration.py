@@ -565,7 +565,7 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     after_release = NOW + HOUR
     monkeypatch.setattr(timezone, "now", lambda: after_release)
     market = Market()
-    for module in ("jobs", "settlement_directory", "lookup", "official_schedules"):
+    for module in ("jobs", "market_directory", "official_schedules"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", lambda: market)
     identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
     queued = enqueue_due_epias_jobs(now=after_release)

@@ -800,3 +800,314 @@ def test_console_distinguishes_conflicting_evidence_from_an_exclusive_hold(
         ErrorCode.EIC_CONNECTED_ELSEWHERE if held else ErrorCode.PLANT_CODE_CHANGED
     )
     assert writes() == before
+
+
+def test_directory_name_notices_follow_editions_once_for_every_reader(market: Market) -> None:
+    from django.db import IntegrityError
+
+    from pyracast.metering.directory_models import (
+        DirectoryContent,
+        DirectoryEdition,
+        DirectoryNameNotice,
+        DirectoryScope,
+    )
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    flood((250, 25, 25))
+    market.cycle(9)
+    assert not DirectoryNameNotice.objects.exists()
+    for name, count in (("Solar", 0), ("Changed", 1), ("Solar", 2)):
+        market.now += RECHECK
+        market.realtime = [row(72, SECOND), row(71, CODE, name)]
+        request_directory_refresh([DirectoryScope.REALTIME], market.now)
+        request_directory_refresh([DirectoryScope.REALTIME], market.now)
+        market.cycle(9)
+        assert DirectoryNameNotice.objects.count() == count
+        assert set(
+            PlantCodeProposal.objects.filter(eic=CODE).values_list("epias_name", flat=True)
+        ) == {name}
+    assert DirectoryContent.objects.filter(scope="realtime").count() == 2
+    assert DirectoryEdition.objects.filter(scope="realtime").count() == 4
+    assert list(
+        DirectoryNameNotice.objects.order_by("pk").values_list("previous_name", "new_name")
+    ) == [("Solar", "Changed"), ("Changed", "Solar")]
+    first = DirectoryNameNotice.objects.earliest("pk")
+    first.pk = None
+    with (
+        pytest.raises(IntegrityError, match="directorynamenotice_ed_plant_uniq"),
+        transaction.atomic(),
+    ):
+        first.save(force_insert=True)
+
+
+def test_reserved_refresh_yields_at_delivery_and_late_completion_cannot_publish(
+    market: Market,
+) -> None:
+    from pyracast.background.deadlines import ACTORS
+    from pyracast.metering.directory_models import DirectoryEdition, DirectoryRefresh
+    from pyracast.metering.market_priority import DIRECTORY
+
+    market.propose("late")
+    morning = True
+    market.broker = StubBroker()
+    market.actors = register_actors(
+        market.broker, extra_live_due=lambda start, end: morning and end > start
+    )
+    assert market.dispatch() == 1
+    market.deliver()
+    assert market.calls == []
+    assert DirectoryRefresh.objects.get().attempts == 0
+    morning = False
+
+    def expire() -> None:
+        market.now += ACTORS[DIRECTORY].lease
+
+    market.during = expire
+    market.cycle(1)
+    assert market.calls == [RT]
+    assert not DirectoryEdition.objects.exists()
+    assert DirectoryRefresh.objects.get().status == "running"
+    market.cycle()
+    assert market.calls == [RT, RT, ST]
+    assert DirectoryRefresh.objects.get(scope="realtime").attempts == 2
+    assert PlantCodeProposal.objects.get().outcome == "matched"
+
+
+@pytest.mark.parametrize("value", ["a" * 301, "a\x00b"])
+def test_invalid_directory_text_cannot_replace_a_known_answer(market: Market, value: str) -> None:
+    from pyracast.metering.directory_models import DirectoryHead, DirectoryRefresh, DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    item = market.propose("retained")
+    market.cycle()
+    version = accept(item)
+    before = list(DirectoryHead.objects.order_by("pk").values())
+    market.now += LIFETIME
+    market.realtime = [row(71, CODE, value)]
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    market.cycle(1)
+    assert (
+        DirectoryRefresh.objects.filter(scope=DirectoryScope.REALTIME).latest("pk").status
+        == "failed"
+    )
+    assert list(DirectoryHead.objects.order_by("pk").values()) == before
+    item.refresh_from_db()
+    assert item.accepted_version == version
+    assert not EpiasConnection.objects.exists()
+
+
+def test_settlement_misses_wait_for_their_own_refresh(market: Market) -> None:
+    from pyracast.metering import directory_reconcile
+
+    market.settlement = [row(91, CODE)]
+    market.propose("first")
+    market.cycle()
+    market.now += timedelta(seconds=1)
+    request = market.propose("later", SECOND)
+    directory_reconcile._apply_proposal(request)
+    market.now = NOW + RECHECK - timedelta(microseconds=1)
+    market.cycle()
+    request.refresh_from_db()
+    assert request.outcome == "pending"
+    assert request.realtime_edition_id is None
+    assert market.calls == [RT, ST]
+    market.now = NOW + RECHECK
+    market.settlement.append(row(92, SECOND))
+    market.cycle()
+    request.refresh_from_db()
+    assert (request.outcome, request.settlement_plant_id) == ("matched", 92)
+    assert market.calls == [RT, ST, ST]
+
+
+def test_local_selection_rechecks_the_request_and_both_clocks_under_lock(market: Market) -> None:
+    from pyracast.metering import directory_reconcile
+
+    request = market.propose("pending")
+    market.cycle(1)
+    directory_reconcile._apply_proposal(request)
+    request.refresh_from_db()
+    assert request.outcome == "pending"
+    market.now += timedelta(seconds=1)
+    missing = market.propose("missing", THIRD)
+    directory_reconcile._apply_proposal(missing)
+    market.now = NOW + LIFETIME
+    directory_reconcile._apply_proposal(request)
+    assert not PlantCodeProposal.objects.exclude(outcome="pending").exists()
+    assert not PlantCodeProposal.objects.exclude(looked_up_at=None).exists()
+    assert market.calls == [RT]
+    member = request.proposed_by
+    assert member is not None
+    plant = request.plant
+    propose_code(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        SECOND,
+        expected_version=workspace_code_state(plant).version,
+    )
+    directory_reconcile._apply_proposal(request)
+    assert PlantCodeProposal.objects.open().get(plant=plant).eic == SECOND
+    trash_region(Member(member), plant.region.tenant_id, plant.region_id)
+    directory_reconcile._apply_proposal(request)
+    assert not PlantCodeProposal.objects.open().filter(plant=plant).exists()
+
+
+def test_verification_applies_only_the_selected_request(market: Market) -> None:
+    from pyracast.metering import directory_reconcile
+
+    market.realtime.append(row(73, CODE))
+    item = market.propose("manual")
+    market.cycle()
+    _, admin = verified_admin()
+    verify(item, Platform(admin))
+    old = PlantCodeProposal.objects.select_related("verification").get(pk=item.pk)
+    admin.is_active = False
+    admin.save(update_fields=("is_active",))
+    directory_reconcile.reconcile_market_directory(market.now)
+    assert not EicVerification.objects.filter(lookup=item).exists()
+    _, admin = verified_admin()
+    assert connect_epias(
+        item.plant_id,
+        access=Platform(admin),
+        provider_plant_id=73,
+        proposal_id=item.pk,
+        expected_version=plant_code_state(item.plant).version,
+    )
+    directory_reconcile._apply_proposal(old)
+    assert EicVerification.objects.get(lookup=item).provider_plant_id == 73
+    assert not PlantCodeProposal.objects.get(pk=item.pk).operator_verified
+    market.cycle()
+    item.refresh_from_db()
+    assert item.operator_verified
+    assert item.provider_plant_id == 73
+
+
+def test_an_operator_recheck_keeps_existing_service_when_the_row_changes(market: Market) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    system, plant = market.site("manual")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(71, 91, CODE))
+    assert connect_epias(
+        plant.pk,
+        access=Platform(system.admin),
+        provider_plant_id=71,
+        expected_version=plant_code_state(plant).version,
+    )
+    market.cycle()
+    choice = PlantCodeProposal.objects.open().get(plant=plant)
+    assert choice.operator_verified
+    assert choice.manual_only
+    market.now += RECHECK
+    market.realtime[0] = row(71, CODE, "Renamed")
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    market.cycle()
+    choice = PlantCodeProposal.objects.get(pk=choice.pk)
+    linked.refresh_from_db()
+    assert not choice.operator_verified
+    assert choice.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    assert (linked.enabled, linked.revision, linked.provider_plant_id) == (True, 1, 71)
+    assert workspace_code_state(plant).proposal.state == "none"
+
+
+def test_identity_review_closes_only_when_the_known_identity_returns(market: Market) -> None:
+    from pyracast.metering import directory_reconcile
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    system, plant = market.site("held")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(71, 90, CODE))
+    market.propose("request", SECOND)
+    market.cycle()
+    review = PlantCodeProposal.objects.open().get(plant=plant)
+    for plant_id in (93, 90):
+        market.now += RECHECK
+        market.settlement[0] = row(plant_id, CODE)
+        request_directory_refresh([DirectoryScope.SETTLEMENT], market.now)
+        market.cycle()
+        linked.refresh_from_db()
+        review.refresh_from_db()
+        assert linked.settlement_plant_id == 90
+        assert linked.revision == 1
+        if plant_id == 93:
+            assert review.retired_at is None
+            assert review.settlement_plant_id == 93
+    assert review.resolution == "superseded"
+    assert linked.settlement_candidates == []
+    stamp = linked.settlement_checked_at
+    market.now += LIFETIME
+    directory_reconcile._apply_connection(linked)
+    linked.refresh_from_db()
+    assert linked.settlement_checked_at == stamp
+    trash_region(Member(system.member), plant.region.tenant_id, plant.region_id)
+    directory_reconcile._apply_connection(linked)
+    linked.refresh_from_db()
+    assert not linked.enabled
+
+
+def test_loss_of_permit_during_storage_rolls_back_the_entire_edition(market: Market) -> None:
+    from django.db.models.signals import post_save
+
+    from pyracast.background.deadlines import ACTORS
+    from pyracast.metering.directory_models import (
+        DirectoryContent,
+        DirectoryEdition,
+        DirectoryEntry,
+        DirectoryHead,
+    )
+    from pyracast.metering.market_priority import DIRECTORY
+
+    def expire(**kwargs: object) -> None:
+        market.now += ACTORS[DIRECTORY].lease
+
+    market.propose("late")
+    post_save.connect(expire, sender=DirectoryEdition)
+    try:
+        market.cycle(1)
+    finally:
+        post_save.disconnect(expire, sender=DirectoryEdition)
+    assert market.calls == [RT]
+    assert not DirectoryContent.objects.exists()
+    assert not DirectoryEntry.objects.exists()
+    assert not DirectoryEdition.objects.exists()
+    assert not DirectoryHead.objects.exclude(current_edition=None).exists()
+
+
+def test_a_second_match_interrupts_an_accepted_choice_until_reconciliation(market: Market) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    proposal = market.propose("first")
+    market.cycle()
+    version = accept(proposal)
+    market.realtime.append(row(73, CODE))
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    work = reserve(market.now)
+    assert work
+    market.actors[work[0]](work[1])
+    assert not connect_accepted_proposal(proposal.pk)
+    proposal.refresh_from_db()
+    assert proposal.accepted_version == version
+    assert not EpiasConnection.objects.exists()
+    market.cycle()
+    proposal.refresh_from_db()
+    assert proposal.outcome == "ambiguous"
+    assert proposal.accepted_version == ""
+
+
+def test_indexed_matches_preserve_external_values_and_exact_ascii_comparisons(
+    market: Market,
+) -> None:
+    from pyracast.epias import EpiasPlant
+    from pyracast.metering.directory_models import DirectoryEdition
+    from pyracast.metering.eic_directory import matching_plants
+    from pyracast.metering.market_directory import entries
+
+    codes = ("  " + CODE.lower(), CODE, None, CODE[:3] + " " + CODE[3:], CODE + "\u200b")
+    market.realtime = [row(index, value) for index, value in enumerate(codes, 1)]
+    market.propose("index")
+    market.cycle()
+    edition = DirectoryEdition.objects.get(scope="realtime")
+    raw = tuple(EpiasPlant(i, code, "Solar", "S") for i, code in enumerate(codes, 1))
+    assert entries(edition, CODE) == matching_plants(raw, CODE) == raw[:2]

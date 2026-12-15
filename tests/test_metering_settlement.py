@@ -4,7 +4,7 @@ from calendar import monthrange
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -21,26 +21,28 @@ from pyracast.epias import (
     EpiasPlant,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering import settlement_directory
+from pyracast.metering import market_directory
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import pending_epias_ids, run_epias_job
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import SETTLEMENT as SETTLEMENT_DIRECTORY
+from pyracast.metering.market_directory import (
+    deliver_market_directory,
+    run_market_directory_refresh,
+)
+from pyracast.metering.market_priority import DIRECTORY, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasSnapshot,
     MarketAccount,
+    PlantCodeProposal,
 )
 from pyracast.metering.scheduler import (
     ProductionRange,
     enqueue_due_epias_jobs,
     enqueue_settlement_backfill,
     production_range,
-    settlement_candidate,
-)
-from pyracast.metering.settlement_directory import (
-    deliver_settlement_directory,
-    refresh_settlement_directory,
 )
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import Plant, ProductionObservation
@@ -52,6 +54,7 @@ from tests.support.concurrency import (
 )
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_directory import UNRELATED, publish
 from tests.support.metering import NEXT_NIGHT, connected, run_admitted_epias_job
 from tests.support.metering_settlement import (
     SETTLEMENT,
@@ -239,19 +242,29 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
                 MarketAccount.objects.update(lease_expires_at=NOW)
             if outcome == "failure":
                 raise EpiasError("request_failed")
-            if outcome == "revision_changed":
-                EpiasConnection.objects.filter(pk=linked.pk).update(
-                    revision=2, eic="40W000000000123R"
-                )
-            return () if outcome == "missing" else (SETTLEMENT,)
+            return (UNRELATED,) if outcome == "missing" else (SETTLEMENT,)
 
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Resolver)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", Resolver)
     now = NEXT_NIGHT + timedelta(hours=1)
     identifiers = enqueue_due_epias_jobs(now=now)
     assert len(identifiers) == 7
     assert calls == []
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
-    refresh_settlement_directory(linked.pk, now=now)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    reconcile_market_directory(now)
+    for scope in DirectoryScope:
+        refresh = publish(scope, cast(EpiasClient, Resolver()), now)
+    if outcome == "revision_changed":
+        from pyracast.metering import directory_reconcile
+
+        apply = directory_reconcile._apply_connection
+
+        def replace_before_lock(request: EpiasConnection) -> None:
+            EpiasConnection.objects.filter(pk=linked.pk).update(revision=2, eic="40W000000000123R")
+            apply(request)
+
+        monkeypatch.setattr(directory_reconcile, "_apply_connection", replace_before_lock)
+    reconcile_market_directory(now)
     linked.refresh_from_db()
     assert linked.settlement_plant_id == (7001 if outcome == "resolved" else None)
     if outcome == "resolved":
@@ -262,16 +275,19 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
         assert EpiasCollectionJob.objects.filter(source_kind="realtime_generation").count() == 97
     assert calls == ["list"]
     if outcome == "failure":
-        assert linked.settlement_checked_at is not None
-        retry_at = now + timedelta(hours=1)
-        assert settlement_candidate(retry_at - timedelta(microseconds=1)) is None
-        assert settlement_candidate(retry_at) == (retry_at, linked.pk)
-        refresh_settlement_directory(linked.pk, now=retry_at)
+        assert linked.settlement_checked_at is None
+        retry_at = refresh.available_at
+        assert retry_at >= now + timedelta(minutes=5)
+        assert not due_directory_refreshes(retry_at - timedelta(microseconds=1)).exists()
+        assert due_directory_refreshes(retry_at).get() == refresh
+        now = retry_at
+        assert not run_market_directory_refresh(refresh.pk, now=retry_at)
         assert calls == ["list", "list"]
     if outcome in {"resolved", "missing"}:
-        assert settlement_candidate(now + timedelta(hours=2)) is None
+        reconcile_market_directory(now + timedelta(hours=2))
+        assert not due_directory_refreshes(now + timedelta(hours=2)).exists()
     assert (linked.settlement_checked_at is None) == (
-        outcome in {"revision_changed", "permit_expired"}
+        outcome in {"revision_changed", "permit_expired", "failure"}
     )
 
 
@@ -282,7 +298,10 @@ def reserved_settlement_batch(monkeypatch: pytest.MonkeyPatch) -> tuple[EpiasCon
     monkeypatch.setattr(timezone, "now", lambda: now)
     identifiers = enqueue_due_epias_jobs(now=now)
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
-    assert reserve(now, SETTLEMENT_DIRECTORY) == (SETTLEMENT_DIRECTORY, linked.pk)
+    reconcile_market_directory(now)
+    publish(DirectoryScope.REALTIME, cast(EpiasClient, SettlementClient()), now)
+    item = DirectoryRefresh.objects.get(scope="settlement")
+    assert reserve(now, DIRECTORY) == (DIRECTORY, item.pk)
     return linked, now
 
 
@@ -303,6 +322,7 @@ def test_a_second_delivery_of_a_settlement_batch_in_flight_reads_and_changes_not
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     linked, now = reserved_settlement_batch(monkeypatch)
+    item = DirectoryRefresh.objects.get(scope="settlement")
     first_read = FirstRead()
 
     class HeldResolver(SettlementClient):
@@ -312,11 +332,11 @@ def test_a_second_delivery_of_a_settlement_batch_in_flight_reads_and_changes_not
             first_read.wait_if_first()
             return super().list_settlement_plants(deadline=deadline)
 
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", HeldResolver)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", HeldResolver)
 
     reads, account, held_connection, held_jobs, _permit = delivered_again_while_first_reads(
         first_read,
-        lambda: deliver_settlement_directory(linked.pk),
+        lambda: deliver_market_directory(item.pk),
         lambda: (
             first_read.count,
             *settlement_state(linked),
@@ -325,10 +345,11 @@ def test_a_second_delivery_of_a_settlement_batch_in_flight_reads_and_changes_not
     )
 
     assert reads == 1
-    assert account[:2] == (SETTLEMENT_DIRECTORY, linked.pk)
+    assert account[:2] == (DIRECTORY, item.pk)
     assert account[2] is not None
     assert (held_connection["settlement_checked_at"], held_jobs) == (None, [])
     assert first_read.count == 1
+    reconcile_market_directory(now)
     linked.refresh_from_db()
     assert (linked.settlement_checked_at, linked.settlement_plant_id) == (now, 7001)
     periods = list(
@@ -349,17 +370,18 @@ def test_two_simultaneous_claims_of_a_reserved_settlement_batch_admit_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     linked, now = reserved_settlement_batch(monkeypatch)
+    item = DirectoryRefresh.objects.get(scope="settlement")
 
     def claim() -> Any:
-        return settlement_directory._claim(linked.pk, Clock(now), require_reservation=True)
+        return market_directory._claim(item.pk, Clock(now), require_reservation=True)
 
     winner, loser = behind_open_transaction(claim, claim, expect_waiter="returns")
 
     assert winner is not None
     assert loser is None
-    token, batch = winner
-    assert [requested.pk for requested in batch] == [linked.pk]
-    assert settlement_state(linked)[0][:3] == (SETTLEMENT_DIRECTORY, linked.pk, token)
+    assert winner.refresh_id == item.pk
+    assert winner.scope == DirectoryScope.SETTLEMENT
+    assert settlement_state(linked)[0][:3] == (DIRECTORY, item.pk, winner.token)
 
 
 @pytest.mark.parametrize("changed", ["eic", "source_id", "source_kind"])
@@ -430,8 +452,9 @@ def test_settlement_discovery_stops_before_http_when_configuration_is_unavailabl
     def forbidden() -> EpiasClient:
         pytest.fail("Unavailable configurations must not access provider credentials.")
 
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", forbidden)
-    assert not refresh_settlement_directory(linked.pk, now=NEXT_NIGHT)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", forbidden)
+    reconcile_market_directory(NEXT_NIGHT)
+    assert not DirectoryRefresh.objects.exists()
     linked.refresh_from_db()
     assert linked.settlement_checked_at is None
 
@@ -452,7 +475,7 @@ def test_settlement_backfill_requires_a_configuration_and_a_verified_settlement_
     assert list(EpiasCollectionJob.objects.order_by("pk").values_list("pk", flat=True)) == jobs
 
 
-def test_a_resolved_settlement_plant_is_never_looked_up_again(
+def test_a_resolved_settlement_id_survives_omission_and_requires_review(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, linked = connected(monkeypatch)
@@ -470,12 +493,16 @@ def test_a_resolved_settlement_plant_is_never_looked_up_again(
             self, *, deadline: float | None = None
         ) -> tuple[EpiasPlant, ...]:
             requests.append("list")
-            return (EpiasPlant(7001, None, "Solar", "Solar"),)
+            return (EpiasPlant(7001, None, "Solar", "Solar"), UNRELATED)
 
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Directory)
-    assert settlement_candidate(now) is None
-    assert not refresh_settlement_directory(linked.pk, now=now)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", Directory)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    reconcile_market_directory(now)
+    for scope in DirectoryScope:
+        publish(scope, cast(EpiasClient, Directory()), now)
+    reconcile_market_directory(now)
     linked.refresh_from_db()
-    assert (linked.settlement_plant_id, linked.settlement_candidates) == (7001, candidates)
-    assert linked.settlement_checked_at is None
-    assert requests == []
+    assert (linked.settlement_plant_id, linked.settlement_candidates) == (7001, [])
+    assert linked.settlement_checked_at == now
+    assert PlantCodeProposal.objects.open().get(plant_id=linked.plant_id).manual_error
+    assert requests == ["list"]

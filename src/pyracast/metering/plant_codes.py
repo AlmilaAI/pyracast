@@ -45,6 +45,13 @@ from pyracast.metering.code_state import (
     stopped_by_pyracast,
     workspace_code_state,
 )
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.market_directory import (
+    edition_is_fresh_for_positive,
+    entries,
+    lock_directory_heads_for_share,
+    request_directory_refresh,
+)
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.operations import (
     NoConnectionWrite,
@@ -138,6 +145,18 @@ STOPPED_BY_PYRACAST_MESSAGE = _(
 class DirectoryMatches:
     realtime: tuple[EpiasPlant, ...]
     settlement: tuple[EpiasPlant, ...] = ()
+
+    def confirms(self, proposal: PlantCodeProposal, *, selected: bool) -> bool:
+        if not selected and (len(self.realtime) != 1 or len(self.settlement) > 1):
+            return False
+        if not any(
+            row.id == proposal.provider_plant_id and row.name == proposal.epias_name
+            for row in self.realtime
+        ):
+            return False
+        if proposal.settlement_plant_id is None:
+            return not self.settlement
+        return any(row.id == proposal.settlement_plant_id for row in self.settlement)
 
     def candidates(self) -> list[DirectoryCandidate]:
         return [
@@ -308,6 +327,7 @@ def propose_code(
             proposed_by=by.person,
             proposed_at=now,
             origin=by.role,
+            requested_at=now,
             available_at=now,
         )
         record_plant_event(
@@ -347,6 +367,7 @@ def propose_restored_code(
         proposed_at=now,
         origin=by.role,
         restored_from=restored_from,
+        requested_at=now,
         available_at=now,
     )
     record_plant_event(
@@ -424,6 +445,7 @@ def connect_proposal(
 ) -> PlantCodeState:
     version = _require_expected_version(expected_version)
     is_platform = isinstance(access, Platform)
+    stale: tuple[DirectoryScope, ...] = ()
     with transaction.atomic():
         plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
         if is_platform:
@@ -468,8 +490,13 @@ def connect_proposal(
                 or not state.proposal.connectable_by_console
             ):
                 raise StalePlantCodeError(state)
-            if not _activate_if_available(plant, connection, target, by, version):
-                raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
+            match _activate_if_available(plant, connection, target, by, version):
+                case HeldElsewhere():
+                    raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
+                case ChangedEvidence():
+                    raise StalePlantCodeError(state)
+                case StaleEvidence(scopes):
+                    stale = scopes
         else:
             if state.proposal.state != "found":
                 raise StalePlantCodeError(state)
@@ -477,8 +504,11 @@ def connect_proposal(
             target.save(
                 update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
             )
-        record_support_change(access)
-        return _state_for(access, plant)
+        if not stale:
+            record_support_change(access)
+            return _state_for(access, plant)
+    transaction.on_commit(lambda: request_directory_refresh(stale, timezone.now()))
+    raise DomainError(ErrorCode.MARKET_EVIDENCE_STALE)
 
 
 def remove_code(
@@ -541,23 +571,55 @@ def _record_acceptance(
     proposal.accepted_version = accepted_version
 
 
+@dataclass(frozen=True)
+class StaleEvidence:
+    scopes: tuple[DirectoryScope, ...]
+
+
+class HeldElsewhere: ...
+
+
+class ChangedEvidence: ...
+
+
+class Activated: ...
+
+
 def _activate_if_available(
     plant: Plant,
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal,
     by: ActedBy,
     version: str,
-) -> bool:
+) -> Activated | HeldElsewhere | StaleEvidence | ChangedEvidence:
     if other_code_holder(plant, proposal.eic) is not None:
-        return False
+        return HeldElsewhere()
+    heads = lock_directory_heads_for_share()
+    now = timezone.now()
+    stale = tuple(
+        scope
+        for scope in DirectoryScope
+        if not edition_is_fresh_for_positive(heads.get(scope), now)
+    )
+    if stale:
+        return StaleEvidence(stale)
+    rt, st = heads[DirectoryScope.REALTIME], heads[DirectoryScope.SETTLEMENT]
+    matches = DirectoryMatches(entries(rt, proposal.eic), entries(st, proposal.eic))
+    if not matches.confirms(proposal, selected=proposal.operator_verified):
+        return ChangedEvidence()
     try:
         with transaction.atomic():
+            proposal.realtime_edition = rt
+            proposal.settlement_edition = st
             _connect_proposal(plant, connection, proposal, by, accepted_version=version)
+            EpiasConnection.objects.filter(plant=plant).update(
+                realtime_edition=rt, settlement_edition=st, settlement_checked_at=now
+            )
     except IntegrityError as error:
         if violated_constraint(error) != "epiasconnection_held_code_uniq":
             raise
-        return False
-    return True
+        return HeldElsewhere()
+    return Activated()
 
 
 def _connect_proposal(
@@ -623,8 +685,6 @@ def _connect_proposal(
     proposal.retired_at = now
     proposal.resolution = ProposalResolution.CONNECTED
     proposal.connected_revision = plan.revision
-    proposal.lease_token = None
-    proposal.lease_expires_at = None
     proposal.save(
         update_fields=(
             "accepted_by",
@@ -634,8 +694,8 @@ def _connect_proposal(
             "retired_at",
             "resolution",
             "connected_revision",
-            "lease_token",
-            "lease_expires_at",
+            "realtime_edition",
+            "settlement_edition",
         )
     )
     if changed:
@@ -684,14 +744,18 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         or proposal.pk != proposal_id
         or proposal.accepted_at is None
         or hasattr(proposal, "verification")
+        or proposal.outcome == LookupOutcome.PENDING
     ):
         return False
     unaccepted = workspace_code_state(plant, as_unaccepted=True)
     if unaccepted.proposal.state != "found" or unaccepted.version != proposal.accepted_version:
         proposal.clear_acceptance()
         return False
-    return _activate_if_available(
-        plant, connection, proposal, ActedBy.system(), proposal.accepted_version
+    return isinstance(
+        _activate_if_available(
+            plant, connection, proposal, ActedBy.system(), proposal.accepted_version
+        ),
+        Activated,
     )
 
 
@@ -798,10 +862,6 @@ def _record_automatic_result(
     first_lookup = proposal.looked_up_at is None
     was_accepted = proposal.accepted_at is not None
     proposal.looked_up_at = now
-    proposal.lease_token = None
-    proposal.lease_expires_at = None
-    proposal.last_call = ""
-    proposal.last_call_status = ""
     proposal.operator_verified = False
     result = automatic_result(matches)
     proposal.outcome = result.outcome
@@ -812,10 +872,6 @@ def _record_automatic_result(
     proposal.save(
         update_fields=(
             "looked_up_at",
-            "lease_token",
-            "lease_expires_at",
-            "last_call",
-            "last_call_status",
             "operator_verified",
             "outcome",
             "provider_plant_id",
@@ -860,8 +916,6 @@ def _record_reconnect_verification(
         proposal.looked_up_at = now
         proposal.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
         proposal.manual_candidates = matches.candidates()
-        proposal.manual_last_call = verification.last_call
-        proposal.manual_last_call_status = verification.last_call_status
         proposal.save(
             update_fields=(
                 "outcome",
@@ -873,8 +927,6 @@ def _record_reconnect_verification(
                 "looked_up_at",
                 "manual_error",
                 "manual_candidates",
-                "manual_last_call",
-                "manual_last_call_status",
             )
         )
         proposal.clear_acceptance()
@@ -892,7 +944,15 @@ def _record_reconnect_verification(
             case SettlementEnrichmentWrite(settlement_plant_id=learnt_id):
                 _enrich_settlement(connection, learnt_id)
                 connection.settlement_checked_at = now
-                connection.save(update_fields=("settlement_checked_at",))
+                connection.realtime_edition = proposal.realtime_edition
+                connection.settlement_edition = proposal.settlement_edition
+                connection.save(
+                    update_fields=(
+                        "settlement_checked_at",
+                        "realtime_edition",
+                        "settlement_edition",
+                    )
+                )
                 _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
                 return
             case _:
@@ -906,8 +966,6 @@ def _record_reconnect_verification(
     proposal.operator_verified = False
     proposal.manual_error = ""
     proposal.manual_candidates = []
-    proposal.manual_last_call = ""
-    proposal.manual_last_call_status = ""
     proposal.save(
         update_fields=(
             "outcome",
@@ -919,8 +977,6 @@ def _record_reconnect_verification(
             "operator_verified",
             "manual_error",
             "manual_candidates",
-            "manual_last_call",
-            "manual_last_call_status",
         )
     )
     verification.delete()
@@ -954,8 +1010,6 @@ def _record_connect_verification(
         proposal.operator_verified = True
         proposal.manual_error = ""
         proposal.manual_candidates = []
-        proposal.manual_last_call = ""
-        proposal.manual_last_call_status = ""
         proposal.save(
             update_fields=(
                 "outcome",
@@ -967,23 +1021,17 @@ def _record_connect_verification(
                 "operator_verified",
                 "manual_error",
                 "manual_candidates",
-                "manual_last_call",
-                "manual_last_call_status",
             )
         )
     else:
         proposal.operator_verified = False
         proposal.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
         proposal.manual_candidates = matches.candidates()
-        proposal.manual_last_call = verification.last_call
-        proposal.manual_last_call_status = verification.last_call_status
         proposal.save(
             update_fields=(
                 "operator_verified",
                 "manual_error",
                 "manual_candidates",
-                "manual_last_call",
-                "manual_last_call_status",
             )
         )
     verification.delete()

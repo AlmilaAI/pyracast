@@ -11,6 +11,10 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   that cannot be read publishes nothing.
 - A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
+- Market dispatch schedules live work before applying directory evidence in bounded batches across
+  workspaces. Local checks continue during provider cooldowns and queue saturation. The
+  `refresh_market_directory` actor downloads one complete list per source for the platform, behind
+  live work. Its lease survives the departure of any requester.
 - Dispatch publishes pending weather first, then expires bounded batches of claims even without
   plants. Unarmed calls refund the original month. Armed calls retain the charge. A surviving load
   consumes the recorded outcome once. In quiet periods, fulfilled loads close even behind a hold

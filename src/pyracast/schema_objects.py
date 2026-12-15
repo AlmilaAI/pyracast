@@ -1112,6 +1112,26 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ),
     ),
     _immutable(
+        "metering_directorycontent",
+        "Market directory content records",
+        ("metering", "0019_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directoryentry",
+        "Market directory entry records",
+        ("metering", "0019_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directoryedition",
+        "Market directory edition records",
+        ("metering", "0019_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directorynamenotice",
+        "Market directory namenotice records",
+        ("metering", "0019_shared_market_directory"),
+    ),
+    _immutable(
         "metering_epiasconnectionrevision",
         "Recorded EPIAS meter revisions",
         ("metering", "0015_meter_periods"),

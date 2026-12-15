@@ -31,6 +31,7 @@ LEASE_RULES = {
         " AND (lease_token IS NOT NULL) = (status IN ('analysing','writing'))"
     ),
     "forecasts_collectionjob": _held_only_while(CollectionJobStatus.RUNNING),
+    "metering_directoryrefresh": _held_only_while("running"),
     "metering_epiascollectionjob": _held_only_while(EpiasJobStatus.RUNNING),
     "plants_calibrationrun": _held_only_while(CalibrationStatus.RUNNING),
     "notifications_notificationdelivery": (

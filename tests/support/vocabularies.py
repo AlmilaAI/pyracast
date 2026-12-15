@@ -45,6 +45,11 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryHead,
+    DirectoryNameNotice,
+    DirectoryRefresh,
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
@@ -372,6 +377,54 @@ def _epias_connection_disabled(monkeypatch: pytest.MonkeyPatch) -> EpiasConnecti
     return linked
 
 
+def _directory_content(_patch: pytest.MonkeyPatch) -> DirectoryContent:
+    return DirectoryContent.objects.create(
+        scope="realtime", content_sha256="a" * 64, entry_count=1, keyed_entry_count=1
+    )
+
+
+def _directory_edition(patch: pytest.MonkeyPatch) -> DirectoryEdition:
+    return DirectoryEdition.objects.create(
+        scope="realtime",
+        content=_directory_content(patch),
+        acquired_at=NOW,
+        published_at=NOW,
+        content_changed=True,
+    )
+
+
+def _directory_head(_patch: pytest.MonkeyPatch) -> DirectoryHead:
+    return DirectoryHead.objects.get_or_create(scope="realtime")[0]
+
+
+def _directory_notice(patch: pytest.MonkeyPatch) -> DirectoryNameNotice:
+    before = _directory_edition(patch)
+    content = DirectoryContent.objects.create(
+        scope="realtime", content_sha256="b" * 64, entry_count=1, keyed_entry_count=1
+    )
+    after = DirectoryEdition.objects.create(
+        scope="realtime",
+        content=content,
+        previous_edition=before,
+        acquired_at=NOW,
+        published_at=NOW,
+        content_changed=True,
+    )
+    return DirectoryNameNotice.objects.create(
+        scope="realtime",
+        edition=after,
+        previous_edition=before,
+        provider_plant_id=7,
+        previous_name="First",
+        new_name="Second",
+        recorded_at=NOW,
+    )
+
+
+def _directory_refresh(_patch: pytest.MonkeyPatch) -> DirectoryRefresh:
+    return DirectoryRefresh.objects.create(scope="realtime", requested_at=NOW, available_at=NOW)
+
+
 def _eic_verification(monkeypatch: pytest.MonkeyPatch) -> EicVerification:
     proposal = _plant_code_proposal(monkeypatch)
     return EicVerification.objects.create(
@@ -380,7 +433,7 @@ def _eic_verification(monkeypatch: pytest.MonkeyPatch) -> EicVerification:
         action="connect",
         expected_eic=proposal.eic,
         provider_plant_id=1,
-        available_at=NOW,
+        requested_at=NOW,
     )
 
 
@@ -752,9 +805,15 @@ STORED_VOCABULARIES = (
     StoredVocabulary(RequestAttempt, "purpose", _request_attempt, retired=("operator",)),
     StoredVocabulary(RequestAttempt, "outcome", _request_attempt),
     StoredVocabulary(ForecastSnapshot, "source_kind", _forecast_snapshot),
+    StoredVocabulary(DirectoryContent, "scope", _directory_content, published=False),
+    StoredVocabulary(DirectoryEdition, "scope", _directory_edition, published=False),
+    StoredVocabulary(DirectoryNameNotice, "scope", _directory_notice, published=False),
+    StoredVocabulary(DirectoryHead, "scope", _directory_head, published=False),
+    StoredVocabulary(DirectoryRefresh, "scope", _directory_refresh, published=False),
+    StoredVocabulary(DirectoryRefresh, "status", _directory_refresh, published=False),
+    StoredVocabulary(DirectoryRefresh, "last_call", _directory_refresh, published=False),
+    StoredVocabulary(DirectoryRefresh, "last_error", _directory_refresh, published=False),
     StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
-    StoredVocabulary(PlantCodeProposal, "last_call", _plant_code_proposal, published=False),
-    StoredVocabulary(PlantCodeProposal, "manual_last_call", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "accepted_origin", _plant_code_proposal, published=False),
     StoredVocabulary(
@@ -764,7 +823,6 @@ STORED_VOCABULARIES = (
         EpiasConnection, "disconnect_cause", _epias_connection_disabled, published=False
     ),
     StoredVocabulary(EicVerification, "action", _eic_verification, published=False),
-    StoredVocabulary(EicVerification, "last_call", _eic_verification, published=False),
     StoredVocabulary(EpiasCollectionJob, "last_call", _epias_job, published=False),
     StoredVocabulary(MarketAccount, "last_call", _market_account, published=False),
     StoredVocabulary(
@@ -1235,13 +1293,19 @@ FREE_TEXT = frozenset(
         ("forecasts.HistoricalReferenceImport", "content_sha256"),
         ("forecasts.HistoricalReferenceImport", "source_name"),
         ("forecasts.ReferenceCapacityNormalization", "authorization_reference"),
+        ("metering.DirectoryContent", "content_sha256"),
+        ("metering.DirectoryEntry", "eic"),
+        ("metering.DirectoryEntry", "match_eic"),
+        ("metering.DirectoryEntry", "name"),
+        ("metering.DirectoryEntry", "short_name"),
+        ("metering.DirectoryRefresh", "last_call_status"),
+        ("metering.DirectoryNameNotice", "eic"),
+        ("metering.DirectoryNameNotice", "previous_name"),
+        ("metering.DirectoryNameNotice", "new_name"),
         ("metering.PlantCodeProposal", "eic"),
         ("metering.PlantCodeProposal", "epias_name"),
         ("metering.PlantCodeProposal", "accepted_version"),
-        ("metering.PlantCodeProposal", "last_call_status"),
-        ("metering.PlantCodeProposal", "manual_last_call_status"),
         ("metering.EicVerification", "expected_eic"),
-        ("metering.EicVerification", "last_call_status"),
         ("metering.EpiasCollectionJob", "last_call_status"),
         ("metering.MarketAccount", "kind"),
         ("metering.MarketAccount", "last_call_status"),

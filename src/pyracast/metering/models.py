@@ -8,6 +8,30 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
 from pyracast.eic import EIC_PATTERN
+from pyracast.metering.directory_models import (
+    DirectoryContent as DirectoryContent,
+)
+from pyracast.metering.directory_models import (
+    DirectoryEdition as DirectoryEdition,
+)
+from pyracast.metering.directory_models import (
+    DirectoryEntry as DirectoryEntry,
+)
+from pyracast.metering.directory_models import (
+    DirectoryHead as DirectoryHead,
+)
+from pyracast.metering.directory_models import (
+    DirectoryNameNotice as DirectoryNameNotice,
+)
+from pyracast.metering.directory_models import (
+    DirectoryRefresh as DirectoryRefresh,
+)
+from pyracast.metering.directory_models import (
+    DirectoryRefreshStatus as DirectoryRefreshStatus,
+)
+from pyracast.metering.directory_models import (
+    DirectoryScope as DirectoryScope,
+)
 from pyracast.metering.market_calls import EpiasJobError as EpiasJobError
 from pyracast.metering.market_calls import MarketCall
 from pyracast.metering.market_calls import refusal_constraints as refusal_constraints
@@ -82,6 +106,12 @@ class EpiasConnection(models.Model):
     plant = models.OneToOneField("plants.Plant", on_delete=models.PROTECT)
     provider_plant_id = models.PositiveBigIntegerField()
     settlement_plant_id = models.PositiveBigIntegerField(null=True)
+    realtime_edition = models.ForeignKey(
+        "metering.DirectoryEdition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    settlement_edition = models.ForeignKey(
+        "metering.DirectoryEdition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     settlement_candidates = models.JSONField(default=list)
     settlement_checked_at = models.DateTimeField(null=True)
     eic = models.CharField(max_length=100)

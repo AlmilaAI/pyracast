@@ -32,6 +32,10 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 - Lock order, against deadlocks: account row, then workspace, location, plant and the row under change
   (`tests/test_lock_order.py`). Staff use workspace routes only in a [support visit](flows/support-visit.md).
 
+- Private matching and activation then lock both `DirectoryHead` rows `FOR SHARE` in scope order
+  (realtime first). Publication locks `MarketAccount`, one head `FOR UPDATE`, then `DirectoryRefresh`.
+  Claim and refusal skip the head. These transactions take no private locks.
+
 ## Authentication and sessions
 
 - django-allauth's headless browser API is the only sign-in path; social sign-in never matches accounts by

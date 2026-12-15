@@ -307,8 +307,6 @@ def _disable_plant_meter(plant: Plant, by: ActedBy) -> None:
         PlantCodeProposal.objects.open().filter(plant=plant).update(
             retired_at=timezone.now(),
             resolution=ProposalResolution.SUPERSEDED,
-            lease_token=None,
-            lease_expires_at=None,
             operator_verified=False,
         )
 
