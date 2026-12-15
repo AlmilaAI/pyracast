@@ -21,15 +21,15 @@ from pyracast.hosted_weather.plan import (
     HistoryItem,
     Kind,
     feed_entry_plan,
+    forward_boundary,
     forward_published_items,
-    publication_boundary,
+    morning_deadline,
     run_published_at,
 )
 from pyracast.hosted_weather.selection import HeldItem, active_contracts, evaluate_held_weather
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import HourWindow, Model, Point
-from pyracast.update_clock import MORNING_UTC, catch_up_checks, check_deadline
 
 from .weather_feeds import point_fields
 from .weather_history_spending import month_start, next_month_start
@@ -43,8 +43,17 @@ class Work:
     item: HistoryItem
     bucket: ChargeBucket
     version: int
-    due: datetime | None
+    available_at: datetime | None
     priority: int
+
+    @property
+    def due(self) -> datetime | None:
+        at = self.available_at
+        run = self.item.run_time
+        if at is None or run is None or at >= run + 2 * DAY:
+            return at
+        published = run_published_at(self.item.model, run)
+        return max(at, morning_deadline(published.astimezone(UTC).date()))
 
     @property
     def tier(self) -> int:
@@ -60,7 +69,7 @@ class FeedPlan:
         ready = (
             work
             for work in self.outstanding
-            if work.due and work.due <= now and not blocked(feed, work.bucket, now)
+            if (due := work.due) and due <= now and not blocked(feed, work.bucket, now)
         )
         by_date = sorted(ready, key=lambda work: work.item.window.start, reverse=True)
         return tuple(work.item for work in sorted(by_date, key=lambda work: work.priority))
@@ -137,11 +146,6 @@ def _classify(
             due = max(due, end)
         if receipt and receipt.recovery_observed_at and receipt.recovery_observed_at >= start:
             due = max(due, end)
-    if priority == 0:
-        # These six publications belong to the morning's gate or its catch-ups.
-        day = run_published_at(item.model, item.window.start).astimezone(UTC).date()
-        reference = datetime.combine(day, MORNING_UTC)
-        due = max(due, check_deadline(reference, catch_up_checks(reference)[-1]))
     return Work(item, bucket, status.next_version, due, priority)
 
 
@@ -209,11 +213,10 @@ def delivery_items(feed: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:
 
 def compute_next_work_at(feed: WeatherFeed, plan: FeedPlan, now: datetime) -> tuple[datetime, int]:
     floor = max(now, feed.next_attempt_at or now, feed.next_trial_at or now)
-    wake = (max(floor, publication_boundary(now)[1]), 0)
+    wake = (max(floor, forward_boundary(now)[1]), 0)
     for work in plan.outstanding:
-        if work.due is None:
+        if (due := work.due) is None:
             continue
-        due = work.due
         if blocked(feed, work.bucket, now):
             if work.bucket == ChargeBucket.ENTRY:
                 continue

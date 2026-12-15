@@ -1317,8 +1317,10 @@ def test_a_full_history_allowance_leaves_the_morning_forecast_requests_open(
     assert _allowance(morning) == 1
 
 
+@pytest.mark.parametrize("opened_during_morning", [False, True])
 def test_forward_collection_preserves_the_morning_request_sequence(
     weather: WeatherScenario,
+    opened_during_morning: bool,
 ) -> None:
     from django.core.management import call_command
 
@@ -1328,13 +1330,15 @@ def test_forward_collection_preserves_the_morning_request_sequence(
     gate = tomorrow + timedelta(hours=5, minutes=40)
 
     def morning(with_feed: bool) -> list[WeatherKey]:
-        weather.clock.now = AS_OF
+        weather.clock.now = tomorrow + 3 * HOUR if opened_during_morning else AS_OF
         weather.requests.clear()
         plant = _caught_up(weather)
         if not with_feed:
             weather.feeds(plant).delete()
         else:
-            for offset in (30, 120, 300, 330):
+            weather.reconcile()
+            assert weather.publish() == []
+            for offset in (300, 330) if opened_during_morning else (30, 120, 300, 330):
                 published = tomorrow + timedelta(minutes=offset)
                 for at in (published - SECOND, published):
                     weather.clock.now = at
@@ -2336,13 +2340,14 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     weather: WeatherScenario, order: str, young_answer: str
 ) -> None:
     first = TODAY - 5 * DAY
-    young = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
+    icon = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
+    evening = WeatherKey(Model.ECMWF_IFS025, GATE_DAY - 6 * HOUR)
     if order == "series-first":
-        weather.clock.now = GATE_DAY + DAY + timedelta(minutes=30)
-        success = WeatherKey(Model.ECMWF_AIFS025_SINGLE, GATE_DAY + 18 * HOUR)
+        success, young = icon, evening
+        due_hour = 2
     else:
-        weather.clock.now = GATE_DAY + 5 * HOUR
-        success = WeatherKey(Model.ECMWF_IFS025, GATE_DAY - 6 * HOUR)
+        success, young = evening, icon
+        due_hour = 5
     keys = {young} if order == "alone" else {young, success}
     plant = _missing_keys(weather, keys, first=first)
     load = _new_load(weather, plant)
@@ -2369,10 +2374,10 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     assert HostedRunRecheck.objects.filter(cause="young_deferral").count() == 1
     assert not HostedRunRecheck.objects.filter(cause="mature_confirmed_absence").exists()
     assert "weather_history_stopped" not in delivery_health(weather.clock.now).alarms
-    deadline = GATE_DAY + DAY + 5 * HOUR
+    deadline = GATE_DAY + DAY + due_hour * HOUR
     for language, copy in (
-        ("en", "Next attempt: 11 Dec 2026, 05:00 UTC"),
-        ("tr", "Sonraki deneme: 11 Ara 2026, 05:00 UTC"),
+        ("en", f"Next attempt: 11 Dec 2026, {due_hour:02}:00 UTC"),
+        ("tr", f"Sonraki deneme: 11 Ara 2026, {due_hour:02}:00 UTC"),
     ):
         plain = re.sub(r"\s+", " ", strip_tags(weather.page(plant, language)))
         assert copy in plain

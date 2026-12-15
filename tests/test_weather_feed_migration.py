@@ -147,6 +147,131 @@ def test_conversion_keeps_charges_and_the_latest_response_state(weather: Weather
     assert WeatherPurchaseAttempt.objects.values().get() == prior
 
 
+@pytest.mark.parametrize("trial_owner", ["earlier", "latest", "live"])
+def test_cutover_resolves_other_receipts_before_carrying_the_active_claim(
+    weather: WeatherScenario,
+    trial_owner: str,
+) -> None:
+    from pyracast.hosted_weather.coordination import expire_weather_claim
+    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+    from pyracast.openmeteo.client import OpenMeteoError
+    from tests.support.weather_acquisitions import FIXED, NAMED, purchase
+
+    plants = [weather.plant(str(i)) for i in range(3)]
+    refused = purchase(NAMED, AS_OF - 3 * HOUR)
+    settle_acquisition_attempt(
+        refused.token,
+        OpenMeteoError("provider_refused", retryable=False),
+        clock=lambda: AS_OF - 3 * HOUR,
+    )
+    unsent = purchase(FIXED, AS_OF - 2 * HOUR, arm=False)
+    live = purchase(NAMED, AS_OF, arm=False)
+    try:
+        apps = migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
+        loads = apps.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
+        for plant, attempt in zip(plants, (refused, unsent, live), strict=True):
+            trial = attempt == (live if trial_owner == "live" else unsent)
+            earlier = attempt == live and trial_owner == "latest"
+            loads.create(
+                plant_id=plant.pk,
+                latitude=39,
+                longitude=35,
+                mode="paid",
+                region_revision=1,
+                first_day=ANNUAL_FLOOR,
+                until=AS_OF,
+                planned=10,
+                calls=1,
+                status="queued",
+                created_at=AS_OF - 4 * HOUR if earlier else attempt.reserved_at,
+                pending_attempt_token=attempt.token,
+                pending_attempt_trial=trial,
+                pending_attempt_prev_trial_at=AS_OF - 3 * HOUR if trial else None,
+                no_data_count=20,
+                next_trial_at=AS_OF - HOUR,
+            )
+        with pytest.raises(RuntimeError, match="Reconcile outstanding"):
+            forward()
+        assert expire_weather_claim(unsent.pk, clock=lambda: AS_OF)
+        attempts = list(WeatherPurchaseAttempt.objects.order_by("pk").values())
+    finally:
+        forward()
+    feed = WeatherFeed.objects.get()
+    assert (feed.status, feed.stop_reason, feed.stop_generation) == (
+        "stopped",
+        "request_refused",
+        1,
+    )
+    assert feed.stopped_at == AS_OF - 3 * HOUR
+    expected_trial = AS_OF - (3 if trial_owner == "latest" else 1) * HOUR
+    assert (feed.no_data_count, feed.next_trial_at) == (20, expected_trial)
+    assert feed.pending_attempt_token == live.token
+    assert (
+        WeatherPointSpend.objects.get().entry_calls
+        == WeatherHistoryAllowance.objects.get().calls
+        == 2
+    )
+    assert list(WeatherPurchaseAttempt.objects.order_by("pk").values()) == attempts
+    weather.clock.now = live.claim_expires_at
+    weather.reconcile()
+    weather.reconcile()
+    feed = WeatherFeed.objects.get(pk=feed.pk)
+    assert feed.pending_attempt_token is None
+    assert feed.status == "stopped"
+    assert feed.next_trial_at == AS_OF - (1 if trial_owner == "earlier" else 3) * HOUR
+    assert (
+        WeatherPointSpend.objects.get().entry_calls
+        == WeatherHistoryAllowance.objects.get().calls
+        == 1
+    )
+    assert not weather.requests
+
+
+def test_capped_cutover_and_rollover_wait_for_the_morning_deadline(
+    weather: WeatherScenario, caplog: pytest.LogCaptureFixture
+) -> None:
+    from django.db import transaction
+
+    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
+
+    weather.clock.now = AS_OF.replace(hour=3)
+    plant = weather.plant()
+    WeatherHistoryAllowance.objects.create(month=TODAY.replace(day=1), calls=2501)
+    try:
+        apps = migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
+        loads = apps.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
+        loads.create(
+            plant_id=plant.pk,
+            latitude=39,
+            longitude=35,
+            mode="paid",
+            region_revision=1,
+            first_day=ANNUAL_FLOOR,
+            until=weather.clock.now,
+            planned=2500,
+            calls=2500,
+            status="finished",
+            created_at=AS_OF - DAY,
+            finished_at=weather.clock.now,
+        )
+    finally:
+        forward()
+    feed = WeatherFeed.objects.get()
+    deadline = AS_OF.replace(hour=9, minute=25, second=0)
+    assert feed.entry_limit_reached
+    assert feed.next_work_at == deadline
+    assert "Unattributed historic weather calls: 1" in caplog.messages
+    WeatherFeed.objects.update(contract_sha256="d" * 64)
+    with transaction.atomic():
+        successor = ensure_weather_feed(39, 35, feed.timezone, weather.clock.now)
+    assert successor.pk != feed.pk
+    assert successor.entry_limit_reached
+    assert successor.next_work_at == deadline
+    assert WeatherPointSpend.objects.get().entry_calls == 2500
+    assert WeatherHistoryAllowance.objects.get().calls == 2501
+    assert weather.requests == []
+
+
 def test_inventory_reports_entry_room_and_stops_for_repair_and_month_limits(
     weather: WeatherScenario,
 ) -> None:

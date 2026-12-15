@@ -412,6 +412,7 @@ def test_history_planner_skips_when_open_load_or_purge_commits_before_lock(
         assert not WeatherFeed.objects.exists()
 
     assert not weather_history_reconcile._eligible_plants().exists()
+    assert planner.failures.active(now) == []
 
 
 @pytest.mark.parametrize(("minute", "first"), [(59, date(2026, 7, 1)), (60, date(2026, 7, 2))])

@@ -739,9 +739,15 @@ def test_reconcile_skips_unchanged_held_history_until_inputs_or_publication_chan
     assert loads.filter(entry_complete_at=NOW).count() == 1
     assert acquisition_scopes(cycle) == []
     cycle.now += STEP
+    deadline = cycle.now.replace(hour=9, minute=25)
+    for hour, minute in ((0, 30), (2, 0), (5, 0), (5, 30), (6, 30), (8, 0), (9, 24)):
+        cycle.now = cycle.now.replace(hour=hour, minute=minute)
+        assert acquisition_scopes(cycle) == []
+        assert loads.values_list("next_work_at", flat=True).get() == deadline
+    cycle.now = deadline
     assert len(acquisition_scopes(cycle)) == 1
     assert queued_for_plant(loads, plant) > 0
-    assert loads.values_list("next_work_at", flat=True).get() == cycle.now.replace(hour=2, minute=0)
+    assert loads.values_list("next_work_at", flat=True).get() == deadline
 
 
 def test_recent_weather_and_initial_production_alternate_between_equally_ranked_plants(

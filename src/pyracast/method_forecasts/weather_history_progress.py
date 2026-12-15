@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.hosted_weather.models import (
     DEFAULT_HISTORY_MONTHLY_CALLS,
@@ -21,7 +21,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.update_clock import qualified_zone
 
 from .weather_feed_planning import feed_plan
@@ -68,8 +68,8 @@ def history_budget(now: datetime) -> WeatherHistoryBudget:
     )
 
 
-def weather_access_refused() -> bool:
-    return WeatherHistoryHold.objects.filter(pk=1, access_refused=True).exists()
+def weather_access_refused() -> Exists:
+    return Exists(WeatherHistoryHold.objects.filter(pk=1, access_refused=True))
 
 
 def attention_conditions(now: datetime) -> dict[str, Q]:
@@ -126,6 +126,11 @@ def initial_requests(shown: Declarations, now: datetime) -> WeatherEstimate | No
         if (
             not record
             or not qualified_zone(zone)
+            or (
+                isinstance(record, PlantConfiguration)
+                and record.region_revision == plant.region.revision
+                and record.timezone != zone
+            )
             or not history_capacity(plant, now.astimezone(ZoneInfo(zone)).date(), record)
         ):
             continue
@@ -136,7 +141,7 @@ def initial_requests(shown: Declarations, now: datetime) -> WeatherEstimate | No
         calls = sum(
             1
             for work in plan.outstanding
-            if work.priority in {1, 2} and work.due and work.due <= now
+            if work.priority in {1, 2} and work.available_at and work.available_at <= now
         )
         spent = (
             WeatherPointSpend.objects.filter(**point).values_list("entry_calls", flat=True).first()
@@ -175,7 +180,7 @@ def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHisto
     if not plant or not qualifying_feed_site(plant, now):
         return WeatherHistoryProgress("not_needed")
     quote = quote_weather_history(plant, now)
-    feed = active_feeds().filter(**_point(plant)).first()
+    feed = current_point_feeds().filter(**_point(plant)).first()
     hold = WeatherHistoryHold.objects.filter(pk=1).first()
 
     def progress(

@@ -206,7 +206,7 @@ def _blocked(
 def test_buyers_share_one_transmission_and_issue_within_budget(
     weather: WeatherScenario, race: str
 ) -> None:
-    at = RUN + 6 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
+    at = RUN + 9 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
     a = _site(weather, GATE, at=at)
     if race == "repair":
         _seed_partial(weather, GATE, SLOT)

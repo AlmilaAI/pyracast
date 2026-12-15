@@ -51,7 +51,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
   named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
   imports and meter readings cannot change purchases. A move leaves the original feed running.
-- Forward runs follow publication, deferring morning candidates until 09:25 UTC. Recent entry
+- Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
@@ -61,7 +61,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
   service delays follow the item. Live forecasts keep their own budget. A hold allows completion
   from stored data. Only a platform administrator can retry a displayed stop in Settings.
-- Cutover transfers the larger of summed load charges and unrefunded history attempts per point.
+- Drain workers and sweep expired claims before cutover. Each point inherits the larger of
+  summed load charges and unrefunded history attempts. Unsent receipts refund once.
   The month stays unchanged. Run `rehearse_weather_feeds --username USER` on the migrated copy.
   Resolve any entry, repair or combined monthly shortfall before release. Recovery requires a
   forward fix or restoring the prerelease backup.

@@ -30,6 +30,7 @@ from pyracast.hosted_weather.models import (
     monthly_history_limit,
 )
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.rechecks import next_history_trial_at
 from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
@@ -38,7 +39,6 @@ from .retrospective_throttle import live_priority
 from .weather_feed_planning import opportunity, pending_purchase
 from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
-    next_history_trial_at,
     pending_attempt,
     reconcile_pending_feed_attempt,
     weather_attempt_at,
@@ -95,14 +95,25 @@ def _request_closed(
 
 
 def _lock_counters(
-    feed: WeatherFeed, month: date
+    feed: WeatherFeed, month: date, previous: WeatherPurchaseAttempt | None = None
 ) -> tuple[WeatherPointSpend, WeatherPointRepairAllowance]:
     key = point_fields(feed)
     spend = WeatherPointSpend.objects.select_for_update().get(**key)
-    WeatherPointRepairAllowance.objects.bulk_create(
-        [WeatherPointRepairAllowance(**key, month=month)], ignore_conflicts=True
-    )
-    return spend, WeatherPointRepairAllowance.objects.select_for_update().get(**key, month=month)
+    debit = month
+    if previous and feed.pending_attempt_bucket == ChargeBucket.REPAIR and previous.debit_month:
+        debit = previous.debit_month
+    repairs = {}
+    for period in sorted({month, debit}):
+        if period == month:
+            WeatherPointRepairAllowance.objects.bulk_create(
+                [WeatherPointRepairAllowance(**key, month=month)], ignore_conflicts=True
+            )
+        repairs[period] = WeatherPointRepairAllowance.objects.select_for_update().get(
+            **key, month=period
+        )
+    if previous:
+        reconcile_pending_feed_attempt(feed, previous, counters=(spend, repairs[debit]))
+    return spend, repairs[month]
 
 
 def reserve_weather_call(
@@ -138,16 +149,15 @@ def _reserve(
     sampled = now()
     if not owns(feed, token, WeatherFeedStatus.COLLECTING, sampled):
         return ReservationDecision.LOST
-    if previous := pending_attempt(feed):
-        if previous.status in ACTIVE_CLAIMS:
-            return previous if previous.claim_expires_at <= sampled else ReservationDecision.PAUSE
-        reconcile_pending_feed_attempt(feed, previous)
-        if feed.status != WeatherFeedStatus.COLLECTING:
-            return ReservationDecision.LOST
+    previous = pending_attempt(feed)
+    if previous and previous.status in ACTIVE_CLAIMS:
+        return previous if previous.claim_expires_at <= sampled else ReservationDecision.PAUSE
+    month = month_start(sampled)
+    spend, repair = _lock_counters(feed, month, previous)
+    if feed.status != WeatherFeedStatus.COLLECTING:
+        return ReservationDecision.LOST
     if not request_fits_lease(feed.lease_expires_at, sampled) or not within_actor_time():
         return ReservationDecision.PAUSE
-    month = month_start(sampled)
-    spend, repair = _lock_counters(feed, month)
     hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
     if hold_blocks(hold, now()):
         return ReservationDecision.PAUSE

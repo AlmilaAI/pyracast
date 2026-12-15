@@ -27,6 +27,7 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.rechecks import DeliveryOutcome
 from pyracast.hosted_weather.settlement import refuse_history_access, settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
@@ -37,7 +38,6 @@ from .background_admission import BackgroundKind, may_claim_background
 from .weather_feed_planning import delivery_items, refresh_progress
 from .weather_feeds import active_feeds
 from .weather_history_attempts import (
-    DeliveryOutcome,
     failed_attempt,
     pending_attempt,
     reconcile_pending_feed_attempt,
@@ -301,6 +301,7 @@ def _run_slice(
     next_start = monotonic()
     outcome = DeliveryOutcome.NEUTRAL
     remaining: set[HistoryItem] | None = None
+    busy = False
     for item in items:
         if remaining is not None and item not in remaining:
             continue
@@ -316,6 +317,7 @@ def _run_slice(
             within_actor_time=lambda: monotonic() < deadline,
         )
         if isinstance(reservation, BusyItem):
+            busy = True
             continue
         if reservation == ReservationDecision.SKIP:
             continue
@@ -364,6 +366,7 @@ def _run_slice(
     else:
         if (
             not calls
+            and not busy
             and remaining is None
             and set(items).intersection(delivery_items(lease.feed, now()))
         ):

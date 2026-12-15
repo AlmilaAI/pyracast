@@ -1046,15 +1046,21 @@ def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_p
     planner = weather_history_reconcile._Rotation()
     monkeypatch.setattr(weather_history_reconcile, "_admissions", planner)
     _, _, tenant, _, plant = _make_site(latitude=CELL_A[0], longitude=CELL_A[1], label="sole-busy")
+    WeatherFeed.objects.all().delete()
+    assert weather_history_reconcile._eligible_plants().filter(pk=plant.pk).exists()
     _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
 
     with row_locked_elsewhere(Tenant, tenant.pk), short_lock_timeout():
         _run_phase("reconcile", now)
 
     assert not PlantMethodFacts.objects.filter(plant=plant).exists()
-    assert not weather_history_reconcile._eligible_plants().filter(pk=plant.pk).exists()
+    assert planner.last == plant.pk
+    assert planner.failures.active(now) == []
+    assert not WeatherFeed.objects.exists()
 
     _run_phase("reconcile", now)
+    assert WeatherFeed.objects.count() == 1
+    assert not weather_history_reconcile._eligible_plants().filter(pk=plant.pk).exists()
     assert PlantMethodFacts.objects.get(plant=plant, revision=1).altitude_m == 812.0
 
 

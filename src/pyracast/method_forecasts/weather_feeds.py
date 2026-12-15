@@ -13,7 +13,7 @@ from pyracast.hosted_weather.models import (
     WeatherPoint,
     WeatherPointSpend,
 )
-from pyracast.hosted_weather.plan import publication_boundary
+from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant
@@ -104,7 +104,7 @@ def _carry(feed: WeatherFeed, previous: WeatherFeed, now: datetime) -> None:
         feed.failures = previous.failures
         feed.next_work_at = feed.next_work_tier = None
     else:
-        wake = publication_boundary(now)[1] if feed.entry_limit_reached else now
+        wake = forward_boundary(now)[1] if feed.entry_limit_reached else now
         feed.next_work_at = max(wake, feed.next_trial_at or wake, feed.next_attempt_at or wake)
     if previous.pending_attempt_token:
         feed.pending_attempt_token = previous.pending_attempt_token

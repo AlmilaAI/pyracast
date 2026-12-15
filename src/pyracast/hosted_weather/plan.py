@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from pyracast.forecast_method.availability import published_at
 from pyracast.forecast_method.contract import Member
 from pyracast.openmeteo.series import HourWindow, Model, validate_utc_hour
+from pyracast.update_clock import MORNING_UTC, catch_up_checks, check_deadline
 
 # The archive refused every earlier named run of these four models.
 SINGLE_RUNS_FROM = datetime(2026, 4, 2, tzinfo=UTC)
@@ -106,15 +107,22 @@ def run_published_at(model: Model, run_time: datetime) -> datetime:
     return published_at(Member(model), run_time)
 
 
-def publication_boundary(now: datetime) -> tuple[datetime, datetime]:
+def morning_deadline(day: date) -> datetime:
+    reference = datetime.combine(day, MORNING_UTC)
+    return check_deadline(reference, catch_up_checks(reference)[-1])
+
+
+def forward_boundary(now: datetime) -> tuple[datetime, datetime]:
+    # All six named runs publish before their day's last morning deadline.
     today = now.astimezone(UTC).date()
-    instants = sorted(
-        run_published_at(model, datetime.combine(today + offset * DAY, time(cycle), UTC))
-        for offset in (-2, -1, 0, 1)
+    released = today if now >= morning_deadline(today) else today - DAY
+    last = max(
+        run_published_at(model, datetime.combine(released, time(cycle), UTC))
         for cycle, models in NAMED_PURCHASE_CYCLES
         for model in models
+        if cycle == 0
     )
-    return max(at for at in instants if at <= now), next(at for at in instants if at > now)
+    return last, morning_deadline(released + DAY)
 
 
 def history_horizon(now: datetime) -> datetime:

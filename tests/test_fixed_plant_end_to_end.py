@@ -309,15 +309,17 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     assert all(row.version == "open-blend-v4" for row in rows_a2)
     assert all(row.status == MethodIssueStatus.SHORT_ANALOG_HISTORY for row in rows_a2)
 
-    # (b) Backfill covers the full year -> automatic load finishes and morning issues open-blend-v4.
     weather.clock.now = day_b - timedelta(hours=1)
-    remaining = list(quote_weather_history(plant, weather.clock.now).keys)
+    remaining = list(feed_plan(load, weather.clock.now).deliverable(load, weather.clock.now))
     assert len(remaining) > 5
     _seed_solar_items(plant, remaining[:-5], weather.clock.now - timedelta(minutes=5))
     weather.reconcile()
+    before_b = len(weather.requests)
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert load.status == "finished"
+    assert len(weather.requests) == before_b + 5
+    assert load.status == "active"
+    assert load.entry_complete_at is not None
 
     _run_morning_slot(weather, day_b)
     slot_b = day_b.replace(second=0)

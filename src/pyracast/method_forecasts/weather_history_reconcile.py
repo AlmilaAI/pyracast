@@ -19,7 +19,7 @@ from pyracast.hosted_weather.models import (
     WeatherFeed,
     WeatherFeedStatus,
 )
-from pyracast.hosted_weather.plan import publication_boundary
+from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.hosted_weather.selection import active_contracts
 from pyracast.hosted_weather.store import reconcile_pending_availability
@@ -100,7 +100,7 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
             | Q(recent_entry_complete_at__isnull=True)
             | Q(entry_limit_reached=True)
             | Q(pending_attempt_token__isnull=False)
-            | Q(forward_cursor__lt=publication_boundary(now)[0])
+            | Q(forward_cursor__lt=forward_boundary(now)[0])
             | Q(repair_limit_month__lt=month_start(now))
             | (
                 Q(repair_limit_month=month_start(now))

@@ -13,8 +13,9 @@ from django.utils import timezone
 from pyracast.db import stored_rows
 from pyracast.errors import DomainError
 from pyracast.hosted_weather.contracts import feed_contract_sha256
-from pyracast.hosted_weather.plan import publication_boundary
+from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.rechecks import apply_history_response
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import capacity_rows, check_rows
 from pyracast.plants.layout import method_serves_rows
@@ -67,7 +68,52 @@ def _sites(
     return sites
 
 
-def _carry(feed: Any, loads: models.QuerySet[Any], now: datetime) -> None:
+def _receipts(
+    feed: Any, pending: models.QuerySet[Any], attempts: models.QuerySet[Any], trial: Any
+) -> int:
+    buyers = {
+        load.pending_attempt_token: load
+        for load in pending.filter(pending_attempt_token__isnull=False)
+    }
+    if not buyers:
+        return 0
+    # Leave one receipt for the ordinary buyer, preferring an unsettled claim.
+    history = list(
+        attempts.filter(token__in=buyers)
+        .select_related("item", "stored_run__evidence")
+        .order_by("settled_at", "pk")
+    )
+    active = [attempt for attempt in history if attempt.status in ("reserved", "armed")]
+    if len(active) > 1 or len(history) != len(buyers):
+        raise RuntimeError("Reconcile outstanding weather claims before migrating this point.")
+    carried = active[0] if active else history[-1]
+    refunds = {
+        attempt.token
+        for attempt in history
+        if attempt != carried and attempt.status in ("cancelled_unsent", "abandoned_unsent")
+    }
+    if trial.pending_attempt_trial and trial.pending_attempt_token in refunds:
+        feed.next_trial_at = trial.pending_attempt_prev_trial_at
+    for attempt in history:
+        if attempt != carried and attempt.token not in refunds:
+            apply_history_response(
+                feed, attempt, recheck=buyers[attempt.token].pending_attempt_recheck
+            )
+    receipt = buyers[carried.token]
+    feed.pending_attempt_bucket = "entry"
+    feed.pending_attempt_token = carried.token
+    feed.pending_attempt_trial = (
+        receipt == trial and receipt.pending_attempt_trial and feed.next_trial_at is not None
+    )
+    feed.pending_attempt_recheck = receipt.pending_attempt_recheck
+    if feed.pending_attempt_trial:
+        feed.pending_attempt_prev_trial_at = receipt.pending_attempt_prev_trial_at
+    return len(refunds)
+
+
+def _carry(
+    feed: Any, loads: models.QuerySet[Any], attempts: models.QuerySet[Any], now: datetime
+) -> int:
     latest = loads.exclude(status="cancelled").order_by("-created_at", "-pk")
     if trial := latest.first():
         feed.no_data_count = trial.no_data_count
@@ -82,19 +128,7 @@ def _carry(feed: Any, loads: models.QuerySet[Any], now: datetime) -> None:
         feed.stop_generation = 1
         feed.stopped_at = stopped.finished_at or now
         feed.failures = stopped.failures
-        feed.next_work_at = feed.next_work_tier = None
-    else:
-        wake = publication_boundary(now)[1] if feed.entry_limit_reached else now
-        feed.next_work_at = max(wake, feed.next_attempt_at or wake, feed.next_trial_at or wake)
-    # Background admission serializes buyers. Never discard an unexpected second receipt.
-    receipts = pending.filter(pending_attempt_token__isnull=False)
-    if receipts.exists():
-        receipt = receipts.get()
-        feed.pending_attempt_bucket = "entry"
-        feed.pending_attempt_token = receipt.pending_attempt_token
-        feed.pending_attempt_trial = receipt.pending_attempt_trial
-        feed.pending_attempt_recheck = receipt.pending_attempt_recheck
-        feed.pending_attempt_prev_trial_at = receipt.pending_attempt_prev_trial_at
+    return _receipts(feed, pending, attempts, trial)
 
 
 def transfer(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -118,20 +152,16 @@ def transfer(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
         (lat, lon, mode): calls
         for lat, lon, mode, calls in loads.values_list(*POINT).annotate(total=models.Sum("calls"))
     }
-    attempts = (
-        rows("WeatherPurchaseAttempt")
-        .filter(buyer="history")
-        .exclude(status__in=("cancelled_unsent", "abandoned_unsent"))
-    )
-    for lat, lon, mode, total in attempts.values_list(
+    attempts = rows("WeatherPurchaseAttempt").filter(buyer="history")
+    billed = attempts.exclude(status__in=("cancelled_unsent", "abandoned_unsent"))
+    minimum: dict[Point, int] = {}
+    for lat, lon, mode, total in billed.values_list(
         "item__latitude", "item__longitude", "item__mode"
     ).annotate(total=models.Count("pk")):
-        point = (lat, lon, mode)
-        charges[point] = max(charges.get(point, 0), total)
-    for key in charges.keys() | sites.keys():
+        minimum[lat, lon, mode] = total
+    for key in charges.keys() | sites.keys() | minimum.keys():
         location = dict(zip(POINT, key, strict=True))
-        spent = charges.get(key, 0)
-        rows("WeatherPointSpend").create(**location, entry_calls=spent)
+        spent = max(charges.get(key, 0), minimum.get(key, 0))
         if zone := sites.get(key):
             today = now.astimezone(ZoneInfo(zone)).date()
             feeds = rows("WeatherFeed")
@@ -142,12 +172,20 @@ def transfer(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                 opened_at=now,
                 entry_first_day=today - timedelta(days=365),
                 entry_until_day=today,
-                entry_limit_reached=spent >= limit,
                 forward_cursor=now,
-                next_work_tier=0,
             )
-            _carry(feed, loads.filter(**location), now)
+            refunded = _carry(feed, loads.filter(**location), attempts, now)
+            spent = max(spent - refunded, minimum.get(key, 0))
+            feed.entry_limit_reached = spent >= limit
+            if feed.status != "stopped":
+                wake = forward_boundary(now)[1] if feed.entry_limit_reached else now
+                feed.next_work_at = max(
+                    wake, feed.next_attempt_at or wake, feed.next_trial_at or wake
+                )
+                feed.next_work_tier = 0
             feed.save(using=schema_editor.connection.alias)
+        rows("WeatherPointSpend").create(**location, entry_calls=spent)
+        charges[key] = spent
     monthly = rows("WeatherHistoryAllowance").aggregate(total=models.Sum("calls"))["total"] or 0
     if (delta := monthly - sum(charges.values())) > 0:
         logger.warning(

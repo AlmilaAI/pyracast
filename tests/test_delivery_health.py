@@ -381,10 +381,10 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     rows = weather.feeds(plant).filter(pk=load.pk)
     load.refresh_from_db()
     help_text = "At least 20 requests yielded no weather data. Check the point in Settings."
-    assert "Next attempt: 10 Dec 2026, 09:00 UTC" in weather.page(plant)
+    assert "Next attempt: 10 Dec 2026, 11:00 UTC" in weather.page(plant)
     rows.update(next_attempt_at=weather.clock.now + 2 * HOUR)
     delayed = weather.page(plant)
-    assert "Next attempt: 10 Dec 2026, 10:00 UTC" in delayed
+    assert "Next attempt: 10 Dec 2026, 12:00 UTC" in delayed
     assert help_text in delayed
     rows.update(
         status="collecting", lease_token=uuid.uuid4(), lease_expires_at=weather.clock.now + HOUR

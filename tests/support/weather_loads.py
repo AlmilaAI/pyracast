@@ -51,7 +51,8 @@ from tests.support.plant_operations import saved_actuals
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 SECOND = timedelta(seconds=1)
-AS_OF = datetime(2026, 12, 10, 8, 0, 5, tzinfo=UTC)
+# All six named runs are available to the background buyer after the morning checks.
+AS_OF = datetime(2026, 12, 10, 10, 0, 5, tzinfo=UTC)
 TODAY = AS_OF.date()
 DECLARED_START = date(2025, 1, 1)
 ANNUAL_FLOOR = date(2025, 12, 10)

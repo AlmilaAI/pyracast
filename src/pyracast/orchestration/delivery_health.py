@@ -479,12 +479,16 @@ def _counts(window: Window) -> dict[str, int]:
             )
             .aggregate(
                 **{
-                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
+                    item.key: (
+                        Count(f"matched_{item.key}")
+                        + Case(When(weather_access_refused(), then=1), default=0)
+                        if item.key == "weather_history_stopped"
+                        else Count(f"matched_{item.key}", distinct=item.per_account)
+                    )
                     for item in conditions
                 }
             )
         )
-    counts["weather_history_stopped"] += int(weather_access_refused())
     return {item.key: counts[item.key] for item in CHECKS}
 
 

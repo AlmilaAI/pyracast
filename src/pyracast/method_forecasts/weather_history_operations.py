@@ -28,7 +28,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
 )
 
-from .weather_feeds import active_feeds, point_fields
+from .weather_feeds import active_feeds, current_point_feeds, point_fields
 from .weather_history_spending import month_start
 
 
@@ -192,12 +192,12 @@ def retry_weather_feed(
 ) -> bool:
     actor = _locked_platform(access).user
     feed = (
-        active_feeds()
-        .select_for_update()
+        WeatherFeed.objects.select_for_update()
         .filter(pk=feed_id, status=WeatherFeedStatus.STOPPED, stop_generation=expected_generation)
         .first()
     )
-    if not feed:
+    # Rollover may have inserted a successor while we waited for the old row.
+    if not feed or not current_point_feeds().filter(pk=feed.pk).exists():
         return False
     hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
     if hold.access_refused:

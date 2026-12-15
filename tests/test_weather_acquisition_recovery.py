@@ -324,6 +324,37 @@ def test_expired_unarmed_history_claim_wakes_the_only_planner(weather: WeatherSc
     assert not weather.requests
 
 
+def test_a_busy_claim_released_before_slice_end_is_not_a_processing_failure(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.coordination import expire_weather_claim
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts.weather_history_reservations import (
+        BusyItem,
+        reserve_weather_call,
+    )
+
+    plant, item = _one_missing_run(weather)
+    feed = weather.feeds(plant).get()
+
+    def overlap(*args: Any, **kwargs: Any) -> BusyItem:
+        claim = purchase(item, weather.clock.now, arm=False)
+        result = reserve_weather_call(*args, **kwargs)
+        assert isinstance(result, BusyItem)
+        weather.clock.now = claim.claim_expires_at
+        assert expire_weather_claim(claim.pk, clock=lambda: weather.clock.now)
+        return result
+
+    with weather.monkeypatch.context() as patch:
+        patch.setattr(delivery, "reserve_weather_call", overlap)
+        weather.slice(feed.pk)
+    feed.refresh_from_db()
+    assert (feed.status, feed.failures, feed.next_attempt_at) == ("active", 0, None)
+    assert not weather.requests
+    weather.slice(feed.pk)
+    assert len(weather.requests) == charged(feed) == 1
+
+
 def test_history_continues_past_an_item_claimed_after_planning(weather: WeatherScenario) -> None:
     from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.method_forecasts import weather_history_delivery as delivery

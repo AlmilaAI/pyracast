@@ -487,7 +487,7 @@ def test_plant_preparation_distinguishes_weather_history_states(
     assert "Weather history" in rendered
     assert label in rendered
     if state == "retry":
-        assert "09:00" in rendered or "12:00" in rendered
+        assert "11:00 UTC" in rendered
     assert ("Manage in settings" in rendered) == label.startswith("Stopped:")
     assert "retry_weather" not in rendered
 
@@ -581,7 +581,7 @@ def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
     assert previous_calls not in settled
     assert pending in settled
     assert next_attempt in settled
-    assert "08:00 UTC" in settled
+    assert "10:00 UTC" in settled
     assert 'value="retry_weather_feed"' not in settled
     assert delivery_health(weather.clock.now).counts.get("weather_history_no_data", 0) == 0
 
@@ -639,7 +639,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
             "en",
             "Weather collection requests returned no data",
             "At least 20 requests yielded no weather data. Check the point in Settings.",
-            "Next attempt: 9 Jan 2027, 08:00 UTC",
+            "Next attempt: 9 Jan 2027, 10:00 UTC",
             "20 records awaiting recheck",
         ),
         (
@@ -647,7 +647,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
             "Hava verisi toplama isteklerinden veri al\u0131namad\u0131",
             "En az 20 istekte hava verisi al\u0131namad\u0131. "
             "Ayarlar'dan noktay\u0131 kontrol edin.",
-            "Sonraki deneme: 9 Oca 2027, 08:00 UTC",
+            "Sonraki deneme: 9 Oca 2027, 10:00 UTC",
             "20 kay\u0131t yeniden kontrol edilmeyi bekliyor",
         ),
     ):
@@ -674,7 +674,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
 
     holds = history_rows("WeatherHistoryHold")
     assert holds.update(until=AS_OF + timedelta(days=30, hours=1)) == 1
-    assert "Next attempt: 9 Jan 2027, 09:00 UTC" in weather.page(plant)
+    assert "Next attempt: 9 Jan 2027, 11:00 UTC" in weather.page(plant)
     assert holds.update(until=None) == 1
 
     neighbor = weather.plant("Nearby plant", first=first)
