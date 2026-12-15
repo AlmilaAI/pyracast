@@ -40,6 +40,6 @@ export function LossQuestions({
         if (!items.length || resource.error) return null;
         setOpened(true);
     }
-    const Check = props.onEditing ? OutagesCheck : ForecastCheck;
+    const Check = props.surface === "outages" ? OutagesCheck : ForecastCheck;
     return <Check {...props} resource={resource} items={items} />;
 }

@@ -29,6 +29,7 @@ import type { OutageRow } from "./outage/model";
 import { ProposalReason } from "./outage/proposal-reason";
 
 export type LossProps = {
+    surface: "forecast" | "outages";
     items: OutageRow[];
     scope: PlantScope;
     timezone: string;
@@ -150,6 +151,7 @@ function ReturnForm({
 type Action = { busy: true } | { row: OutageRow; direct: boolean };
 
 export function OpenLossCheck({
+    surface,
     scope,
     timezone,
     resource,
@@ -185,8 +187,11 @@ export function OpenLossCheck({
     const updated = { text: t("alreadyUpdated") };
     async function finish(notice: Notice = updated) {
         setStep({ busy: true });
-        await onChanged();
-        setStep(notice);
+        try {
+            await onChanged();
+        } finally {
+            setStep(notice);
+        }
     }
     if (changed && (!resource.error || resource.denied)) {
         setStep(resource.denied ? undefined : updated);
@@ -213,7 +218,9 @@ export function OpenLossCheck({
             setStep(undefined);
         } catch (error) {
             setStep(
-                onEditing ? undefined : { text: message(error), kind: "error" },
+                surface === "outages"
+                    ? undefined
+                    : { text: message(error), kind: "error" },
             );
         }
     }
@@ -351,7 +358,7 @@ export function OpenLossCheck({
                             </div>
                         );
                     })}
-                    {questions && limit && !onEditing && (
+                    {questions && limit && surface === "forecast" && (
                         <p>{limits(reason)}</p>
                     )}
                     {questions && !recorded && cutoff}

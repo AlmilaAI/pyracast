@@ -197,6 +197,7 @@ export function ForecastSection({
                     afterSummary={
                         ask && (
                             <LossQuestions
+                                surface="forecast"
                                 resource={losses}
                                 scope={scope}
                                 timezone={timezone}

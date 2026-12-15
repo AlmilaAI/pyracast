@@ -315,6 +315,7 @@ export function Outages({
                 <UnconfirmedNotice repeatable={false} />
             )}
             <LossQuestions
+                surface="outages"
                 resource={resource}
                 scope={scope}
                 timezone={timezone}
