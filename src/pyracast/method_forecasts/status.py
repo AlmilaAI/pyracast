@@ -176,12 +176,12 @@ def _meter_evidence(replay: Prepared, cutoff: datetime) -> dict[str, object]:
         .defer("raw_payload")
         .order_by("pk")
     )
+    edition_ids = {
+        source.meter_publication.edition_id for source in sources if source.meter_publication
+    }
     editions = {
         row["id"]: row
-        for row in MeterEdition.objects.filter(publication__epiassnapshot__in=snapshots)
-        .order_by("pk")
-        .values()
-        .distinct()
+        for row in MeterEdition.objects.filter(pk__in=edition_ids).order_by("pk").values()
     }
     lineage = {}
     for snapshot in sources:
@@ -199,11 +199,6 @@ def _meter_evidence(replay: Prepared, cutoff: datetime) -> dict[str, object]:
             "receipt_id": publication.receipt_id if publication else None,
             "acquired_at": snapshot.collected_at,
             "available_at": snapshot.available_at,
-            "target_date": snapshot.target_date,
-            "readings": snapshot.readings,
-            "complete": snapshot.complete,
-            "source": snapshot.source_kind,
-            "unit": "MWh",
         }
     intervals = []
     observations: set[int] = set()
@@ -235,7 +230,17 @@ def _meter_evidence(replay: Prepared, cutoff: datetime) -> dict[str, object]:
         "meter_withdrawal_ids": withdrawals,
         "intervals": intervals,
         "editions": list(editions.values()),
-        "snapshots": list(lineage.values()),
+        "snapshots": [
+            {
+                **lineage[source.pk],
+                "target_date": source.target_date,
+                "readings": source.readings,
+                "complete": source.complete,
+                "source": source.source_kind,
+                "unit": "MWh",
+            }
+            for source in sources
+        ],
         "observations": list(
             ProductionObservation.objects.filter(pk__in=observations)
             .order_by("pk")
@@ -322,8 +327,8 @@ def _stored_lines(plant: Plant, slots: Sequence[Slot]) -> Iterator[dict[str, obj
             yield _line(slot, None, reasons.get(slot), None)
         else:
             row.facts.plant = plant
-            replay = _replay((row,))
-            yield _line(slot, row, None, replay["inputs"], replay["digests_equal"])
+            replay = recorded_call(row).prepare()
+            yield _line(slot, row, None, asdict(replay.inputs), recorded_inputs_match(row, replay))
 
 
 def retrospective_lines(
