@@ -1449,3 +1449,29 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_one_settlement_download_is_recorded_separately_from_members(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.settlement_directory import refresh_settlement_directory
+    from tests.support.meter_periods import Meter, second_plant
+    from tests.support.metering import NEXT_NIGHT, connected
+
+    system, plant, link = connected(monkeypatch)
+    neighbour = second_plant(system, monkeypatch)
+    attach(monkeypatch, neighbour, system.admin, NOW, Meter(82, code=OTHER_CODE))
+    night = NEXT_NIGHT + timedelta(days=1)
+    market = Market(Clock(night))
+    with httpx.Client(transport=httpx.MockTransport(market.respond)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(
+            "pyracast.metering.settlement_directory.get_epias_client", lambda: provider
+        )
+        assert refresh_settlement_directory(link.pk, now=night)
+    assert market.calls == []
+    [download] = market.settlement_downloads
+    assert download.trigger == link.pk
+    assert download.plants == (plant.pk, neighbour.pk)
+    assert download.at == night
+    assert download.status == 200

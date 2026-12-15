@@ -751,17 +751,14 @@ def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
     assert c_run3 is not None
     assert c_run3.code_run == 3
 
-    # Neither run-1 net_export [08:30, 09:00) nor run-1 ac_generation slot10 leaks into run 3;
-    # run-0 net_export slot08 and slot09 remain eligible fallbacks.
     rows, _ = select_measurements(c_run3, start, end, NOW)
-    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
-        (slot08, 2.0),
-        (slot09, 3.0),
-    ]
+    assert rows == []
     meter_rows, dropped = select_plant_meter(plant, start, end, NOW)
     assert dropped == 0
-    assert [(row.starts_at, row.energy_mwh) for row in meter_rows] == [
-        (slot08, 2.0),
+    assert not meter_rows
+    earlier, _ = select_measurements(c_run1, start, end, NOW, policy=V2_POLICY)
+    assert [(row.starts_at, row.energy_mwh) for row in earlier] == [
+        (slot08 + HALF, 0.8),
         (slot09, 3.0),
     ]
     history = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)

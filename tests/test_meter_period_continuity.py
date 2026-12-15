@@ -2032,3 +2032,67 @@ def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
 
     assert held_at(plant) == (LAST_DAY, DetectionDataStatus.AVAILABLE)
     assert not OutageCandidate.objects.filter(plant=plant).exists()
+
+
+@pytest.mark.parametrize("later", ["replacement", "disconnect"])
+def test_later_meter_decisions_leave_earlier_measurements_intact(
+    monkeypatch: pytest.MonkeyPatch, later: str
+) -> None:
+    from pyracast.plants.measurements import select_measurements
+
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    config = configuration_of_plant(linked.plant)
+    start, end = local_day_bounds(SNAPSHOT_DAY, config.timezone)
+    job = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind=REALTIME, target_date=SNAPSHOT_DAY
+    )
+    reading = snapshot_of(job, SNAPSHOT_DAY, NOW, readings=hourly_readings(["2"]))
+    before = select_measurements(config, start, end, NOW)
+    assert before[1] == [reading.pk]
+    assert before[0][0].energy_mwh == 2
+    if later == "replacement":
+        attach(monkeypatch, plant, system.admin, NOW + HOUR, Meter(12))
+    else:
+        detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    assert select_measurements(config, start, end, NOW) == before
+    assert select_measurements(config, start, end, NOW + HOUR) == ([], [])
+
+
+def test_a_snapshot_cannot_borrow_another_jobs_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.plants.measurements import select_measurements
+
+    _, _, linked = connected(monkeypatch)
+    config = configuration_of_plant(linked.plant)
+    start, end = local_day_bounds(SNAPSHOT_DAY, config.timezone)
+    job = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind=REALTIME, target_date=SNAPSHOT_DAY
+    )
+    snapshot_of(job, SNAPSHOT_DAY, NOW, readings=hourly_readings(["2"]))
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(
+        provider_plant=job.provider_plant | {"id": 99}
+    )
+    assert select_measurements(config, start, end, NOW) == ([], [])
+
+
+@pytest.mark.parametrize("hour", [0, 12])
+def test_realtime_replacement_resets_detection_without_inheriting_settlement(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, hour: int
+) -> None:
+    site = capacity_site
+    plant, operator = site.plant, site.system.admin
+    attach(monkeypatch, plant, operator, MORNING - 30 * DAY, Meter(11, 21))
+    day = MORNING.date() - 10 * DAY
+    when = local_day_bounds(day, configuration_of(site).timezone)[0] + hour * HOUR
+    linked = attach(monkeypatch, plant, operator, when, Meter(12))
+    assert starts(linked) == [(1, 1), (2, 2)]
+    assert revision_rows(linked).get(revision=2).code_run_start == 1
+    assert linked.settlement_plant_id is None
+    assert not EpiasCollectionJob.objects.filter(
+        connection=linked, connection_revision=2, source_kind=SETTLEMENT
+    ).exists()
+    scan = new_scan(site)
+    detach(monkeypatch, plant, operator, MORNING - HOUR)
+    request_outage_rescan(Platform(operator), plant.pk, reason="Corrected readings", now=MORNING)
+    scan.refresh_from_db()
+    assert scan.processed_through == (day if hour else day - DAY)
