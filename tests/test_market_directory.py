@@ -1,0 +1,802 @@
+from collections.abc import Callable, Iterator
+from datetime import date, datetime, timedelta
+
+import httpx
+import pytest
+from django.db import connection, transaction
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.metering.code_state import plant_code_state, workspace_code_state
+from pyracast.metering.market_admission import may_claim, reserve
+from pyracast.metering.market_priority import history_allowed, leading
+from pyracast.metering.models import (
+    EicVerification,
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    MarketAccount,
+    PlantCodeProposal,
+)
+from pyracast.metering.operations import connect_epias, reconnect_epias, retry_eic_lookup
+from pyracast.metering.plant_codes import connect_accepted_proposal, connect_proposal, propose_code
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.kinds import register_actors
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantEvent
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region
+from pyracast.trash import purge_expired, trash_region
+from tests.support.api import verified_admin
+from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import NOW, System, make_system
+from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_periods import Meter, attach
+from tests.support.plant_operations import make_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+RT = "powerplant-list"
+ST = "injection-quantity-powerplant-list"
+CODE = "40W0000000000014"
+SECOND = "40W0000000000022"
+THIRD = "40X000000000001R"
+LIFETIME = timedelta(hours=6)
+RECHECK = timedelta(minutes=5)
+
+
+def row(key: int, code: str | None, name: str = "Solar") -> dict[str, object]:
+    return {"id": key, "eic": code, "name": name, "shortName": "S"}
+
+
+class Market:
+    def __init__(self, patch: pytest.MonkeyPatch) -> None:
+        self.patch = patch
+        self.now = NOW
+        self.broker = StubBroker()
+        self.actors = register_actors(self.broker)
+        self.calls: list[str] = []
+        self.realtime = [row(71, CODE), row(72, SECOND)]
+        self.settlement = [row(91, CODE), row(92, SECOND)]
+        self.answer: Callable[[], httpx.Response] | None = None
+        self.during: Callable[[], None] | None = None
+        patch.setattr(timezone, "now", lambda: self.now)
+
+    def respond(self, request: httpx.Request) -> httpx.Response:
+        assert not connection.in_atomic_block
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        endpoint = request.url.path.split("/")[-1]
+        if endpoint not in (RT, ST):
+            return httpx.Response(200, json={"items": []})
+        self.calls.append(endpoint)
+        if self.during:
+            action, self.during = self.during, None
+            action()
+        if self.answer:
+            return self.answer()
+        return httpx.Response(
+            200, json={"items": self.realtime if endpoint == RT else self.settlement}
+        )
+
+    def site(self, label: str) -> tuple[System, Plant]:
+        with self.patch.context() as patch:
+            return make_plant(patch, label=label)
+
+    def propose(self, label: str, code: str = CODE) -> PlantCodeProposal:
+        system, plant = self.site(label)
+        propose_code(
+            Member(system.member),
+            system.tenant.pk,
+            plant.region_id,
+            plant.pk,
+            code,
+            expected_version=workspace_code_state(plant).version,
+        )
+        return PlantCodeProposal.objects.open().get(plant=plant)
+
+    def dispatch(self) -> int:
+        return dispatcher.dispatch_epias(self.actors, now=self.now)
+
+    def deliver(self) -> str:
+        queue = self.broker.queues["epias"]
+        message = Message.decode(queue.get_nowait())
+        self.actors[message.actor_name](*message.args)
+        queue.task_done()
+        return str(message.actor_name)
+
+    def cycle(self, ticks: int = 5) -> None:
+        for _ in range(ticks):
+            if self.dispatch():
+                self.deliver()
+
+
+@pytest.fixture
+def market(monkeypatch: pytest.MonkeyPatch) -> Iterator[Market]:
+    provider = Market(monkeypatch)
+    with httpx.Client(transport=httpx.MockTransport(provider.respond)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: client)
+        yield provider
+
+
+def accept(proposal: PlantCodeProposal) -> str:
+    plant = proposal.plant
+    member = proposal.proposed_by
+    assert member is not None
+    version = workspace_code_state(plant).version
+    state = connect_proposal(
+        Member(member), plant.region.tenant_id, plant.region_id, plant.pk, proposal.pk, version
+    )
+    assert state.proposal.state == "accepted"
+    return version
+
+
+def verify(proposal: PlantCodeProposal, access: Platform) -> None:
+    assert connect_epias(
+        proposal.plant_id,
+        access=access,
+        proposal_id=proposal.pk,
+        provider_plant_id=71,
+        expected_version=plant_code_state(proposal.plant).version,
+    )
+
+
+def confirmed_choice(market: Market) -> PlantCodeProposal:
+    market.realtime.append(row(73, CODE))
+    proposal = market.propose("review")
+    market.cycle()
+    _, operator = verified_admin()
+    verify(proposal, Platform(operator))
+    market.cycle()
+    proposal.refresh_from_db()
+    assert proposal.operator_verified
+    return proposal
+
+
+def test_directory_reader_rejects_unproven_single_page_answers() -> None:
+    invalid: list[dict[str, object]] = [
+        {"errors": ["partial"]},
+        {"error": "partial"},
+        *[
+            {"page": {key: value}}
+            for key, value in (
+                ("total", 2),
+                ("totalElements", 3),
+                ("totalPages", 2),
+                ("number", 2),
+                ("pageNumber", 1),
+                ("size", 0),
+                ("hasNext", True),
+                ("next", "page2"),
+            )
+        ],
+        {"items": [row(2**63, SECOND)]},
+    ]
+    accepted: list[object] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        return httpx.Response(200, json={"items": [row(71, CODE)], **payload})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        for read in (client.list_plants, client.list_settlement_plants):
+            for payload in invalid:
+                try:
+                    read()
+                except EpiasError:
+                    continue
+                accepted.append(payload)
+            payload = {"items": []}
+            assert read() == ()
+            payload = {"items": [row(71, None)]}
+            assert read()[0].eic is None
+    assert accepted == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"items": []},
+        {"items": [row(9, None)]},
+        {"items": [row(9, SECOND)], "page": {"total": 2}},
+        {"items": [row(9, SECOND)], "error": "partial"},
+        {"items": [row(2**63, SECOND)]},
+        {"items": [row(9, CODE), row(9, SECOND)]},
+        None,
+    ],
+    ids=["empty", "unkeyed", "page", "error", "overflow", "duplicate", "truncated"],
+)
+def test_incomplete_directories_never_decide_absence(
+    market: Market, bad: dict[str, object] | None
+) -> None:
+    proposal = market.propose("check")
+    market.cycle()
+    version = accept(proposal)
+    _, operator = verified_admin()
+    assert retry_eic_lookup(
+        proposal.plant_id,
+        access=Platform(operator),
+        proposal_id=proposal.pk,
+        expected_version=plant_code_state(proposal.plant).version,
+    )
+    market.now += LIFETIME
+    market.answer = lambda: (
+        httpx.Response(200, json=bad) if bad else httpx.Response(200, content=b'{"items": [')
+    )
+    for _ in range(6):
+        market.cycle(2)
+        market.now += timedelta(hours=2)
+    proposal.refresh_from_db()
+    assert (proposal.outcome, proposal.accepted_version) == ("pending", version)
+    assert workspace_code_state(proposal.plant).proposal.state == "checking"
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_two_workspaces_share_one_download_even_if_the_first_leaves(
+    market: Market, lost: bool
+) -> None:
+    def submit(label: str, code: str) -> tuple[System, Plant, Client, str]:
+        system, plant = market.site(label)
+        client = Client()
+        client.force_login(system.member)
+        path = f"/api/tenants/{system.tenant.pk}/regions/{plant.region_id}/plants/{plant.pk}/code/"
+        reply = client.post(
+            path,
+            {
+                "operation": "propose",
+                "code": code,
+                "expected_version": client.get(path).json()["version"],
+            },
+            content_type="application/json",
+        )
+        assert reply.status_code == 200, reply.content
+        return system, plant, client, path
+
+    system, plant, first, path = submit("east", CODE)
+    assert market.dispatch() == 1
+    if lost:
+        state = first.get(path).json()
+        assert (
+            first.post(
+                path,
+                {
+                    "operation": "withdraw",
+                    "proposal_id": state["proposal"]["id"],
+                    "expected_version": state["version"],
+                },
+                content_type="application/json",
+            ).status_code
+            == 200
+        )
+        trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+    _, _, second, other = submit("west", SECOND)
+    market.deliver()
+    assert market.calls
+    market.cycle()
+    if not lost:
+        assert first.get(path).json()["proposal"]["state"] == "found"
+    assert second.get(other).json()["proposal"]["state"] == "found"
+    assert market.calls == [RT, ST]
+
+
+def test_positive_hits_expire_at_six_hours(market: Market) -> None:
+    market.propose("first")
+    market.cycle()
+    assert market.calls == [RT, ST]
+    market.now += LIFETIME - timedelta(seconds=1)
+    warm = market.propose("warm", SECOND)
+    market.cycle()
+    assert workspace_code_state(warm.plant).proposal.state == "found"
+    assert market.calls == [RT, ST]
+    market.now += timedelta(seconds=1)
+    cold = market.propose("cold")
+    market.cycle()
+    assert workspace_code_state(cold.plant).proposal.state == "found"
+    assert market.calls == [RT, ST] * 2
+
+
+def test_misses_during_and_after_download_share_the_five_minute_recheck(market: Market) -> None:
+    market.propose("first")
+    market.realtime.pop()
+    missing: list[PlantCodeProposal] = []
+
+    def during() -> None:
+        market.now += timedelta(seconds=3)
+        missing.append(market.propose("during", SECOND))
+        market.now = NOW + timedelta(seconds=10)
+
+    market.during = during
+    market.cycle()
+    market.now = NOW + timedelta(minutes=1)
+    missing.extend(market.propose(f"late{i}", THIRD) for i in range(9))
+    market.now = NOW + RECHECK - timedelta(seconds=1)
+    market.cycle()
+    assert [workspace_code_state(p.plant).proposal.state for p in missing] == ["checking"] * 10
+    assert market.calls == [RT, ST]
+    market.now += timedelta(seconds=1)
+    market.realtime.append(row(72, SECOND))
+    market.cycle()
+    assert [workspace_code_state(p.plant).proposal.state for p in missing] == ["found"] + [
+        "not_found"
+    ] * 9
+    for _ in range(2):
+        market.now += RECHECK
+        market.cycle()
+    assert market.calls == [RT, ST, RT]
+
+
+def writes() -> tuple[int, ...]:
+    return (
+        EpiasConnection.objects.count(),
+        EpiasConnectionRevision.objects.count(),
+        EpiasCollectionJob.objects.count(),
+        PlantEvent.objects.count(),
+    )
+
+
+def test_accepted_proposal_waits_for_equivalent_fresh_evidence(market: Market) -> None:
+    proposal = market.propose("ready")
+    market.cycle()
+    version = accept(proposal)
+    market.now += LIFETIME
+    before = writes()
+    assert not connect_accepted_proposal(proposal.pk)
+    assert writes() == before
+    proposal.refresh_from_db()
+    assert proposal.accepted_version == version
+    market.cycle()
+    assert market.calls == [RT, ST] * 2
+    assert EpiasConnection.objects.get(plant=proposal.plant).provider_plant_id == 71
+
+
+def test_conflicting_publication_blocks_activation_before_local_application(market: Market) -> None:
+    proposal = market.propose("accepted")
+    market.cycle()
+    market.now += RECHECK
+    market.propose("miss", THIRD)
+    assert market.dispatch() == 1
+    version = accept(proposal)
+    market.realtime[0] = row(71, CODE, "Renamed")
+    market.deliver()
+    before = writes()
+    assert not connect_accepted_proposal(proposal.pk)
+    assert writes() == before
+    proposal.refresh_from_db()
+    assert proposal.accepted_version == version
+    market.cycle()
+    proposal.refresh_from_db()
+    assert proposal.accepted_at is None
+    assert proposal.epias_name == "Renamed"
+
+
+def test_console_refreshes_expired_verified_choices_in_both_languages(market: Market) -> None:
+    proposal = confirmed_choice(market)
+    market.now += LIFETIME
+
+    def submit(language: str) -> tuple[int, str]:
+        client, _ = verified_admin()
+        response = client.post(
+            reverse("admin:workspace_plant", args=(proposal.plant.region_id,)),
+            {
+                "action": "epias_connect_proposal",
+                "epias-proposal_id": proposal.pk,
+                "epias-expected_version": plant_code_state(proposal.plant).version,
+            },
+            HTTP_ACCEPT_LANGUAGE=language,
+        )
+        return response.status_code, response.content.decode()
+
+    before = writes()
+    for language, text in (
+        ("en", "Market directory evidence is being refreshed. Try again shortly."),
+        ("tr", "Piyasa dizini kan\u0131t\u0131 yenileniyor. K\u0131sa süre sonra tekrar deneyin."),
+    ):
+        status, page = submit(language)
+        assert status == 200
+        assert text in page
+        assert writes() == before
+    market.cycle()
+    assert submit("en")[0] == 302
+    assert EpiasConnection.objects.get(plant=proposal.plant).provider_plant_id == 71
+
+
+def test_local_application_continues_during_cooldown_and_broker_saturation(market: Market) -> None:
+    market.realtime.extend([row(73, CODE), row(7, THIRD)])
+    market.settlement.append(row(97, THIRD))
+    choice = market.propose("manual")
+    accepted = market.propose("ready", SECOND)
+    market.cycle()
+    accept(accepted)
+    market.now += timedelta(minutes=1)
+    system, plant = market.site("service")
+    linked = attach(market.patch, plant, system.admin, market.now, Meter(7, None, THIRD))
+    reconnect_epias(
+        plant.pk, access=Platform(system.admin), expected_version=plant_code_state(plant).version
+    )
+    verify(choice, Platform(system.admin))
+    pending = market.propose("new", SECOND)
+    MarketAccount.objects.filter(pk=1).update(provider_pause_until=NOW + timedelta(hours=1))
+    market.patch.setattr(dispatcher, "queue_full", lambda *_: True)
+    calls = list(market.calls)
+    assert market.dispatch() == 0
+    assert workspace_code_state(pending.plant).proposal.state == "found"
+    assert not EicVerification.objects.exists()
+    choice.refresh_from_db()
+    assert choice.operator_verified
+    linked.refresh_from_db()
+    assert linked.settlement_plant_id == 97
+    assert EpiasConnection.objects.filter(plant=accepted.plant).exists()
+    assert market.calls == calls
+    assert MarketAccount.objects.get(pk=1).work_id is None
+
+
+def flood(sizes: tuple[int, ...]) -> list[PlantCodeProposal]:
+    proposals: list[PlantCodeProposal] = []
+    for index, size in enumerate(sizes):
+        system = make_system(label=f"group{index}")
+        regions = Region.objects.bulk_create(
+            [
+                Region(
+                    tenant=system.tenant,
+                    name=f"site{i}",
+                    latitude=34 + i / 100,
+                    longitude=32,
+                    timezone="Europe/Istanbul",
+                )
+                for i in range(size)
+            ]
+        )
+        plants = Plant.objects.bulk_create([Plant(region=r, name=r.name) for r in regions])
+        for i, plant in enumerate(plants):
+            propose_code(
+                Member(system.member),
+                system.tenant.pk,
+                plant.region_id,
+                plant.pk,
+                (CODE, SECOND, THIRD)[i % 3],
+                from_creation=True,
+            )
+        proposals.extend(
+            PlantCodeProposal.objects.open()
+            .filter(plant__region__tenant=system.tenant)
+            .order_by("pk")
+        )
+    return proposals
+
+
+def test_three_hundred_proposals_share_fair_batches_and_follow_changes(market: Market) -> None:
+    proposals = flood((250, 25, 25))
+    market.realtime.append(row(74, SECOND))
+    market.settlement.append(row(93, THIRD))
+    market.cycle(3)
+    assert market.calls == [RT, ST]
+    for index in (0, 250, 275):
+        assert workspace_code_state(proposals[index].plant).proposal.state == "found"
+    market.cycle(6)
+    assert not PlantCodeProposal.objects.filter(outcome="pending").exists()
+    assert PlantCodeProposal.objects.filter(outcome="ambiguous").count() == 99
+    assert PlantCodeProposal.objects.filter(outcome="not_found").count() == 99
+    for name in ("South", "Solar"):
+        market.now += RECHECK
+        market.propose(name, THIRD if name == "South" else SECOND)
+        market.realtime = [row(71, CODE, name), row(7, THIRD)]
+        market.cycle(9)
+        assert set(
+            PlantCodeProposal.objects.filter(eic=CODE).values_list("epias_name", flat=True)
+        ) == {name}
+        assert not PlantCodeProposal.objects.filter(eic=THIRD).exclude(outcome="matched").exists()
+        assert (
+            not PlantCodeProposal.objects.filter(eic=SECOND).exclude(outcome="not_found").exists()
+        )
+    assert market.calls == [RT, ST, RT, RT]
+
+
+def test_live_scheduling_precedes_local_matching_and_activation(market: Market) -> None:
+    order: list[str] = []
+
+    def record(name: str, fn: Callable[..., object]) -> Callable[..., object]:
+        def scheduled(*args: object, **kwargs: object) -> object:
+            order.append(name)
+            return fn(*args, **kwargs)
+
+        return scheduled
+
+    for name in (
+        "enqueue_due_epias_jobs",
+        "enqueue_official_schedule_jobs",
+        "enqueue_discovery",
+        "expire_meter_jobs",
+        "reconcile_market_directory",
+        "reconcile_production",
+    ):
+        if hasattr(dispatcher, name):
+            market.patch.setattr(dispatcher, name, record(name, getattr(dispatcher, name)))
+    market.dispatch()
+    assert order == [
+        "enqueue_due_epias_jobs",
+        "enqueue_official_schedule_jobs",
+        "enqueue_discovery",
+        "expire_meter_jobs",
+        "reconcile_market_directory",
+        "reconcile_production",
+    ]
+
+
+def test_morning_opportunity_blocks_reservation_and_claim(market: Market) -> None:
+    def morning(now: datetime, through: datetime) -> bool:
+        assert through > now
+        return True
+
+    market.propose("queued")
+    market.patch.setattr(dispatcher, "queue_full", lambda *_: True)
+    market.dispatch()
+    assert not history_allowed(NOW, extra_live_due=morning)
+    assert leading(NOW, extra_live_due=morning) is None
+    assert reserve(NOW, extra_live_due=morning) is None
+    work = reserve(NOW)
+    assert work
+    assert work[0] == "refresh_market_directory"
+    with transaction.atomic():
+        assert not may_claim(*work, NOW, require_reservation=True, extra_live_due=morning)
+    assert reserve(NOW) == work
+
+
+def test_verified_choices_survive_unrelated_changes_until_the_chosen_row_changes(
+    market: Market,
+) -> None:
+    proposal = confirmed_choice(market)
+    original = plant_code_state(proposal.plant)
+    for i in range(2):
+        market.now += RECHECK
+        market.propose(f"miss{i}", THIRD)
+        if i:
+            market.realtime[0] = row(71, CODE, "Changed")
+        else:
+            market.realtime[1] = row(72, SECOND, "Unrelated")
+        market.cycle()
+        proposal.refresh_from_db()
+        if not i:
+            assert proposal.operator_verified
+            assert plant_code_state(proposal.plant) == original
+    assert not proposal.operator_verified
+    assert proposal.outcome == "ambiguous"
+
+
+def test_revoked_operator_cannot_verify_or_enrich(market: Market) -> None:
+    proposal = market.propose("review")
+    market.realtime.append(row(73, CODE))
+    market.cycle()
+    system, plant = market.site("live")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(7, None, THIRD))
+    before = writes()
+    verify(proposal, Platform(system.admin))
+    assert reconnect_epias(
+        plant.pk, access=Platform(system.admin), expected_version=plant_code_state(plant).version
+    )
+    system.admin.is_active = False
+    system.admin.save(update_fields=["is_active"])
+    market.cycle()
+    assert not EicVerification.objects.exists()
+    proposal.refresh_from_db()
+    assert not proposal.operator_verified
+    linked.refresh_from_db()
+    assert linked.settlement_plant_id is None
+    assert writes() == before
+
+
+def test_known_settlement_identity_changes_require_private_review(market: Market) -> None:
+    system, plant = market.site("live")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(71, 90, CODE))
+    system2, moved = market.site("moved")
+    old = attach(market.patch, moved, system2.admin, NOW, Meter(72, 92, SECOND))
+
+    def persisted() -> tuple[object, ...]:
+        return (
+            EpiasConnection.objects.values().get(pk=old.pk),
+            list(EpiasConnectionRevision.objects.filter(connection=old).order_by("pk").values()),
+            list(PlantCodeProposal.objects.open().filter(plant=moved).values()),
+            list(EpiasCollectionJob.objects.filter(connection=old).order_by("pk").values()),
+        )
+
+    EpiasCollectionJob.objects.filter(connection=old).delete()
+    snapshot = persisted()
+    market.now += timedelta(minutes=1)
+    market.realtime = [row(71, CODE, "Solar plant"), row(72, SECOND, "Solar plant")]
+    Region.objects.filter(pk=moved.region_id).update(revision=2)
+    market.propose("request")
+    market.cycle()
+    linked.refresh_from_db()
+    old.refresh_from_db()
+    assert (linked.provider_plant_id, linked.settlement_plant_id, linked.revision) == (71, 90, 1)
+    assert RT in market.calls
+    assert ST in market.calls
+    assert persisted() == snapshot
+    assert workspace_code_state(plant).proposal.state == "none"
+    assert plant_code_state(plant).proposal.state == "needs_review"
+    assert [item["id"] for item in linked.settlement_candidates] == [91]
+
+
+def test_unapproved_plants_share_onboarding_checks_without_activation(market: Market) -> None:
+    for state in ("pending", "rejected", "suspended"):
+        proposal = market.propose(state)
+        Region.objects.filter(pk=proposal.plant.region_id).update(status=state)
+    market.cycle()
+    assert PlantCodeProposal.objects.filter(outcome="matched").count() == 3
+    assert not EpiasConnection.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+    assert market.calls == [RT, ST]
+
+
+@pytest.mark.parametrize(
+    "failure", ["503", "timeout", "schema", "429", "credentials", "directory401"]
+)
+def test_failed_acquisition_preserves_consent_and_pending_checks(
+    market: Market, failure: str
+) -> None:
+    market.realtime.append(row(73, CODE))
+    review = market.propose("review")
+    system = make_system(approved=False, label="awaiting")
+    start = date(2025, 10, 23)
+    member = Member(system.member)
+    plant = create_plant(
+        member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=start, name="Awaiting"),
+        Values(100, 130, start),
+    )
+    propose_code(
+        member,
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        SECOND,
+        expected_version=workspace_code_state(plant).version,
+    )
+    ready = PlantCodeProposal.objects.open().get(plant=plant)
+    market.cycle()
+    version = accept(ready)
+
+    def consent() -> tuple[object, ...]:
+        ready.refresh_from_db()
+        return (
+            ready.accepted_by_id,
+            ready.accepted_at,
+            ready.accepted_origin,
+            ready.accepted_version,
+        )
+
+    original = consent()
+    assert original == (system.member.pk, NOW, "workspace", version)
+    market.now += LIFETIME
+    operator = Platform(system.admin)
+    assert retry_eic_lookup(
+        plant.pk,
+        access=operator,
+        proposal_id=ready.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert consent() == original
+    assert ready.outcome == "pending"
+    verify(review, operator)
+    intent = EicVerification.objects.get(lookup=review)
+    pending = market.propose("pending")
+    assert pending.outcome == "pending"
+    requests: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL and failure != "credentials":
+            return httpx.Response(201, text=TICKET)
+        requests.append(str(request.url))
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timeout")
+        if failure == "schema":
+            return httpx.Response(200, json={"items": [None]})
+        return httpx.Response(401 if failure in ("credentials", "directory401") else int(failure))
+
+    paused = failure in ("credentials", "429")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        market.patch.setattr("pyracast.metering.client._cached_client", lambda: client)
+        for _ in range(6):
+            market.cycle(3)
+            if paused:
+                pause = MarketAccount.objects.get(pk=1).provider_pause_until
+                assert pause is not None
+                assert pause > market.now
+                assert market.dispatch() == 0
+            market.now += timedelta(minutes=61)
+    assert requests
+    assert all((url == AUTH_URL) == (failure == "credentials") for url in requests)
+    pending.refresh_from_db()
+    review.refresh_from_db()
+    assert (
+        consent(),
+        ready.retired_at,
+        ready.outcome,
+        pending.outcome,
+        review.manual_error,
+        EicVerification.objects.filter(pk=intent.pk).exists(),
+    ) == (original, None, "pending", "pending", "", True)
+
+
+@pytest.mark.parametrize("value", ["  40w0000000000014  ", "40w0000000000014"])
+def test_external_codes_only_allow_ascii_case_and_edge_spaces(market: Market, value: str) -> None:
+    market.realtime = [
+        row(71, value),
+        row(72, "40W 0000000000014"),
+        row(73, "40W\u200b0000000000014"),
+        row(74, "40W000000000001İ"),
+    ]
+    proposal = market.propose("irregular")
+    market.cycle()
+    proposal.refresh_from_db()
+    assert (proposal.outcome, proposal.provider_plant_id) == ("matched", 71)
+
+
+def test_publication_waits_for_an_activation_using_the_current_directory(market: Market) -> None:
+    proposal = market.propose("accepted")
+    market.cycle()
+    market.now += RECHECK
+    market.propose("miss", THIRD)
+    assert market.dispatch() == 1
+    accept(proposal)
+    market.realtime[0] = row(78, CODE)
+    activated, _ = behind_open_transaction(
+        lambda: connect_accepted_proposal(proposal.pk), market.deliver, expect_waiter="blocks"
+    )
+    assert activated
+    assert EpiasConnection.objects.get(plant=proposal.plant).provider_plant_id == 71
+
+
+def test_unrelated_activations_can_share_the_same_directory(market: Market) -> None:
+    first, second = market.propose("one"), market.propose("two", SECOND)
+    market.cycle()
+    accept(first)
+    accept(second)
+    assert behind_open_transaction(
+        lambda: connect_accepted_proposal(first.pk),
+        lambda: connect_accepted_proposal(second.pk),
+        expect_waiter="returns",
+    ) == (True, True)
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_console_distinguishes_conflicting_evidence_from_an_exclusive_hold(
+    market: Market, held: bool
+) -> None:
+    choice = confirmed_choice(market)
+    market.now += RECHECK
+    market.propose("missing", THIRD)
+    assert market.dispatch() == 1
+    market.realtime[0] = row(71, CODE, "Renamed")
+    market.deliver()
+    if held:
+        system, plant = market.site("holder")
+        attach(market.patch, plant, system.admin, market.now, Meter(71, 91, CODE))
+    _, actor = verified_admin()
+    before = writes()
+    with pytest.raises(DomainError) as caught:
+        connect_proposal(
+            Platform(actor),
+            choice.plant.region.tenant_id,
+            choice.plant.region_id,
+            choice.plant_id,
+            choice.pk,
+            plant_code_state(choice.plant).version,
+        )
+    assert caught.value.code == (
+        ErrorCode.EIC_CONNECTED_ELSEWHERE if held else ErrorCode.PLANT_CODE_CHANGED
+    )
+    assert writes() == before

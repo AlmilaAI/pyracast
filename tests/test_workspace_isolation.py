@@ -1449,3 +1449,31 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_directory_purchases_belong_to_the_platform_across_workspace_purges(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    owners: list[int | None] = []
+    respond = Market.respond
+
+    def track(market: Market, request: httpx.Request) -> httpx.Response:
+        reply = respond(market, request)
+        if request.url.path.endswith("powerplant-list"):
+            owners.append(market.calls[-1][0])
+        return reply
+
+    monkeypatch.setattr(Market, "respond", track)
+    baseline = _twin("directory_alone")
+    assert owners
+    assert set(owners) == {None}
+    assert "platform_directory" in baseline["calls"]
+    assert baseline["calls"]["platform_directory"]
+    assert baseline["calls"]["private_applications"]
+    assert baseline["calls"]["plant_period"]
+    for moment in ("acquiring", "published", "last"):
+        together = _twin(f"directory_{moment}")
+        for key, value in baseline.items():
+            assert together[key] == value, (moment, key)
