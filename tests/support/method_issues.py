@@ -2,7 +2,7 @@ import socket
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -195,8 +195,10 @@ def weather_transport(
         received.append(request)
         return answer(request)
 
-    def client(transport: httpx.BaseTransport | None) -> httpx.Client:
-        return open_client(transport if transport is not None else httpx.MockTransport(respond))
+    def client(transport: httpx.BaseTransport | None, **hooks: Any) -> httpx.Client:
+        return open_client(
+            transport if transport is not None else httpx.MockTransport(respond), **hooks
+        )
 
     monkeypatch.setattr("pyracast.openmeteo.fetch.open_client", client)
     return received

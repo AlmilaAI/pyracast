@@ -17,6 +17,7 @@ def fetch_history_item(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    before_send: Callable[[], None] | None = None,
 ) -> ModelSeries:
     if item.run_time is not None:
         return fetch_run(
@@ -27,6 +28,7 @@ def fetch_history_item(
             item.window,
             now=now,
             transport=transport,
+            before_send=before_send,
         )
     return fetch_by_lead(
         access,
@@ -36,4 +38,5 @@ def fetch_history_item(
         LEAD_DAYS[item.kind],
         now=now,
         transport=transport,
+        before_send=before_send,
     )

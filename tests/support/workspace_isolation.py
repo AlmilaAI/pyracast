@@ -49,6 +49,9 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    WeatherAcquisitionAttempt,
+    WeatherAcquisitionConflict,
+    WeatherLiveFeedback,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
@@ -71,6 +74,7 @@ from pyracast.notifications.models import (
     ReminderMemberRole,
     ReminderRecipient,
 )
+from pyracast.openmeteo.series import Point
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
@@ -103,6 +107,7 @@ from tests.support.notifications import confirmed_save
 from tests.support.production_changes import edit
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
+from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import Clock, complete_horizon, request_key, weather_answer
 from tests.support.workspace_screens import (
     DISTRIBUTION,
@@ -2025,6 +2030,7 @@ def held_weather() -> None:
             )
         )
     seed_hosted_runs(rows)
+    platform_observations(Point(*POINT))
     sample = rows[0]
     HostedRunRecheck.objects.create(
         contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
@@ -2065,7 +2071,13 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
         )
         return weather_answer(request)
 
-    patch.setattr(fetch, "open_client", lambda transport: open_client(httpx.MockTransport(answer)))
+    patch.setattr(
+        fetch,
+        "open_client",
+        lambda transport, **hooks: open_client(
+            transport if transport is not None else httpx.MockTransport(answer), **hooks
+        ),
+    )
     return calls
 
 
@@ -2115,6 +2127,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         "metering.lookup",
         "metering.market_admission",
         "metering.settlement_directory",
+        "hosted_weather.coordination",
         "method_forecasts.outage_runtime",
         "accounts.authorization",
     ):
@@ -2421,7 +2434,15 @@ type Rows = dict[Table, list[Record]]
 def observation_digests() -> dict[tuple[str, str], str]:
     shared = {
         model._meta.db_table
-        for model in (HostedRun, HostedRunRecheck, HostedRunEvidence, HostedRunAvailability)
+        for model in (
+            HostedRun,
+            HostedRunRecheck,
+            HostedRunEvidence,
+            HostedRunAvailability,
+            WeatherAcquisitionAttempt,
+            WeatherAcquisitionConflict,
+            WeatherLiveFeedback,
+        )
     }
     return {key: digest for key, digest in database_fingerprint().items() if key[0] in shared}
 

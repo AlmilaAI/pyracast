@@ -875,6 +875,9 @@ def test_a_replay_excludes_weather_sent_before_its_snapshot_and_stored_after_it(
         sibling = worker.submit(deliver_sibling)
         assert sibling_sent.wait(timeout=30)
         morning.now = snapshot
+        MethodSlotJob.objects.filter(pk=jobs[morning.plant.pk]).update(
+            requests_blocked_until=snapshot + SECOND
+        )
         failing.append(True)
         deliver_method_issue(jobs[morning.plant.pk])
         failing.clear()

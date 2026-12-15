@@ -6,6 +6,7 @@ import httpx
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from pyracast.forecast_method.contract import Site
 from pyracast.hosted_weather.fetching import fetch_history_item
@@ -59,6 +60,9 @@ def _fetches(site: WeatherSite) -> Fetches:
         False,
         False,
         True,
+        lease_deadline=lambda: timezone.now() + DAY,
+        clock=timezone.now,
+        wait=lambda _: None,
     )
 
 

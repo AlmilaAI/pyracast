@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, cast
 
+import httpx
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
@@ -43,6 +44,8 @@ from tests.support.calibration_automation import evaluated_run, import_fit_histo
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect
+from tests.support.morning import Morning
+from tests.support.morning import morning as morning
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import replying
 from tests.support.notifications import (
@@ -55,6 +58,8 @@ from tests.support.notifications import (
 )
 from tests.support.plant_operations import make_plant, request_run
 from tests.support.support_visits import editing_on, operator_in_visit
+from tests.support.weather_loads import WeatherScenario
+from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1075,3 +1080,106 @@ def test_a_workspace_lock_through_a_person_subquery_is_no_evidence_of_a_person_l
         list(Tenant.objects.select_for_update().filter(pk__in=memberships))
 
     assert order.locked == {"accounts_tenant"}
+
+
+@contextmanager
+def weather_lock_order() -> Iterator[list[list[int]]]:
+    transactions: list[list[int]] = []
+    levels = {
+        **dict.fromkeys(
+            (
+                "accounts_tenant",
+                "regions_region",
+                "plants_plant",
+                "method_forecasts_methodslotjob",
+                "hosted_weather_weatherhistoryload",
+            ),
+            1,
+        ),
+        **dict.fromkeys(
+            (
+                "hosted_weather_weatherhistoryhold",
+                "hosted_weather_weatherhistorysettings",
+                "hosted_weather_weatherhistoryallowance",
+                "hosted_weather_weatherlivefeedback",
+            ),
+            2,
+        ),
+        **dict.fromkeys(
+            ("hosted_weather_hostedrunrecheck", "hosted_weather_weatheracquisitionattempt"), 3
+        ),
+    }
+    locks: list[int] = []
+
+    def inspect(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        nonlocal locks
+        if connection.connection.info.transaction_status is TransactionStatus.IDLE:
+            locks = []
+        if (
+            "FOR UPDATE" in sql
+            and (table := re.search(r'FROM "(\w+)"', sql))
+            and (level := levels.get(table[1]))
+        ):
+            if not locks:
+                transactions.append(locks)
+            locks.append(level)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(inspect), lock_order() as order:
+        yield transactions
+    assert order.late == []
+    assert all(row == sorted(row) for row in transactions), transactions
+
+
+def test_history_purchase_retry_and_expiry_take_platform_locks_last(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherHistoryLoad
+    from pyracast.method_forecasts.weather_history_operations import retry_weather_history
+    from tests.support.weather_acquisitions import NAMED, purchase
+    from tests.support.weather_loads import DAY, TODAY, weather_answer
+
+    plant = weather.plant(first=TODAY - DAY)
+    weather.connect(plant)
+    purchase(NAMED, weather.clock.now.replace(month=11), arm=False)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert not connection.in_atomic_block
+        return httpx.Response(403) if len(weather.requests) == 1 else weather_answer(request)
+
+    weather.answer = answer
+    with weather_lock_order() as transactions:
+        weather.reconcile()
+        load = WeatherHistoryLoad.objects.get()
+        weather.slice(load.pk)
+        assert retry_weather_history(
+            Platform(weather.admin), plant.region.tenant_id, plant.pk, weather.clock.now
+        )
+        weather.deliver(load.pk)
+        weather.reconcile()
+    assert len(weather.requests) > 1
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {
+        (1, 2, 3),
+        (2, 3),
+        (1, 2),
+        (3,),
+    }
+
+
+def test_morning_releases_platform_locks_before_transport(morning: Morning) -> None:
+    from tests.support.morning import REFERENCE, morning_version
+    from tests.support.morning import weather as answer
+
+    morning_version(morning)
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        assert not connection.in_atomic_block
+        return answer(request)
+
+    morning.transport(transport)
+    with weather_lock_order() as transactions:
+        morning.cycle(REFERENCE)
+    assert morning.received
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3,)}

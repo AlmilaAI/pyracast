@@ -24,13 +24,16 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    WeatherAcquisitionAttempt,
+    WeatherAcquisitionConflict,
+    WeatherLiveFeedback,
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.openmeteo.series import Model
+from pyracast.openmeteo.series import Model, Point
 from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import AuditEvent, Region
@@ -42,6 +45,7 @@ from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
+from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import WeatherKey, midnight, seed_held
 from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
@@ -474,7 +478,15 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
-OBSERVATIONS = (HostedRun, HostedRunRecheck, HostedRunEvidence, HostedRunAvailability)
+OBSERVATIONS = (
+    HostedRun,
+    HostedRunRecheck,
+    HostedRunEvidence,
+    HostedRunAvailability,
+    WeatherAcquisitionAttempt,
+    WeatherAcquisitionConflict,
+    WeatherLiveFeedback,
+)
 
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
@@ -484,6 +496,12 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
         for field in model._meta.concrete_fields:
             if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
+            elif model is WeatherAcquisitionAttempt and field.name in {"item", "stored_run"}:
+                assert field.related_model is (
+                    HostedRunRecheck if field.name == "item" else HostedRun
+                )
+            elif model is WeatherAcquisitionConflict and field.name == "attempt":
+                assert field.related_model is WeatherAcquisitionAttempt
             else:
                 assert not field.is_relation
             assert not set(field.name.split("_")) & {
@@ -534,6 +552,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         first_hour=run.first_hour,
         recorded_at=NOW,
     )
+    platform_observations(Point(float(run.latitude), float(run.longitude)))
     PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
@@ -668,6 +687,7 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
         first_hour=run.first_hour,
         recorded_at=NOW,
     )
+    platform_observations(Point(float(run.latitude), float(run.longitude)))
     protected = {
         key: value
         for key, value in database_fingerprint().items()

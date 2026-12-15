@@ -7,6 +7,7 @@ from django.db.models.lookups import Exact, IContains
 
 from pyracast.db import choices_check, lease_check
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import RefusalReasonClass
 from pyracast.openmeteo.series import Model
 
 from .contracts import VALUE_ARRAYS
@@ -279,7 +280,10 @@ class WeatherHistoryLoad(models.Model):
     production_days = ArrayField(models.DateField(), default=list)
     planned = models.PositiveIntegerField()
     calls = models.PositiveIntegerField(default=0)
-    set_aside = models.JSONField(default=dict)
+    pending_attempt_token = models.UUIDField(null=True)
+    pending_attempt_trial = models.BooleanField(default=False)
+    pending_attempt_recheck = models.BooleanField(default=False)
+    pending_attempt_prev_trial_at = models.DateTimeField(null=True)
     status = models.CharField(
         max_length=9, choices=WeatherHistoryStatus, default=WeatherHistoryStatus.QUEUED
     )
@@ -305,6 +309,21 @@ class WeatherHistoryLoad(models.Model):
                 fields=("plant",),
                 condition=models.Q(status__in=OPEN_WEATHER_HISTORY_STATUSES),
                 name="%(class)s_open_plant_uniq",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        pending_attempt_token__isnull=True,
+                        pending_attempt_trial=False,
+                        pending_attempt_recheck=False,
+                        pending_attempt_prev_trial_at__isnull=True,
+                    )
+                    | models.Q(
+                        pending_attempt_token__isnull=False,
+                        status__in=OPEN_WEATHER_HISTORY_STATUSES,
+                    )
+                ),
+                name="%(class)s_pending_attempt_chk",
             ),
             choices_check("status", WeatherHistoryStatus),
             choices_check("stop_reason", WeatherHistoryStop, blank=True),
@@ -337,18 +356,121 @@ class WeatherHistoryLoad(models.Model):
         )
 
 
+class RecheckCause(models.TextChoices):
+    MATURE_CONFIRMED_ABSENCE = "mature_confirmed_absence"
+    MATURE_UNUSABLE_STORED = "mature_unusable_stored"
+    YOUNG_DEFERRAL = "young_deferral"
+    LEGACY_AMBIGUOUS_RECHECK = "legacy_ambiguous_recheck"
+
+
+class AttemptOutcome(models.TextChoices):
+    STORED_USABLE = "stored_usable"
+    STORED_UNUSABLE = "stored_unusable"
+    REUSED_EQUAL = "reused_equal"
+    SLOT_BLOCKED = "slot_blocked"
+    WITHHELD_CONFLICT = "withheld_conflict"
+    FIXED_CONFLICT_RETAINED = "fixed_conflict_retained"
+    EXPLICIT_EMPTY = "explicit_empty"
+    VERIFIED_ABSENCE = "verified_absence"
+    UNSUPPORTED_REQUEST = "unsupported_request"
+    MALFORMED_RESPONSE = "malformed_response"
+    ACCESS_REFUSED = "access_refused"
+    RATE_LIMITED = "rate_limited"
+    TRANSIENT_FAILURE = "transient_failure"
+
+
+class AttemptBuyer(models.TextChoices):
+    HISTORY = "history"
+    MORNING = "morning"
+
+
+class AttemptPurpose(models.TextChoices):
+    INITIAL = "initial"
+    REPAIR = "repair"
+    RECHECK = "recheck"
+    FALLBACK = "fallback"
+
+
+class AttemptStatus(models.TextChoices):
+    RESERVED = "reserved"
+    ARMED = "armed"
+    EXPIRED_IN_FLIGHT = "expired_in_flight"
+    SETTLED = "settled"
+    CANCELLED_UNSENT = "cancelled_unsent"
+    ABANDONED_UNSENT = "abandoned_unsent"
+
+
+class ConflictKind(models.TextChoices):
+    UNORDERED_NAMED_CONFLICT = "unordered_named_conflict"
+    FIXED_SLOT_CONFLICT = "fixed_slot_conflict"
+
+
+class QualityDecision(models.TextChoices):
+    ADMITTED = "admitted"
+    REUSED_EQUAL = "reused_equal"
+    STRICT_COVERAGE_GAIN = "strict_coverage_gain"
+    WITHHELD_CONFLICT = "withheld_conflict"
+    FIXED_CONFLICT_RETAINED = "fixed_conflict_retained"
+    SLOT_BLOCKED = "slot_blocked"
+
+
+ACTIVE_CLAIMS = (AttemptStatus.RESERVED, AttemptStatus.ARMED)
+UNSENT = (AttemptStatus.CANCELLED_UNSENT, AttemptStatus.ABANDONED_UNSENT)
+
+
 class HostedRunRecheck(models.Model):
     contract_sha256 = models.CharField(max_length=64)
     latitude = models.DecimalField(max_digits=5, decimal_places=2)
     longitude = models.DecimalField(max_digits=5, decimal_places=2)
     mode = models.CharField(max_length=4, choices=[(mode.value, mode.value) for mode in Mode])
     model = models.CharField(max_length=30, choices=[(model.value, model.value) for model in Model])
-    kind = models.CharField(max_length=10, choices=[("single_run", "single_run")])
+    kind = models.CharField(max_length=10, choices=[(kind, kind) for kind in KINDS])
     first_hour = models.DateTimeField()
-    recorded_at = models.DateTimeField()
+    recorded_at = models.DateTimeField(null=True)
+    cause = models.CharField(max_length=28, choices=RecheckCause, blank=True, default="")
+    due_at = models.DateTimeField(null=True)
+    retry_after_until = models.DateTimeField(null=True)
+    recovery_observed_at = models.DateTimeField(null=True)
+    last_confirmed_fetched_at = models.DateTimeField(null=True)
+    last_validated_generation = models.PositiveIntegerField(default=0)
+    last_validated_outcome = models.CharField(
+        max_length=28, choices=AttemptOutcome, blank=True, default=""
+    )
+    last_attempted_version = models.PositiveSmallIntegerField(null=True)
+    next_generation = models.PositiveIntegerField(default=1)
+    active_claim_token = models.UUIDField(null=True)
+    active_claim_expires_at = models.DateTimeField(null=True)
 
     class Meta:
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=("latitude", "longitude", "mode", "due_at"), name="weather_point_due_idx"
+            )
+        ]
         constraints = (
+            choices_check("cause", RecheckCause, blank=True),
+            choices_check("last_validated_outcome", AttemptOutcome, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(cause="", due_at__isnull=True)
+                | (~models.Q(cause="") & models.Q(due_at__isnull=False)),
+                name="%(class)s_due_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    active_claim_token__isnull=True, active_claim_expires_at__isnull=True
+                )
+                | models.Q(active_claim_token__isnull=False, active_claim_expires_at__isnull=False),
+                name="%(class)s_claim_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(next_generation__gte=1, last_attempted_version__gte=1),
+                name="%(class)s_generation_chk",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(kind="single_run") & _cycle(21600))
+                | (~models.Q(kind="single_run") & _cycle(86400)),
+                name="%(class)s_cycle_chk",
+            ),
             _digest_check("contract_sha256"),
             models.UniqueConstraint(
                 fields=(
@@ -363,7 +485,7 @@ class HostedRunRecheck(models.Model):
                 name="%(class)s_key_uniq",
             ),
             models.CheckConstraint(
-                condition=models.Q(kind="single_run"),
+                condition=models.Q(kind__in=KINDS),
                 name="%(class)s_kind_chk",
             ),
             models.CheckConstraint(
@@ -417,5 +539,180 @@ class WeatherHistorySettings(models.Model):
             models.CheckConstraint(
                 condition=models.Q(calls_per_month__range=(1, HISTORY_MAX_MONTHLY_CALLS)),
                 name="%(class)s_month_calls_chk",
+            ),
+        )
+
+
+class WeatherAcquisitionAttempt(models.Model):
+    token = models.UUIDField(unique=True)
+    item = models.ForeignKey(HostedRunRecheck, on_delete=models.DO_NOTHING, related_name="attempts")
+    generation = models.PositiveIntegerField()
+    target_version = models.PositiveSmallIntegerField()
+    buyer = models.CharField(max_length=10, choices=AttemptBuyer)
+    purpose = models.CharField(max_length=10, choices=AttemptPurpose)
+    opportunity_at = models.DateTimeField()
+    slot_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=20, choices=AttemptStatus)
+    reserved_at = models.DateTimeField()
+    claim_expires_at = models.DateTimeField()
+    armed_at = models.DateTimeField(null=True)
+    expired_at = models.DateTimeField(null=True)
+    received_at = models.DateTimeField(null=True)
+    settled_at = models.DateTimeField(null=True)
+    debit_month = models.DateField(null=True)
+    charge_refunded_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=28, choices=AttemptOutcome, blank=True, default="")
+    refusal_reason_class = models.CharField(
+        max_length=24,
+        choices=[(reason.value, reason.value) for reason in RefusalReasonClass],
+        blank=True,
+        default="",
+    )
+    retry_after_until = models.DateTimeField(null=True)
+    stored_run = models.ForeignKey(
+        HostedRun, null=True, on_delete=models.DO_NOTHING, related_name="acquisition_attempts"
+    )
+    quality_decision = models.CharField(
+        max_length=24, choices=QualityDecision, blank=True, default=""
+    )
+
+    class Meta:
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=("claim_expires_at", "id"),
+                condition=models.Q(status__in=ACTIVE_CLAIMS),
+                name="weather_active_expiry_idx",
+            )
+        ]
+        constraints = (
+            models.UniqueConstraint(
+                fields=("item",),
+                condition=models.Q(status__in=ACTIVE_CLAIMS),
+                name="%(class)s_one_active_uniq",
+            ),
+            models.UniqueConstraint(fields=("item", "generation"), name="%(class)s_item_gen_uniq"),
+            choices_check("buyer", AttemptBuyer),
+            choices_check("purpose", AttemptPurpose),
+            choices_check("status", AttemptStatus),
+            choices_check("outcome", AttemptOutcome, blank=True),
+            choices_check("quality_decision", QualityDecision, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(
+                    refusal_reason_class__in=["", *(r.value for r in RefusalReasonClass)]
+                ),
+                name="%(class)s_refusal_reason_class_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(outcome="unsupported_request") & ~models.Q(refusal_reason_class="")
+                )
+                | (~models.Q(outcome="unsupported_request") & models.Q(refusal_reason_class="")),
+                name="%(class)s_refusal_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(generation__gte=1, target_version__gte=1),
+                name="%(class)s_generation_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(buyer="morning", slot_at__isnull=False, debit_month__isnull=True)
+                | models.Q(
+                    buyer="history",
+                    slot_at__isnull=True,
+                    debit_month__isnull=False,
+                    debit_month__day=1,
+                ),
+                name="%(class)s_scope_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=("reserved", *UNSENT), armed_at__isnull=True)
+                | models.Q(
+                    status__in=("armed", "expired_in_flight", "settled"), armed_at__isnull=False
+                ),
+                name="%(class)s_armed_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=(*ACTIVE_CLAIMS, "expired_in_flight"),
+                    settled_at__isnull=True,
+                    outcome="",
+                )
+                | models.Q(status__in=UNSENT, settled_at__isnull=False, outcome="")
+                | (models.Q(status="settled", settled_at__isnull=False) & ~models.Q(outcome="")),
+                name="%(class)s_settlement_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        debit_month__isnull=False,
+                        status__in=UNSENT,
+                        charge_refunded_at__isnull=False,
+                    )
+                    | (
+                        ~models.Q(debit_month__isnull=False, status__in=UNSENT)
+                        & models.Q(charge_refunded_at__isnull=True)
+                    )
+                ),
+                name="%(class)s_refund_chk",
+            ),
+        )
+
+
+class WeatherAcquisitionConflict(models.Model):
+    attempt = models.OneToOneField(
+        WeatherAcquisitionAttempt,
+        primary_key=True,
+        on_delete=models.DO_NOTHING,
+        related_name="conflict",
+    )
+    conflict_kind = models.CharField(max_length=24, choices=ConflictKind)
+    hour_count = models.PositiveSmallIntegerField()
+    cell_latitude = models.FloatField()
+    cell_longitude = models.FloatField()
+    elevation_m = models.FloatField()
+    ghi = ArrayField(models.FloatField(null=True))
+    dni = ArrayField(models.FloatField(null=True))
+    dhi = ArrayField(models.FloatField(null=True))
+    temperature_2m = ArrayField(models.FloatField(null=True))
+    wind_speed_10m = ArrayField(models.FloatField(null=True))
+    request = models.JSONField()
+    contract_sha256 = models.CharField(max_length=64)
+    domain_evidence = models.JSONField()
+    sha256 = models.CharField(max_length=64)
+    provenance_sha256 = models.CharField(max_length=64)
+    fetched_at = models.DateTimeField()
+    received_at = models.DateTimeField()
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            choices_check("conflict_kind", ConflictKind),
+            models.CheckConstraint(
+                condition=models.Q(conflict_kind="fixed_slot_conflict", hour_count=24)
+                | models.Q(conflict_kind="unordered_named_conflict", hour_count=72),
+                name="%(class)s_shape_chk",
+            ),
+            *(_hour_array(field) for field in VALUE_ARRAYS),
+            *(_digest_check(field) for field in ("contract_sha256", "sha256", "provenance_sha256")),
+            *(
+                models.CheckConstraint(
+                    condition=~models.Q(IContains(Cast(field, models.TextField()), "apikey")),
+                    name=f"%(class)s_{field}_chk",
+                )
+                for field in ("request", "domain_evidence")
+            ),
+        ]
+
+
+class WeatherLiveFeedback(models.Model):
+    mode = models.CharField(max_length=4, choices=[(mode.value, mode.value) for mode in Mode])
+    slot_at = models.DateTimeField()
+    access_refused = models.BooleanField(default=False)
+    blocked_until = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("mode", "slot_at"), name="%(class)s_mode_slot_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(mode__in=[mode.value for mode in Mode]),
+                name="%(class)s_mode_chk",
             ),
         )

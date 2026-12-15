@@ -1,0 +1,680 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import pytest
+from django.db import transaction
+
+from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.coordination import sweep_expired_weather_claims
+from pyracast.hosted_weather.fetching import fetch_history_item
+from pyracast.hosted_weather.models import (
+    HostedRunRecheck,
+    WeatherAcquisitionAttempt,
+    WeatherHistoryAllowance,
+    WeatherLiveFeedback,
+)
+from pyracast.hosted_weather.plan import DAY, HistoryItem
+from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.method_forecasts import fetching
+from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.weather_history_attempts import reconcile_pending_load_attempt
+from pyracast.openmeteo.access import access_for
+from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.fetch import fetch_run
+from pyracast.openmeteo.series import Model, ModelSeries
+from pyracast.plants.models import Plant
+from tests.support.morning import (
+    GATE_ICON,
+    ICON,
+    REFERENCE,
+    TICK,
+    WINDOW,
+    Morning,
+    hold_run,
+    morning_version,
+)
+from tests.support.morning import morning as morning
+from tests.support.weather_acquisitions import AT, FIXED, LATER, NAMED, POINT, purchase, series
+from tests.support.weather_loads import WeatherScenario, history_load
+from tests.support.weather_loads import weather as weather
+
+pytestmark = pytest.mark.django_db(transaction=True)
+UNAVAILABLE = "The requested model run is not available. Model: dwd_icon, run: 2026-04-02T00:00Z"
+OUT_OF_RANGE = "Parameter 'start_hour' is out of allowed range from 2024-01-01 to 2026-04-01"
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "classification"),
+    [
+        (404, "", "non_400_refusal"),
+        (400, None, "missing_error_payload"),
+        (400, OUT_OF_RANGE, "endpoint_unverified"),
+        (400, UNAVAILABLE + "\n", "run_mismatch"),
+        (400, UNAVAILABLE.replace("Model", "model"), "literal_mismatch"),
+        (400, UNAVAILABLE.replace("dwd_icon", "wrong"), "domain_mismatch"),
+        (400, UNAVAILABLE.replace("00:00", "01:00"), "run_mismatch"),
+        *(
+            (400, UNAVAILABLE.replace("dwd_icon", domain), "")
+            for model in Model
+            for domain in model.domains
+        ),
+    ],
+)
+def test_only_verified_absence_is_recorded_across_all_model_domains(
+    status: int, reason: str | None, classification: str
+) -> None:
+    item = FIXED if reason == OUT_OF_RANGE else NAMED
+    if not classification:
+        item = replace(
+            item, model=next(m for m in Model if any(f" {d}," in str(reason) for d in m.domains))
+        )
+    attempt = purchase(item, AT)
+    with pytest.raises(OpenMeteoError) as failure:
+        fetch_history_item(
+            item,
+            access_for("synthetic", production=False),
+            POINT,
+            now=lambda: AT,
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(status, json={"error": True, "reason": reason})
+            ),
+        )
+    error = failure.value
+    assert error.status_code == status
+    assert error.code == ("provider_refused" if classification else "provider_run_unavailable")
+    result = settle_acquisition_attempt(attempt.token, error, clock=lambda: AT)
+    assert result.refusal_reason_class == classification
+    assert result.outcome == ("unsupported_request" if classification else "verified_absence")
+    assert result.item.due_at == (None if classification else AT + 30 * DAY)
+
+
+@pytest.mark.parametrize("arm", [False, True])
+def test_sweep_settles_the_original_month_with_no_plant(arm: bool) -> None:
+    end = datetime(2026, 5, 31, 23, 59, tzinfo=UTC)
+    next_month = end + timedelta(minutes=3)
+    attempt = purchase(NAMED, end, arm=arm)
+    assert not sweep_expired_weather_claims(clock=lambda: end)
+    assert sweep_expired_weather_claims(clock=lambda: next_month) == {
+        (Decimal(39), Decimal(35), "paid")
+    }
+    assert not sweep_expired_weather_claims(clock=lambda: next_month)
+    attempt.refresh_from_db()
+    assert attempt.status == ("expired_in_flight" if arm else "abandoned_unsent")
+    assert attempt.item.active_claim_token is None
+    assert attempt.charge_refunded_at == (None if arm else next_month)
+    assert WeatherHistoryAllowance.objects.get().calls == int(arm)
+    replacement = purchase(NAMED, next_month)
+    assert replacement.generation == 2
+    assert WeatherHistoryAllowance.objects.get(month=next_month.date()).calls == 1
+
+
+@pytest.mark.parametrize("case", ["young", "legacy", "mature", "equal", "unsent", "expired"])
+def test_pending_load_consumes_one_result_even_after_interruption(
+    weather: WeatherScenario, case: str
+) -> None:
+    plant = weather.plant()
+    if case == "equal":
+        earlier = purchase(NAMED, AT)
+        settle_acquisition_attempt(earlier.token, series(NAMED, AT, "unusable"), clock=lambda: AT)
+    attempt = purchase(NAMED, LATER, arm=case != "unsent", version=2 if case == "equal" else 1)
+    recheck = case in ("legacy", "mature", "equal")
+    load = history_load(
+        plant,
+        "queued",
+        calls=1,
+        pending_attempt_token=attempt.token,
+        pending_attempt_recheck=recheck,
+        no_data_count=3,
+    )
+    if case in ("unsent", "expired"):
+        assert sweep_expired_weather_claims(clock=lambda: LATER + DAY)
+        attempt.refresh_from_db()
+    else:
+        reply = (
+            series(NAMED, LATER, "unusable")
+            if case == "equal"
+            else OpenMeteoError("provider_run_empty", retryable=False)
+        )
+        attempt = settle_acquisition_attempt(attempt.token, reply, clock=lambda: LATER)
+        if case == "equal":
+            assert attempt.outcome == "reused_equal"
+    for _ in range(2):
+        with transaction.atomic():
+            reconcile_pending_load_attempt(load, attempt)
+        load.refresh_from_db()
+        assert load.pending_attempt_token is None
+        assert load.no_data_count == (4 if case == "young" else 3)
+        assert load.calls == int(case != "unsent")
+
+
+@pytest.mark.parametrize(
+    "veto",
+    [
+        "budget",
+        "expired",
+        "lease",
+        "denied",
+        "delay",
+        "item_delay",
+        "missing",
+        "covered",
+        "interrupted",
+    ],
+)
+def test_morning_revalidates_before_transport(morning: Morning, veto: str) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    for member in Member:
+        if member != ICON:
+            hold_run(member, gate_run(member, REFERENCE), REFERENCE - TICK)
+    if veto in ("missing", "item_delay"):
+        hold_run(ICON, GATE_ICON - timedelta(hours=6), REFERENCE - TICK)
+    morning.cycle(WINDOW[-1] + TICK, deliver=False)
+    job = morning.job()
+    elapsed = 0.0
+    original = fetch_run
+
+    def intervene(*args: Any, **kwargs: Any) -> ModelSeries:
+        nonlocal elapsed
+        assert WeatherAcquisitionAttempt.objects.get().status == "reserved"
+        if veto == "interrupted":
+            raise RequestNotSentError
+        if veto == "budget":
+            elapsed = fetching.LAST_REQUEST_START
+        elif veto == "expired":
+            morning.now += timedelta(seconds=11)
+        elif veto == "lease":
+            job.refresh_from_db()
+            assert job.lease_expires_at
+            morning.now = job.lease_expires_at
+        elif veto == "denied":
+            WeatherLiveFeedback.objects.update(access_refused=True)
+        elif veto == "delay":
+            WeatherLiveFeedback.objects.update(blocked_until=morning.now + DAY)
+        elif veto == "item_delay":
+            HostedRunRecheck.objects.update(retry_after_until=morning.now + DAY)
+        elif veto == "missing":
+            HostedRunRecheck.objects.update(
+                cause="mature_confirmed_absence",
+                recorded_at=morning.now,
+                due_at=morning.now + 30 * DAY,
+            )
+        else:
+            hold_run(ICON, GATE_ICON, morning.now)
+        return original(*args, **kwargs)
+
+    morning.monkeypatch.setattr(fetching, "fetch_run", intervene)
+    if veto == "interrupted":
+        with pytest.raises(RequestNotSentError):
+            deliver_method_issue(job.pk, monotonic=lambda: elapsed)
+        assert not morning.received
+        assert not morning.checks().exists()
+        assert WeatherAcquisitionAttempt.objects.get().status == "reserved"
+        assert sweep_expired_weather_claims(clock=lambda: morning.now + DAY)
+        return
+    deliver_method_issue(job.pk, monotonic=lambda: elapsed)
+    assert not morning.received
+    assert WeatherAcquisitionAttempt.objects.get().status == "cancelled_unsent"
+    job.refresh_from_db()
+    if veto == "lease":
+        assert not morning.rows().exists()
+        assert not morning.checks().exists()
+        return
+    assert morning.rows().filter(status="issued").exists()
+    checks = [
+        r
+        for r in morning.checks().get().runs
+        if r["member"] == ICON and r["run"] == GATE_ICON.isoformat()
+    ]
+    assert checks
+    assert all(not r["requested"] for r in checks)
+    expected = {
+        "denied": "key_refused",
+        "delay": "skipped_retry_after",
+        "item_delay": "skipped_retry_after",
+        "missing": "refused_400",
+        "covered": "held",
+    }
+    assert {r["outcome"] for r in checks} == {expected.get(veto, "transient")}
+    if veto == "denied":
+        assert job.key_refused
+        assert all(
+            r.inputs["provider_outcomes"]["access"] == "provider_access_denied"
+            for r in morning.rows().filter(status="issued")
+        )
+    if veto in ("missing", "item_delay"):
+        assert job.requests_blocked_until is None
+        assert WeatherLiveFeedback.objects.get().blocked_until is None
+    if veto == "delay":
+        assert job.requests_blocked_until == morning.now + DAY
+
+
+def _one_missing_run(weather: WeatherScenario) -> tuple[Plant, HistoryItem]:
+    from pyracast.openmeteo.series import HourWindow
+    from tests.support.weather_loads import TODAY, WeatherKey, complete_horizon, midnight, seed_held
+
+    first = TODAY - 3 * DAY
+    plant = weather.plant(first=first)
+    weather.connect(plant)
+    start = midnight(TODAY)
+    item = replace(NAMED, run_time=start, window=HourWindow(start, start + 3 * DAY))
+    seed_held(plant, complete_horizon(first) - {WeatherKey(item.model, start)})
+    return plant, item
+
+
+def test_expired_unarmed_history_claim_wakes_the_only_planner(weather: WeatherScenario) -> None:
+    from pyracast.hosted_weather.coordination import PRE_SEND_CLAIM_TTL
+    from pyracast.method_forecasts import weather_history_reconcile as planner
+
+    plant, item = _one_missing_run(weather)
+    claim = purchase(item, weather.clock.now, arm=False)
+    weather.reconcile()
+    assert not weather.loads(plant).exists()
+    assert planner._planner.no_work[plant.pk].reconsider_at == claim.claim_expires_at
+    other = weather.plant("Neighbour", longitude=36)
+    weather.reconcile()
+    assert other.pk in planner._planner.no_work
+    weather.clock.advance(PRE_SEND_CLAIM_TTL)
+    planner.sweep_expired_weather_claims()
+    assert other.pk in planner._planner.no_work
+    assert plant.pk not in planner._planner.no_work
+    weather.reconcile()
+    assert weather.loads(plant).get().planned == 1
+    assert WeatherHistoryAllowance.objects.get().calls == 0
+    assert not weather.requests
+
+
+def test_history_continues_past_an_item_claimed_after_planning(weather: WeatherScenario) -> None:
+    from pyracast.hosted_weather.models import WeatherHistoryLoad
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts.weather_history_planning import delivery_items
+    from tests.support.weather_loads import (
+        TODAY,
+        WeatherKey,
+        complete_horizon,
+        midnight,
+        request_key,
+        seed_held,
+    )
+
+    first = TODAY - 3 * DAY
+    plant = weather.plant(first=first)
+    weather.connect(plant)
+    icon = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY))
+    gfs = WeatherKey(Model.GFS_GLOBAL, midnight(TODAY))
+    seed_held(plant, complete_horizon(first) - {icon, gfs})
+    weather.reconcile()
+    load = weather.loads(plant).get()
+    claims: list[WeatherAcquisitionAttempt] = []
+
+    def overlap(current: WeatherHistoryLoad, owner: Plant, at: datetime) -> tuple[HistoryItem, ...]:
+        plan = delivery_items(current, owner, at)
+        claims.append(purchase(plan[0], at))
+        return plan
+
+    weather.monkeypatch.setattr(delivery, "delivery_items", overlap)
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert (load.status, load.calls, load.failures) == ("queued", 1, 0)
+    assert load.next_attempt_at == claims[0].claim_expires_at
+    assert [request_key(request) for _, request in weather.requests] == [gfs]
+
+
+@pytest.mark.parametrize("resume", ["claim", "reconcile", "reservation"])
+def test_a_survivor_recovers_the_original_debit_before_replacement(
+    weather: WeatherScenario, resume: str
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.background.deadlines import LEASE
+    from pyracast.hosted_weather.coordination import PRE_SEND_CLAIM_TTL
+    from pyracast.hosted_weather.models import WeatherHistoryLoad
+    from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_history
+    from pyracast.method_forecasts.weather_history_reservations import (
+        ReservationDecision,
+        ReservedCall,
+        reserve_weather_call,
+    )
+
+    plant, item = _one_missing_run(weather)
+    weather.reconcile()
+    load = WeatherHistoryLoad.objects.get(plant=plant)
+    token = uuid4()
+    load.status = "loading"
+    load.lease_token = token
+    load.lease_expires_at = weather.clock.now + LEASE
+    load.save()
+
+    def reserve() -> object:
+        return reserve_weather_call(load.pk, token, item, now=lambda: weather.clock.now)
+
+    old = reserve()
+    assert isinstance(old, ReservedCall)
+    assert reserve() == ReservationDecision.PAUSE
+    if resume != "reservation":
+        WeatherHistoryLoad.objects.filter(pk=load.pk).update(
+            status="queued", lease_token=None, lease_expires_at=None
+        )
+        reconcile_weather_history(weather.clock.now)
+        load.refresh_from_db()
+        assert load.pending_attempt_token == old.token
+    weather.clock.advance(PRE_SEND_CLAIM_TTL)
+    if resume == "claim":
+        weather.deliver(load.pk)
+        load.refresh_from_db()
+        assert (load.calls, load.status, len(weather.requests)) == (1, "finished", 1)
+    elif resume == "reconcile":
+        reconcile_weather_history(weather.clock.now)
+        load.refresh_from_db()
+        assert (load.pending_attempt_token, load.calls, load.status) == (None, 0, "queued")
+    else:
+        replacement = reserve()
+        assert isinstance(replacement, ReservedCall)
+        assert replacement.token != old.token
+        settle = WeatherAcquisitionAttempt.objects.get(token=replacement.token)
+        from pyracast.hosted_weather.coordination import arm_attempt
+
+        with transaction.atomic():
+            assert arm_attempt(settle, weather.clock.now, allowed=True)
+        settle_acquisition_attempt(
+            settle.token,
+            OpenMeteoError("provider_refused", retryable=False),
+            clock=lambda: weather.clock.now,
+        )
+        assert reserve() == ReservationDecision.LOST
+        load.refresh_from_db()
+        assert (load.status, load.calls, load.stop_reason) == ("stopped", 1, "request_refused")
+    assert WeatherHistoryAllowance.objects.get().calls == load.calls
+    assert WeatherAcquisitionAttempt.objects.get(token=old.token).status == "abandoned_unsent"
+
+
+@pytest.mark.parametrize("end", ["expired", "delay", "contended", "lost", "lost_after_lock"])
+def test_a_morning_join_rechecks_authority_and_uses_only_its_own_budget(
+    morning: Morning, end: str
+) -> None:
+    from types import SimpleNamespace
+
+    from django.db import connection
+
+    from pyracast.hosted_weather.coordination import PRE_SEND_CLAIM_TTL
+    from pyracast.method_forecasts import runtime
+    from pyracast.openmeteo.series import HourWindow
+
+    morning_version(morning)
+    for member in Member:
+        if member != ICON:
+            hold_run(member, gate_run(member, REFERENCE), REFERENCE - TICK)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    item = HistoryItem(
+        Model.ICON_GLOBAL, "single_run", GATE_ICON, HourWindow(GATE_ICON, GATE_ICON + 3 * DAY)
+    )
+    job = morning.job()
+    if end.startswith("lost"):
+        deadline = None if end == "lost" else morning.now
+        morning.monkeypatch.setattr(runtime.Lease, "deadline", lambda _: deadline)
+        deliver_method_issue(job.pk)
+        assert not morning.received
+        assert not morning.checks().exists()
+        assert not WeatherAcquisitionAttempt.objects.exists()
+        return
+    start = morning.now if end != "expired" else morning.now.replace(month=11, day=30)
+    claims = [purchase(item, start, arm=end == "delay")]
+
+    def settle(wait: float) -> None:
+        assert not connection.in_atomic_block
+        assert 0 < wait <= 0.25
+        claim = claims[-1]
+        if end == "delay":
+            reply = OpenMeteoError(
+                "provider_request_failed", retryable=True, status_code=503, retry_after_seconds=60
+            )
+            settle_acquisition_attempt(claim.token, reply, clock=lambda: morning.now)
+        else:
+            assert end == "contended"
+            morning.now += PRE_SEND_CLAIM_TTL
+            assert sweep_expired_weather_claims(clock=lambda: morning.now)
+            if len(claims) < 3:
+                claims.append(purchase(item, morning.now, arm=False))
+
+    morning.monkeypatch.setattr(runtime, "time", SimpleNamespace(sleep=settle))
+    deliver_method_issue(job.pk, monotonic=lambda: (morning.now - REFERENCE).total_seconds())
+    checks = [r for r in morning.checks().get().runs if r["member"] == ICON]
+    assert checks
+    if end == "expired":
+        assert len(morning.received) == 1
+        assert WeatherHistoryAllowance.objects.get().calls == 0
+        assert all(r["requested"] for r in checks)
+    else:
+        assert not morning.received
+        assert {r["outcome"] for r in checks} == {
+            "skipped_retry_after" if end == "delay" else "transient"
+        }
+        assert all(not r["requested"] for r in checks)
+        job.refresh_from_db()
+        assert job.requests_blocked_until is None
+        assert len(claims) == (3 if end == "contended" else 1)
+
+
+@pytest.mark.parametrize("change", ["publication", "delay", "lease", "new_gap"])
+def test_slice_completion_rechecks_coverage_and_private_deadline(
+    weather: WeatherScenario, change: str
+) -> None:
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts.weather_history_planning import remaining_work
+
+    plant, item = _one_missing_run(weather)
+    weather.reconcile()
+    load = weather.loads(plant).get()
+    now = weather.clock.now
+    if change in ("delay", "new_gap"):
+        claim = purchase(item, now)
+        settle_acquisition_attempt(
+            claim.token,
+            OpenMeteoError(
+                "provider_request_failed", retryable=True, status_code=503, retry_after_seconds=7
+            ),
+            clock=lambda: now,
+        )
+    elif change == "publication":
+        from tests.support.weather_loads import WeatherKey, seed_held
+
+        seed_held(plant, {WeatherKey(item.model, item.window.start)}, fetched_at=now + DAY)
+
+    def check(*args: Any, **kwargs: Any) -> Any:
+        if change == "new_gap":
+            weather.clock.advance(timedelta(seconds=8))
+            args = (*args[:2], weather.clock.now, *args[3:])
+        work = remaining_work(*args, **kwargs)
+        if change == "lease":
+            weather.clock.now = weather.loads(plant).get().lease_expires_at
+        return work
+
+    weather.monkeypatch.setattr(delivery, "remaining_work", check)
+    weather.deliver(load.pk)
+    load.refresh_from_db()
+    assert load.status == ("loading" if change == "lease" else "queued")
+    assert load.failures == 0
+    assert load.next_attempt_at == (now + timedelta(seconds=7) if change == "delay" else None)
+    assert len(weather.requests) == int(change == "lease")
+
+
+def test_failed_quiet_closure_does_not_strand_a_peer_under_a_hold(weather: WeatherScenario) -> None:
+    from django.db import OperationalError
+
+    from pyracast.background.failures import ItemsFailedError
+    from pyracast.hosted_weather.models import WeatherHistoryHold
+    from pyracast.method_forecasts import weather_history_reconcile as planner
+    from tests.support.weather_loads import TODAY, complete_horizon, seed_held
+
+    first = TODAY - 3 * DAY
+    plants = [weather.plant(str(i), first=first) for i in range(2)]
+    for plant in plants:
+        weather.connect(plant)
+    seed_held(plants[0], complete_horizon(first))
+    blocked, peer = [history_load(plant, "limit", first_day=first) for plant in plants]
+    WeatherHistoryHold.objects.update(access_refused=True)
+    close = planner._close_fulfilled
+
+    def broken(pk: int, *args: Any, **kwargs: Any) -> int | None:
+        if pk == blocked.pk:
+            raise OperationalError("Interruption")
+        return close(pk, *args, **kwargs)
+
+    weather.monkeypatch.setattr(planner, "_close_fulfilled", broken)
+    with pytest.raises(ItemsFailedError) as failure:
+        planner.reconcile_weather_history(weather.clock.now)
+    assert failure.value.count == 1
+    blocked.refresh_from_db()
+    peer.refresh_from_db()
+    assert (blocked.status, peer.status) == ("limit", "finished")
+    assert not weather.requests
+
+
+@pytest.mark.parametrize("loss", ["deleted", "cancelled"])
+def test_history_handoff_after_private_loss_cannot_spend(
+    weather: WeatherScenario, loss: str
+) -> None:
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts.weather_history_state import cancel_load
+
+    plant, _ = _one_missing_run(weather)
+    weather.reconcile()
+    load = weather.loads(plant).get()
+
+    def remove_consumer(*args: Any, **kwargs: Any) -> ModelSeries:
+        if loss == "deleted":
+            weather.loads(plant).delete()
+        else:
+            cancel_load(weather.loads(plant).get(), weather.clock.now)
+        return fetch_history_item(*args, **kwargs)
+
+    weather.monkeypatch.setattr(delivery, "fetch_history_item", remove_consumer)
+    weather.deliver(load.pk)
+    assert not weather.requests
+    assert WeatherAcquisitionAttempt.objects.get().status == "cancelled_unsent"
+    assert WeatherHistoryAllowance.objects.get().calls == 0
+    assert [row.status for row in weather.loads(plant)] == (
+        [] if loss == "deleted" else ["cancelled"]
+    )
+
+
+def test_redelivery_consumes_a_permanent_refusal_before_buying(weather: WeatherScenario) -> None:
+    plant, item = _one_missing_run(weather)
+    weather.reconcile()
+    claim = purchase(item, weather.clock.now)
+    weather.loads(plant).update(calls=1, pending_attempt_token=claim.token)
+    settle_acquisition_attempt(
+        claim.token,
+        OpenMeteoError("provider_refused", retryable=False),
+        clock=lambda: weather.clock.now,
+    )
+    load = weather.loads(plant).get()
+    weather.deliver(load.pk)
+    load.refresh_from_db()
+    assert (load.status, load.stop_reason, load.calls) == ("stopped", "request_refused", 1)
+    assert load.pending_attempt_token is None
+    assert not weather.requests
+
+
+@pytest.mark.parametrize("stage", ["claim", "reservation"])
+def test_repeated_expirations_yield_to_the_next_delivery(
+    weather: WeatherScenario, stage: str
+) -> None:
+    from pyracast.hosted_weather.coordination import PRE_SEND_CLAIM_TTL, expire_weather_claim
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts import weather_history_reservations as reservations
+
+    plant, item = _one_missing_run(weather)
+    weather.reconcile()
+    load = weather.loads(plant).get()
+
+    def abandoned() -> None:
+        claim = purchase(item, weather.clock.now, arm=False)
+        if stage == "claim":
+            weather.loads(plant).update(calls=1, pending_attempt_token=claim.token)
+        weather.clock.advance(PRE_SEND_CLAIM_TTL)
+
+    def replaced(pk: int, **kwargs: Any) -> bool:
+        assert expire_weather_claim(pk, **kwargs)
+        abandoned()
+        return True
+
+    if stage == "claim":
+        abandoned()
+        weather.monkeypatch.setattr(delivery, "expire_weather_claim", replaced)
+    else:
+
+        def contended(*args: Any, **kwargs: Any) -> object:
+            abandoned()
+            return reservations.reserve_weather_call(*args, **kwargs)
+
+        weather.monkeypatch.setattr(delivery, "reserve_weather_call", contended)
+        weather.monkeypatch.setattr(reservations, "expire_weather_claim", replaced)
+    weather.deliver(load.pk)
+    assert not weather.requests
+    assert WeatherAcquisitionAttempt.objects.filter(status="abandoned_unsent").count() == 3
+    assert WeatherHistoryAllowance.objects.get().calls == 1
+    assert sweep_expired_weather_claims(clock=lambda: weather.clock.now)
+    assert WeatherHistoryAllowance.objects.get().calls == 0
+
+
+@pytest.mark.parametrize("barrier", ["lock", "deleted", "closed", "revision", "window", "meter"])
+def test_quiet_closure_revalidates_candidates(weather: WeatherScenario, barrier: str) -> None:
+    from contextlib import nullcontext
+
+    from pyracast.method_forecasts import weather_history_reconcile as planner
+    from pyracast.method_forecasts.weather_history_state import cancel_load
+    from tests.support.concurrency import row_locked_elsewhere
+    from tests.support.weather_loads import WeatherKey, seed_held
+
+    plant, item = _one_missing_run(weather)
+    weather.reconcile()
+    load = weather.loads(plant).get()
+    seed_held(plant, {WeatherKey(item.model, item.window.start)})
+    close = planner._close_fulfilled
+
+    def intervene(pk: int, identity: Any, now: datetime) -> int | None:
+        if barrier == "deleted":
+            from pyracast.accounts.authorization import Member as AccountMember
+            from pyracast.accounts.models import Membership
+            from pyracast.trash import RETENTION, purge_expired, trash_region
+
+            member = AccountMember(Membership.objects.get(tenant_id=plant.region.tenant_id).user)
+            trash_region(member, plant.region.tenant_id, plant.region_id)
+            purge_expired(now + RETENTION + timedelta(seconds=1))
+        if barrier == "closed":
+            cancel_load(load, now)
+        if barrier == "revision":
+            weather.loads(plant).update(region_revision=load.region_revision + 1)
+        if barrier == "meter":
+            weather.loads(plant).update(production_days=[load.first_day - DAY])
+        return close(pk, identity, now)
+
+    weather.monkeypatch.setattr(planner, "_close_fulfilled", intervene)
+    if barrier == "window":
+        weather.monkeypatch.setattr(planner, "quiet_for_planning", lambda _: False)
+    with row_locked_elsewhere(Plant, plant.pk) if barrier == "lock" else nullcontext():
+        planner._reconcile_open_loads(weather.clock.now, set())
+    if barrier == "deleted":
+        assert not Plant.objects.filter(pk=load.plant_id).exists()
+    else:
+        load.refresh_from_db()
+        assert load.status == ("cancelled" if barrier in ("revision", "closed") else "queued")
+    assert not weather.requests
+
+
+def test_a_private_retry_floor_does_not_delay_other_buyers() -> None:
+    claim = purchase(NAMED, AT)
+    result = settle_acquisition_attempt(
+        claim.token,
+        OpenMeteoError("provider_request_failed", retryable=True, status_code=500),
+        backoff=LATER,
+        clock=lambda: AT,
+    )
+    assert result.retry_after_until == LATER
+    assert result.item.retry_after_until is None
+    assert result.item.due_at is None

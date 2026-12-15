@@ -32,30 +32,33 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   Repairs use the request point and returned height. Forecasts use the actual site and altitude,
   keeping any additional gaps. Fixed leads retain their partial hours in private history.
 
-## History loads
-- Approving a plant admitted by `pyracast.plants.layout.layout_refusal` in a supported time zone opens a
-  history load, which runs in the shared background slot
-  ([background-processing.md](background-processing.md)); no weather history is bought for a refused layout.
-- A load covers only days of the past year on or after the plant's production start, first capacity day and
-  history date, and only days with production evidence: weather nothing can be trained on is not bought. A
-  meter day counts once the meter period holds its complete readings, whatever became of the job, or while
-  an open job of the current activation is collecting it.
-- Open-Meteo's archive refuses named runs before a fixed start, so earlier days use fixed 24-hour leads. The
-  start is in `src/pyracast/hosted_weather/plan.py` and also bounds the first past-day estimate.
-- A midnight run published after the morning decision serves later days. Its permanent gap at
-  sunrise on the initialization day cannot lower readiness. A fixed window ends before the next UTC day.
-- Each call is reserved against the load and UTC-month limits before it is sent and keeps its charge if it
-  fails. The month limit in `src/pyracast/hosted_weather/models.py` leaves a fifth of the subscription for
-  live work.
-- An empty answer is not final: a young run is tried again once a grace period after its expected publication
-  has passed (`src/pyracast/method_forecasts/weather_history_delivery.py`), other keys later.
-- Repeated first-time no-data answers for one plant raise an operator alarm and slow it to trial calls until
-  usable daylight radiation and temperature arrive. An access refusal stops all history until a platform administrator chooses Retry.
+## Shared purchases
+- History and morning buyers lock the consumer, then shared limits or feedback, then the item and attempt.
+  Each item permits one active claim. A second morning buyer waits within its request budget.
+  History skips busy items. The HTTP request hook rechecks authority, need, time and claim before
+  sending. No database lock spans transport.
+- History reserves one load call and one UTC-month call. Cancellation or expiry before arming refunds
+  the original month once. After arming, a crash can leave a charged call whose transmission is unknown.
+  Expiry permits replacement. The monthly cap reserves a fifth for live work.
+- Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
+  or changing past availability. A late named reply competing with a newer acquisition must preserve
+  all known values and grid provenance and add complete daylight coverage. Other conflicts stay outside
+  selection. Fixed slots remain final, including incompatible ones.
 
-- A valid response with missing daylight inputs can be stored without counting as ready. Empty,
-  all-null and wind-only responses cannot clear a no-data alarm. Permanent gaps never count as
-  ready. The administrator sees partial data when buying ends with gaps. Occupied fixed slots are final, including incompatible
-  slots. A stored, settled named run without usable daylight data can be retried only on its
-  contract’s recorded recheck schedule. Young runs can recover fillable gaps on uncovered days.
-  Invalid returned metadata cannot trigger a purchase by itself. A recorded deferral or recheck
-  can still come due, and a later valid version can cover the day.
+## History loads
+- Approval opens a [background load](background-processing.md) for supported zones and layouts admitted
+  by `pyracast.plants.layout.layout_refusal`. Only production days in the past year from production start,
+  first capacity and history start qualify. Complete meter readings count regardless of job outcome,
+  as do open collection jobs of the current activation.
+- Before the archive boundary in `src/pyracast/hosted_weather/plan.py`, use fixed 24-hour leads.
+  A midnight run published after the morning decision serves later days. Its permanent sunrise
+  gap cannot lower readiness. Fixed windows end before the next UTC day.
+- Only explicit emptiness or a verified missing named run establishes absence. Young misses wait
+  until 24 hours after expected publication. Mature misses and settled unusable named runs wait
+  30 days. Uncorroborated old negatives become eligible once. Invalid metadata alone cannot
+  authorize spending. Only validated recovery suppresses another repair.
+- Repeated first misses raise an alarm and slow the load to trials until usable daylight inputs arrive.
+  Empty, all-null and wind-only answers cannot clear it. Access refusal stops history until a platform
+  administrator retries. Unsupported requests stop their load. Rate limits hold history across loads,
+  while service delays follow the item. Fulfilled loads can close during a hold. The administrator
+  still sees partial coverage when gaps remain.

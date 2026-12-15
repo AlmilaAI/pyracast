@@ -499,6 +499,8 @@ def test_weather_history_counts_the_window_and_lets_held_data_win_over_a_recheck
             kind=key.kind,
             first_hour=key.first_hour,
             recorded_at=AS_OF - HOUR,
+            cause="mature_confirmed_absence",
+            due_at=AS_OF - HOUR + timedelta(days=30),
         )
     seed_held(plant, keys[:1], fetched_at=AS_OF - HOUR)
     history_load(plant, "queued", planned=6, calls=2)

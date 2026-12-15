@@ -45,6 +45,22 @@ HOSTS: Mapping[tuple[Mode, Endpoint], str] = {
 }
 
 
+class RequestNotSentError(Exception):
+    pass
+
+
+class RefusalReasonClass(StrEnum):
+    NON_400_REFUSAL = "non_400_refusal"
+    MISSING_ERROR_PAYLOAD = "missing_error_payload"
+    ENDPOINT_UNVERIFIED = "endpoint_unverified"
+    LITERAL_MISMATCH = "literal_mismatch"
+    DOMAIN_MISMATCH = "domain_mismatch"
+    RUN_MISMATCH = "run_mismatch"
+
+
+type ExpectedRun = tuple[tuple[str, ...], datetime]
+
+
 class OpenMeteoError(Exception):
     def __init__(
         self,
@@ -54,6 +70,7 @@ class OpenMeteoError(Exception):
         retry_after_seconds: int | None = None,
         status_code: int | None = None,
         reason: str | None = None,
+        refusal_reason_class: RefusalReasonClass | None = None,
     ) -> None:
         super().__init__(code)
         self.code = code
@@ -61,6 +78,7 @@ class OpenMeteoError(Exception):
         self.retry_after_seconds = retry_after_seconds
         self.status_code = status_code
         self.reason = reason
+        self.refusal_reason_class = refusal_reason_class
 
 
 @dataclass(frozen=True)
@@ -112,13 +130,18 @@ def _detach_redirect_target(response: httpx.Response) -> None:
         response.extensions[_REDIRECT_TARGET] = response.headers.pop("Location")
 
 
-def open_client(transport: httpx.BaseTransport | None) -> httpx.Client:
+def open_client(
+    transport: httpx.BaseTransport | None, *, before_send: Callable[[], None] | None = None
+) -> httpx.Client:
     return httpx.Client(
         timeout=TIMEOUT,
         follow_redirects=False,
         transport=transport,
         headers={"User-Agent": "pyracast/1", "Accept-Encoding": "identity"},
-        event_hooks={"response": [_detach_redirect_target]},
+        event_hooks={
+            "request": [lambda _: before_send()] if before_send else [],
+            "response": [_detach_redirect_target],
+        },
     )
 
 
@@ -129,6 +152,8 @@ def get_json(
     path: str,
     params: tuple[tuple[str, str], ...],
     now: Callable[[], datetime],
+    *,
+    expected_run_absence: ExpectedRun | None = None,
 ) -> tuple[object, RequestRecord]:
     fetched_at = now()
     if fetched_at.tzinfo != UTC:
@@ -143,7 +168,9 @@ def get_json(
         fetched_at,
         1.0,
     )
-    result = _exchange(client, access, record)
+    result = _exchange(
+        client, access, record, expected_run_absence if endpoint == Endpoint.SINGLE_RUNS else None
+    )
     if isinstance(result, OpenMeteoError):
         raise result
     received_at = now()
@@ -153,7 +180,9 @@ def get_json(
 
 
 @sensitive_variables()
-def _exchange(client: httpx.Client, access: Access, record: RequestRecord) -> object:
+def _exchange(
+    client: httpx.Client, access: Access, record: RequestRecord, expected: ExpectedRun | None
+) -> object:
     key = access.key
     params = dict(record.params)
     if key:
@@ -193,7 +222,7 @@ def _exchange(client: httpx.Client, access: Access, record: RequestRecord) -> ob
     if key and _contains_key(payload, key):
         return OpenMeteoError("unsafe_provider_response", retryable=False)
     if not 200 <= status < 300:
-        return _status_error(status, retry_after, payload, key)
+        return _status_error(status, retry_after, payload, key, expected)
     return payload
 
 
@@ -227,8 +256,37 @@ def _extract_400_reason(payload: object, key: str) -> str | None:
     return None
 
 
+def _refusal(
+    status: int, payload: object, expected: ExpectedRun | None
+) -> RefusalReasonClass | None:
+    if status != 400:
+        return RefusalReasonClass.NON_400_REFUSAL
+    if (
+        not isinstance(payload, dict)
+        or payload.get("error") is not True
+        or not isinstance(reason := payload.get("reason"), str)
+    ):
+        return RefusalReasonClass.MISSING_ERROR_PAYLOAD
+    if expected is None:
+        return RefusalReasonClass.ENDPOINT_UNVERIFIED
+    prefix = "The requested model run is not available. Model: "
+    domain, separator, stamp = reason.removeprefix(prefix).partition(", run: ")
+    if not reason.startswith(prefix) or not separator:
+        return RefusalReasonClass.LITERAL_MISMATCH
+    domains, run = expected
+    if domain not in domains:
+        return RefusalReasonClass.DOMAIN_MISMATCH
+    if stamp != run.strftime("%Y-%m-%dT%H:%MZ"):
+        return RefusalReasonClass.RUN_MISMATCH
+    return None
+
+
 def _status_error(
-    status: int, retry_after: str | None, payload: object, key: str
+    status: int,
+    retry_after: str | None,
+    payload: object,
+    key: str,
+    expected: ExpectedRun | None = None,
 ) -> OpenMeteoError:
     if retryable_status(status):
         seconds = parse_retry_after(retry_after) if status in {429, 503} else None
@@ -241,4 +299,11 @@ def _status_error(
     if status in {401, 403}:
         return OpenMeteoError("provider_access_denied", retryable=False, status_code=status)
     reason = _extract_400_reason(payload, key) if status == 400 else None
-    return OpenMeteoError("provider_refused", retryable=False, status_code=status, reason=reason)
+    refusal = _refusal(status, payload, expected)
+    return OpenMeteoError(
+        "provider_refused" if refusal else "provider_run_unavailable",
+        retryable=False,
+        status_code=status,
+        reason=reason,
+        refusal_reason_class=refusal,
+    )

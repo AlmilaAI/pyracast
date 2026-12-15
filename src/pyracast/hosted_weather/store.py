@@ -52,6 +52,13 @@ def reconcile_pending_availability(*, clock: Clock | None = None, limit: int = 2
     return _publish(None, clock, limit)
 
 
+def insert_run(run: HostedRun, evidence: HostedRunEvidence, clock: Clock | None) -> None:
+    run.save(force_insert=True)
+    evidence.run = run
+    evidence.save(force_insert=True)
+    transaction.on_commit(partial(publish_availability, run.pk, clock=clock), robust=True)
+
+
 def store_series(
     item: HistoryItem,
     series: ModelSeries,
@@ -87,13 +94,11 @@ def store_series(
                 version = occupied["latest"] + 1
         try:
             with transaction.atomic():
-                run = HostedRun.objects.create(**values, sha256=digest, version=version)
-                HostedRunEvidence.objects.create(
-                    run=run, **evidence_values(run, received_at=series.requests[0].received_at)
+                run = HostedRun(**values, sha256=digest, version=version)
+                evidence = HostedRunEvidence(
+                    **evidence_values(run, received_at=series.requests[0].received_at)
                 )
-                transaction.on_commit(
-                    partial(publish_availability, run.pk, clock=clock), robust=True
-                )
+                insert_run(run, evidence, clock)
         except IntegrityError as error:
             if violated_constraint(error) != RUN_UNIQUE or retries == 0:
                 raise

@@ -15,7 +15,6 @@ from django.utils import timezone
 from pyracast.background.deadlines import LEASE
 from pyracast.db import RenameModelWithGeneratedNames
 from pyracast.forecasts.models import DispatcherStatus
-from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.rows import RowValues, row_sha256, row_values
@@ -387,7 +386,7 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
 
     try:
         old = migrate_schema(BEFORE_RECHECKS)
-        loads = old.get_model("hosted_weather", "WeatherHistoryLoad")._default_manager
+        loads = old.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
         old_receipts = old.get_registered_model(
             "hosted_weather", "HostedRunAbsence"
         )._default_manager
@@ -434,31 +433,11 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         receipts_before = list(old_receipts.order_by("pk").values())
         loads_before = list(loads.order_by("pk").values())
         allowance_before = list(allowance.values())
-        forward()
-
-        def buyable(plant: Plant) -> set[WeatherKey]:
-            return {
-                WeatherKey(item.model, item.window.start, item.kind)
-                for item in quote_weather_history(plant, AS_OF).keys
-            }
-
-        expired = WeatherKey(Model.ECMWF_IFS025, named_hours[0])
-        current = {WeatherKey(Model.ECMWF_IFS025, hour) for hour in named_hours[1:]}
-        primary_keys = buyable(primary)
-        assert expired in primary_keys
-        assert current.isdisjoint(primary_keys)
-        assert {fixed, fixed_with_existing_deadline}.isdisjoint(primary_keys)
-        assert {fixed, fixed_with_existing_deadline} <= buyable(neighbor)
-        assert quote_weather_history(primary, AS_OF).deferred_until == created + 30 * DAY
-
-        latest = MigrationExecutor(connection).loader.project_state(leaf_nodes()).apps
+        latest = migrate_schema(WITH_RECHECKS)
         receipts = latest.get_model("hosted_weather", "HostedRunRecheck")._default_manager
         loads = latest.get_model("hosted_weather", "WeatherHistoryLoad")._default_manager
         allowance = latest.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
-        assert list(receipts.order_by("pk").values()) == [
-            {**row, "contract_sha256": contract_sha256(row["mode"], row["model"], row["kind"])}
-            for row in receipts_before
-        ]
+        assert list(receipts.order_by("pk").values()) == receipts_before
         assert list(allowance.values()) == allowance_before
         loads_before[0]["set_aside"] = {
             fixed_key: {**other_markers, "recheck_at": (created + 30 * DAY).isoformat()},
@@ -469,6 +448,21 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         ]
         assert not HostedRun.objects.exists()
         assert weather.requests == []
+        forward()
+
+        def buyable(plant: Plant) -> set[WeatherKey]:
+            return {
+                WeatherKey(item.model, item.window.start, item.kind)
+                for item in quote_weather_history(plant, AS_OF).keys
+            }
+
+        ambiguous = {WeatherKey(Model.ECMWF_IFS025, hour) for hour in named_hours} | {
+            fixed,
+            fixed_with_existing_deadline,
+        }
+        assert ambiguous <= buyable(primary)
+        assert ambiguous <= buyable(neighbor)
+        assert quote_weather_history(primary, AS_OF).deferred_until is None
         assert "Stopped: The weather service returned no data" in weather.page(historic_empty)
         assert "Durdu: Hava servisi veri döndürmedi" in weather.page(historic_empty, "tr")
         assert 'value="retry_weather_history"' in weather.page(historic_empty)
@@ -507,12 +501,33 @@ def test_weather_receipt_rename_carries_the_generated_names_and_reverses_them() 
         assert receipt_names("hosted_weather_hostedrunrecheck") == expected_receipt_names(
             "hostedrunrecheck"
         )
-        forward()
+        migrate(("hosted_weather", "0005_hosted_weather_contracts_and_availability"))
         assert receipt_names("hosted_weather_hostedrunrecheck") == expected_receipt_names(
             "hostedrunrecheck"
         ) | {
             "hosted_weather_hostedrunrecheck_contract_sha256_not_null",
             "hostedrunrecheck_contract_sha256_chk",
+        }
+        forward()
+        assert receipt_names("hosted_weather_hostedrunrecheck") == (
+            expected_receipt_names("hostedrunrecheck")
+            - {"hosted_weather_hostedrunrecheck_recorded_at_not_null"}
+        ) | {
+            "hosted_weather_hostedrunrech_last_validated_generation_not_null",
+            "hosted_weather_hostedrunrecheck_cause_not_null",
+            "hosted_weather_hostedrunrecheck_contract_sha256_not_null",
+            "hosted_weather_hostedrunrecheck_last_attempted_version_check",
+            "hosted_weather_hostedrunrecheck_last_validated_generation_check",
+            "hosted_weather_hostedrunrecheck_last_validated_outcome_not_null",
+            "hosted_weather_hostedrunrecheck_next_generation_check",
+            "hosted_weather_hostedrunrecheck_next_generation_not_null",
+            "hostedrunrecheck_cause_chk",
+            "hostedrunrecheck_claim_chk",
+            "hostedrunrecheck_contract_sha256_chk",
+            "hostedrunrecheck_cycle_chk",
+            "hostedrunrecheck_due_chk",
+            "hostedrunrecheck_generation_chk",
+            "hostedrunrecheck_last_validated_outcome_chk",
         }
     finally:
         forward()

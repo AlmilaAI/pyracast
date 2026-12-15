@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from pyracast.forecast_method.contract import Member
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.models import HostedRun, WeatherAcquisitionAttempt
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from tests.support.morning import (
@@ -102,11 +102,15 @@ def test_a_partial_run_gets_at_most_one_request_per_check(morning: Morning, stat
         .values_list("pk", "version")
     )
     assert versions[0] == (first, 1)
-    assert [v for _, v in versions] == (list(range(1, 7)) if status == 200 else [1])
+    assert versions == [(first, 1)]
     if status == 200:
-        rows = list(HostedRun.objects.filter(model=ICON, run_time=GATE_ICON).order_by("version"))
-        assert len({row.sha256 for row in rows}) == 1
-        assert [row.fetched_at for row in rows[1:]] == [at + TICK for at in (*WINDOW, CATCH_UP[0])]
+        receipts = WeatherAcquisitionAttempt.objects.filter(stored_run_id=first).order_by(
+            "generation"
+        )
+        assert list(receipts.values_list("outcome", "armed_at")) == [
+            ("reused_equal", at + TICK) for at in (*WINDOW, CATCH_UP[0])
+        ]
+        assert receipts.latest("generation").item.last_confirmed_fetched_at == CATCH_UP[0] + TICK
     else:
         record = morning.checks().get(check_at=WINDOW[1])
         expected = "refused_400" if status == 400 else "transient"
