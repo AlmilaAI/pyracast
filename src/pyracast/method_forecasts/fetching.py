@@ -172,22 +172,30 @@ class Fetches:
             for check in checks
         )
 
+    def _record_key_refusal(self) -> RunOutcome:
+        self.key_refused = True
+        self.outcomes["access"] = KEY_REFUSED
+        self.refuse_key()
+        return RunOutcome.KEY_REFUSED
+
+    def _record_request_block(self, blocked_until: datetime) -> None:
+        self.block_requests(blocked_until)
+        self.blocked = True
+
     def _request(self, model: Model, run: datetime, version: int) -> RunOutcome | None:
         window = HourWindow(run, run + 3 * DAY)
         try:
             series = fetch_run(self.access, model, self.site.point, run, window, now=timezone.now)
         except OpenMeteoError as error:
             self.outcomes[f"{model.value}/{run.isoformat()}"] = error.code
-            self.key_refused = error.code == KEY_REFUSED
-            if self.key_refused:
-                self.outcomes["access"] = KEY_REFUSED
-                self.refuse_key()
-                return RunOutcome.KEY_REFUSED
+            if error.code == KEY_REFUSED:
+                return self._record_key_refusal()
             if error.retry_after_seconds is not None:
                 now = timezone.now()
                 limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
-                self.block_requests(now + timedelta(seconds=min(error.retry_after_seconds, limit)))
-                self.blocked = True
+                self._record_request_block(
+                    now + timedelta(seconds=min(error.retry_after_seconds, limit))
+                )
             if error.status_code == 400:
                 return RunOutcome.REFUSED
             return SCHEMA_OUTCOMES.get(error.code, RunOutcome.TRANSIENT)

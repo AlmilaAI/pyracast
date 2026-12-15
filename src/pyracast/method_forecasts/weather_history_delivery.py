@@ -15,8 +15,6 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
-from pyracast.forecast_method.contract import Site
-from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.hosted_weather.completeness import SETTLED_AFTER
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
@@ -28,11 +26,11 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem, run_published_at
 from pyracast.hosted_weather.rechecks import record_fixed_recheck, record_named_recheck
-from pyracast.hosted_weather.selection import history_item_key, metadata_valid
+from pyracast.hosted_weather.selection import history_item_key, usable_response
 from pyracast.hosted_weather.store import SeriesMismatch, store_series
 from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.series import Model, ModelSeries, Point, Variable
+from pyracast.openmeteo.series import Model, ModelSeries, Point
 from pyracast.plants.models import Plant
 from pyracast.update_clock import in_update_window
 
@@ -189,6 +187,12 @@ def _complete(
     )
 
 
+def _extend_hold(hold: WeatherHistoryHold, until: datetime) -> None:
+    if hold.until is None or hold.until < until:
+        hold.until = until
+        hold.save(update_fields=("until",))
+
+
 def _delivery_failed(
     lease: DeliveryLease,
     now: Callable[[], datetime],
@@ -210,9 +214,8 @@ def _delivery_failed(
         attempt = failed_attempt(load.failures, reset=stored_series)
         load.failures = attempt.failures
         retry_at = attempt.retry_at(sampled, error.retry_after_seconds if error else None)
-        if hold is not None and (hold.until is None or hold.until < retry_at):
-            hold.until = retry_at
-            hold.save(update_fields=("until",))
+        if hold is not None:
+            _extend_hold(hold, retry_at)
         if attempt.stopped:
             _complete(load, sampled, status=WeatherHistoryStatus.STOPPED, reason=reason)
         else:
@@ -273,23 +276,6 @@ def _end_trial_claim(
     _finish_load(load, sampled, outcome, more=more)
 
 
-def _usable_response(point: Point, series: ModelSeries) -> bool:
-    if not metadata_valid(series.cell.latitude, series.cell.longitude, series.cell.elevation_m):
-        return False
-    site = Site(point.latitude, point.longitude, series.cell.elevation_m)
-    daylight = daylight_starts(site, tuple(hour.start for hour in series.hours))
-    required = (
-        Variable.SHORTWAVE_RADIATION,
-        Variable.DIRECT_NORMAL_IRRADIANCE,
-        Variable.DIFFUSE_RADIATION,
-        Variable.TEMPERATURE_2M,
-    )
-    return any(
-        hour.start in daylight and all(hour.values[field] is not None for field in required)
-        for hour in series.hours
-    )
-
-
 def _record_series(
     lease: DeliveryLease,
     now: Callable[[], datetime],
@@ -305,7 +291,7 @@ def _record_series(
             stored = store_series(
                 purchase.item, series, point, version=purchase.reservation.version
             )
-            usable = stored != "slot_blocked" and _usable_response(point, series)
+            usable = stored != "slot_blocked" and usable_response(point, series)
             item = purchase.item
             if not usable and stored == "stored" and item.run_time is not None:
                 if series.requests[0].fetched_at - item.run_time >= SETTLED_AFTER:

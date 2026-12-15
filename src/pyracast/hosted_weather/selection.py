@@ -14,7 +14,7 @@ from pyracast.forecast_method.weather_selection import (
     newest_complete,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import Model, Point
+from pyracast.openmeteo.series import Model, ModelSeries, Point, Variable
 
 from .completeness import can_complete
 from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256
@@ -276,3 +276,20 @@ def history_item_key(item: HistoryItem) -> str:
 
 def marker_time(value: str | None) -> datetime | None:
     return None if value is None else datetime.fromisoformat(value)
+
+
+def usable_response(point: Point, series: ModelSeries) -> bool:
+    if not metadata_valid(series.cell.latitude, series.cell.longitude, series.cell.elevation_m):
+        return False
+    site = Site(point.latitude, point.longitude, series.cell.elevation_m)
+    daylight = daylight_starts(site, tuple(hour.start for hour in series.hours))
+    required = (
+        Variable.SHORTWAVE_RADIATION,
+        Variable.DIRECT_NORMAL_IRRADIANCE,
+        Variable.DIFFUSE_RADIATION,
+        Variable.TEMPERATURE_2M,
+    )
+    return any(
+        hour.start in daylight and all(hour.values[field] is not None for field in required)
+        for hour in series.hours
+    )

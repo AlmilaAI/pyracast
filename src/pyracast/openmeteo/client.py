@@ -218,6 +218,15 @@ def _contains_key(payload: object, key: str) -> bool:
     return False
 
 
+def _extract_400_reason(payload: object, key: str) -> str | None:
+    if isinstance(payload, dict) and payload.get("error") is True:
+        text = payload.get("reason")
+        if isinstance(text, str):
+            printable = "".join(character for character in text if character.isprintable())
+            return _redact(printable, key)[:300]
+    return None
+
+
 def _status_error(
     status: int, retry_after: str | None, payload: object, key: str
 ) -> OpenMeteoError:
@@ -231,10 +240,5 @@ def _status_error(
         )
     if status in {401, 403}:
         return OpenMeteoError("provider_access_denied", retryable=False, status_code=status)
-    reason = None
-    if status == 400 and isinstance(payload, dict) and payload.get("error") is True:
-        text = payload.get("reason")
-        if isinstance(text, str):
-            printable = "".join(character for character in text if character.isprintable())
-            reason = _redact(printable, key)[:300]
+    reason = _extract_400_reason(payload, key) if status == 400 else None
     return OpenMeteoError("provider_refused", retryable=False, status_code=status, reason=reason)
