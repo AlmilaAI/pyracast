@@ -1394,7 +1394,7 @@ test("a resolution form whose outage comes to wait for the member's own request 
     held = 4;
     await readOnFocus(page);
     const pending = inverter.getByRole("link", {
-        name: "Waiting for approval: view the change request for Inverter offline",
+        name: "Waiting for approval · View (Inverter offline)",
     });
     await expect(pending).toBeVisible();
     await expect(
@@ -1488,7 +1488,7 @@ test("a conflict answer that already carries the member's own request holds the 
     reload.open();
     await expect(
         page.getByRole("link", {
-            name: "Waiting for approval: view the change request for Changed meanwhile",
+            name: "Waiting for approval · View (Changed meanwhile)",
         }),
     ).toBeVisible();
     await expect(
