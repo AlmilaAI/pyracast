@@ -3,7 +3,9 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import count
@@ -16,8 +18,9 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, models
+from django.db import connection, connections, models
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
@@ -79,8 +82,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -2319,12 +2322,53 @@ def _market_answer(
     return httpx.Response(200, json={"items": items, "page": {**body["page"], "total": len(items)}})
 
 
+@contextmanager
+def copied_history(market: Market) -> Iterator[None]:
+    # Both mornings need real commits and fresh worker connections. A savepoint cannot
+    # isolate them. PostgreSQL requires an idle source database while copying it.
+    source = connection.settings_dict["NAME"]
+    assert source.startswith("test_")
+    name = f"{source.removeprefix('test_')[:24]}_history_{uuid4().hex[:16]}"
+    target = sql.Identifier(name)
+    connections.close_all()
+    with connection._nodb_cursor() as cursor:
+        cursor.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(target, sql.Identifier(source))
+        )
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                for database in connections.all():
+                    if database.settings_dict["NAME"] == source:
+                        patch.setitem(database.settings_dict, "NAME", name)
+                patch.setattr(market.clock, "now", market.clock.now)
+                patch.setattr(market.clock, "seconds", market.clock.seconds)
+                patch.setattr(market, "calls", market.calls.copy())
+                patch.setattr(market, "sign_ins", market.sign_ins.copy())
+                patch.setattr(mail, "outbox", mail.outbox.copy())
+                patch.setattr(
+                    weather_history_reconcile,
+                    "_planner",
+                    deepcopy(weather_history_reconcile._planner),
+                )
+                yield
+        finally:
+            connections.close_all()
+            cursor.execute(sql.SQL("DROP DATABASE {}").format(target))
+
+
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
+    background = dict(phases(actors, clock.now))["background"]
+    work: list[str] = []
     for _ in range(150):
-        assert not dispatch_cycle(actors, clock.now)
-        work = 0
+        # At a fixed instant, drain the scheduled meter history one admission at a time.
+        # A full cycle must still discover the work and establish that nothing remains.
+        admitted = background() if work == [METERING.actor] else None
+        assert admitted is None or not admitted.error
+        if admitted is None or not admitted.published:
+            assert not dispatch_cycle(actors, clock.now)
+        work.clear()
         for queue in broker.queues.values():
             while not queue.empty():
                 message = Message.decode(queue.get_nowait())
@@ -2333,7 +2377,7 @@ def drain(clock: Clock) -> None:
                 else:
                     actors[message.actor_name](*message.args)
                 queue.task_done()
-                work += 1
+                work.append(message.actor_name)
         if not work:
             assert reserve(clock.now) is None
             account = MarketAccount.objects.get(pk=1)
@@ -2596,8 +2640,6 @@ def _workspace_rows(a: Applicant) -> Rows:
                     continue
                 if model is OutboundMail:
                     owned = _workspace_mail(a, record, selected)
-                elif references.get("tenant_id") is Tenant:
-                    owned = record["tenant_id"] == a.tenant.pk
                 else:
                     owned = any(
                         record[column] in selected.get(target, ())
