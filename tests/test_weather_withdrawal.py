@@ -21,10 +21,11 @@ from pyracast.method_forecasts.retrospective import latest_facts
 from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.method_forecasts.status import export_inputs
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.operations import correct_location
 from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
@@ -218,6 +219,86 @@ def test_person_site_change_refreshes_applicable_past_days_through_rc1(
     )
     reconcile_retrospective(WITHDRAW)
     assert replaced(RetrospectiveRequest.objects.latest("pk"), new).facts == corrected
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_capacity_edit_after_withdrawal_refreshes_past_days_once_without_explicit_start(
+    site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    system, plant, run = site
+    fake_version(monkeypatch)
+    facts = automatic(plant, run)
+    estimate = held_issue(facts)
+    if not held:
+        held_run(RUN, fetched_at=NOW, version=2, elevation_m=890)
+    withdraw(system.admin, run.pk)
+    current = latest_facts(plant, WITHDRAW)
+    assert (current is None) == held
+    assert current != facts
+    unchanged(estimate)
+
+    later = WITHDRAW + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    survivor = held_run(RUN, fetched_at=later, member=Member.GFS)
+    capacity = count_stations(plant, system.admin, later)
+    reconcile_retrospective(later)
+    request = RetrospectiveRequest.objects.get()
+    assert request.origin == "automatic"
+    new = replaced(request, estimate)
+    assert new.facts == facts
+    assert new.capacity == capacity
+    assert survivor.pk in new.inputs["weather_ids"]
+    assert run.pk not in new.inputs["weather_ids"]
+    reconcile_retrospective(later)
+    assert RetrospectiveRequest.objects.count() == 1
+
+
+def test_manual_range_after_withdrawal_keeps_its_facts_only_for_selected_days(
+    site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.retrospective import start_retrospective
+    from tests.support.retrospective import DAY as TARGET_DAY
+    from tests.support.retrospective import TIMES
+
+    system, plant, run = site
+    fake_version(monkeypatch)
+    facts = automatic(plant, run)
+    selected = held_issue(facts)
+    other = held_issue(facts, day=TARGET_DAY - DAY, slot=SLOT - DAY)
+    held_run(RUN, fetched_at=NOW, version=2, elevation_m=890)
+    for member in (Member.ICON_GLOBAL, Member.GFS):
+        held_run(RUN - DAY, fetched_at=NOW, member=member)
+    held_run(RUN, fetched_at=NOW, member=Member.GFS)
+    withdraw(system.admin, run.pk)
+    fresh = latest_facts(plant, WITHDRAW)
+    assert fresh
+    assert fresh != facts
+    request = start_retrospective(
+        system.admin,
+        plant.region_id,
+        TARGET_DAY,
+        TARGET_DAY,
+        TIMES,
+        expected_facts=fresh.pk,
+        expected_capacity=capacity_of(plant).pk,
+        now=WITHDRAW,
+    )
+    current = replaced(request, selected)
+    assert current.facts == fresh
+    reconcile_retrospective(WITHDRAW)
+    assert RetrospectiveRequest.objects.count() == 1
+    other.refresh_from_db()
+    assert other.facts == facts
+
+    capacity = count_stations(plant, system.admin, WITHDRAW)
+    for old in (current, other):
+        reconcile_retrospective(WITHDRAW)
+        new = replaced(RetrospectiveRequest.objects.latest("pk"), old)
+        assert new.facts == old.facts
+        assert new.capacity == capacity
+        assert run.pk not in new.inputs["weather_ids"]
+    reconcile_retrospective(WITHDRAW)
+    assert RetrospectiveRequest.objects.count() == 3
 
 
 @pytest.mark.parametrize("survey", [True, False])
@@ -812,6 +893,25 @@ def test_withdrawal_does_not_list_an_unused_forecast_snapshot_entry(morning: Mor
     assert preview.state == "covered_by_other_version"
 
 
+def test_withdrawal_of_the_only_altitude_source_keeps_tomorrow_missing(
+    site: tuple[System, Plant, HostedRun],
+) -> None:
+    system, plant, run = site
+    facts = automatic(plant, run)
+    held_issue(
+        facts,
+        origin=MethodIssueOrigin.LIVE,
+        slot=REFERENCE - DAY,
+        day=REFERENCE.date(),
+        issued_at=REFERENCE - DAY,
+    )
+    due = REFERENCE + HOUR
+    assert list(regions_missing_tomorrow(due)) == [plant.region_id]
+    withdraw(system.admin, run.pk, due)
+    assert latest_facts(plant, due) is None
+    assert list(regions_missing_tomorrow(CATCH_UP[-1])) == [plant.region_id]
+
+
 def test_withdrawal_waits_for_a_new_source_only_until_the_last_morning_check(
     site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1129,6 +1229,31 @@ def test_withdrawal_lists_no_mail_for_a_superseded_issue_and_omits_yesterday(
     assert states[active.pk] == "pending"
     assert states[earlier[0].pk] == "none"
     assert earlier[1].pk not in states
+
+
+def test_withdrawal_without_a_feed_preserves_the_existing_recheck(weather: WeatherScenario) -> None:
+    from pyracast.hosted_weather.models import RecheckCause, WithdrawalReplacementState
+    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+
+    now = weather.clock.now
+    at = now - HOUR
+    purchase_attempt = purchase(NAMED, at)
+    settled = settle_acquisition_attempt(
+        purchase_attempt.token, series(NAMED, at, "unusable"), clock=lambda: at
+    )
+    run = settled.stored_run
+    assert run
+    receipt = settled.item
+    assert receipt.cause == RecheckCause.MATURE_UNUSABLE_STORED
+    due = receipt.due_at
+    assert due
+    assert due > now
+    withdraw(weather.admin, run.pk, now)
+    assert run.withdrawal.replacement_state == WithdrawalReplacementState.NO_FEED
+    receipt.refresh_from_db()
+    assert receipt.cause == RecheckCause.MATURE_UNUSABLE_STORED
+    assert receipt.due_at == due
+    assert receipt.recorded_at == at
 
 
 def test_response_armed_before_withdrawal_preserves_the_bounded_repair(
