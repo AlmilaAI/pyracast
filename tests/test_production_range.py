@@ -17,9 +17,11 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail
+from pyracast.background.clock import Clock
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
@@ -39,6 +41,7 @@ from pyracast.metering.scheduler import (
     enqueue_due_epias_jobs,
     repair_connection,
     settlement_candidate,
+    settlement_check_due,
 )
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher
@@ -54,6 +57,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
@@ -247,6 +251,18 @@ def test_nightly_collection_preserves_its_rolling_slots_and_monday_month(
         assert set(jobs.values_list("retry_until", flat=True)) == {night + timedelta(hours=9)}
 
 
+def test_a_meter_connected_after_midnight_waits_until_the_next_settlement_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    night = datetime(2026, 12, 11, tzinfo=TIMEZONE)
+    _, connection = enabled_feed(
+        monkeypatch, JUNE, settlement_id=None, now=night + timedelta(minutes=1)
+    )
+
+    assert not settlement_check_due(connection, night + timedelta(hours=1))
+    assert settlement_check_due(connection, night + timedelta(days=1))
+
+
 @pytest.mark.parametrize("interleaving", ["none", "trash", "replacement"])
 def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     monkeypatch: pytest.MonkeyPatch, interleaving: str
@@ -364,8 +380,6 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
     monkeypatch: pytest.MonkeyPatch,
     initial_match: bool,
 ) -> None:
-    from tests.support.meter_acquisition import install_store
-
     install_store(monkeypatch)
     start = date(2026, 12, 1)
     system, linked = enabled_feed(monkeypatch, start, settlement_id=None)
@@ -596,8 +610,9 @@ def test_settlement_completion_uses_only_readings_since_production_started(
     ) == [(start, False), (JUNE_END, False)]
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["legacy", "projection"])
 def test_realtime_publication_excludes_pre_start_days_even_for_preexisting_jobs(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, linked: bool
 ) -> None:
     start = date(2026, 12, 8)
     _, connection = enabled_feed(monkeypatch, start, settlement_id=None)
@@ -614,7 +629,14 @@ def test_realtime_publication_excludes_pre_start_days_even_for_preexisting_jobs(
         source_kind=REALTIME,
         target_date=pre_start,
         scheduled_for=eligible.scheduled_for,
-        defaults={"available_at": eligible.available_at, "provider_plant": eligible.provider_plant},
+        defaults={
+            "available_at": eligible.available_at,
+            "provider_plant": eligible.provider_plant,
+            "subscription": eligible.subscription if linked else None,
+            "requirement": MeterRequirement.objects.get(period__period_start=pre_start)
+            if linked
+            else None,
+        },
     )
 
     def fetch(plant: EpiasPlant, day: date) -> EpiasDay:
@@ -632,7 +654,7 @@ def test_realtime_publication_excludes_pre_start_days_even_for_preexisting_jobs(
         )
 
     assert run_admitted_epias_job(eligible.pk, fetch=fetch, now=AFTERNOON)
-    run_admitted_epias_job(older.pk, fetch=fetch, now=AFTERNOON)
+    assert not run_admitted_epias_job(older.pk, fetch=fetch, now=AFTERNOON)
 
     snapshots = list(EpiasSnapshot.objects.filter(connection=connection))
     assert [row.target_date for row in snapshots] == [start]
@@ -640,6 +662,8 @@ def test_realtime_publication_excludes_pre_start_days_even_for_preexisting_jobs(
     assert snapshots[0].readings[0]["period_start"] == "2026-12-08T00:00:00+03:00"
     assert snapshots[0].raw_payload["items"][0]["date"] == "2026-12-08T00:00:00+03:00"
     older.refresh_from_db()
+    assert older.status == EpiasJobStatus.SUPERSEDED
+    assert older.attempts == int(linked)
     assert older.last_error not in {EpiasJobError.PARTIAL_DATA, EpiasJobError.UNPUBLISHED_DATA}
 
 
@@ -663,6 +687,47 @@ def save_start(system: System, connection: EpiasConnection, day: date) -> PlantC
     assert configuration is not None
     assert configuration.production_start == day
     return configuration
+
+
+def test_repair_ignores_a_replaced_configuration_even_when_the_current_one_has_a_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, connection = enabled_feed(monkeypatch, JUNE, settlement_id=None)
+    previous = connection.plant.current_configuration
+    assert previous is not None
+    enqueue_connection(connection, AFTERNOON, initial=True)
+    gap = date(2026, 11, 20)
+    MeterRequirement.objects.filter(period__period_start=gap).update(status="failed")
+    current = save_start(system, connection, NOVEMBER)
+    night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE)
+
+    assert repair_connection(connection, previous, night) == []
+    assert not MeterRequirement.objects.filter(reason="repair").exists()
+    repaired = repair_connection(connection, current, night)
+    job = EpiasCollectionJob.objects.get(pk__in=repaired)
+    assert (job.configuration_id, job.target_date) == (current.pk, gap)
+
+
+def test_a_start_date_edit_after_claim_supersedes_the_projection_and_releases_its_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, connection = enabled_feed(monkeypatch, NOVEMBER, settlement_id=None)
+    enqueue_connection(connection, AFTERNOON, initial=True)
+    job = EpiasCollectionJob.objects.get(connection=connection, target_date=NOVEMBER)
+    ready_projection(install_store(monkeypatch), job, day_data(PROVIDER_PLANT, NOVEMBER), AFTERNOON)
+    lease = metering_jobs.claim_epias_job(job.pk, AFTERNOON)
+    assert lease is not None
+
+    save_start(system, connection, MARKET_DAY)
+    job.refresh_from_db()
+    assert (job.status, job.lease_token) == (EpiasJobStatus.RUNNING, lease.token)
+    assert not metering_jobs._publish(lease, Clock(AFTERNOON + timedelta(seconds=1)))
+
+    job.refresh_from_db()
+    assert job.status == EpiasJobStatus.SUPERSEDED
+    assert job.lease_token is None
+    assert job.lease_expires_at is None
+    assert not EpiasSnapshot.objects.filter(job=job).exists()
 
 
 def test_a_support_start_date_edit_records_the_change_and_collects_the_new_range(
@@ -818,7 +883,6 @@ def test_moving_the_start_later_fences_a_running_month_and_clips_its_replacement
         connection=connection, source_kind=SETTLEMENT_INJECTION, target_date=JUNE
     )
     from pyracast.metering.jobs import run_epias_job as project
-    from tests.support.meter_acquisition import install_store
 
     store = install_store(monkeypatch)
     current_start = date(2026, 6, 20)

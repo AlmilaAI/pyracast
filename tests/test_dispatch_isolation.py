@@ -11,6 +11,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast import trash
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
@@ -29,7 +30,12 @@ from pyracast.metering.models import (
 from pyracast.metering.scheduler import enqueue_due_epias_jobs, settlement_candidate
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher as command
-from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, OFFICIAL_SCHEDULE_DISCOVERY
+from pyracast.orchestration.kinds import (
+    METER_ACQUISITION,
+    METERING,
+    OFFICIAL_SCHEDULE_DISCOVERY,
+    register_actors,
+)
 from pyracast.plants import automation
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from pyracast.plants.operations import request_calibration
@@ -40,8 +46,9 @@ from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
+from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_periods import Meter
-from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected
+from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected, day_data
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.trash_operations import (
     remaining_purge_work,
@@ -259,6 +266,33 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     assert phase.published == 1
     assert f"item=collection:{failing_feed}" in pyracast_logs.text
     assert "private metering detail" not in pyracast_logs.text
+
+
+def test_a_full_market_queue_leaves_acquisition_and_projection_due_until_it_drains(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=linked).earliest("target_date")
+    ready_projection(
+        install_store(monkeypatch), job, day_data(PROVIDER_PLANT, job.target_date), NOW
+    )
+    broker = StubBroker()
+    actors = register_actors(broker)
+    for _ in range(QUEUE_DEPTH_LIMIT):
+        actors[METERING.actor].send(0)
+
+    assert command.dispatch_epias(actors, now=NEXT_NIGHT) == 0
+    assert broker.queues[METERING.queue].qsize() == QUEUE_DEPTH_LIMIT
+    assert not MarketAccount.objects.filter(reserved_until__isnull=False).exists()
+    urgent = MeterRequirement.objects.get(period__period_start=NOW.date(), status="pending")
+
+    broker.flush(METERING.queue)
+    assert command.dispatch_epias(actors, now=NEXT_NIGHT) == 2
+    messages = [Message.decode(data) for data in broker.queues[METERING.queue].queue]
+    assert [(message.actor_name, message.args) for message in messages] == [
+        (METER_ACQUISITION.actor, (urgent.pk,)),
+        (METERING.actor, (job.pk,)),
+    ]
 
 
 def test_a_broken_market_scheduling_step_still_publishes_work_and_records_the_failure(

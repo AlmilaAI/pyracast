@@ -1409,6 +1409,8 @@ def test_market_collection_refuses_active_subscriptions_visits_and_workspace_rol
     assert visitor.get(page).status_code == 200
     assert visitor.post(stop, action).status_code == 409
     customer = Client()
+    assert customer.get(page).headers["Location"] == f"/admin/login/?next={page}"
+    assert customer.post(stop, action).headers["Location"] == f"/admin/login/?next={stop}"
     customer.force_login(system.member)
     assert customer.get(page).status_code == 302
     assert customer.post(stop, action).status_code == 302

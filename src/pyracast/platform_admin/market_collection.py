@@ -1,6 +1,7 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
+from django.contrib.auth.models import User
 from django.db.models import Case, Count, Exists, Max, Min, OuterRef, Q, Subquery, Value, When
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
@@ -27,9 +28,7 @@ if TYPE_CHECKING:
 
 
 def _operator(request: HttpRequest) -> int:
-    if request.user.pk is None:
-        raise Http404
-    return request.user.pk
+    return cast(User, request.user).pk
 
 
 def _context(operator_id: int) -> dict[str, Any]:

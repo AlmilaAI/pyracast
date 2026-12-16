@@ -87,19 +87,19 @@ def ensure_subscriptions(
     links: Iterable[EpiasConnection], now: datetime
 ) -> list[MeterSubscription]:
     eligible = [
-        link
+        (link, config)
         for link in links
         if link.enabled
-        and link.plant.current_configuration is not None
-        and configuration_is_current(link.plant.current_configuration)
+        and (config := link.plant.current_configuration) is not None
+        and configuration_is_current(config)
     ]
     identities = {
-        (kind, link.eic, number) for link in eligible for kind, number in _products(link).items()
+        (kind, link.eic, number) for link, _ in eligible for kind, number in _products(link).items()
     }
     feeds = {key: _open_feed(*key, now) for key in sorted(identities)}
     day = now.astimezone(TIMEZONE).date()
     result = []
-    for link in eligible:
+    for link, config in eligible:
         start = meter_period_start(link)
         subscriptions = MeterSubscription.objects.filter(connection=link)
         subscriptions.exclude(meter_period_start=start, source_kind__in=_products(link)).update(
@@ -132,9 +132,7 @@ def ensure_subscriptions(
                 sub.active = True
                 sub.save(update_fields=("active",))
             sub.collection = feed
-            config = link.plant.current_configuration
-            if config is not None:
-                _queue(sub, link, config, now)
+            _queue(sub, link, config, now)
             result.append(sub)
     return result
 
@@ -361,10 +359,9 @@ def batched_expected_meter_delivery_days(
         connection_revision=F("connection__revision"),
         status__in=OPEN,
         requirement__status__in=ANSWERED,
-    ).values_list("subscription_id", "target_date", "period_end_day")
+    ).values_list("subscription__pk", "target_date", "period_end_day")
     for sub_id, target, end in private:
-        if sub_id is not None:
-            include(sub_id, target, end or target)
+        include(sub_id, target, end or target)
     public = MeterRequirement.objects.filter(
         period__collection_id__in=feeds,
         period__collection__status=CollectionState.ACTIVE,

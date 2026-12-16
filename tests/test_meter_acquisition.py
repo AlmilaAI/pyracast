@@ -7,7 +7,7 @@ from django.db import IntegrityError, connection, transaction
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
-from pyracast.epias import AUTH_URL, TIMEZONE, EpiasCall, EpiasClient
+from pyracast.epias import AUTH_URL, TIMEZONE, EpiasCall, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.metering import acquisition, period_store
 from pyracast.metering.collection_models import (
     MeterCollection,
@@ -26,7 +26,7 @@ from pyracast.metering.subscriptions import expected_meter_delivery_days
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.meter_acquisition import install_store
+from tests.support.meter_acquisition import FixtureMeter, install_store
 from tests.support.metering import (
     NEXT_NIGHT,
     PROVIDER_PLANT,
@@ -288,6 +288,30 @@ def test_recovery_finishes_a_retained_generation_without_another_call(
         MeterTransmission.objects.all().delete()
 
 
+def test_a_held_empty_reread_preserves_the_last_complete_check_without_inventing_a_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = install_store(monkeypatch)
+    first = pending()
+    calls = respond(monkeypatch, httpx.Response(200, json={"items": items(TARGET, 24)}))
+    acquire(first)
+    complete_at = first.period.latest_complete_at
+    assert complete_at is not None
+    reread = check_of(first.period, NEXT_NIGHT)
+    empty = EpiasDay(PROVIDER_PLANT, TARGET, (), NEXT_NIGHT, '{"items":[]}')
+    store.retain(reread, Receipt(empty, NEXT_NIGHT))
+
+    acquire(reread, NEXT_NIGHT)
+
+    assert reread.status == "completed_empty"
+    assert reread.period.coverage_state == "unresolved_conflict"
+    assert reread.period.latest_complete_at == complete_at
+    assert reread.period.missing_hours == 24
+    assert calls == ["sign_in", "data_page"]
+    assert not MeterTransmission.objects.filter(requirement=reread).exists()
+    assert not MeterIncident.objects.exists()
+
+
 def test_only_one_claim_wins_and_a_late_answer_cannot_release_its_successor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -539,6 +563,35 @@ def test_stop_between_claim_and_send_blocks_the_call_without_repair_debit(
     assert req.attempts == req.period.repair_nights_used == 0
     assert MeterTransmission.objects.get().status == "cancelled_unsent"
     assert not MarketAccount.objects.get().lease_token
+
+
+def test_a_feed_stopped_during_a_request_keeps_the_empty_answer_without_a_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.collection_controls import set_collection_active
+
+    system, _ = unconnected(monkeypatch)
+    req = pending()
+    feed = req.period.collection
+
+    def stop_during_request(plant: EpiasPlant, day: date) -> EpiasDay:
+        set_collection_active(
+            system.admin.pk,
+            feed.pk,
+            active=False,
+            expected_version=feed.state_version,
+            reason="Retire feed",
+        )
+        return EpiasDay(plant, day, (), NOW, '{"items":[]}')
+
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(stop_during_request))
+    acquire(req)
+
+    assert req.period.collection.status == "stopped"
+    assert req.status == "completed_empty"
+    assert req.period.coverage_state == "empty"
+    assert MeterTransmission.objects.get(requirement=req).outcome_code == "ok_empty"
+    assert list(MeterRequirement.objects.filter(period=req.period)) == [req]
 
 
 def test_admission_and_future_checks_cannot_claim_or_advance_the_feed() -> None:

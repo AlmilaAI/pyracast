@@ -213,9 +213,7 @@ def _daily_production(
 
 
 def _write_days(job: EpiasCollectionJob, data: EpiasDay, now: datetime) -> None:
-    sub = job.subscription
-    if sub is None:
-        raise ValueError("A projection needs a subscription.")
+    sub = cast(MeterSubscription, job.subscription)
     start = private_start(sub, job.configuration)
     daily = _daily_production(data, json.loads(data.raw_payload), start)
     try:
