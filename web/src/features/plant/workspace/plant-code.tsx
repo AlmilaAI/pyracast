@@ -545,7 +545,10 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
 
     function renderAlert(showingForm: boolean) {
         if (write.status !== "error") return null;
-        const text = writeErrorMessage(write.error);
+        const text =
+            write.connectRefused && conflictState(write.error)
+                ? t("confirmationConflict")
+                : writeErrorMessage(write.error);
         if (showingForm && write.fields.code === text) return null;
         return (
             <Notice key={write.attempt} error focus>

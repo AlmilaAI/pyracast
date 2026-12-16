@@ -253,6 +253,7 @@
         "loading": "EIC kodu yükleniyor…",
         "registeredPlant": "Kayıtlı santral: {plant}",
         "connectRefused": "Kod onaylanmadı.",
+        "confirmationConflict": "Kod bilgileri değişti.",
         "firstFound": "Kayıtlı santral bulundu: {plant}.",
         "currentPlant": "Şimdiki santral: {plant}",
         "newPlant": "Yeni santral: {plant}",

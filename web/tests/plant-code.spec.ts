@@ -94,6 +94,7 @@ const TEXT = {
         removeConfirm:
             "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
         conflict: "The EIC code details changed. Check them before continuing.",
+        confirmationConflict: "The code details changed.",
     },
     tr: {
         panelHeading: "EIC kodu",
@@ -135,6 +136,7 @@ const TEXT = {
             "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
         conflict:
             "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
+        confirmationConflict: "Kod bilgileri değişti.",
     },
 } as const;
 
@@ -822,7 +824,9 @@ test("remove confirmation returns focus, 409 shows fresh state, failed write kee
     await panel
         .getByRole("button", { name: t.switchConnection, exact: true })
         .click();
-    await expect(panel.getByText(t.conflict, { exact: true })).toBeVisible();
+    await expect(
+        panel.getByText(t.confirmationConflict, { exact: true }),
+    ).toBeVisible();
     await expect(panel.locator("p").filter({ hasText: t.held })).toBeVisible();
     await expect(panel.locator("p").filter({ hasText: t.held })).toHaveText(
         t.held,
@@ -1465,7 +1469,7 @@ test("a refused switch identifies the new code and keeps the current connection"
     await page.goto(SETTINGS_URL);
     await page.getByRole("button", { name: TEXT.en.switchConnection }).click();
     await expect(
-        page.getByText(TEXT.en.conflict, { exact: true }),
+        page.getByText(TEXT.en.confirmationConflict, { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("The code was not confirmed.", { exact: true }),
@@ -1628,9 +1632,15 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: t.connect, exact: true })
             .click();
-        await expect(page.getByText(t.conflict, { exact: true })).toBeVisible();
+        await expect(
+            page.getByText(t.confirmationConflict, { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText(t.conflict, { exact: true })).toHaveCount(
+            0,
+        );
+        await expect(page.getByText(t.needsReview(CODE_A))).toBeVisible();
         const notice = page
-            .getByText(t.conflict, { exact: true })
+            .getByText(t.confirmationConflict, { exact: true })
             .locator("..");
         await expect(notice).toContainText(
             language === "en"
