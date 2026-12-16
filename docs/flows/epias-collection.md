@@ -24,32 +24,35 @@
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings
-- Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
-  is region-local. Settlement injection arrives the next month. An empty answer means unpublished, never
-  zero. A partial or empty reread leaves the previous complete day available.
-- The nightly window ends at 09:00 region-local. Jobs retry half-hourly, and a lost claim is retaken 30 minutes
-  later; any retry reaching 09:00 moves forward to 08:55, or to the end of a provider pause or lost lease if
-  later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch publishes one market
-  job per cycle (about ten in the final five minutes, in due order). Open jobs fail at 09:00; in-flight
-  requests still store.
-- A job pins connection revision, provider identity and configuration; any change supersedes it before it
-  writes.
-- A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
-  meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
-  gap, another EIC or realtime ID, a changed settlement ID or another plant holding that EIC starts a new period
-  whose initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period
-  readings.
-- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
-  plant holding that EIC: configurations, entered values and calibration follow it. First connection updates the
-  run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);
-  subsequent new code runs append a configuration, while a renumbered ID starts a new meter period and keeps
-  the configuration, entered values and calibration.
-- An initial batch skips days and months already collected whole in the same meter period under the current IDs
-  and EIC.
-- Unusable decoded answers (missing energy key, broken type/interval/page rule, or >10x power ceiling in
-  `src/pyracast/metering/plausibility.py`) store nothing, fail the job and raise `market_response_changed` until
-  the period succeeds or for a day after the last failure; refusals, empty and non-JSON answers keep their own
-  outcomes. A resolved settlement ID is never cleared by a directory lookup.
+- Market days and hours follow Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)). Settlement arrives next month.
+  An empty answer means unpublished, never zero. A partial or empty reread leaves the previous
+  complete day available.
+- Nightly jobs retry half-hourly until 09:00 region-local, including after lost claims.
+  Retries reaching 09:00 move to 08:55 or the later end of a provider pause or lease. Leases ending within
+  one cycle of 09:00 preclude that final attempt. Dispatch sends one job per cycle in due order
+  (about ten in the final five minutes). Losing a lease before sending preserves the retry. At 09:00 open
+  jobs fail but in-flight answers still store.
+- Ordinary collection logs sends before transmission and commits validated whole days or months
+  with permit settlement. Availability commits separately. Reconciliation recovers missing stamps
+  and unfinished plant updates without another request. Binning, erasure and authority changes
+  preserve answers. Changes to configuration, connection revision or identity supersede the plant update.
+- Identical answers share an edition. Conflicting revisions and lost hours stay quarantined.
+  Only a confirmed notice recorded with `withdraw_meter_edition` withdraws hours.
+- Collection, repair, reading selection and outages follow the **meter period** — consecutive
+  revisions measuring one meter (`src/pyracast/metering/meter_periods.py`). A revision gap,
+  changed EIC, realtime ID or settlement ID, or another plant holding that EIC starts a new period,
+  hides older readings and triggers up to 90 realtime days and 12 settlement months of backfill.
+- Configurations, entries and calibration follow the **code run** (`src/pyracast/metering/code_runs.py`).
+  Only revision gaps, EIC changes or another plant holding the EIC break it. First connection
+  updates a run-zero configuration with blank or matching EIC in place
+  (`src/pyracast/metering/plant_codes.py`). Later runs append configurations. Renumbering
+  preserves configuration, entries and calibration.
+- Initial collection skips complete periods under matching IDs and EIC within this meter period.
+- Schema failures create no edition. Values above ten times the dated ceiling block the plant update.
+  Both raise `market_response_changed` until success or a day after failure. Transport errors,
+  unreadable JSON and unpublished periods keep their own retry rules.
+  Only a matching verified proposal attests the code on a request. Directory retries cannot date a match.
+  Directory lookups never clear a resolved settlement ID.
 
 ## Production plans
 - Plant and unit EICs identify a link across renumbering and reconnection. Manual links take precedence

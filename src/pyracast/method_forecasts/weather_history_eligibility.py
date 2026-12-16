@@ -22,6 +22,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
     EpiasSourceKind,
+    MeterWithdrawal,
 )
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
@@ -211,13 +212,16 @@ def _job_days(
             )
             last = min(site.today, end or job.target_date)
             days[link.pk].update(first + offset * DAY for offset in range((last - first).days + 1))
-    for connection_id, day in (
+    complete = list(
         current_meter_publications(now)
         .filter(measured, complete=True)
-        .values_list("connection_id", "target_date")
+        .values_list("connection_id", "target_date", "meter_publication_id")
         .distinct()
-    ):
-        days[connection_id].add(day)
+    )
+    notices = MeterWithdrawal.by_publication({pk for _, _, pk in complete if pk is not None}, now)
+    for connection_id, day, publication in complete:
+        if not any(w.overlaps_day(day) for w in notices.get(publication or 0, [])):
+            days[connection_id].add(day)
     return days
 
 

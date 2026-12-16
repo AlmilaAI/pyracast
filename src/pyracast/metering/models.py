@@ -1,9 +1,12 @@
-from datetime import datetime
+from collections.abc import Iterable
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q, Value
+from django.db.models.functions import Concat
 from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
@@ -35,6 +38,7 @@ if TYPE_CHECKING:
     from pyracast.accounts.authorization import ActedBy
 
 __all__ = [
+    "SHA256",
     "EicVerification",
     "EpiasCollectionJob",
     "EpiasConnection",
@@ -47,6 +51,14 @@ __all__ = [
     "EpiasState",
     "LookupOutcome",
     "MarketAccount",
+    "MeterEdition",
+    "MeterEnergyUnit",
+    "MeterPublication",
+    "MeterReceipt",
+    "MeterReceiptOutcome",
+    "MeterRequest",
+    "MeterSend",
+    "MeterWithdrawal",
     "OfficialScheduleBasis",
     "OfficialScheduleCall",
     "OfficialScheduleDiscoveryError",
@@ -134,7 +146,12 @@ class EpiasConnection(models.Model):
         EpiasCollectionJob.objects.filter(
             connection=self,
             status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
-        ).update(status=EpiasJobStatus.SUPERSEDED, lease_token=None, lease_expires_at=None)
+        ).update(
+            status=EpiasJobStatus.SUPERSEDED,
+            lease_token=None,
+            lease_expires_at=None,
+            active_meter_request=None,
+        )
 
     def disable(
         self, *, by: ActedBy, cause: DisconnectCause, require_reconnect: bool = False
@@ -243,13 +260,14 @@ class OfficialScheduleCall(models.TextChoices):
     PLAN = "plan", "Plan"
 
 
+CALL_STATUS_PATTERN = r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
+
+
 def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
     return (
         choices_check("last_call", MarketCall, blank=True),
         models.CheckConstraint(
-            condition=Q(
-                last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-            ),
+            condition=Q(last_call_status__regex=CALL_STATUS_PATTERN),
             name="%(class)s_last_call_status_chk",
         ),
         models.CheckConstraint(
@@ -282,7 +300,333 @@ class MarketAccount(models.Model):
         )
 
 
+class MeterProvider(models.TextChoices):
+    EPIAS = "epias"
+
+
+class MeterSendCall(models.TextChoices):
+    SIGN_IN = "sign_in"
+    REALTIME_GENERATION = "realtime_generation"
+    SETTLEMENT_INJECTION = "settlement_injection"
+
+
+class MeterEnergyUnit(models.TextChoices):
+    MWH = "MWh"
+
+
+class MeterReceiptOutcome(models.TextChoices):
+    ADMITTED = "admitted"
+    CONFLICT = "quarantined_conflict"
+    DESTRUCTIVE = "quarantined_destructive"
+    INVALID = "invalid_response"
+    INTERRUPTED = "interrupted"
+    RATE_LIMITED = "rate_limited"
+    CREDENTIALS = "credentials_failed"
+    TRANSPORT = "transport_failed"
+
+
+SHA256 = "^[0-9a-f]{64}$"
+
+
+class MeterPeriod(models.Model):
+    provider = models.CharField(max_length=16, choices=MeterProvider, default=MeterProvider.EPIAS)
+    product = models.CharField(max_length=30, choices=EpiasSourceKind)
+    market_zone = models.CharField(max_length=64)
+    provider_identifier = models.BigIntegerField()
+    wire_start_day = models.DateField()
+    wire_end_day = models.DateField()
+    period_start = models.DateTimeField()
+    period_end = models.DateTimeField()
+    normalization_contract = models.CharField(max_length=40)
+
+    class Meta:
+        abstract = True
+        constraints = (
+            choices_check("provider", MeterProvider),
+            choices_check("product", EpiasSourceKind),
+            models.CheckConstraint(
+                condition=Q(
+                    provider_identifier__gt=0,
+                    period_end__gt=F("period_start"),
+                    wire_end_day__gte=F("wire_start_day"),
+                )
+                & ~Q(market_zone="")
+                & ~Q(normalization_contract="")
+                & (
+                    Q(product=EpiasSourceKind.SETTLEMENT_INJECTION)
+                    | Q(wire_end_day=F("wire_start_day"))
+                ),
+                name="%(class)s_period_chk",
+            ),
+        )
+
+
+class MeterRequest(MeterPeriod):
+    request_uuid = models.UUIDField(unique=True)
+    endpoint = models.URLField()
+    eic = models.CharField(max_length=100, blank=True, default="")
+    directory_matched_at = models.DateTimeField(null=True)
+    directory_edition_ref = models.CharField(max_length=160, blank=True, default="")
+    requested_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            *MeterPeriod.Meta.constraints,
+            models.CheckConstraint(
+                condition=~Q(endpoint="")
+                & (
+                    Q(eic="", directory_matched_at__isnull=True, directory_edition_ref="")
+                    | (~Q(eic="") & Q(directory_matched_at__isnull=False))
+                ),
+                name="meterrequest_identity_chk",
+            ),
+        )
+
+
+class MeterSend(models.Model):
+    request = models.ForeignKey(MeterRequest, on_delete=models.PROTECT)
+    sequence = models.PositiveIntegerField()
+    call_kind = models.CharField(max_length=30, choices=MeterSendCall)
+    page_number = models.PositiveIntegerField(null=True)
+    page_size = models.PositiveIntegerField(null=True)
+    started_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            choices_check("call_kind", MeterSendCall),
+            models.UniqueConstraint(
+                fields=("request", "sequence"), name="metersend_request_sequence_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("request", "call_kind", "page_number"),
+                condition=Q(page_number__isnull=False),
+                name="metersend_request_page_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gt=0)
+                & (
+                    Q(
+                        call_kind=MeterSendCall.SIGN_IN,
+                        page_number__isnull=True,
+                        page_size__isnull=True,
+                    )
+                    | (
+                        ~Q(call_kind=MeterSendCall.SIGN_IN)
+                        & Q(page_number__isnull=False, page_number__gt=0)
+                        & (Q(page_size__isnull=True) | Q(page_size__gt=0))
+                    )
+                ),
+                name="metersend_page_chk",
+            ),
+        )
+
+
+class MeterEdition(MeterPeriod):
+    edition_key = models.CharField(max_length=160)
+    supplied_revision = models.CharField(max_length=150, blank=True, default="")
+    content_sha256 = models.CharField(max_length=64)
+    energy_unit = models.CharField(
+        max_length=8, choices=MeterEnergyUnit, default=MeterEnergyUnit.MWH
+    )
+    readings = models.JSONField()
+    raw_items = models.JSONField()
+    expected_hours = models.PositiveIntegerField()
+    reported_hours = models.PositiveIntegerField()
+    period_complete = models.BooleanField()
+    day_completeness = models.JSONField()
+    first_acquired_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            *MeterPeriod.Meta.constraints,
+            choices_check("energy_unit", MeterEnergyUnit),
+            models.CheckConstraint(
+                condition=Q(content_sha256__regex=SHA256)
+                & (
+                    Q(supplied_revision="", edition_key=Concat(Value("content:"), "content_sha256"))
+                    | (
+                        ~Q(supplied_revision="")
+                        & Q(edition_key=Concat(Value("supplied:"), "supplied_revision"))
+                    )
+                ),
+                name="meteredition_key_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(expected_hours__gt=0, reported_hours__lte=F("expected_hours"))
+                & (Q(period_complete=False) | Q(reported_hours=F("expected_hours"))),
+                name="meteredition_coverage_chk",
+            ),
+            models.UniqueConstraint(
+                fields=(
+                    "provider",
+                    "product",
+                    "market_zone",
+                    "provider_identifier",
+                    "period_start",
+                    "period_end",
+                    "normalization_contract",
+                    "edition_key",
+                ),
+                name="meteredition_natural_key_uniq",
+            ),
+        )
+        indexes = (
+            models.Index(
+                fields=(
+                    "provider",
+                    "product",
+                    "market_zone",
+                    "provider_identifier",
+                    "period_start",
+                    "period_end",
+                ),
+                name="meteredition_period_idx",
+            ),
+        )
+
+
+QUARANTINE = (MeterReceiptOutcome.CONFLICT, MeterReceiptOutcome.DESTRUCTIVE)
+
+
+class MeterReceipt(models.Model):
+    request = models.OneToOneField(MeterRequest, on_delete=models.PROTECT, related_name="receipt")
+    outcome = models.CharField(max_length=32, choices=MeterReceiptOutcome)
+    edition = models.ForeignKey(
+        MeterEdition, on_delete=models.PROTECT, null=True, related_name="receipts"
+    )
+    conflicting_edition = models.ForeignKey(
+        MeterEdition, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    acquired_at = models.DateTimeField()
+    recorded_at = models.DateTimeField()
+    http_status = models.PositiveSmallIntegerField(null=True)
+    call_name = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
+    call_status = models.CharField(max_length=12, blank=True, default="")
+    retryable = models.BooleanField(default=False)
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    retry_after_seconds = models.PositiveBigIntegerField(null=True)
+    pages = models.JSONField(default=list)
+    page_count = models.PositiveIntegerField(default=0)
+    total_bytes = models.PositiveBigIntegerField(default=0)
+    received_item_count = models.PositiveIntegerField(default=0)
+    pages_sha256 = models.CharField(max_length=64, blank=True, default="")
+    supplied_revision = models.CharField(max_length=150, blank=True, default="")
+    candidate_content_sha256 = models.CharField(max_length=64, blank=True, default="")
+    candidate_readings = models.JSONField(null=True)
+    candidate_raw_items = models.JSONField(null=True)
+    quarantine_reason = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        constraints = (
+            choices_check("outcome", MeterReceiptOutcome),
+            choices_check("call_name", MarketCall, blank=True),
+            models.UniqueConstraint(fields=("id", "edition"), name="meterreceipt_id_edition_uniq"),
+            models.CheckConstraint(
+                condition=Q(call_status__regex=CALL_STATUS_PATTERN)
+                & (Q(call_status="", call_name="") | (~Q(call_status="") & ~Q(call_name=""))),
+                name="meterreceipt_call_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(outcome=MeterReceiptOutcome.ADMITTED, edition__isnull=False)
+                | (~Q(outcome=MeterReceiptOutcome.ADMITTED) & Q(edition__isnull=True)),
+                name="meterreceipt_edition_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        outcome__in=QUARANTINE,
+                        conflicting_edition__isnull=False,
+                        candidate_readings__isnull=False,
+                        candidate_raw_items__isnull=False,
+                        candidate_content_sha256__regex=SHA256,
+                    )
+                    & ~Q(quarantine_reason="")
+                )
+                | (
+                    ~Q(outcome__in=QUARANTINE)
+                    & Q(
+                        conflicting_edition__isnull=True,
+                        candidate_readings__isnull=True,
+                        candidate_raw_items__isnull=True,
+                        candidate_content_sha256="",
+                        quarantine_reason="",
+                    )
+                ),
+                name="meterreceipt_candidate_chk",
+            ),
+        )
+
+
+class MeterPublication(models.Model):
+    edition = models.OneToOneField(
+        MeterEdition, on_delete=models.PROTECT, related_name="publication"
+    )
+    receipt = models.ForeignKey(MeterReceipt, on_delete=models.PROTECT)
+    available_at = models.DateTimeField()
+
+
+class MeterWithdrawal(models.Model):
+    edition = models.ForeignKey(MeterEdition, on_delete=models.PROTECT, related_name="withdrawals")
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    notice_reference = models.CharField(max_length=256)
+    notice_sha256 = models.CharField(max_length=64)
+    reason = models.CharField(max_length=512)
+    effective_at = models.DateTimeField()
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+
+    @classmethod
+    def by_publication(
+        cls, publications: Iterable[int], cutoff: datetime, pinned_ids: list[int] | None = None
+    ) -> dict[int, list[MeterWithdrawal]]:
+        notices = cls.objects.filter(edition__publication__pk__in=publications)
+        notices = (
+            notices.filter(effective_at__lte=cutoff)
+            if pinned_ids is None
+            else notices.filter(pk__in=pinned_ids)
+        )
+        grouped: dict[int, list[MeterWithdrawal]] = {}
+        for notice in notices.select_related("edition__publication").defer(
+            "edition__readings", "edition__raw_items"
+        ):
+            grouped.setdefault(notice.edition.publication.pk, []).append(notice)
+        return grouped
+
+    def overlaps_day(self, day: date) -> bool:
+        zone = ZoneInfo("Europe/Istanbul")
+        return (
+            self.starts_at.astimezone(zone).date()
+            <= day
+            <= (self.ends_at - timedelta(microseconds=1)).astimezone(zone).date()
+        )
+
+    def overlaps(self, start: datetime, end: datetime) -> bool:
+        return self.starts_at < end and self.ends_at > start
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(ends_at__gt=F("starts_at"), notice_sha256__regex=SHA256)
+                & ~Q(reason="")
+                & ~Q(notice_reference=""),
+                name="meterwithdrawal_notice_chk",
+            ),
+            models.UniqueConstraint(
+                fields=("edition", "starts_at", "ends_at", "notice_reference", "notice_sha256"),
+                name="meterwithdrawal_idempotent_uniq",
+            ),
+        )
+        indexes = (
+            models.Index(fields=("edition", "effective_at"), name="meterwithdrawal_ed_eff_idx"),
+        )
+
+
 class EpiasCollectionJob(models.Model):
+    active_meter_request = models.ForeignKey(
+        MeterRequest, null=True, on_delete=models.PROTECT, db_index=False
+    )
     background = models.BooleanField(default=False)
     dispatched_at = models.DateTimeField(null=True)
     connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
@@ -343,11 +687,25 @@ class EpiasCollectionJob(models.Model):
             choices_check("status", EpiasJobStatus),
             choices_check("last_error", EpiasJobError, blank=True),
             lease_check((EpiasJobStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=Q(status=EpiasJobStatus.RUNNING) | Q(active_meter_request__isnull=True),
+                name="epiascollectionjob_active_req_chk",
+            ),
         )
-        indexes = (models.Index(fields=("status", "available_at"), name="%(class)s_due_idx"),)
+        indexes = (
+            models.Index(fields=("status", "available_at"), name="%(class)s_due_idx"),
+            models.Index(
+                fields=("active_meter_request",),
+                condition=Q(active_meter_request__isnull=False),
+                name="epiascollectionjob_req_idx",
+            ),
+        )
 
 
 class EpiasSnapshot(models.Model):
+    meter_publication = models.ForeignKey(
+        MeterPublication, null=True, on_delete=models.PROTECT, db_index=False
+    )
     job = models.ForeignKey(EpiasCollectionJob, on_delete=models.PROTECT)
     attempt = models.PositiveSmallIntegerField()
     connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
@@ -376,6 +734,7 @@ class EpiasSnapshot(models.Model):
             choices_check("source_kind", EpiasSourceKind),
         )
         indexes = (
+            models.Index(fields=("meter_publication",), name="epiassnapshot_pub_idx"),
             models.Index(
                 fields=("connection", "target_date", "available_at"),
                 name="%(class)s_connection_idx",
@@ -430,9 +789,7 @@ class OfficialScheduleJob(models.Model):
             choices_check("last_error", EpiasJobError, blank=True),
             choices_check("last_call", OfficialScheduleCall, blank=True),
             models.CheckConstraint(
-                condition=Q(
-                    last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-                ),
+                condition=Q(last_call_status__regex=CALL_STATUS_PATTERN),
                 name="%(class)s_last_call_status_chk",
             ),
             models.CheckConstraint(

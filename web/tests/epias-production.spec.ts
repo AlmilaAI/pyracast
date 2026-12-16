@@ -1,10 +1,17 @@
-import { serveImport } from "./support/plant-screens";
+import {
+    now,
+    openPlant,
+    serveImport,
+    serveProduction,
+    signIn,
+} from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import {
     accountWith,
+    answer,
     mockApi,
     paged,
     plant,
@@ -1408,6 +1415,124 @@ test("source details keep the cached source with a retry when its refresh fails"
     await expect(connected).toBeVisible();
     await expect(updateFailure).toHaveCount(0);
 });
+
+for (const language of ["en", "tr"] as const) {
+    for (const viewer of [false, true]) {
+        const role = viewer ? "viewer" : "administrator";
+        test(`production source clears a failed update after recovery for the ${role} in ${language}`, async ({
+            page,
+        }) => {
+            const turkish = language === "tr";
+            await page.clock.setFixedTime(now);
+            await signIn(page, { language, role: viewer ? "viewer" : "admin" });
+            await serveProduction(page, [
+                {
+                    can_edit: !viewer,
+                    edit_unavailable_reason: viewer
+                        ? "workspace_readonly"
+                        : null,
+                    can_propose: viewer,
+                },
+            ]);
+            const details = page.locator(".production-source");
+            const failure = details.getByText(
+                turkish
+                    ? "Üretim verileri güncellenemedi."
+                    : "Production readings couldn't be updated.",
+                { exact: true },
+            );
+            const connected = details.getByText(
+                turkish ? "Bağlı" : "Connected",
+                { exact: true },
+            );
+            const openHistory = () =>
+                openPlant(page, turkish ? "Üretim" : "Production");
+            const { promise: pending, resolve: release } =
+                Promise.withResolvers<void>();
+            const source = answer("ProductionSourceOutput", {
+                connected: false,
+                update_failed: false,
+            });
+            await page.route("**/production-source/", async (route) => {
+                await pending;
+                await route.fulfill({ json: source });
+            });
+            await openHistory();
+            const loading = details.getByRole("status");
+            const disconnected = details.getByText(
+                turkish ? "Bağlı değil" : "Not connected",
+                { exact: true },
+            );
+            const history = page.getByRole("table", {
+                name: turkish
+                    ? "Gerçekleşen üretim değerleri"
+                    : "Actual production values",
+            });
+            async function expectFits(status: typeof loading) {
+                for (const width of [390, 1280]) {
+                    await page.setViewportSize({ width, height: 844 });
+                    await expect(status).toBeVisible();
+                    await expect(history).toContainText(
+                        turkish ? "1 Girilen" : "1 Entered",
+                    );
+                    expect(
+                        await page.evaluate(
+                            () => document.documentElement.scrollWidth,
+                        ),
+                    ).toBeLessThanOrEqual(width);
+                }
+            }
+            await expect(loading).toHaveText(
+                turkish ? "Kaynak yükleniyor…" : "Loading source…",
+            );
+            await expectFits(loading);
+            release();
+            await expectFits(disconnected);
+            await expect(failure).toHaveCount(0);
+            await expect(history).toBeVisible();
+            await expect(
+                page.getByText(
+                    turkish ? /Bu gündeki hiçbir değer/ : /Nothing on this day/,
+                ),
+            ).toHaveCount(0);
+            await history
+                .getByRole("button", {
+                    name: turkish
+                        ? /^08:00.+aralığını düzenle$/
+                        : /^Edit 08:00/,
+                })
+                .click();
+            const save = turkish ? "Kaydet" : "Save";
+            const propose = turkish
+                ? "Değişiklik talebine ekle"
+                : "Add to change request";
+            await expect(
+                history.getByRole("button", {
+                    name: viewer ? propose : save,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(
+                history.getByRole("button", {
+                    name: viewer ? save : propose,
+                    exact: true,
+                }),
+            ).toHaveCount(0);
+            source.connected = true;
+            for (const failed of [false, true, false]) {
+                source.update_failed = failed;
+                await openHistory();
+                await expect(connected).toBeVisible();
+                if (failed) await expect(failure).toBeVisible();
+                else await expect(failure).toHaveCount(0);
+                await expectFits(failed ? failure : connected);
+                await expect(details).not.toContainText(
+                    /EPİAŞ|epias|edition|publication/i,
+                );
+            }
+        });
+    }
+}
 
 test("Turkish source details distinguish a failed daily update from a disconnected meter", async ({
     page,

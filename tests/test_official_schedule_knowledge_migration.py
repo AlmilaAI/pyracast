@@ -28,7 +28,7 @@ KNOWLEDGE = ("metering", "0019_official_schedule_knowledge")
 def test_migration_preserves_identities_and_withholds_uncertain_history_and_multi_unit_totals(
     plan_link_world: PlanLinkWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert KNOWLEDGE in leaf_nodes()
+    assert ("metering", "0020_meter_editions") in leaf_nodes()
     from pyracast.metering.models import ScheduleKnowledge, ScheduleReceipt
     from tests.support.official_schedule import legacy_schedule_sites
 
@@ -79,6 +79,7 @@ def test_migration_preserves_identities_and_withholds_uncertain_history_and_mult
             == []
         )
         assert official_schedule_hours(revised, *bounds, known_by=connected)[0].matches_meter
+        forward()
         assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
         assert not Plant.objects.filter(pk=lab.pk).exists()
         assert official_schedule_hours(world.plant, *bounds) == supported

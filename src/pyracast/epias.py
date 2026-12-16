@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import time
@@ -5,9 +6,9 @@ from abc import abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from hashlib import sha256
 from math import isfinite
@@ -70,6 +71,7 @@ class EpiasError(Exception):
         self.call = call
         self.transport = transport
         self.received = received
+        self.pages: tuple[EpiasPageEvidence, ...] = ()
 
 
 RESPONSE_CHANGED_CODES = frozenset(
@@ -198,12 +200,33 @@ def matching_plants(plants: tuple[EpiasPlant, ...], eic: str | None) -> tuple[Ep
     return tuple(plant for plant in plants if plant.eic == eic)
 
 
+def canonical_decimal(value: Decimal) -> str:
+    if not value:
+        return "0"
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+@dataclass(frozen=True)
+class EpiasPageEvidence:
+    number: int
+    size: int
+    item_count: int
+    reported_total: int | None
+    http_status: int
+    body_bytes: int
+    body_sha256: str
+
+
 @dataclass(frozen=True)
 class EpiasReading:
     timestamp: datetime
     hour: str
     total: Decimal | None
     sun: Decimal | None
+    total_present: bool = True
+    sun_present: bool = False
+    echoed_identifier: int | None = None
 
     @property
     def period_start(self) -> datetime:
@@ -224,6 +247,8 @@ class EpiasDay:
     endpoint: str = f"{BASE_URL}/realtime-generation"
     source_kind: SourceKind = "realtime_generation"
     end_day: date | None = None
+    pages: tuple[EpiasPageEvidence, ...] = ()
+    supplied_revision: str = ""
 
 
 @dataclass(frozen=True)
@@ -283,25 +308,38 @@ def kgup_day_bounds(target_date: date) -> tuple[datetime, datetime]:
     )
 
 
-_request_guard: ContextVar[Callable[[], None] | None] = ContextVar(
-    "epias_request_guard", default=None
-)
+@dataclass(frozen=True)
+class SendEvent:
+    call: EpiasCall
+    page_number: int | None = None
+    page_size: int | None = None
+
+
+@dataclass(frozen=True)
+class RequestGuard:
+    check: Callable[[], None]
+    on_send: Callable[[SendEvent], None] | None
+
+
+_request_guard: ContextVar[RequestGuard | None] = ContextVar("epias_request_guard", default=None)
 
 
 @contextmanager
-def guard_requests(check: Callable[[], None]) -> Iterator[None]:
-    handle = _request_guard.set(check)
-    try:
+def guard_requests(
+    check: Callable[[], None], on_send: Callable[[SendEvent], None] | None = None
+) -> Iterator[None]:
+    with _request_guard.set(RequestGuard(check, on_send)):
         yield
-    finally:
-        _request_guard.reset(handle)
 
 
-def _before(deadline: float | None) -> None:
-    if check := _request_guard.get():
-        check()
+def _before(deadline: float | None, *, send: SendEvent | None = None) -> None:
+    guard = _request_guard.get()
+    if guard:
+        guard.check()
     if deadline is not None and time.monotonic() >= deadline:
         raise EpiasError("epias_deadline_exceeded")
+    if guard and guard.on_send and send:
+        guard.on_send(send)
 
 
 def _has_secret(value: object, secrets: tuple[str, ...]) -> bool:
@@ -348,8 +386,9 @@ def _energy(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
         raise EpiasError("invalid_epias_energy")
     result = Decimal(str(value))
-    # Readers decode stored totals with float(), so a total must stay finite there too.
-    if not isfinite(float(result)) or result < 0:
+    # Readers decode stored totals with float(). Underflow would turn production into zero.
+    numeric = float(result)
+    if not isfinite(numeric) or result < 0 or (result != 0 and numeric == 0):
         raise EpiasError("invalid_epias_energy")
     return result
 
@@ -387,6 +426,9 @@ def _reading(
         start.strftime("%H:%M"),
         _energy(row.get("total")),
         _energy(row.get("sun")),
+        "total" in row,
+        "sun" in row,
+        plant.id if identity_key in row else None,
     )
 
 
@@ -509,6 +551,11 @@ def _kgup_day(
     )
 
 
+def _wire_decimal(value: Decimal) -> float | str:
+    numeric = float(value)
+    return numeric if Decimal(str(numeric)) == value else str(value)
+
+
 def _meter_rows(
     pages: Iterable[list[object]],
     plant: EpiasPlant,
@@ -626,7 +673,7 @@ class EpiasClient:
                 raise EpiasCredentialsError(CREDENTIALS_REJECTED, call=EpiasCall.SIGN_IN)
             if self._ticket and time.monotonic() < self._ticket_expires:
                 return self._ticket
-            _before(deadline)
+            _before(deadline, send=SendEvent(EpiasCall.SIGN_IN))
             answer = self._request(
                 "POST",
                 AUTH_URL,
@@ -652,11 +699,15 @@ class EpiasClient:
         *,
         call: EpiasCall,
         pms: bool = False,
+        evidence: list[EpiasPageEvidence] | None = None,
     ) -> dict[str, object]:
         """``deadline`` is a ``time.monotonic()`` value after which no request is sent."""
         _before(deadline)
         ticket = self._tgt(deadline)
-        _before(deadline)
+        page = body.get("page") if body else None
+        number = page.get("number") if isinstance(page, dict) else None
+        size = page.get("size") if isinstance(page, dict) else None
+        _before(deadline, send=SendEvent(call, number, size))
         answer = self._request(
             "GET" if body is None else "POST",
             f"{PMS_URL if pms else BASE_URL}/{endpoint}",
@@ -664,14 +715,37 @@ class EpiasClient:
             headers={"TGT": ticket, "Accept": "application/json"},
             body=body,
         )
+        if evidence is not None:
+            evidence.append(
+                EpiasPageEvidence(
+                    _integer(number),
+                    _integer(size),
+                    0,
+                    None,
+                    200,
+                    len(answer),
+                    hashlib.sha256(answer).hexdigest(),
+                )
+            )
         try:
-            payload: object = json.loads(answer)
-        except ValueError, UnicodeDecodeError:
+            payload: object = json.loads(
+                answer, parse_float=Decimal if evidence is not None else float
+            )
+        except ValueError, UnicodeDecodeError, InvalidOperation:
             raise EpiasError("invalid_epias_json", call=call) from None
         if _has_secret(payload, (self._username, self._password, ticket)):
             raise EpiasError("unsafe_epias_response", call=call)
         if self._observer is not None:
             self._observer.answered(call, payload)
+        if evidence is not None and isinstance(payload, dict):
+            items = payload.get("items")
+            meta = payload.get("page")
+            total = meta.get("total") if isinstance(meta, dict) else None
+            evidence[-1] = replace(
+                evidence[-1],
+                item_count=len(items) if isinstance(items, list) else 0,
+                reported_total=total if type(total) is int else None,
+            )
         with _answer(call):
             return _object(payload)
 
@@ -894,19 +968,27 @@ class EpiasClient:
             "endDate": (stop - timedelta(hours=1)).isoformat(),
             "powerplantId" if settlement else "powerPlantId": plant.id,
         }
+        evidence: list[EpiasPageEvidence] = []
         pages = self._meter_pages(
-            endpoint, query, EpiasCall(source_kind), _hours_between(start, stop), deadline
+            endpoint, query, EpiasCall(source_kind), _hours_between(start, stop), deadline, evidence
         )
-        readings, safe_rows = _meter_rows(pages, plant, day, end_day, source_kind)
+        try:
+            readings, safe_rows = _meter_rows(pages, plant, day, end_day, source_kind)
+        except EpiasError as exc:
+            exc.pages = tuple(evidence)
+            raise
         return EpiasDay(
             plant,
             day,
             readings,
             datetime.now(UTC),
-            json.dumps({"items": safe_rows}, ensure_ascii=False, allow_nan=False),
+            json.dumps(
+                {"items": safe_rows}, ensure_ascii=False, allow_nan=False, default=_wire_decimal
+            ),
             endpoint=f"{BASE_URL}/{endpoint}",
             source_kind=source_kind,
             end_day=end_day if settlement else None,
+            pages=tuple(evidence),
         )
 
     def _meter_pages(
@@ -916,6 +998,7 @@ class EpiasClient:
         call: EpiasCall,
         expected_hours: int,
         deadline: float | None,
+        evidence: list[EpiasPageEvidence],
     ) -> Iterator[list[object]]:
         settlement = call == EpiasCall.SETTLEMENT_INJECTION
         seen = 0
@@ -927,6 +1010,7 @@ class EpiasClient:
                 {**query, "page": {"number": number, "size": self._page_size}},
                 deadline,
                 call=call,
+                evidence=evidence,
             )
             items = payload.get("items")
             with _answer(call):

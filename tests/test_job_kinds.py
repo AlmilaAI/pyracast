@@ -146,6 +146,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
     }
 
 
+@pytest.mark.django_db(transaction=True)
 def test_kgup_dispatch_failure_preserves_production_publications(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -169,6 +170,7 @@ def test_kgup_dispatch_failure_preserves_production_publications(
     discovery.assert_called_once_with(NOW)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_an_unexpected_market_scheduler_failure_allows_busy_phases_to_finish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

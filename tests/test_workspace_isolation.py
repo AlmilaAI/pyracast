@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import cache
@@ -46,7 +46,13 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
+    EpiasCollectionJob,
     EpiasConnection,
+    EpiasSnapshot,
+    MeterEdition,
+    MeterReceipt,
+    MeterSend,
+    MeterWithdrawal,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -55,6 +61,7 @@ from pyracast.metering.models import (
     PlantCodeProposal,
 )
 from pyracast.metering.official_schedules import production_plant_code
+from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import (
@@ -69,6 +76,7 @@ from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
 from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.measurements import meter_hours_by_source
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
@@ -81,10 +89,11 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import purge_expired, trash_region
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
-from tests.support.meter_periods import CODE, OTHER_CODE, attach, release
-from tests.support.metering import FixtureClient
+from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
+from tests.support.metering import FixtureClient, run_admitted_epias_job
+from tests.support.metering_settlement import month_data
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
@@ -1219,7 +1228,9 @@ def _run_history(
     admin, operator = verified_admin()
     start = clock.now
     extended = history == "established"
-    for index in (*range(15), 35, 55, 65, 75, 76, 77, 2880):
+    # Finish the replacement before issuance so both histories pin the same committed attempts.
+    replacement = (54,) if publications is not None else ()
+    for index in (*range(15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
         clock.advance(start + timedelta(minutes=index) - clock.now)
         if index in (0, 2, 3, 6):
             _creation_step(index)
@@ -1275,11 +1286,31 @@ def _run_history(
         if index == 2880 and archive_plan:
             age = timedelta(hours=1, minutes=17)
             _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
-        if publications is not None and index in (6, 8, 35, 55):
+        if publications is not None and index in (6, 8, 35, 54):
             from tests.support.workspace_isolation import collect_meter_editions
 
             collect_meter_editions(publications, index, a, b if history == "connected" else None)
         drain(clock)
+        if index == 35:
+            edition = MeterEdition.objects.get(
+                product="settlement_injection",
+                provider_identifier=701 if publications is not None else 71,
+                wire_start_day=FIRST_DAY.replace(day=1),
+            )
+            assert edition.period_complete
+            assert len(edition.readings) == 744
+            assert edition.receipts.filter(page_count=8, received_item_count=744).exists()
+            withdrawn_hour = edition.period_start + timedelta(days=10, hours=12)
+            withdraw_meter_edition(
+                operator.pk,
+                edition_id=edition.pk,
+                expected_content_sha256=edition.content_sha256,
+                starts_at=withdrawn_hour,
+                ends_at=withdrawn_hour + timedelta(hours=1),
+                notice_reference="Recalled hour",
+                notice_sha256="d" * 64,
+                reason="Provider correction",
+            )
         assert not OfficialScheduleJob.objects.exists()
         if publications is not None and index == 55:
             assert _issued_manifest(a.plant, clock)["meter_snapshot_ids"]
@@ -1365,7 +1396,25 @@ def _histories(
             assert {table for table, _ in after.keys() - observations.keys()} == {
                 "hosted_weather_weatherfeed",
                 "hosted_weather_weatherpointspend",
+                "metering_meterrequest",
+                "metering_metersend",
+                "metering_meterreceipt",
+                "metering_meteredition",
+                "metering_meterpublication",
+                "metering_meterwithdrawal",
             }
+            assert MeterWithdrawal.objects.count() == 1
+            assert MeterSend.objects.filter(call_kind="settlement_injection").count() == sum(
+                item.endpoint == "injection-quantity" for _, item in market.calls
+            )
+            assert (
+                MeterReceipt.objects.filter(outcome="admitted").count()
+                >= MeterEdition.objects.count()
+            )
+            assert EpiasSnapshot.objects.filter(
+                connection__plant=a.plant,
+                meter_publication__edition__product="settlement_injection",
+            ).exists()
             assert not weather_calls
             transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
             calls = list(market.calls)
@@ -2178,6 +2227,75 @@ def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> No
     assert report.text("West (#1) · Plant (#27)") == "West (#1) · Plant (#1)"
 
 
+@pytest.mark.parametrize("arrival", [(7, 8), (8, 7)])
+@pytest.mark.parametrize("purge", [(7, 8), (8, 7)])
+def test_meter_archive_survives_both_purge_orders_without_granting_a_new_plant_access(
+    monkeypatch: pytest.MonkeyPatch,
+    arrival: tuple[int, int],
+    purge: tuple[int, int],
+) -> None:
+    month = date(2026, 10, 1)
+    end = date(2026, 10, 31)
+
+    def enter(identifier: int, label: str, *, days: int = 0) -> tuple[System, Plant]:
+        system, plant = make_plant(monkeypatch, label=label)
+        meter = Meter(identifier, identifier, CODE if identifier == 7 else OTHER_CODE)
+        at = NOW + timedelta(days=days)
+        monkeypatch.setattr(timezone, "now", lambda: at)
+        link = attach(monkeypatch, plant, system.admin, at, meter)
+        job = EpiasCollectionJob.objects.get(
+            connection=link, target_date=month, source_kind="settlement_injection"
+        )
+        assert not EpiasSnapshot.objects.filter(connection=link).exists()
+        assert run_admitted_epias_job(
+            job.pk,
+            now=at,
+            fetch=lambda identity, start: replace(
+                month_data(identity, start, end), collected_at=at
+            ),
+        )
+        assert EpiasSnapshot.objects.filter(job=job).count() == 31
+        return system, plant
+
+    plants = {key: enter(key, f"initial-{key}") for key in arrival}
+    edition = MeterEdition.objects.get(provider_identifier=7)
+    start, stop = edition.period_start, edition.period_end
+    cutoff = NOW + timedelta(hours=1)
+    first, other = plants[7][1], plants[8][1]
+    cold = dict(meter_hours_by_source(first, start, stop, cutoff).settlement)
+    assert len(cold) == 744
+    assert meter_hours_by_source(other, start, stop, cutoff).settlement == cold
+    withdraw_meter_edition(
+        plants[7][0].admin.pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=start,
+        ends_at=start + timedelta(hours=1),
+        notice_reference="correction",
+        notice_sha256="c" * 64,
+        reason="First reading revoked",
+        now=cutoff,
+    )
+    assert meter_hours_by_source(other, start, stop, cutoff).settlement == cold
+    withdrawn = cold.pop(start)
+    assert withdrawn == 1.5
+    assert meter_hours_by_source(first, start, stop, cutoff).settlement == cold
+    before = observation_digests()
+    for key in purge:
+        system, plant = plants[key]
+        trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+        assert observation_digests() == before
+    assert not EpiasSnapshot.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+    _, later = enter(7, "returning", days=32)
+    assert MeterSend.objects.count() == 3
+    assert MeterEdition.objects.count() == 2
+    assert edition.receipts.count() == 2
+    assert meter_hours_by_source(later, start, stop, cutoff + timedelta(days=32)).settlement == cold
+    assert before.items() <= observation_digests().items()
+
+
 def test_meter_replacements_and_neighbor_corrections_leave_private_results_unchanged(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
 ) -> None:
@@ -2219,14 +2337,21 @@ def _plan_twin(order: str, *, purge: bool = False) -> dict[str, Any]:
         held_weather()
         held = observation_digests()
         a, operator, _, _ = _run_history("alone", clock, archive_plan=False)
-        weather = observation_digests()
+        weather = {
+            key: value
+            for key, value in observation_digests().items()
+            if key[0].startswith("hosted_weather_")
+        }
         assert {key: weather[key] for key in held} == held
         assert sorted(table for table, _ in weather.keys() - held.keys()) == [
             "hosted_weather_weatherfeed",
             "hosted_weather_weatherpointspend",
         ]
         decisions = exercise_plan_decisions(a, operator, market, order, purge=purge)
-        assert observation_digests() == weather
+        retained = observation_digests()
+        assert {
+            key: value for key, value in retained.items() if key[0].startswith("hosted_weather_")
+        } == weather
         canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
         for table in (

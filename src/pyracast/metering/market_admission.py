@@ -15,7 +15,7 @@ from pyracast.background.deadlines import (
     LAST_REQUEST_START,
 )
 from pyracast.background.failures import BACK_OFF
-from pyracast.epias import EpiasCredentialsError, EpiasError, guard_requests
+from pyracast.epias import EpiasCredentialsError, EpiasError, SendEvent, guard_requests
 from pyracast.metering.market_priority import (
     CONSOLE,
     DISCOVERY,
@@ -208,14 +208,20 @@ def owns_permit(token: UUID, now: datetime, *, lock: bool = False) -> bool:
 
 
 @contextmanager
-def request_scope(token: UUID, clock: Clock, current: Callable[[], bool]) -> Iterator[None]:
+def request_scope(
+    token: UUID,
+    clock: Clock,
+    current: Callable[[], bool],
+    *,
+    on_send: Callable[[SendEvent], None] | None = None,
+) -> Iterator[None]:
     def check() -> None:
         if not owns_permit(token, clock.now()) or not current():
             raise EpiasError("market_request_cancelled", retryable=False)
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             raise EpiasError("epias_deadline_exceeded")
 
-    with guard_requests(check):
+    with guard_requests(check, on_send):
         check()
         yield
 

@@ -1696,6 +1696,7 @@ erDiagram
         timestamp_with_time_zone dispatched_at "nullable"
         boolean background
         timestamp_with_time_zone attempt_ended_at "nullable"
+        bigint active_meter_request_id FK "nullable; references metering_meterrequest.id"
     }
     metering_epiasconnection {
         bigint id PK
@@ -1742,6 +1743,7 @@ erDiagram
         bigint connection_id FK "references metering_epiasconnection.id"
         bigint job_id FK "references metering_epiascollectionjob.id"
         date target_date
+        bigint meter_publication_id FK "nullable; references metering_meterpublication.id"
     }
     metering_marketaccount {
         bigint id PK
@@ -1753,6 +1755,98 @@ erDiagram
         timestamp_with_time_zone provider_pause_until "nullable"
         varchar_20 last_call
         varchar_12 last_call_status
+    }
+    metering_meteredition {
+        bigint id PK
+        varchar_16 provider
+        varchar_30 product
+        varchar_64 market_zone
+        bigint provider_identifier
+        date wire_start_day
+        date wire_end_day
+        timestamp_with_time_zone period_start
+        timestamp_with_time_zone period_end
+        varchar_40 normalization_contract
+        varchar_160 edition_key
+        varchar_150 supplied_revision
+        varchar_64 content_sha256
+        varchar_8 energy_unit
+        jsonb readings
+        jsonb raw_items
+        integer expected_hours
+        integer reported_hours
+        boolean period_complete
+        jsonb day_completeness
+        timestamp_with_time_zone first_acquired_at
+    }
+    metering_meterpublication {
+        bigint id PK
+        timestamp_with_time_zone available_at
+        bigint edition_id FK, UK "references metering_meteredition.id"
+        bigint receipt_id FK "references metering_meterreceipt.id"
+    }
+    metering_meterreceipt {
+        bigint id PK
+        varchar_32 outcome
+        timestamp_with_time_zone acquired_at
+        timestamp_with_time_zone recorded_at
+        smallint http_status "nullable"
+        varchar_20 call_name
+        varchar_12 call_status
+        boolean retryable
+        varchar_64 error_code
+        bigint retry_after_seconds "nullable"
+        jsonb pages
+        integer page_count
+        bigint total_bytes
+        integer received_item_count
+        varchar_64 pages_sha256
+        varchar_150 supplied_revision
+        varchar_64 candidate_content_sha256
+        jsonb candidate_readings "nullable"
+        jsonb candidate_raw_items "nullable"
+        varchar_64 quarantine_reason
+        bigint conflicting_edition_id FK "nullable; references metering_meteredition.id"
+        bigint edition_id FK "nullable; references metering_meteredition.id"
+        bigint request_id FK, UK "references metering_meterrequest.id"
+    }
+    metering_meterrequest {
+        bigint id PK
+        varchar_16 provider
+        varchar_30 product
+        varchar_64 market_zone
+        bigint provider_identifier
+        date wire_start_day
+        date wire_end_day
+        timestamp_with_time_zone period_start
+        timestamp_with_time_zone period_end
+        varchar_40 normalization_contract
+        uuid request_uuid UK
+        varchar_200 endpoint
+        varchar_100 eic
+        timestamp_with_time_zone directory_matched_at "nullable"
+        varchar_160 directory_edition_ref
+        timestamp_with_time_zone requested_at
+    }
+    metering_metersend {
+        bigint id PK
+        integer sequence
+        varchar_30 call_kind
+        integer page_number "nullable"
+        integer page_size "nullable"
+        timestamp_with_time_zone started_at
+        bigint request_id FK "references metering_meterrequest.id"
+    }
+    metering_meterwithdrawal {
+        bigint id PK
+        timestamp_with_time_zone starts_at
+        timestamp_with_time_zone ends_at
+        varchar_256 notice_reference
+        varchar_64 notice_sha256
+        varchar_512 reason
+        timestamp_with_time_zone effective_at
+        bigint edition_id FK "references metering_meteredition.id"
+        integer recorded_by_id FK "references auth_user.id"
     }
     metering_officialschedulebasis {
         bigint id PK
@@ -1915,6 +2009,7 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
     plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
+    metering_meterrequest |o--o{ metering_epiascollectionjob : "active_meter_request_id"
     auth_user |o--o{ metering_epiasconnection : "connected_by_id"
     plants_plant ||--o| metering_epiasconnection : "plant_id"
     auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
@@ -1922,6 +2017,15 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
     metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    metering_meterpublication |o--o{ metering_epiassnapshot : "meter_publication_id"
+    metering_meteredition ||--o| metering_meterpublication : "edition_id"
+    metering_meterreceipt ||--o{ metering_meterpublication : "receipt_id"
+    metering_meteredition |o--o{ metering_meterreceipt : "conflicting_edition_id"
+    metering_meteredition |o--o{ metering_meterreceipt : "edition_id"
+    metering_meterrequest ||--o| metering_meterreceipt : "request_id"
+    metering_meterrequest ||--o{ metering_metersend : "request_id"
+    metering_meteredition ||--o{ metering_meterwithdrawal : "edition_id"
+    auth_user ||--o{ metering_meterwithdrawal : "recorded_by_id"
     metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
     auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
     metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
@@ -1968,6 +2072,7 @@ erDiagram
 
 #### `metering_epiascollectionjob`
 
+- `epiascollectionjob_active_req_chk`: `CHECK (("status" = 'running' OR "active_meter_request_id" IS NULL))`
 - `epiascollectionjob_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `epiascollectionjob_connection_plant_fk`: `FOREIGN KEY (connection_id, plant_id) REFERENCES metering_epiasconnection (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `epiascollectionjob_connection_revision_chk`: `CHECK ("connection_revision" >= 1)`
@@ -1979,6 +2084,7 @@ erDiagram
 - `epiascollectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data', 'epias_response_changed'))`
 - `epiascollectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `epiascollectionjob_period_end_day_chk`: `CHECK (("period_end_day" IS NULL OR "period_end_day" >= ("target_date")))`
+- `epiascollectionjob_req_idx`: `INDEX ("active_meter_request_id") WHERE "active_meter_request_id" IS NOT NULL`
 - `epiascollectionjob_slot_uniq`: `UNIQUE ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for")`
 - `epiascollectionjob_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
 - `epiascollectionjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
@@ -2019,6 +2125,7 @@ erDiagram
 - `epiassnapshot_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_epiassnapshot_update()`
 - `epiassnapshot_job_attempt_target_date_uniq`: `UNIQUE ("job_id", "attempt", "target_date")`
 - `epiassnapshot_job_connection_configuration_fk`: `FOREIGN KEY (job_id, connection_id, configuration_id) REFERENCES metering_epiascollectionjob (id, connection_id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
+- `epiassnapshot_pub_idx`: `INDEX ("meter_publication_id")`
 - `epiassnapshot_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempt" >= 0)`
 
@@ -2030,6 +2137,67 @@ erDiagram
 - `marketaccount_paired_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
 - `marketaccount_singleton_chk`: `CHECK ("id" = 1)`
 - column check (name generated by PostgreSQL): `CHECK ("work_id" >= 0)`
+
+#### `metering_meteredition`
+
+- `meteredition_coverage_chk`: `CHECK (("expected_hours" > 0 AND "reported_hours" <= ("expected_hours") AND (NOT "period_complete" OR "reported_hours" = ("expected_hours"))))`
+- `meteredition_energy_unit_chk`: `CHECK ("energy_unit" IN ('MWh'))`
+- `meteredition_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_meteredition_change()`
+- `meteredition_key_chk`: `CHECK (("content_sha256"::text ~ '^[0-9a-f]{64}$' AND (("edition_key" = (COALESCE('content:', '') || COALESCE("content_sha256", '')) AND "supplied_revision" = '') OR (NOT ("supplied_revision" = '') AND "edition_key" = (COALESCE('supplied:', '') || COALESCE("supplied_revision", ''))))))`
+- `meteredition_natural_key_uniq`: `UNIQUE ("provider", "product", "market_zone", "provider_identifier", "period_start", "period_end", "normalization_contract", "edition_key")`
+- `meteredition_period_chk`: `CHECK (("period_end" > ("period_start") AND "provider_identifier" > 0 AND "wire_end_day" >= ("wire_start_day") AND NOT ("market_zone" = '') AND NOT ("normalization_contract" = '') AND ("product" = 'settlement_injection' OR "wire_end_day" = ("wire_start_day"))))`
+- `meteredition_period_idx`: `INDEX ("provider", "product", "market_zone", "provider_identifier", "period_start", "period_end")`
+- `meteredition_product_chk`: `CHECK ("product" IN ('realtime_generation', 'settlement_injection'))`
+- `meteredition_provider_chk`: `CHECK ("provider" IN ('epias'))`
+- column check (name generated by PostgreSQL): `CHECK ("expected_hours" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("reported_hours" >= 0)`
+
+#### `metering_meterpublication`
+
+- `meterpublication_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_meterpublication_change()`
+- `meterpublication_receipt_edition_fk`: `FOREIGN KEY (receipt_id, edition_id) REFERENCES metering_meterreceipt (id, edition_id) DEFERRABLE INITIALLY DEFERRED`
+
+#### `metering_meterreceipt`
+
+- `meterreceipt_call_chk`: `CHECK (("call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$' AND (("call_name" = '' AND "call_status" = '') OR (NOT ("call_status" = '') AND NOT ("call_name" = '')))))`
+- `meterreceipt_call_name_chk`: `CHECK ("call_name" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `meterreceipt_candidate_chk`: `CHECK ((("candidate_content_sha256"::text ~ '^[0-9a-f]{64}$' AND "candidate_raw_items" IS NOT NULL AND "candidate_readings" IS NOT NULL AND "conflicting_edition_id" IS NOT NULL AND "outcome" IN ('quarantined_conflict', 'quarantined_destructive') AND NOT ("quarantine_reason" = '')) OR (NOT ("outcome" IN ('quarantined_conflict', 'quarantined_destructive')) AND "candidate_content_sha256" = '' AND "candidate_raw_items" IS NULL AND "candidate_readings" IS NULL AND "conflicting_edition_id" IS NULL AND "quarantine_reason" = '')))`
+- `meterreceipt_edition_chk`: `CHECK ((("edition_id" IS NOT NULL AND "outcome" = 'admitted') OR (NOT ("outcome" = 'admitted') AND "edition_id" IS NULL)))`
+- `meterreceipt_id_edition_uniq`: `UNIQUE ("id", "edition_id")`
+- `meterreceipt_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_meterreceipt_change()`
+- `meterreceipt_outcome_chk`: `CHECK ("outcome" IN ('admitted', 'quarantined_conflict', 'quarantined_destructive', 'invalid_response', 'interrupted', 'rate_limited', 'credentials_failed', 'transport_failed'))`
+- column check (name generated by PostgreSQL): `CHECK ("http_status" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("page_count" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("received_item_count" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("retry_after_seconds" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("total_bytes" >= 0)`
+
+#### `metering_meterrequest`
+
+- `meterrequest_identity_chk`: `CHECK ((NOT ("endpoint" = '') AND (("directory_edition_ref" = '' AND "directory_matched_at" IS NULL AND "eic" = '') OR (NOT ("eic" = '') AND "directory_matched_at" IS NOT NULL))))`
+- `meterrequest_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_meterrequest_change()`
+- `meterrequest_period_chk`: `CHECK (("period_end" > ("period_start") AND "provider_identifier" > 0 AND "wire_end_day" >= ("wire_start_day") AND NOT ("market_zone" = '') AND NOT ("normalization_contract" = '') AND ("product" = 'settlement_injection' OR "wire_end_day" = ("wire_start_day"))))`
+- `meterrequest_product_chk`: `CHECK ("product" IN ('realtime_generation', 'settlement_injection'))`
+- `meterrequest_provider_chk`: `CHECK ("provider" IN ('epias'))`
+
+#### `metering_metersend`
+
+- `metersend_call_kind_chk`: `CHECK ("call_kind" IN ('sign_in', 'realtime_generation', 'settlement_injection'))`
+- `metersend_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_metersend_change()`
+- `metersend_page_chk`: `CHECK (("sequence" > 0 AND (("call_kind" = 'sign_in' AND "page_number" IS NULL AND "page_size" IS NULL) OR (NOT ("call_kind" = 'sign_in') AND "page_number" > 0 AND "page_number" IS NOT NULL AND ("page_size" IS NULL OR "page_size" > 0)))))`
+- `metersend_request_page_uniq`: `UNIQUE INDEX ("request_id", "call_kind", "page_number") WHERE "page_number" IS NOT NULL`
+- `metersend_request_sequence_uniq`: `UNIQUE ("request_id", "sequence")`
+- column check (name generated by PostgreSQL): `CHECK ("page_number" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("page_size" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("sequence" >= 0)`
+
+#### `metering_meterwithdrawal`
+
+- `meterwithdrawal_ed_eff_idx`: `INDEX ("edition_id", "effective_at")`
+- `meterwithdrawal_idempotent_uniq`: `UNIQUE ("edition_id", "starts_at", "ends_at", "notice_reference", "notice_sha256")`
+- `meterwithdrawal_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_meterwithdrawal_change()`
+- `meterwithdrawal_notice_chk`: `CHECK (("ends_at" > ("starts_at") AND "notice_sha256"::text ~ '^[0-9a-f]{64}$' AND NOT ("reason" = '') AND NOT ("notice_reference" = '')))`
+- `meterwithdrawal_period_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_meterwithdrawal_period()`
 
 #### `metering_officialschedulebasis`
 

@@ -2,7 +2,8 @@ import ast
 import inspect
 import json
 from collections.abc import Callable
-from datetime import timedelta
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 from typing import Any
@@ -41,6 +42,12 @@ from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasConnection,
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
+    MeterWithdrawal,
     OfficialScheduleHour,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -525,7 +532,10 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
+METER_OBSERVATIONS = (MeterRequest, MeterSend, MeterReceipt, MeterEdition, MeterPublication)
+
 OBSERVATIONS = (
+    *METER_OBSERVATIONS,
     HostedRun,
     HostedRunRecheck,
     HostedRunEvidence,
@@ -541,10 +551,20 @@ OBSERVATIONS = (
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     private = _dependants() | PURGED | DETACHED
+    from django.contrib.auth.models import User
+
+    assert MeterWithdrawal._meta.label not in private
+    assert {
+        field.name: field.related_model
+        for field in MeterWithdrawal._meta.concrete_fields
+        if field.is_relation
+    } == {"edition": MeterEdition, "recorded_by": User}
     for model in OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
-            if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
+            if model in METER_OBSERVATIONS and field.is_relation:
+                assert field.related_model in METER_OBSERVATIONS
+            elif model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
@@ -554,6 +574,9 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
                 assert field.related_model is WeatherPurchaseAttempt
             else:
                 assert not field.is_relation
+            if model is MeterRequest and field.name == "eic":
+                assert not field.is_relation
+                continue
             assert not set(field.name.split("_")) & {
                 "tenant",
                 "workspace",
@@ -576,8 +599,11 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
 def _market_records(system: System, plant: Plant, label: str, code: str) -> None:
     config = plant.current_configuration
     assert config is not None
-    meter = EpiasConnection.objects.create(
-        plant=plant, provider_plant_id=2, eic=code, name=label, connected_by=system.member
+    meter, _ = EpiasConnection.objects.get_or_create(
+        plant=plant,
+        provider_plant_id=2,
+        eic=code,
+        defaults={"name": label, "connected_by": system.member},
     )
     acquisition((config, meter), raw_payload={"reference": f"{label}-meter-payload"})
     start, _ = local_day_bounds(DAY, config.timezone)
@@ -637,7 +663,11 @@ def _market_answers(client: Client, system: System, plant: Plant) -> tuple[bytes
 def _retained_data() -> str:
     # Django's administration log is operational audit metadata with independent retention.
     keys = frozenset(key for key in database_fingerprint() if key[0] != "django_admin_log")
-    return json.dumps(rows_as_json(keys), ensure_ascii=False)
+    rows = rows_as_json(keys)
+    for row in rows:
+        if row["table"] == "metering_meterrequest" and row["eic"] == CODE:
+            del row["eic"]
+    return json.dumps(rows, ensure_ascii=False)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -692,6 +722,40 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert set(
         ProductionObservation.objects.filter(plant=plant).values_list("starts_at", flat=True)
     ) == {start - hour, start}
+    from pyracast.epias import EpiasDay, EpiasPlant
+    from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    meter = attach(monkeypatch, plant, system.admin, NOW, Meter(2, code=CODE))
+    connected = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
+    assert connected.accepted_version
+    EpiasConnection.objects.filter(pk=meter.pk).update(name="private-meter-806")
+    job = EpiasCollectionJob.objects.get(
+        connection=meter, target_date=date(2026, 11, 8), source_kind="realtime_generation"
+    )
+
+    def answer(identity: EpiasPlant, day: date) -> EpiasDay:
+        data = day_data(identity, day)
+        readings = tuple(replace(row, total=Decimal("87.6543")) for row in data.readings)
+        return replace(
+            data,
+            readings=readings,
+            raw_payload=json.dumps(
+                {
+                    "items": [
+                        {"date": row.timestamp.isoformat(), "hour": row.hour, "total": 87.6543}
+                        for row in readings
+                    ]
+                }
+            ),
+        )
+
+    assert run_admitted_epias_job(job.pk, fetch=answer, now=NOW)
+    assert EpiasSnapshot.objects.get(job=job).complete
+    assert "87.6543" in _retained_data()
+    _market_records(system, plant, "removed", CODE)
+    outgoing_answers = _market_answers(client_for(system.member), system, plant)
     access = Member(system.member)
     trash_region(access, system.tenant.pk, plant.region_id)
     trash.restore_region(access, system.tenant.pk, plant.region_id)
@@ -705,17 +769,17 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         "removed-note-489",
         "removed-message-123",
         "removed-meter-729.csv",
+        "private-meter-806",
+        connected.accepted_version,
         "removed-meter-payload",
         "removed-market-unit",
         "removed-plan-series",
         "removed-company-version",
         "39.001347",
     )
-    _market_records(system, plant, "removed", CODE)
-    outgoing_answers = _market_answers(client_for(system.member), system, plant)
     Region.objects.filter(pk=plant.region_id).update(name=markers[0])
     Plant.objects.filter(pk=plant.pk).update(name=markers[1])
-    PlantCodeProposal.objects.filter(plant=plant).update(
+    PlantCodeProposal.objects.filter(plant=plant, resolution="replaced").update(
         candidates=[{"directory": "realtime", "id": 7, "name": markers[4]}], outcome="ambiguous"
     )
     access = Member(system.member)
@@ -806,6 +870,11 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         for outgoing in mail.outbox:
             assert marker.encode() not in outgoing.message().as_bytes()
             assert marker not in str(outgoing.attachments)
+    assert EpiasCollectionJob.objects.count() == int(keep_neighbor)
+    assert EpiasSnapshot.objects.count() == int(keep_neighbor)
+    assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
+    assert not EpiasSnapshot.objects.filter(connection=meter).exists()
+    assert "87.6543" in stored
     if keep_neighbor:
         assert _market_answers(client, neighbor, remaining) == answers
     for history, comparison, export in [outgoing_answers] + ([answers] if keep_neighbor else []):

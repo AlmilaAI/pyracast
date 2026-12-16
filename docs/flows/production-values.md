@@ -7,21 +7,23 @@ The plants application owns entered values and file imports.
 - Entries belong to a plant, measurement basis and code run. Re-approval within that scope preserves
   edits and readings, including half-hour pairs spanning configurations. Other runs neither count nor
   block edits. Overlaps from other bases appear read-only by basis name and never enter calculations.
-- Current entries mask overlapping provider hours. Same-basis pre-meter entries (`code_run == 0`)
-  apply likewise where the active run lacks a non-reverted entry. Corrections prevail without
+- Current entries mask overlapping provider hours, including same-basis pre-meter entries
+  (`code_run == 0`) where the active run lacks a non-reverted entry. Corrections prevail without
   superseding revisions across runs or bases.
-- Only `net_export` with EPİAŞ enabled uses provider readings, including for training, scores and
-  eligibility. Only the current meter period counts. Settlement (UEVM) outranks real-time.
-  Renumbering the same code hides older readings until backfill but preserves entries.
-- Within each configuration, meter period, product and market day, the latest complete publication
-  available by the cutoff stands until another complete one arrives. With no complete day, use the
-  latest partial answer carrying readings, including zeros. Never combine editions of one product.
-  All attempts stay on record. An outage marks overlapping valid readings as outages.
-- Each original meter reading under a correction shows its interval, value and source. Real-time
-  originals are marked provisional. The API also returns the quality of each reading.
-  Snapshot identifiers, acquisition and availability times, payloads and digests stay private.
-- Production, calibration, outage detection and new forecasts share the v4 observation policy.
-  Forecast and calibration replay keeps the pinned publications and recorded policy, including v2 and v3.
+- Only `net_export` with EPİAŞ enabled uses provider readings for production, training, scores
+  or eligibility. Settlement (UEVM) outranks real-time. Renumbering hides prior meter periods
+  until backfill and preserves entries.
+- Per configuration, current meter period, product and market day, use the latest complete
+  publication available by cutoff, otherwise the latest partial with readings, including zeros.
+  Keep all attempts. Outages mark overlapping valid readings.
+- Never combine editions except for withdrawn hours. From the time a withdrawal is recorded,
+  affected hours use an earlier eligible answer of the same kind, then real-time readings or a gap.
+  Identical rereads cannot restore withdrawn hours. Repair checks each withdrawal once per connection.
+- Corrections show originals' intervals, values, sources and provisional real-time status.
+  The API includes quality. Snapshot IDs, acquisition and availability times, payloads and
+  digests stay private.
+- Production, calibration, outage detection and new forecasts share the v4 observation policy. Forecast and calibration
+  replay keeps pinned publications and recorded policies, including v2 and v3.
 
 ## Entering and correcting values
 

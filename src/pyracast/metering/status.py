@@ -15,6 +15,7 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce, TruncDate
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess, authorize, platform_actor
 from pyracast.epias import TIMEZONE
@@ -28,6 +29,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
     EpiasState,
+    MeterWithdrawal,
     OfficialScheduleJob,
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
@@ -35,7 +37,7 @@ from pyracast.metering.official_schedule_scheduler import eligible_collection_ma
 from pyracast.plants.measurements import effective_connection_snapshots
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
-from pyracast.provider_readings import decode_provider_hour
+from pyracast.provider_readings import decode_provider_hour, decode_provider_reading
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,12 +151,31 @@ def epias_connection_status(connection: EpiasConnection | None) -> EpiasStatus:
     jobs = EpiasCollectionJob.objects.filter(connection=connection)
     snapshots = EpiasSnapshot.objects.filter(_source_identity(connection), connection=connection)
     populated = snapshots.exclude(readings=[])
+    notices = MeterWithdrawal.by_publication(
+        populated.values_list("meter_publication_id", flat=True), timezone.now()
+    )
+    incomplete = set()
+    empty = set()
+    for snapshot in populated.filter(meter_publication_id__in=notices).only(
+        "meter_publication_id", "readings", "target_date"
+    ):
+        excluded = notices[snapshot.meter_publication_id or 0]
+        if any(w.overlaps_day(snapshot.target_date) for w in excluded):
+            incomplete.add(snapshot.pk)
+            if not any(
+                (hour := decode_provider_reading(row))
+                and not any(w.overlaps(hour.start, hour.end) for w in excluded)
+                for row in snapshot.readings
+            ):
+                empty.add(snapshot.pk)
+    populated = populated.exclude(pk__in=empty)
     dates = populated.aggregate(
         first=Min("target_date", filter=Q(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)),
         last=Max("target_date", filter=Q(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)),
         complete_through=Max(
             "target_date",
-            filter=Q(source_kind=EpiasSourceKind.REALTIME_GENERATION, complete=True),
+            filter=Q(source_kind=EpiasSourceKind.REALTIME_GENERATION, complete=True)
+            & ~Q(pk__in=incomplete),
         ),
     )
     latest = populated.order_by("-available_at", "-pk").first()
@@ -201,11 +222,9 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
     snapshots = effective_connection_snapshots(connection, configuration, now)
     zone = ZoneInfo(configuration.timezone)
     days: set[date] = set()
-    for target, readings in snapshots.values_list("target_date", "readings").iterator(
-        chunk_size=100
-    ):
-        for row in readings:
-            reading = decode_provider_hour(row, target, TIMEZONE)
+    for snapshot in snapshots:
+        for row in snapshot.readings:
+            reading = decode_provider_hour(row, snapshot.target_date, TIMEZONE)
             if reading is not None and reading.end <= now:
                 day = reading.start.astimezone(zone).date()
                 if day >= configuration.production_start:

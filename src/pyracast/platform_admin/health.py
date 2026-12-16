@@ -166,8 +166,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "market_response_changed": Presentation(
         gettext_lazy("Market response changed"),
         gettext_lazy(
-            "EPİAŞ answered in a form or with values the collection cannot use, so nothing was "
-            "stored. Run the market response check on the host and update the collection."
+            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
+            "were not updated. Run the market response check on the host and check the "
+            "plant's capacity."
         ),
         METERING,
         "action",
