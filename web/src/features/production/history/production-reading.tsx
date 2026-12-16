@@ -17,6 +17,7 @@ export function ProductionReading({
     time: (value: string) => string;
 }) {
     const t = useTranslations("ProductionHistory");
+    const comparison = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
     const label = useLabel();
@@ -27,6 +28,9 @@ export function ProductionReading({
     const corrected = entered && originals.length > 0;
     const source = productionSource(row);
     const quality = effective?.quality;
+    const settlement = (
+        <abbr title={t("settlement_title")}>{t("settlement")}</abbr>
+    );
     const basisName = (value: Vocabulary["MeasurementBasis"]) =>
         label("MeasurementBasis", value);
     return (
@@ -40,13 +44,7 @@ export function ProductionReading({
                       )}{" "}
                 {effective && (
                     <span className="fine">
-                        {source === "settlement" ? (
-                            <abbr title={t("settlement_title")}>
-                                {t("settlement")}
-                            </abbr>
-                        ) : (
-                            t(source)
-                        )}
+                        {source === "settlement" ? settlement : t(source)}
                     </span>
                 )}
                 {corrected && (
@@ -72,19 +70,26 @@ export function ProductionReading({
                         className="production-original"
                         key={`${original.source_kind}/${original.starts_at}/${original.ends_at}`}
                     >
-                        {t(
-                            originals.length > 1 || !sameInterval(original, row)
-                                ? "provider_original_interval"
-                                : "provider_original",
-                            {
-                                interval: `${time(original.starts_at)}–${time(original.ends_at)}`,
-                                value: format.recordedQuantityScaled(
-                                    original.energy_mwh,
-                                    units.energy,
-                                    units.scale,
-                                ),
-                            },
-                        )}
+                        <span>
+                            {t(
+                                originals.length > 1 ||
+                                    !sameInterval(original, row)
+                                    ? "provider_original_interval"
+                                    : "provider_original",
+                                {
+                                    interval: `${time(original.starts_at)}–${time(original.ends_at)}`,
+                                    value: format.recordedQuantityScaled(
+                                        original.energy_mwh,
+                                        units.energy,
+                                        units.scale,
+                                    ),
+                                },
+                            )}
+                        </span>
+                        {" · "}
+                        {original.provisional
+                            ? `${t("provisional")} · ${comparison("provisional_production")}`
+                            : settlement}
                     </div>
                 ))}
             {other.map((observation) => (
