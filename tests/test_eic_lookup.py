@@ -2358,6 +2358,76 @@ def _p6_matching_form(content: bytes, **wanted: str) -> dict[str, str]:
     return matches[0]
 
 
+@pytest.mark.parametrize(
+    ("held", "send_id"),
+    [(False, True), (True, True), (True, False)],
+    ids=["renumbered", "held-with-id", "held"],
+)
+def test_reconnect_requires_a_choice_between_settlement_matches(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, held: bool, send_id: bool
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace(), "")
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    realtime = REALTIME if held else OTHER_REALTIME
+    directories.realtime = (realtime, WRONG_CODE)
+    directories.settlement = (SETTLEMENT, OTHER_SETTLEMENT)
+    cycle = MeteringCycle()
+    request_directory_refresh(DirectoryScope, NOW)
+    cycle.acquire()
+    cycle.acquire()
+
+    linked = legacy_connection(plant, operator)
+    url = plant_review(plant)
+    if held:
+        disconnect = form_fields(admin.get(url).content, "epias_disconnect")
+        assert admin.post(url, disconnect).status_code == 302
+    recheck = form_fields(admin.get(url).content, "epias_reconnect")
+    if send_id:
+        recheck["epias-settlement_plant_id"] = str(SETTLEMENT.id)
+    assert admin.post(url, recheck).status_code == 302
+    proposal = current_lookup(plant)
+    cycle.check(proposal.pk)
+    assert not EicVerification.objects.filter(lookup=proposal).exists()
+
+    page = admin.get(url).content
+    assert b'value="epias_connect_proposal"' not in page
+    choices = [
+        _p6_matching_form(
+            page,
+            action="epias_connect",
+            **{
+                "epias-provider_plant_id": str(realtime.id),
+                "epias-settlement_plant_id": str(row.id),
+            },
+        )
+        for row in (SETTLEMENT, OTHER_SETTLEMENT)
+    ]
+    if held:
+        for unreviewed in ("", str(WRONG_CODE.id)):
+            invalid = choices[0] | {"epias-settlement_plant_id": unreviewed}
+            assert admin.post(url, invalid).status_code == 400
+        assert not EicVerification.objects.filter(lookup=proposal).exists()
+    assert admin.post(url, choices[1]).status_code == 302
+    cycle.check(proposal.pk)
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.provider_plant_id, linked.settlement_plant_id) == (
+        not held,
+        REALTIME.id,
+        SETTLEMENT.id,
+    )
+    confirm = form_fields(admin.get(url).content, "epias_connect_proposal")
+    assert admin.post(url, confirm).status_code == 302
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.provider_plant_id, linked.settlement_plant_id) == (
+        True,
+        realtime.id,
+        OTHER_SETTLEMENT.id,
+    )
+    assert directories.calls == ["realtime", "settlement"]
+
+
 def test_p6_late_answer_cannot_revive_withdrawn_or_replaced_proposal(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
