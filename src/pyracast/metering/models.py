@@ -31,16 +31,10 @@ from pyracast.metering.official_schedule_models import (
     ScheduleKnowledge as ScheduleKnowledge,
 )
 from pyracast.metering.official_schedule_models import (
-    ScheduleProofKind as ScheduleProofKind,
-)
-from pyracast.metering.official_schedule_models import (
     ScheduleReceipt as ScheduleReceipt,
 )
 from pyracast.metering.official_schedule_models import (
     ScheduleReceiptCompleteness as ScheduleReceiptCompleteness,
-)
-from pyracast.metering.official_schedule_models import (
-    ScheduleReceiptOutcome as ScheduleReceiptOutcome,
 )
 from pyracast.metering.official_schedule_models import (
     ScheduleState as ScheduleState,
