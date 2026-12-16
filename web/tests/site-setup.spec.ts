@@ -866,7 +866,7 @@ test("a plant in the recycle bin at the entered location is offered for restore 
         name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
     });
     await expect(offer).toContainText(
-        "Restore it to keep its settings, production history and forecast history",
+        "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them.",
     );
     await expect(
         offer.getByRole("button", { name: "Restore Old plant" }),
@@ -1987,5 +1987,5 @@ test("registration offers no new plant at an occupied location after a restore r
     await offer.getByRole("button", { name: "Restore Old plant" }).click();
     await expect(offer.getByRole("alert")).toContainText(/another plant/i);
     await expect(offer.getByRole("button")).toHaveCount(0);
-    await expect(offer).not.toContainText("Restore it");
+    await expect(offer).not.toContainText("Restoring a plant");
 });

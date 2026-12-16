@@ -9,11 +9,11 @@ export function cleanLabel(name: string, fallback = "") {
     return (
         name
             .replace(/\p{White_Space}+/gu, " ")
-            .replace(
-                /[\p{Cc}\p{Bidi_Control}\p{Cs}\u2028\u2029\ufffe\uffff]/gu,
-                "",
+            // Python also treats the four information separators as whitespace.
+            .replace(/[\p{Cc}\p{Bidi_Control}\p{Cs}\ufffe\uffff]/gu, (ch) =>
+                ch >= "\u001c" && ch <= "\u001f" ? " " : "",
             )
-            .replace(/\s+/gu, " ")
+            .replace(/ +/g, " ")
             .trim() || fallback
     );
 }

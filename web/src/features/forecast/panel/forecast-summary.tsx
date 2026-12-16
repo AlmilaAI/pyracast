@@ -55,6 +55,7 @@ export function ForecastSummary({
     rows: Interval[];
 }) {
     const t = useTranslations("Forecast");
+    const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const plant = useExportPlant();
     const { manage } = useWorkspaceCapabilities();
@@ -68,7 +69,6 @@ export function ForecastSummary({
                 actions={
                     <div className="button-group">
                         <CsvDownload
-                            label={t("download_csv")}
                             build={() =>
                                 forecastExport(plant, forecast, rows, {
                                     scenario: scenario?.status ?? null,
@@ -81,9 +81,7 @@ export function ForecastSummary({
                 }
             >
                 {forecast.freshness === "stale" && (
-                    <p className="fine">
-                        {t("stale_reason.collection_overdue")}
-                    </p>
+                    <p className="fine">{freshness("stale")}</p>
                 )}
                 {collected && (
                     <p className="fine">
@@ -95,10 +93,7 @@ export function ForecastSummary({
             </ForecastHeading>
             {scenario?.status === "unknown_impact" && (
                 <Notice>
-                    {[
-                        t("outage_impact_is_unknown_for_some_intervals"),
-                        manage && t("enter_capacity_in_the_outage_record"),
-                    ]
+                    {[t("unknownImpact"), manage && t("outageHelp")]
                         .filter(Boolean)
                         .join(" ")}
                 </Notice>

@@ -34,7 +34,7 @@ export function ForecastPanel({
     const config = useTranslations("PlantConfiguration");
     const onboarding = useTranslations("PlantOnboarding");
     const canWrite = useWorkspaceCapabilities().write;
-    const intervalText = useTranslations("ForecastIntervals");
+    const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const [showFullDay, setShowFullDay] = useState(false);
     const day = shownDay(forecast);
@@ -60,7 +60,7 @@ export function ForecastPanel({
                             />
                         ))
                     ) : (
-                        <p>{t("no_forecast_for_this_day_yet")}</p>
+                        <p>{freshness("missing")}</p>
                     )}
                 </ForecastHeading>
                 {afterSummary}
@@ -126,7 +126,7 @@ export function ForecastPanel({
                     names={names}
                     valueLabel={
                         day.kind === "retrospective"
-                            ? intervalText("model_forecast")
+                            ? t("model_forecast")
                             : undefined
                     }
                     label={t("hourly_values")}

@@ -629,7 +629,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         legend: "Left bar: without full outage. Right bar: with full outage.",
         baseColumn: '<th scope="col">Without full outage (MWh)</th>',
         column: '<th scope="col">With full outage (MWh)</th>',
-        heading: "<h1>North field</h1>",
+        heading: "<h1><bdi>North field</bdi></h1>",
         caption: "<caption>Energy per interval</caption>",
     },
     tr: {
@@ -644,7 +644,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
         baseColumn: '<th scope="col">Tam kesinti olmadan (MWh)</th>',
         column: '<th scope="col">Tam kesinti dahil (MWh)</th>',
-        heading: "<h1>North field</h1>",
+        heading: "<h1><bdi>North field</bdi></h1>",
         caption: "<caption>Aralık başına enerji</caption>",
     },
 };
@@ -1230,7 +1230,7 @@ if (workerState === "figures")
                     plantAddress("production", date),
                     copy({ days: [productionDay(date, { rows })] }),
                 );
-                expect(body).toContain("<h1>North field</h1>");
+                expect(body).toContain("<h1><bdi>North field</bdi></h1>");
                 expect(body).toContain("Plant local time · UTC");
                 expect(body).toContain('<p class="mark">Incomplete day</p>');
                 expect(body).toContain(totalText("Day total", "0.75"));
@@ -1445,6 +1445,39 @@ if (workerState === "figures")
         });
 
         test.describe("stored text on a saved page", () => {
+            test("isolates both names and replaces empty labels in the saved language", async () => {
+                for (const [language, name, workspace, heading, company] of [
+                    [
+                        "en",
+                        "North\u001cfield\u202e",
+                        "\u0080",
+                        "North field",
+                        "Workspace",
+                    ],
+                    ["tr", "\u2066\u0001", "=Delta\u202e", "Santral", "=Delta"],
+                ] as const) {
+                    const records = () =>
+                        copy({
+                            holder: holder({ language }),
+                            plants: [plant({ name, workspace })],
+                        });
+                    const detail = await savedPage(plantAddress(), records());
+                    const list = await savedPage(routes.entry(), records());
+                    for (const body of [detail, list]) {
+                        expect(body).toContain(
+                            `<bdi>${company}</bdi> (#3) · #5`,
+                        );
+                        expect(body).not.toContain(name);
+                        expect(body).not.toContain(workspace);
+                    }
+                    expect(detail).toContain(`<h1><bdi>${heading}</bdi></h1>`);
+                    expect(detail).toContain(`<title>${heading}: `);
+                    expect(list).toContain(
+                        `<bdi><a href="${plantAddress()}">${heading}</a></bdi>`,
+                    );
+                }
+            });
+
             test("is escaped in content and in attributes", async () => {
                 const name = '<img src=x>"North" & field';
                 const workspace = '<b>"Solar" & Co</b>';
@@ -1488,7 +1521,7 @@ if (workerState === "figures")
                 expect(list).not.toContain(name);
                 expect(list).toContain(`>${escaped(name)}</a>`);
                 expect(list).toContain(
-                    `<p class="workspace">${escaped(workspace)} (#3) · #5</p>`,
+                    `<p class="workspace"><bdi>${escaped(workspace)}</bdi> (#3) · #5</p>`,
                 );
             });
         });
@@ -2196,7 +2229,9 @@ if (workerState === "figures")
                         plantAddress("forecast", "2026-11-11"),
                         database,
                     );
-                    expect(body.includes("<h1>North field</h1>")).toBe(shown);
+                    expect(
+                        body.includes("<h1><bdi>North field</bdi></h1>"),
+                    ).toBe(shown);
                     expect(database.plants()).toHaveLength(1);
                     expect(database.days()).toHaveLength(1);
                 });
@@ -2823,7 +2858,7 @@ test("a saved forecast names the workspace and its measured history", async () =
                 ],
             }),
         );
-        expect(body).toContain("Solar Co (#3) · #5");
+        expect(body).toContain("<bdi>Solar Co</bdi> (#3) · #5");
         expect(body).toContain(
             language === "en" ? "Inverter capacity" : "İnverter gücü",
         );

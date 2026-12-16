@@ -576,7 +576,6 @@
         "cancel": "Vazgeç",
         "moving": "Siliniyor…",
         "movePlantToRecycleBin": "Sil",
-        "recycleBin": "Geri dönüşüm kutusu",
         "deletedPlants": "Silinen santraller",
         "loadingDeletedPlants": "Silinen santraller yükleniyor…",
         "deleted": "Silindiği zaman",
@@ -592,12 +591,11 @@
             "trash_retention_expired": "Geri yükleme süresi doldu.",
             "location_already_exists": "Bu konumu artık başka bir santral kullanıyor. Önce o santrali taşıyın veya silin."
         },
-        "openPlant": "Santrali aç",
         "movedToBin": "{plant}, {workspace} çalışma alanının geri dönüşüm kutusunda.",
         "undo": "Geri al",
         "dismiss": "Kapat",
         "restoreAction": "Geri yükle",
-        "restoreHelp": "Ayarları, üretim ve tahmin geçmişini korumak için santrali geri yükleyin. Aynı konuma yeni santral eklemek bunları geri getirmez."
+        "restoreHelp": "Santrali geri yüklemek ayarlarını, üretim ve tahmin geçmişini korur. Aynı konuma yeni santral eklemek bunları geri getirmez."
     },
     "WorkspaceMembers": {
         "title": "Üyeler",

@@ -1481,7 +1481,7 @@ test("a stopped whole plant shows capacity once and the earlier plan has its own
     );
     await expect(
         page.getByText(
-            /Pyracast forecast compared with the plan: Inverter capacity: 65\s*MW$/,
+            /Pyracast forecast compared with the plan — Inverter capacity: 65\s*MW$/,
         ),
     ).toBeVisible();
     const forecast = publishedForecast(60);

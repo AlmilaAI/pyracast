@@ -6,5 +6,6 @@
     ["=1+1", "Çam\r\nBcc: \u202eA", "1-1", "cambcc-a"],
     ["A/B", "A B", "a-b", "a-b"],
     ["A B", "A/B", "a-b", "a-b"],
+    ["A\u001cB\u001dC", "D\u001eE\u001fF", "a-b-c", "d-e-f"],
     ["12345678901234567890123 tail", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "12345678901234567890123", "abcdefghijklmnopqrstuvwx"]
 ]

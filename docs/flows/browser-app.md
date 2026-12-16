@@ -26,8 +26,9 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
   together.
 - Forecast pages retain the assumed state and issue basis delivered with each saved day. The saved list
-  and plant heading identify the workspace and location. Forecast CSVs and comparison downloads name
-  the workspace and plant with both local identifiers.
+  and plant heading isolate each name so its writing direction cannot reorder the identifiers.
+  Blank names use the saved language's workspace or plant label. Forecast CSVs and comparison
+  downloads name the workspace and plant with both local identifiers.
 - Code removal and plant deletion show the target and consequences before confirmation. The bin,
   Undo and registration use the current purge deadline. A restore refusal refreshes the entry.
   Undo stays available during a temporary failure to load the bin. The server checks the location

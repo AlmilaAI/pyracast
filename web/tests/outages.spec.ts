@@ -397,13 +397,21 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     ).data;
     expect(csv).toHaveLength(3);
     expect(csv[1]).toEqual({
-        Plant: "Outage plant",
+        Workspace: "Tenant (#1)",
+        Plant: "Outage plant (#11)",
         Start: "2026-11-12T12:00:00+03:00",
         End: "2026-11-12T13:00:00+03:00",
         "Without full outage (MWh)": "2",
         "With full outage (MWh)": "0",
         "Average power without full outage (MW)": "2",
         "Average power with full outage (MW)": "0",
+        "Panel capacity (MWp)": "",
+        "Power limit (MW)": "",
+        "Limit basis": "",
+        "Meter point": "",
+        "History from": "",
+        "History through": "",
+        "Measured history days": "",
     });
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(

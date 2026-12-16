@@ -39,6 +39,9 @@ test("bin rows are titled with the plant name and a restored plant opens from th
     await mockApi(page);
     await bin(page, { deleted: true });
     await page.goto("/app/w/1/trash/");
+    await expect(page.getByText(/Restoring a plant/)).toContainText(
+        "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them.",
+    );
     const row = page.getByRole("listitem").filter({ hasText: plant.name });
     await expect(row.getByRole("heading", { name: plant.name })).toBeVisible();
     await expect(row).not.toContainText(region.name);

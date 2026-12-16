@@ -1,14 +1,12 @@
 {
     "Forecast": {
-        "no_forecast_for_this_day_yet": "No forecast data for this day.",
         "electrical_generation": "Generation forecast",
         "model_forecast": "Model forecast",
         "model_forecast_basis": "Calculated from the data known the day before.",
         "model_forecast_file": "model-forecast",
-        "download_csv": "Download CSV",
         "generation_file": "generation",
-        "outage_impact_is_unknown_for_some_intervals": "Outage impact is unknown.",
-        "enter_capacity_in_the_outage_record": "Enter the stations out or the panel capacity still in service in the outage record; the next forecast includes it.",
+        "unknownImpact": "Outage impact is unknown.",
+        "outageHelp": "Enter the stations out or the panel capacity still in service in the outage record; the next forecast includes it.",
         "no_daylight_on_this_date": "No daylight on this date.",
         "some_forecast_data_is_missing": "Data is missing for some hours.",
         "estimated_energy": "Daily total",
@@ -23,9 +21,6 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Plant time",
         "collected_at": "Forecast data: {time}",
-        "stale_reason": {
-            "collection_overdue": "Newer forecast data was not available."
-        },
         "assumes": "Assumes: {state}",
         "apartFromOutage": "Apart from the recorded full outage: {state}",
         "stateSince": "{state} since {day}",
@@ -36,13 +31,12 @@
         "basis": {
             "panelCapacity": "Panel capacity: {panels}",
             "settingsAssumed": "Uses plant settings approved later.",
-            "planForecast": "Pyracast forecast compared with the plan: {basis}",
+            "planForecast": "Pyracast forecast compared with the plan — {basis}",
             "history": "History used",
             "measured": "{count, plural, one {# measured day} other {# measured days}}"
         }
     },
     "ForecastIntervals": {
-        "model_forecast": "Model forecast",
         "data_unavailable": "No value.",
         "_average_power_unavailable": " Average power: no value.",
         "time_interval": "Time",

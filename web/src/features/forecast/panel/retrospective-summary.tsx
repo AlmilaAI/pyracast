@@ -30,7 +30,6 @@ export function RetrospectiveSummary({
                 </div>
                 <div className="button-group">
                     <CsvDownload
-                        label={t("download_csv")}
                         build={() =>
                             retrospectiveExport(
                                 plant,

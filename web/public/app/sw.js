@@ -43,6 +43,8 @@ const TEXTS = {
             "Invalid readings are available in the interval table.",
         marks: "Short lines mark zero. Gaps mark unavailable values.",
         savedPlants: "Figures saved on this device",
+        plant: "Plant",
+        workspace: "Workspace",
         savedPlantsLink: "Saved plants",
         expired:
             "The saved figures were removed from this device because no one signed in here for 90 days or the device clock was changed.",
@@ -151,6 +153,8 @@ const TEXTS = {
         invalidReadings: "Geçersiz ölçümler aralık tablosunda gösterilir.",
         marks: "Kısa çizgi sıfırı, boşluk kullanılabilir değer olmadığını gösterir.",
         savedPlants: "Bu cihazda kayıtlı rakamlar",
+        plant: "Santral",
+        workspace: "Çalışma alanı",
         savedPlantsLink: "Kayıtlı santraller",
         expired:
             "Bu cihazda 90 gündür oturum açılmadığı ya da cihaz saati değiştirildiği için kayıtlı rakamlar silindi.",
@@ -964,6 +968,19 @@ function dayOf(value, key, plant, kind) {
     return { ...value, daylight_windows: savedDaylightWindows(value) };
 }
 
+function cleanLabel(name, fallback) {
+    return (
+        name
+            .replace(/\p{White_Space}+/gu, " ")
+            // Python also treats the four information separators as whitespace.
+            .replace(/[\p{Cc}\p{Bidi_Control}\p{Cs}\ufffe\uffff]/gu, (ch) =>
+                ch >= "\u001c" && ch <= "\u001f" ? " " : "",
+            )
+            .replace(/ +/g, " ")
+            .trim() || fallback
+    );
+}
+
 function buildPage(copy, address, { now, zone, outcome }) {
     const holder = copy.holder;
     if (!holder) return NOTICE;
@@ -972,13 +989,18 @@ function buildPage(copy, address, { now, zone, outcome }) {
     if (outcome) return noticePage({ languages, body: sentence(outcome) });
     if (!holder.active || expired(holder, now) || refused(holder, copy.marks))
         return noticePage({ languages });
-    const plants = [...copy.plants].sort(
-        (first, second) =>
-            first.workspace.localeCompare(second.workspace) ||
-            first.name.localeCompare(second.name),
-    );
+    const text = TEXTS[holder.language];
+    const namedPlant = (plant) => ({
+        ...plant,
+        name: cleanLabel(plant.name, text.plant),
+        workspace: cleanLabel(plant.workspace, text.workspace),
+    });
     const format = formats(holder.language, zone, now);
-    if (address.removal && address.token === undefined && plants.length > 0)
+    if (
+        address.removal &&
+        address.token === undefined &&
+        copy.plants.length > 0
+    )
         return noticePage({
             languages,
             title: TEXTS[holder.language].confirmHeading,
@@ -987,10 +1009,17 @@ function buildPage(copy, address, { now, zone, outcome }) {
     if (copy.plant)
         return plantPage(
             holder.language,
-            copy.plant,
+            namedPlant(copy.plant),
             address,
             copy.days,
             format,
+        );
+    const plants = copy.plants
+        .map(namedPlant)
+        .sort(
+            (first, second) =>
+                first.workspace.localeCompare(second.workspace) ||
+                first.name.localeCompare(second.name),
         );
     const showingPlants = address.entry === true && plants.length > 0;
     return noticePage({
@@ -1041,14 +1070,14 @@ function readTime(text, plant, format) {
 }
 
 function workspaceLine(plant) {
-    return `<p class="workspace">${escape(plant.workspace)} (#${plant.tenant}) · #${plant.site}</p>`;
+    return `<p class="workspace"><bdi>${escape(plant.workspace)}</bdi> (#${plant.tenant}) · #${plant.site}</p>`;
 }
 
 function savedList(text, plants, format, heading) {
     if (plants.length === 0) return "";
     const items = plants.map(
         (plant) =>
-            `<li>${link(plantLink(plant, "forecast"), plant.name)}
+            `<li><bdi>${link(plantLink(plant, "forecast"), plant.name)}</bdi>
 ${workspaceLine(plant)}
 <p class="saved-at">${escape(readTime(text, plant, format))}</p></li>`,
     );
@@ -1144,7 +1173,7 @@ ${STYLE}
 <main class="plant">
 <header class="plant-header">
 <div class="back">${link("/app/", text.savedPlantsLink)}</div>
-<h1>${escape(plant.name)}</h1>
+<h1><bdi>${escape(plant.name)}</bdi></h1>
 ${workspaceLine(plant)}
 </header>
 <div class="saved-state">

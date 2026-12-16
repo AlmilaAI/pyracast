@@ -24,11 +24,12 @@ type Restore =
 
 export function RecycleBin({ tenant }: { tenant: number }) {
     const t = useTranslations("RecycleBin");
+    const dashboard = useTranslations("Dashboard");
     const { regions, workspace, plantLabel: label } = useTrash(tenant);
     const place = useTranslations("PlantOnboarding");
     const column = useTranslations("CsvFile.columns");
     const manage = useCanManageWorkspace();
-    usePageTitle(t("recycleBin"));
+    usePageTitle(dashboard("recycleBin"));
     const format = useFormat();
     const errorMessage = useErrorMessage();
     const navigate = useNavigate();
@@ -65,7 +66,7 @@ export function RecycleBin({ tenant }: { tenant: number }) {
         <>
             <div className="page-heading">
                 <div>
-                    <h1>{t("recycleBin")}</h1>
+                    <h1>{dashboard("recycleBin")}</h1>
                     <p style={{ overflowWrap: "anywhere" }}>
                         <bdi>{workspace}</bdi>
                     </p>
@@ -94,7 +95,7 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                             navigate(routes.plant(tenant, restore.row.id))
                         }
                     >
-                        {t("openPlant")}
+                        {dashboard("openPlant")}
                     </button>
                 </Notice>
             )}

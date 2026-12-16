@@ -576,7 +576,6 @@
         "cancel": "Cancel",
         "moving": "Deleting…",
         "movePlantToRecycleBin": "Delete",
-        "recycleBin": "Recycle bin",
         "deletedPlants": "Deleted plants",
         "loadingDeletedPlants": "Loading deleted plants…",
         "deleted": "Deleted at",
@@ -592,12 +591,11 @@
             "trash_retention_expired": "The restore period has ended.",
             "location_already_exists": "Another plant now uses this location. Move or delete that plant first."
         },
-        "openPlant": "Open plant",
         "movedToBin": "{plant} in {workspace} is in the recycle bin.",
         "undo": "Undo",
         "dismiss": "Close",
         "restoreAction": "Restore",
-        "restoreHelp": "Restore it to keep its settings, production history and forecast history. A new plant here cannot recover them."
+        "restoreHelp": "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them."
     },
     "WorkspaceMembers": {
         "title": "Members",
