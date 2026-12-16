@@ -26,6 +26,7 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    MorningOpportunity,
     WeatherAcquisitionConflict,
     WeatherFeed,
     WeatherLiveFeedback,
@@ -491,6 +492,7 @@ OBSERVATIONS = (
     HostedRunRecheck,
     HostedRunEvidence,
     HostedRunAvailability,
+    MorningOpportunity,
     WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
     WeatherLiveFeedback,
@@ -644,6 +646,13 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     from tests.support.weather_loads import weather_feed
 
     feed = weather_feed(plant, calls=3)
+    from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+    from pyracast.update_clock import morning_of
+
+    schedule_morning_opportunities(morning_of(feed.opened_at) + timedelta(days=1))
+    assert MorningOpportunity.objects.filter(
+        latitude=feed.latitude, longitude=feed.longitude
+    ).exists()
     WeatherPointRepairAllowance.objects.create(
         latitude=feed.latitude,
         longitude=feed.longitude,

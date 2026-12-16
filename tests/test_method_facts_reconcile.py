@@ -40,7 +40,7 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.operator import proposed_facts, store_facts
 from pyracast.method_forecasts.retrospective import computable_period
 from pyracast.method_forecasts.retrospective_runtime import past_weather_site
-from pyracast.method_forecasts.runtime import Scope, _claim
+from pyracast.method_forecasts.runtime import Lease, Scope, _claim
 from pyracast.method_forecasts.slots import plant_morning_to_open
 from pyracast.method_forecasts.weather_history_eligibility import history_site
 from pyracast.notifications.overview import _morning_update
@@ -123,6 +123,19 @@ def _actors() -> dict[str, Actor[[int], None]]:
 
 def _run_phase(name: str, now: datetime) -> Any:
     return dict(phases(_actors(), now))[name]()
+
+
+def _dispatch_with_held_weather(now: datetime) -> None:
+    from django.test import override_settings
+
+    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+    from pyracast.method_forecasts.morning_schedule import pending_morning_opportunity_ids
+
+    _run_phase("method", now)
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
+        for pk in pending_morning_opportunity_ids(now):
+            deliver_morning_opportunity(pk)
+    assert not pending_morning_opportunity_ids(now)
 
 
 def _mark_healthy_dispatcher(now: datetime) -> None:
@@ -352,12 +365,12 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
     assert PlantMethodFacts.objects.filter(plant=roof).count() == 1
 
     # Same-day morning before recorded_at does not open; next morning opens a MethodSlotJob.
-    _run_phase("method", now)
+    _dispatch_with_held_weather(now)
     assert not MethodSlotJob.objects.filter(plant__in=(tracker, roof)).exists()
 
     next_morning = datetime(2026, 12, 11, 5, 40, 5, tzinfo=UTC)
     now = next_morning
-    _run_phase("method", next_morning)
+    _dispatch_with_held_weather(next_morning)
     assert set(MethodSlotJob.objects.values_list("plant_id", "slot_at")) == {
         (tracker.pk, datetime(2026, 12, 11, 5, 40, tzinfo=UTC)),
         (roof.pk, datetime(2026, 12, 11, 5, 40, tzinfo=UTC)),
@@ -402,7 +415,7 @@ def test_missing_source_waits_quietly_under_not_forecast_yet_until_cell_run_arri
     _seed_run(37.0, 31.0, elevation_m=500.0, fetched_at=now - HOUR)
 
     _run_phase("reconcile", now)
-    _run_phase("method", now)
+    _dispatch_with_held_weather(now)
 
     assert not PlantMethodFacts.objects.filter(plant=plant).exists()
     assert not MethodSlotJob.objects.filter(plant=plant).exists()
@@ -780,7 +793,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     _move_and_reapprove(member, admin, tenant, region, CELL_B[0], CELL_B[1], at=now)
     next_morning = datetime(2026, 12, 11, 5, 40, 5, tzinfo=UTC)
     now = next_morning
-    _run_phase("method", now)
+    _dispatch_with_held_weather(now)
 
     assert not MethodSlotJob.objects.filter(plant=plant).exists()
     assert plant_morning_to_open(plant.pk, now) is None
@@ -806,12 +819,12 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     )
     morning_b = datetime(2026, 12, 12, 5, 40, 5, tzinfo=UTC)
     now = morning_b
-    _run_phase("method", now)
+    _dispatch_with_held_weather(now)
     job_b = MethodSlotJob.objects.get(
         plant=plant, slot_at=datetime(2026, 12, 12, 5, 40, tzinfo=UTC)
     )
     lease_b = _claim(Scope(job_b.pk, plant.pk, region.pk, tenant.pk))
-    assert lease_b is not None
+    assert isinstance(lease_b, Lease)
     assert lease_b.facts.pk == rev3.pk
     MethodSlotJob.objects.filter(pk=job_b.pk).update(
         status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now
@@ -838,12 +851,12 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
 
     morning_a = datetime(2026, 12, 13, 5, 40, 5, tzinfo=UTC)
     now = morning_a
-    _run_phase("method", now)
+    _dispatch_with_held_weather(now)
     job_a = MethodSlotJob.objects.get(
         plant=plant, slot_at=datetime(2026, 12, 13, 5, 40, tzinfo=UTC)
     )
     lease_a = _claim(Scope(job_a.pk, plant.pk, region.pk, tenant.pk))
-    assert lease_a is not None
+    assert isinstance(lease_a, Lease)
     assert lease_a.facts.pk == rev2.pk
     assert (lease_a.facts.altitude_m, lease_a.facts.history_from) == (830.0, h2)
     MethodSlotJob.objects.filter(pk=job_a.pk).update(
@@ -877,12 +890,12 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
         region_revision=region.revision,
     )
     now = datetime(2026, 12, 14, 8, 5, tzinfo=UTC)
-    _run_phase("method", now)
+    _dispatch_with_held_weather(now)
     late_job = MethodSlotJob.objects.get(
         plant=plant, slot_at=datetime(2026, 12, 14, 5, 40, tzinfo=UTC)
     )
     late_lease = _claim(Scope(late_job.pk, plant.pk, region.pk, tenant.pk))
-    assert late_lease is not None
+    assert isinstance(late_lease, Lease)
     assert late_lease.facts.pk == rev2.pk
     MethodSlotJob.objects.filter(pk=late_job.pk).update(
         status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now

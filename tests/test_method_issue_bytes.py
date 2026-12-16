@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.conf import LazySettings
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.serializers.json import DjangoJSONEncoder
@@ -15,6 +16,7 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import MethodIssue
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import fake_version
 from tests.support.morning import MINUTE, REFERENCE, TICK, Morning
 from tests.support.morning import morning as morning
@@ -148,3 +150,91 @@ def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) 
         formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
         assert formatted in str(message.alternatives[0][0])
         assert "/outages/" not in message.body
+
+
+def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+    from django.core.management import call_command
+    from django.db import connections
+
+    from pyracast.hosted_weather.models import MorningOpportunity, WeatherPurchaseAttempt
+    from pyracast.method_forecasts.models import MethodSlotJob
+    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+    from tests.support.late_morning import SECOND, plant_at_the_same_point
+    from tests.support.morning import ICON, WINDOW, is_gate, make_morning, morning_version, weather
+
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    with pytest.MonkeyPatch.context() as patch:
+        scene = make_morning(patch, settings)
+        morning_version(scene)
+        if order != "alone":
+            plant_at_the_same_point(scene)
+
+        def reply(request: httpx.Request) -> httpx.Response:
+            if is_gate(request, ICON) and scene.now < WINDOW[1]:
+                scene.now = WINDOW[1] + 2 * SECOND
+                return weather(request, missing=57)
+            return weather(request)
+
+        def private(job: int) -> None:
+            try:
+                deliver_method_issue(job)
+            finally:
+                connections.close_all()
+
+        scene.transport(reply)
+        for at in (WINDOW[1] - TICK, WINDOW[2] + TICK):
+            scene.cycle(at, deliver=False)
+            deliver_morning_opportunity(MorningOpportunity.objects.get(status="pending").pk)
+            jobs = list(MethodSlotJob.objects.order_by("plant_id").values_list("pk", flat=True))
+            if order == "together":
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    list(workers.map(private, jobs))
+            else:
+                for job in reversed(jobs) if order == "b-first" else jobs:
+                    deliver_method_issue(job)
+        rows = list(scene.rows())
+        assert len(rows) == 3
+        assert all(row.status == "issued" for row in rows)
+        when = REFERENCE + 20 * MINUTE
+        scene.cycle(when)
+        message = sent_message(when, scene.system.region.pk)
+        assert len(scene.received) == 5
+        ids = {pk: pk for pk in HostedRun.objects.values_list("pk", flat=True)}
+        return {
+            "calls": list(
+                WeatherPurchaseAttempt.objects.order_by("pk").values_list(
+                    "item__latitude",
+                    "item__longitude",
+                    "item__mode",
+                    "item__contract_sha256",
+                    "item__model",
+                    "item__first_hour",
+                    "purpose",
+                    "opportunity_at",
+                    "armed_at",
+                )
+            ),
+            "views": list(
+                MorningOpportunity.objects.order_by("check_at").values_list(
+                    "check_at", "snapshot_at", "runs", "weather_ids", "outcomes"
+                )
+            ),
+            "checks": list(scene.checks().values("check_at", "runs", "issued", "late_days")),
+            "issues": [issue_figures(row, ids) for row in rows],
+            "message": message,
+            "attachments": mail.outbox[-1].attachments,
+        }
+
+
+def test_partial_crossing_preserves_every_private_issue_and_mail_byte(
+    settings: LazySettings, stable_workbook: None
+) -> None:
+    alone = _crossing_result(settings, "alone")
+    for order in ("a-first", "b-first", "together"):
+        together = _crossing_result(settings, order)
+        for surface, expected in alone.items():
+            assert together[surface] == expected, (order, surface)

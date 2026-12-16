@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from django.db.models import Q, QuerySet
+from django.db.models import Max, Q, QuerySet
 
 from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.weather_selection import (
@@ -17,7 +17,7 @@ from pyracast.openmeteo.series import Model, ModelSeries, Point, Variable
 
 from .completeness import can_complete
 from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256
-from .models import HostedRun, HostedRunRecheck
+from .models import HostedRun, HostedRunRecheck, WeatherPurchaseAttempt
 from .plan import KINDS, HistoryItem
 from .points import coordinate_decimal
 
@@ -255,24 +255,41 @@ def evaluate_held_weather(
         )
         for altitude, days in geometries.items()
     }
-    state = {
-        (r.model, r.kind, r.first_hour): r
-        for r in HostedRunRecheck.objects.filter(
-            active_contracts(mode, ""),
-            latitude=coordinate_decimal(point.latitude),
-            longitude=coordinate_decimal(point.longitude),
-            mode=mode,
-            first_hour__in={item.window.start for item in required},
-        )
-    }
+    state = {}
+    confirmed = {}
+    if snapshot is None:
+        state = {
+            (r.model, r.kind, r.first_hour): r
+            for r in HostedRunRecheck.objects.filter(
+                active_contracts(mode, ""),
+                latitude=coordinate_decimal(point.latitude),
+                longitude=coordinate_decimal(point.longitude),
+                mode=mode,
+                first_hour__in={item.window.start for item in required},
+            )
+        }
+    else:
+        # A mutable receipt may already describe a confirmation from a later check.
+        ids = [row.id for key in groups.values() for row in inventory.versions[key]]
+        confirmed = {
+            (entry["item__model"], entry["item__kind"], entry["item__first_hour"]): entry["at"]
+            for entry in WeatherPurchaseAttempt.objects.filter(
+                stored_run_id__in=ids,
+                settled_at__lte=cutoff,
+                received_at__lte=cutoff,
+            )
+            .values("item__model", "item__kind", "item__first_hour")
+            .annotate(at=Max("armed_at"))
+        }
     held = {}
     for item, key in groups.items():
         versions = tuple(inventory.versions[key])
         receipt = state.get(key)
         latest = max(versions, key=lambda row: row.version, default=None)
         effective = latest.fetched_at if latest else None
-        if effective and receipt and receipt.last_confirmed_fetched_at:
-            effective = max(effective, receipt.last_confirmed_fetched_at)
+        confirmation = receipt.last_confirmed_fetched_at if receipt else confirmed.get(key)
+        if effective and confirmation:
+            effective = max(effective, confirmation)
         days = {
             day: _day_selection(item, versions, day, light, effective) for day in required[item]
         }

@@ -109,6 +109,10 @@ def test_collection_waits_only_while_the_morning_job_can_finish_in_the_window(
     provider_ids = set(provider_jobs.values_list("pk", flat=True))
     assert collection_messages(broker).isdisjoint(provider_ids)
     job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
+    assert (
+        Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).actor_name
+        == "collect_morning_weather"
+    )
     assert Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).args == (job.pk,)
 
     phases["collection"]()

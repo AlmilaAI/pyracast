@@ -1214,7 +1214,8 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
             if name == "method":
                 assert not operation().error
         queue = broker.queues[actors[METHOD_ISSUE.actor].queue_name]
-        assert queue.qsize() == 0
+        assert queue.qsize() == 1
+        assert Message.decode(queue.get_nowait()).actor_name == "collect_morning_weather"
     finally:
         broker.close()
 
@@ -1235,6 +1236,7 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
             if name == "method":
                 assert not operation().error
         queue = broker.queues[actors[METHOD_ISSUE.actor].queue_name]
+        assert Message.decode(queue.get_nowait()).actor_name == "collect_morning_weather"
         messages = [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]
         assert len(messages) == 1
     finally:

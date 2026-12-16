@@ -14,6 +14,7 @@ from pyracast.hosted_weather.coordination import sweep_expired_weather_claims
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     HostedRunRecheck,
+    MorningOpportunity,
     WeatherHistoryAllowance,
     WeatherHistoryHold,
     WeatherLiveFeedback,
@@ -21,7 +22,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.method_forecasts import fetching
+from pyracast.method_forecasts import fetching, morning_opportunities
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_feed_planning import delivery_items
@@ -190,6 +191,7 @@ def test_pending_load_consumes_one_result_even_after_interruption(
     "veto",
     [
         "budget",
+        "arm_deadline",
         "expired",
         "lease",
         "denied",
@@ -220,12 +222,14 @@ def test_morning_revalidates_before_transport(morning: Morning, veto: str) -> No
             raise RequestNotSentError
         if veto == "budget":
             elapsed = fetching.LAST_REQUEST_START
+        elif veto == "arm_deadline":
+            elapsed = fetching.LAST_REQUEST_START - 0.001
         elif veto == "expired":
             morning.now += timedelta(seconds=11)
         elif veto == "lease":
-            job.refresh_from_db()
-            assert job.lease_expires_at
-            morning.now = job.lease_expires_at
+            lease = MorningOpportunity.objects.get()
+            assert lease.lease_expires_at
+            morning.now = lease.lease_expires_at
         elif veto == "denied":
             WeatherLiveFeedback.objects.update(access_refused=True)
         elif veto == "delay":
@@ -251,7 +255,15 @@ def test_morning_revalidates_before_transport(morning: Morning, veto: str) -> No
         assert WeatherPurchaseAttempt.objects.get().status == "reserved"
         assert sweep_expired_weather_claims(clock=lambda: morning.now + DAY)
         return
-    deliver_method_issue(job.pk, monotonic=lambda: elapsed)
+
+    def monotonic() -> float:
+        nonlocal elapsed
+        sampled = elapsed
+        if veto == "arm_deadline" and sampled:
+            elapsed = fetching.LAST_REQUEST_START
+        return sampled
+
+    deliver_method_issue(job.pk, monotonic=monotonic)
     assert not morning.received
     assert WeatherPurchaseAttempt.objects.get().status == "cancelled_unsent"
     job.refresh_from_db()
@@ -465,12 +477,10 @@ def test_a_survivor_recovers_the_original_debit_before_replacement(
 def test_a_morning_join_rechecks_authority_and_uses_only_its_own_budget(
     morning: Morning, end: str
 ) -> None:
-    from types import SimpleNamespace
 
     from django.db import connection
 
     from pyracast.hosted_weather.coordination import PRE_SEND_CLAIM_TTL
-    from pyracast.method_forecasts import runtime
     from pyracast.openmeteo.series import HourWindow
 
     morning_version(morning)
@@ -484,7 +494,9 @@ def test_a_morning_join_rechecks_authority_and_uses_only_its_own_budget(
     job = morning.job()
     if end.startswith("lost"):
         deadline = None if end == "lost" else morning.now
-        morning.monkeypatch.setattr(runtime.Lease, "deadline", lambda _: deadline)
+        morning.monkeypatch.setattr(
+            morning_opportunities.OpportunityLease, "deadline", lambda _: deadline
+        )
         deliver_method_issue(job.pk)
         assert not morning.received
         assert not morning.checks().exists()
@@ -519,8 +531,9 @@ def test_a_morning_join_rechecks_authority_and_uses_only_its_own_budget(
             if len(claims) < 3:
                 claims.append(purchase(item, morning.now, arm=False))
 
-    morning.monkeypatch.setattr(runtime, "time", SimpleNamespace(sleep=settle))
-    deliver_method_issue(job.pk, monotonic=lambda: (morning.now - REFERENCE).total_seconds())
+    deliver_method_issue(
+        job.pk, wait=settle, monotonic=lambda: (morning.now - REFERENCE).total_seconds()
+    )
     checks = [r for r in morning.checks().get().runs if r["member"] == ICON]
     assert checks
     if end == "expired":
@@ -1040,7 +1053,7 @@ def test_a_failed_expiry_does_not_block_morning_dispatch_or_other_refunds(
 
     morning.monkeypatch.setattr(coordination, "expire_weather_claim", fail_one)
     sent = morning.cycle(REFERENCE + TICK, deliver=False)
-    assert sent[METHOD_ISSUE.queue] == [morning.job().pk]
+    assert sent[METHOD_ISSUE.queue] == [MorningOpportunity.objects.get().pk, morning.job().pk]
     assert "weather_claim_expiry_failed" in caplog.text
     peer.refresh_from_db()
     broken.refresh_from_db()

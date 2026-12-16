@@ -14,8 +14,8 @@ per plant for today and the following two days.
   365 days before local approval or plant creation, whichever came later, bounded by production and first
   capacity dates. Moves carry history. Returning reuses the cell's revision. Platform administrators can
   correct both values.
-- If daylight meter hours paired with held weather cannot qualify any target, the guard skips requests,
-  records the check, writes refusals at window end and keeps scheduled catch-ups.
+- Insufficient paired daylight history adds no requests. The guard records the check, writes refusals
+  at window end and keeps scheduled catch-ups.
 - Short-history refusals store preliminary `diagnostics["history_coverage"]` or measured per-member
   `diagnostics["history_progress"]`. Reads show the local check date and paired counts only if the latest
   live check here matches configuration, capacity and facts.
@@ -26,13 +26,13 @@ per plant for today and the following two days.
 - One job per morning follows a UTC reference (`src/pyracast/update_clock.py`). Window checks precede
   catch-ups for missing days. Moving ends the job and preserves issues. After downtime, missed checks
   collapse into one due check until local midnight.
-- Each check is paid at most once, by the fresh claim that starts it (recorded before any request). Reclaiming
-  an interrupted check stays unpaid: it replays a saved attempt, even past its label deadline; without one it
-  leaves a later check to a fresh claim or recomputes the final check from held weather.
+- Each admitted point collects all three days even without plants. A `MorningOpportunity` spends once.
+  Reclaim seals held weather. Private jobs share its committed IDs and cutoff, including for history
+  checks. A saved attempt retains its view through retries.
 - Attempts count per phase: a spent window hands over to catch-up if the key was not refused and a catch-up
   check is unstarted; otherwise the job ends, as when catch-up is spent.
-- A check started at or after its label deadline stamps the time weather was in hand; retries reuse a saved
-  attempt's snapshot and label. A claim after the check grid writes only days whose cutoff is still ahead;
+- An opportunity started at or after its label deadline stamps the time weather was in hand; retries reuse a saved
+  attempt's snapshot and label. A private claim after the grid writes only days whose cutoff is still ahead;
   other days keep their newest issue.
 
 ## Which weather a day uses

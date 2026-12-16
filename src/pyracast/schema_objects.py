@@ -1210,6 +1210,37 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("hosted_weather", "0006_weather_acquisition_coordination"),
     ),
     RowTrigger(
+        "morningopportunity_lifecycle",
+        "hosted_weather_morningopportunity",
+        "BEFORE DELETE OR UPDATE",
+        "guard_morningopportunity_lifecycle",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' THEN
+                IF OLD.status IN ('sealed', 'superseded') AND
+                    OLD.reference_at <= statement_timestamp() - INTERVAL '2 days' THEN
+                    RETURN OLD;
+                END IF;
+            ELSIF (OLD.status, NEW.status) IN (
+                ('pending','running'), ('pending','sealed'), ('pending','superseded'),
+                ('running','running'), ('running','sealed')
+            ) AND (OLD.id, OLD.latitude, OLD.longitude, OLD.mode, OLD.feed_contract_sha256,
+                   OLD.timezone, OLD.reference_at, OLD.check_at, OLD.available_at, OLD.created_at)
+                IS NOT DISTINCT FROM
+                  (NEW.id, NEW.latitude, NEW.longitude, NEW.mode, NEW.feed_contract_sha256,
+                   NEW.timezone, NEW.reference_at, NEW.check_at, NEW.available_at, NEW.created_at)
+                AND (NOT OLD.paid_budget_spent OR NEW.paid_budget_spent)
+                AND (OLD.started_at IS NULL OR OLD.started_at = NEW.started_at)
+                AND (NEW.status <> 'sealed' OR OLD.paid_budget_spent = NEW.paid_budget_spent)
+            THEN
+                RETURN NEW;
+            END IF;
+            RAISE EXCEPTION 'Invalid morning opportunity transition' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0008_morning_opportunity"),
+    ),
+    RowTrigger(
         "supportvisit_close_once",
         "accounts_supportvisit",
         "BEFORE DELETE OR UPDATE",

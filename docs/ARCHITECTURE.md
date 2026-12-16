@@ -29,9 +29,11 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
   route or method, querysets scope reads to the URL's workspace, and each operation checks the role again.
 - A writer locks the workspace row and rereads the membership under it, so a removal or administrator change
   cannot interleave; reads take no workspace lock.
-- Lock order, against deadlocks: account row, then workspace, location, plant and the row under change
-  (`tests/test_lock_order.py`). Weather purchases lock the feed, point spend and repair allowance, then shared
-  limits or feedback, then the item and attempt. Staff use workspace routes only in a [support visit](flows/support-visit.md).
+- Lock order in `tests/test_lock_order.py` starts with account, workspace, location, plant and private job
+  (level 1), then feed, point spend and repair allowance (1.5). Morning opportunities (1.75, ascending ID)
+  lock separately from both. Next come history hold, settings and allowance or live feedback (2), then
+  item, attempt and weather evidence (3). No lock spans a provider request.
+- Staff use workspace routes only in a [support visit](flows/support-visit.md).
 
 ## Authentication and sessions
 

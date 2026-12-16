@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from pyracast.forecast_method.contract import Member
-from pyracast.method_forecasts import fetching, runtime
+from pyracast.method_forecasts import fetching, morning_opportunities, runtime
 from pyracast.method_forecasts.fetching import RunRecord
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -234,6 +234,11 @@ def test_gate_requests_finish_before_the_previous_cycle(
         "deliver_method_issue",
         partial(runtime.deliver_method_issue, monotonic=lambda: elapsed),
     )
+    morning.monkeypatch.setattr(
+        morning_support,
+        "deliver_morning_opportunity",
+        partial(morning_opportunities.deliver_morning_opportunity, monotonic=lambda: elapsed),
+    )
     assert window(morning) == [4, 2, 2, 3 if requested else 2]
     last = morning.received[-(3 if requested else 2) :]
     assert is_gate(last[0], ICON)
@@ -401,7 +406,7 @@ def test_a_held_only_catch_up_remembers_the_gate_miss_after_observing_the_previo
         raise OpenMeteoError("paid_mode_required", retryable=False)
 
     with morning.monkeypatch.context() as patch:
-        patch.setattr(runtime, "configured_access", unavailable)
+        patch.setattr(morning_opportunities, "configured_access", unavailable)
         morning.cycle(CATCH_UP[0] + TICK)
     retry = morning.job().available_at
     morning.cycle(retry + TICK)

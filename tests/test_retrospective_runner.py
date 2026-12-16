@@ -38,6 +38,7 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import (
     KINDS,
     METERING,
+    MORNING_WEATHER,
     QUEUES,
     RETROSPECTIVE_UNIT,
     WORKER_QUEUES,
@@ -1029,7 +1030,8 @@ def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(
     broker = StubBroker()
     actor = register_actors(broker)["issue_method_forecast"]
 
-    assert dispatch_method_issues(actor, now=NOW).published == 1
+    point_actor = broker.get_actor(MORNING_WEATHER.actor)
+    assert dispatch_method_issues(point_actor, actor, now=NOW).published == 1
     assert queued(broker, "method") == [job.pk]
 
 

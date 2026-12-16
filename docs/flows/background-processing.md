@@ -11,6 +11,11 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   that cannot be read publishes nothing.
 - A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
+- On the `method` queue, `collect_morning_weather` precedes private jobs. A private worker can also
+  claim a due opportunity before claiming its job. Busy workers yield without spending private attempts.
+  `morning_opportunity_open` protects live work even without plants. Background selection and market
+  reservations and claims check it. Outside live priority, reconciliation prunes old sealed or superseded
+  checks in batches.
 - Dispatch publishes pending weather first, then expires bounded batches of claims even without
   plants. Unarmed calls refund the original month. Armed calls retain the charge. The point feed
   consumes each outcome once. Quiet passes open qualifying feeds and close fulfilled entry work

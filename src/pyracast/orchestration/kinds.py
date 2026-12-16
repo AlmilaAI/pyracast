@@ -20,6 +20,8 @@ from pyracast.method_forecasts.background_admission import (
     admit_production_import,
     mark_background_served,
 )
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
@@ -48,23 +50,30 @@ CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
 METERING = JobKind(
-    "collect_epias", "epias", partial(deliver_epias, admit_background=admit_production)
+    "collect_epias",
+    "epias",
+    partial(
+        deliver_epias, admit_background=admit_production, extra_live_due=morning_opportunity_open
+    ),
 )
 
 
 def deliver_lookup(lookup_id: int) -> None:
-    run_eic_lookup(lookup_id)
+    run_eic_lookup(lookup_id, extra_live_due=morning_opportunity_open)
 
 
 EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup)
 SETTLEMENT_DIRECTORY = JobKind(
-    "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
+    "refresh_settlement_directory",
+    METERING.queue,
+    partial(deliver_settlement_directory, extra_live_due=morning_opportunity_open),
 )
 OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
     DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
 )
 REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
+MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_morning_opportunity)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit", "retrospective", deliver_retrospective_unit
@@ -95,6 +104,7 @@ KINDS = (
     OUTBOUND_MAIL,
     *MARKET_KINDS,
     REVALIDATION,
+    MORNING_WEATHER,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
     WEATHER_FEED,

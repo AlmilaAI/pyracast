@@ -143,20 +143,27 @@ def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
 
     morning.cycle(CATCH_UP[0] + 5 * MINUTE)
 
-    assert not morning.rows().filter(reference_at=REFERENCE).exists()
-    assert (morning.job().phase, morning.job().available_at) == ("window", CATCH_UP[1])
+    assert list(
+        morning.rows().filter(reference_at=REFERENCE).values_list("target_date", "slot_at")
+    ) == [(day, CATCH_UP[0]) for day in DAYS]
+    assert morning.job().status == "succeeded"
     delivery = sent(morning, early)
     assert delivery.method_issue is not None
-    assert delivery.method_issue.reference_at < REFERENCE
-    assert delivery.method_issue.slot_at <= early
+    before = compose(delivery, early).issue
+    assert before is not None
+    assert before.reference_at < REFERENCE
+    assert before.slot_at <= early
+    assert delivery.method_issue.reference_at == REFERENCE
+    assert delivery.method_issue.slot_at == CATCH_UP[0]
+    assert delivery.method_issue.issued_at <= morning.now
     morning.cycle(CATCH_UP[1] + TICK)
     assert list(
         morning.rows().filter(reference_at=REFERENCE).values_list("target_date", "slot_at")
-    ) == [(day, CATCH_UP[1]) for day in DAYS]
+    ) == [(day, CATCH_UP[0]) for day in DAYS]
     later = sent(morning, CATCH_UP[1] + 5 * MINUTE)
     assert later.forecast_kind == "current"
     assert later.method_issue is not None
-    assert later.method_issue.slot_at == CATCH_UP[1]
+    assert later.method_issue.slot_at == CATCH_UP[0]
     assert len(mail.outbox) == 2
     assert_labels_never_decrease(morning)
 
@@ -183,8 +190,8 @@ def test_a_window_end_missed_past_the_grid_is_paid_once_at_the_final_check(
 
     morning.cycle(FINAL + 5 * MINUTE)
     if cause == "interrupted":
-        assert not rows.exists()
-        assert len(provider.requests) == before
+        assert list(rows.values_list("target_date", "slot_at")) == [(day, FINAL) for day in DAYS]
+        assert len(provider.requests) == before + 1
     morning.cycle(FINAL + 5 * MINUTE + 30 * SECOND)
 
     assert 0 < len(provider.requests) - before <= len(Member)

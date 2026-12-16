@@ -9,12 +9,16 @@ from psycopg.errors import LockNotAvailable
 
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.background.lease import holding, release
+from pyracast.forecast_method.availability import published_at
+from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.coordination import sweep_expired_weather_claims as sweep
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     HostedRunRecheck,
+    MorningOpportunity,
+    MorningOpportunityStatus,
     RecheckCause,
     WeatherFeed,
     WeatherFeedStatus,
@@ -27,9 +31,10 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.layout import served_plant_ids
 from pyracast.plants.models import Plant
 from pyracast.regions.models import approved_at_current_revision
-from pyracast.update_clock import QUALIFIED_ZONES
+from pyracast.update_clock import QUALIFIED_ZONES, morning_of
 
 from .background_admission import quiet_for_planning
+from .gate import gate_run
 from .weather_feed_planning import refresh_progress
 from .weather_feeds import (
     active_feeds,
@@ -85,6 +90,16 @@ def _eligible_plants() -> QuerySet[Plant]:
 
 
 def _pending(now: datetime) -> QuerySet[WeatherFeed]:
+    reference = morning_of(now)
+    last_gate = max(published_at(member, gate_run(member, reference)) for member in Member)
+    collected = MorningOpportunity.objects.filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        feed_contract_sha256=OuterRef("contract_sha256"),
+        reference_at=reference,
+        status=MorningOpportunityStatus.SEALED,
+    )
     rechecks = HostedRunRecheck.objects.filter(
         active_contracts(Mode.PAID, ""),
         latitude=OuterRef("latitude"),
@@ -101,6 +116,7 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
             | Q(entry_limit_reached=True)
             | Q(pending_attempt_token__isnull=False)
             | Q(forward_cursor__lt=forward_boundary(now)[0])
+            | (Q(forward_cursor__lt=last_gate) & Exists(collected))
             | Q(repair_limit_month__lt=month_start(now))
             | (
                 Q(repair_limit_month=month_start(now))

@@ -1152,7 +1152,7 @@ def _seed_guard_tracker_with_net_export_history(
     return member, tenant, plant, facts
 
 
-def test_morning_guard_refuses_without_request_when_only_earlier_basis_values_exist(
+def test_earlier_basis_values_leave_the_plant_short_without_extra_point_requests(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -1203,7 +1203,7 @@ def test_morning_guard_refuses_without_request_when_only_earlier_basis_values_ex
         deliver_method_issue(job.pk)
         job.refresh_from_db()
 
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.SUCCEEDED
     rows = list(
         MethodIssue.objects.filter(plant=plant, slot_at=_GUARD_REFERENCE).order_by("target_date")

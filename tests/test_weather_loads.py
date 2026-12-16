@@ -1271,7 +1271,13 @@ def _morning_check(weather: WeatherScenario, plant: Plant, at: datetime) -> dict
 
     weather.clock.now = at
     weather.phase("method")
-    (message,) = weather.messages(METHOD_ISSUE.queue)
+    messages = weather.messages(METHOD_ISSUE.queue)
+    if weather.feeds(plant).exists():
+        point, message = messages
+        assert point.actor_name == "collect_morning_weather"
+        weather.actors[point.actor_name](*point.args)
+    else:
+        (message,) = messages
     assert message.actor_name == METHOD_ISSUE.actor
     (identifier,) = message.args
     weather.actors[message.actor_name](identifier)
@@ -1368,7 +1374,7 @@ def test_forward_collection_preserves_the_morning_request_sequence(
         _prepare_next_day(weather, plant)
         outcomes = _morning_check(weather, plant, gate)
         requested = [request_key(request) for _, request in weather.requests]
-        assert len(requested) == 4
+        assert len(requested) == (4 if with_feed else 0)
         assert all(outcomes[key] == "complete" for key in requested)
         assert _allowance(AS_OF) == 0
         if with_feed:
@@ -1395,12 +1401,12 @@ def test_forward_collection_preserves_the_morning_request_sequence(
             assert [request_key(r) for _, r in weather.requests] == [*requested, ifs, aifs]
         return requested
 
-    expected = morning(False)
+    assert morning(False) == []
     call_command("flush", interactive=False, verbosity=0)
     history_rows("WeatherHistoryHold").get_or_create()
     history_rows("WeatherHistorySettings").get_or_create()
     weather.client, weather.admin = verified_admin()
-    assert morning(True) == expected
+    assert len(morning(True)) == 4
 
 
 @pytest.mark.parametrize("another_plant_fills_a_gap", [False, True])

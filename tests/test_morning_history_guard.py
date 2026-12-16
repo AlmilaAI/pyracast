@@ -345,7 +345,7 @@ def _run_morning_schedule(
     ],
     ids=["zero_meter", "five_days_meter", "ten_days_meter"],
 )
-def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim_and_late_claim(
+def test_short_meter_history_adds_no_weather_requests_across_schedule_reclaim_and_late_claim(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     meter_days: int,
@@ -362,18 +362,16 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     if meter_days:
         _seed_meter_days(plant, member, TODAY - timedelta(days=meter_days), TODAY - DAY)
 
-    # Initial check (05:40): 0 requests, stays scheduled on ordinary window schedule.
     now = REFERENCE + TICK
     actors = register_actors(StubBroker())
     dict(phases(actors, now))["method"]()
     job = MethodSlotJob.objects.get(plant=plant, slot_at=REFERENCE)
     deliver_method_issue(job.pk)
     job.refresh_from_db()
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.RETRY
     assert job.available_at == WINDOW[1]
 
-    # Simulate a transient error retry at WINDOW[0]: still 0 requests.
     MethodSlotJob.objects.filter(pk=job.pk).update(
         status=SlotStatus.RETRY,
         last_error="transient",
@@ -383,10 +381,9 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     now = WINDOW[0] + timedelta(minutes=1) + TICK
     deliver_method_issue(job.pk)
     job.refresh_from_db()
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.RETRY
 
-    # Simulate interrupted lease reclaim at WINDOW[0] + 2m: still 0 requests, advances to WINDOW[1].
     MethodSlotJob.objects.filter(pk=job.pk).update(
         status=SlotStatus.RUNNING,
         available_at=WINDOW[0] + timedelta(minutes=1),
@@ -396,7 +393,7 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     now = WINDOW[0] + timedelta(minutes=2) + TICK
     deliver_method_issue(job.pk)
     job.refresh_from_db()
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.RETRY
 
     # Finish the rest of the ordinary schedule (window end writes refusal rows, catch-ups re-check).
@@ -405,9 +402,8 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
         deliver_method_issue(job.pk)
         job.refresh_from_db()
 
-    # Duplicate delivery after SUCCEEDED makes 0 requests.
     deliver_method_issue(job.pk)
-    assert received == []
+    assert len(received) == 4
     assert (job.status, job.attempts) == (SlotStatus.SUCCEEDED, 0)
 
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
@@ -464,7 +460,7 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
             {"date": day.isoformat()},
         ).json()
         assert data["forecast_reasons"] == (reasons if day >= TODAY else [])
-    assert received == []
+    assert len(received) == 4
     checks = list(MethodCheck.objects.filter(job=job).order_by("check_at"))
     assert len(checks) == len(WINDOW) + len(CATCH_UP)
     assert all(check.runs == [] for check in checks)
@@ -475,7 +471,7 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
     assert report.counts["tomorrow_missing"] == 0
     assert report.counts["plants_not_forecast_yet"] == 1
 
-    # Separate plant claimed late after 09:25 UTC: writes TOMORROW & AFTER only (no TODAY), 0 calls.
+    # Separate plant claimed late after 09:25 UTC: writes TOMORROW & AFTER only (no TODAY).
     now = REFERENCE - HOUR
     late_member, _, _, _, late_plant = _make_tracker_site(
         label=f"late-{meter_days}", latitude=38.0, longitude=34.0
@@ -485,14 +481,14 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
         _seed_meter_days(late_plant, late_member, TODAY - timedelta(days=meter_days), TODAY - DAY)
     late_at = datetime(2026, 12, 10, 9, 30, tzinfo=UTC)
     late_job = _run_morning_schedule(late_plant, monkeypatch, start=late_at)
-    assert received == []
+    assert len(received) == 8
     assert (late_job.status, late_job.attempts) == (SlotStatus.SUCCEEDED, 0)
     late_rows = list(MethodIssue.objects.filter(plant=late_plant).order_by("target_date"))
     assert [row.target_date for row in late_rows] == [TOMORROW, AFTER]
     assert all(row.status == expected_status for row in late_rows)
 
 
-def test_catch_up_fetches_and_issues_when_remaining_weather_history_arrives_at_08_00(
+def test_catch_up_issues_from_held_gates_when_remaining_weather_history_arrives_at_08_00(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     received = _install_transport(monkeypatch, settings)
@@ -509,12 +505,11 @@ def test_catch_up_fetches_and_issues_when_remaining_weather_history_arrives_at_0
     dict(phases(actors, now))["method"]()
     job = MethodSlotJob.objects.get(plant=plant, slot_at=REFERENCE)
 
-    # Window (05:40..05:55) and early catch-ups (06:25..07:55): 0 requests, refusals at 05:55.
     for moment in (*WINDOW, *CATCH_UP[:4]):
         now = moment + TICK
         deliver_method_issue(job.pk)
         job.refresh_from_db()
-        assert received == []
+        assert len(received) == 4
         assert job.status == SlotStatus.RETRY
 
     refusals = list(
@@ -528,7 +523,6 @@ def test_catch_up_fetches_and_issues_when_remaining_weather_history_arrives_at_0
     arrival = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
     _seed_weather_history(39.0, 35.0, date(2026, 9, 20), date(2026, 11, 21), fetched_at=arrival)
 
-    # 08:25 UTC catch-up fetches the 4 gate runs and issues open-blend-v4 for all 3 target days.
     now = CATCH_UP[4] + TICK
     deliver_method_issue(job.pk)
     job.refresh_from_db()
@@ -556,7 +550,7 @@ def test_catch_up_fetches_and_issues_when_remaining_weather_history_arrives_at_0
         ("single_member_held_weather", MethodIssueStatus.SHORT_METER_HISTORY),
     ],
 )
-def test_filtered_meter_or_short_held_weather_makes_zero_requests(
+def test_filtered_meter_or_short_held_weather_adds_no_requests(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     case: str,
@@ -610,7 +604,7 @@ def test_filtered_meter_or_short_held_weather_makes_zero_requests(
         )
 
     job = _run_morning_schedule(plant, monkeypatch)
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.SUCCEEDED
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
     assert len(rows) == 3
@@ -923,7 +917,7 @@ def test_live_shaped_tracker_refuses_when_threshold_exceeds_history(
         replace(issue.HISTORY_THRESHOLDS, min_history_hours=10_000),
     )
     job = _run_morning_schedule(plant, monkeypatch)
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.SUCCEEDED
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
     assert len(rows) == 3

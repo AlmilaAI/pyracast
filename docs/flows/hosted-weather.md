@@ -34,10 +34,12 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   keeping any additional gaps. Fixed leads retain their partial hours in private history.
 
 ## Shared purchases
-- History and morning buyers lock the consumer, then shared limits or feedback, then the item and attempt.
-  Each item permits one active claim. A second morning buyer waits within its request budget.
-  History skips busy items. The HTTP request hook rechecks authority, need, time and claim before
-  sending. No database lock spans transport.
+- Buyers lock feed or opportunity, shared limits or feedback, then item and attempt. One claim per
+  item. History skips busy items. Morning joins last within budget. Transport rechecks authority,
+  need, time and claim before sending without locks.
+- Each point open by reference gets live gates independently of plants, history stops and caps.
+  `MorningOpportunity` seals committed evidence before the next boundary. Later answers enter later
+  views. Terminal rows resist deletion for two days. Quiet reconciliation prunes batches after seven.
 - Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
   Unarmed expiry refunds each debit once. Armed crashes retain the charge.
   Expiry permits replacement. The monthly cap reserves a fifth for live work.
@@ -47,8 +49,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   selection. Fixed slots remain final, including incompatible ones.
 
 ## Point feeds
-- The first approved, supported layout opens a paid feed at the rounded location, immediately or
-  on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
+- An approved, supported layout opens a paid point feed immediately or on quiet discovery. Its entry covers the preceding 365 local days and
   named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
   imports and meter readings cannot change purchases. A move leaves the original feed running.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
@@ -57,7 +58,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
-- Twenty first misses trigger hourly trials until usable daylight inputs arrive. Access refusal
+- Twenty first misses trigger hourly trials until usable daylight returns. Access refusal
   holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
   service delays follow the item. Live forecasts keep their own budget. A hold allows completion
   from stored data. Only a platform administrator can retry a displayed stop in Settings.

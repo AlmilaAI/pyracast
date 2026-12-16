@@ -4,8 +4,9 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.functions import Cast, Mod
 from django.db.models.lookups import Exact, IContains
+from django.utils.timezone import now
 
-from pyracast.db import choices_check, lease_check
+from pyracast.db import choices_check, json_shape, lease_check
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import RefusalReasonClass
 from pyracast.openmeteo.series import Model
@@ -803,5 +804,120 @@ class WeatherLiveFeedback(models.Model):
             models.CheckConstraint(
                 condition=models.Q(mode__in=[mode.value for mode in Mode]),
                 name="%(class)s_mode_chk",
+            ),
+        )
+
+
+class MorningOpportunityStatus(models.TextChoices):
+    PENDING = "pending"
+    RUNNING = "running"
+    SEALED = "sealed"
+    SUPERSEDED = "superseded"
+
+
+class MorningOpportunity(WeatherPoint):
+    feed_contract_sha256 = models.CharField(max_length=64)
+    timezone = models.CharField(max_length=64)
+    reference_at = models.DateTimeField()
+    check_at = models.DateTimeField()
+    available_at = models.DateTimeField()
+    created_at = models.DateTimeField(default=now)
+    status = models.CharField(
+        max_length=10, choices=MorningOpportunityStatus, default=MorningOpportunityStatus.PENDING
+    )
+    attempts = models.PositiveIntegerField(default=0)
+    paid_budget_spent = models.BooleanField(default=False)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    started_at = models.DateTimeField(null=True)
+    snapshot_at = models.DateTimeField(null=True)
+    sealed_at = models.DateTimeField(null=True)
+    weather_ids = models.JSONField(null=True)
+    runs = models.JSONField(null=True)
+    outcomes = models.JSONField(null=True)
+    key_refused = models.BooleanField(default=False)
+    blocked_until = models.DateTimeField(null=True)
+    all_gates_settled = models.BooleanField(null=True)
+
+    class Meta(WeatherPoint.Meta):
+        indexes = (
+            models.Index(fields=("status", "available_at"), name="morningopportunity_due_idx"),
+            models.Index(
+                fields=(*POINT_FIELDS, "feed_contract_sha256", "reference_at"),
+                name="morningopportunity_ref_idx",
+            ),
+        )
+        constraints = (
+            *WeatherPoint.Meta.constraints,
+            models.UniqueConstraint(
+                fields=(*POINT_FIELDS, "feed_contract_sha256", "reference_at", "check_at"),
+                name="%(class)s_key_uniq",
+            ),
+            choices_check("status", MorningOpportunityStatus),
+            _digest_check("feed_contract_sha256"),
+            lease_check((MorningOpportunityStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=models.Q(
+                    reference_at__lte=models.F("check_at"),
+                    available_at=models.F("check_at"),
+                    check_at__lte=models.F("started_at"),
+                    started_at__lte=models.F("snapshot_at"),
+                    snapshot_at__lte=models.F("sealed_at"),
+                ),
+                name="%(class)s_times_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="sealed",
+                        started_at__isnull=False,
+                        snapshot_at__isnull=False,
+                        sealed_at__isnull=False,
+                        weather_ids__isnull=False,
+                        runs__isnull=False,
+                        outcomes__isnull=False,
+                        all_gates_settled__isnull=False,
+                    )
+                    & (
+                        models.Q(paid_budget_spent=True, attempts__gte=1)
+                        | models.Q(paid_budget_spent=False, attempts=0)
+                    )
+                )
+                | (
+                    models.Q(
+                        snapshot_at__isnull=True,
+                        sealed_at__isnull=True,
+                        weather_ids__isnull=True,
+                        runs__isnull=True,
+                        outcomes__isnull=True,
+                        all_gates_settled__isnull=True,
+                        blocked_until__isnull=True,
+                        key_refused=False,
+                    )
+                    & (
+                        models.Q(
+                            status="running",
+                            started_at__isnull=False,
+                            paid_budget_spent=True,
+                            attempts__gte=1,
+                        )
+                        | models.Q(
+                            status__in=["pending", "superseded"],
+                            started_at__isnull=True,
+                            paid_budget_spent=False,
+                            attempts=0,
+                        )
+                    )
+                ),
+                name="%(class)s_state_chk",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(status="sealed")
+                | (
+                    json_shape("weather_ids", "array", '$[*] ? (@.type() != "number")')
+                    & json_shape("runs", "array", '$[*] ? (@.type() != "object")')
+                    & json_shape("outcomes", "object")
+                ),
+                name="%(class)s_json_chk",
             ),
         )

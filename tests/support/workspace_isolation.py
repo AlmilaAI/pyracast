@@ -49,6 +49,7 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    MorningOpportunity,
     WeatherAcquisitionConflict,
     WeatherFeed,
     WeatherLiveFeedback,
@@ -70,8 +71,9 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import weather_history_reconcile
-from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.models import (
     NotificationDelivery,
     ReminderMemberRole,
@@ -104,7 +106,6 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
-from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import CODE, OTHER_CODE
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
@@ -112,7 +113,7 @@ from tests.support.production_changes import edit
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.weather_acquisitions import platform_observations
-from tests.support.weather_loads import Clock, complete_horizon, request_key, weather_answer
+from tests.support.weather_loads import Clock, request_key, weather_answer
 from tests.support.workspace_screens import (
     DISTRIBUTION,
     WorkspaceScreens,
@@ -1991,7 +1992,7 @@ FIRST_DAY = MORNING.date() - timedelta(days=48)
 CONNECTION_TIME = MORNING - timedelta(minutes=50)
 RETRY_TIME = CONNECTION_TIME + timedelta(minutes=30)
 DIRECTORY = {71: CODE, 82: OTHER_CODE}
-POINT = (39.0, 35.0)
+POINT = (39, 35)
 
 
 def _sun(at: datetime) -> float:
@@ -2081,58 +2082,67 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     return plant, system.member
 
 
-def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
+def start_weather() -> None:
     from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
 
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.get_or_create(pk=1)
-    first = min(first, CONNECTION_TIME.date() - timedelta(days=367))
-    rows = []
-    for key in sorted(
-        complete_horizon(first, final or MORNING.date() + timedelta(days=2)),
-        key=lambda k: (k.first_hour, k.model.value),
-    ):
-        named = key.kind == "single_run"
-        count = 72 if named else 24
-        samples = [_sun(key.first_hour + timedelta(hours=i)) for i in range(count)]
-        rows.append(
-            HostedRun(
-                model=key.model,
-                kind=key.kind,
-                run_time=key.first_hour if named else None,
-                first_hour=key.first_hour,
-                hour_count=count,
-                latitude=POINT[0],
-                longitude=POINT[1],
-                mode="paid",
-                cell_latitude=POINT[0],
-                cell_longitude=POINT[1],
-                elevation_m=1000,
-                ghi=[v * 820 for v in samples],
-                dni=[v * 650 for v in samples],
-                dhi=[v * 170 for v in samples],
-                temperature_2m=[14 + 10 * v for v in samples],
-                wind_speed_10m=[3.0] * count,
-                request={},
-                fetched_at=CONNECTION_TIME - timedelta(hours=1),
-                sha256=hashlib.sha256(
-                    json.dumps([key.model, key.first_hour.isoformat(), samples]).encode()
-                ).hexdigest(),
-            )
-        )
-    seed_hosted_runs(rows)
-    platform_observations(Point(*POINT))
-    sample = rows[0]
-    HostedRunRecheck.objects.create(
-        contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
-        latitude=sample.latitude,
-        longitude=sample.longitude,
-        model=sample.model,
-        mode=sample.mode,
-        kind=sample.kind,
-        first_hour=sample.first_hour,
-        recorded_at=sample.fetched_at,
+    WeatherHistoryHold.objects.update_or_create(
+        pk=1, defaults={"until": CONNECTION_TIME + timedelta(minutes=9)}
     )
+    platform_observations(Point(40, 36))
+    assert not HostedRun.objects.filter(latitude=POINT[0], longitude=POINT[1]).exists()
+
+
+def point_evidence() -> dict[str, list[tuple[Any, ...]]]:
+    at = {"latitude": POINT[0], "longitude": POINT[1]}
+    return {
+        "weather": list(
+            HostedRun.objects.filter(**at)
+            .order_by("pk")
+            .values_list(
+                "model",
+                "kind",
+                "first_hour",
+                "version",
+                "sha256",
+                "fetched_at",
+                "availability__available_at",
+            )
+        ),
+        "settlements": list(
+            WeatherPurchaseAttempt.objects.filter(item__latitude=POINT[0], item__longitude=POINT[1])
+            .order_by("pk")
+            .values_list(
+                "generation",
+                "target_version",
+                "purpose",
+                "opportunity_at",
+                "status",
+                "armed_at",
+                "received_at",
+                "settled_at",
+                "outcome",
+                "charge_refunded_at",
+            )
+        ),
+        "opportunities": list(
+            MorningOpportunity.objects.filter(**at)
+            .order_by("pk")
+            .values_list(
+                "reference_at",
+                "check_at",
+                "status",
+                "paid_budget_spent",
+                "started_at",
+                "snapshot_at",
+                "weather_ids",
+                "runs",
+                "outcomes",
+                "all_gates_settled",
+            )
+        ),
+        "spending": list(WeatherPointSpend.objects.filter(**at).values_list("entry_calls")),
+    }
 
 
 def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[object, ...]]:
@@ -2146,9 +2156,17 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
         mode = next(mode for (mode, _), host in HOSTS.items() if request.url.host == host)
         params = request.url.params
         point = (params["latitude"], params["longitude"])
-        purpose = (
-            "morning" if MethodSlotJob.objects.filter(status="running").exists() else "history"
+        attempt = WeatherPurchaseAttempt.objects.select_related("item").get(
+            status="armed",
+            item__latitude=point[0],
+            item__longitude=point[1],
+            item__mode=mode,
+            item__model=key.model,
+            item__kind=key.kind,
+            item__first_hour=key.first_hour,
         )
+        assert attempt.item.contract_sha256 == contract_sha256(mode, key.model, key.kind)
+        assert attempt.armed_at == clock.now
         calls.append(
             (
                 point,
@@ -2156,11 +2174,28 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
                 contract_sha256(mode, key.model, key.kind),
                 key.model,
                 key.first_hour,
-                purpose,
+                attempt.buyer,
+                attempt.purpose,
+                attempt.opportunity_at,
                 clock.now,
             )
         )
-        return weather_answer(request)
+        data = weather_answer(request).json()
+        hourly = data["hourly"]
+        for index, stamp in enumerate(hourly["time"]):
+            light = _sun(datetime.fromisoformat(stamp).replace(tzinfo=UTC) - timedelta(hours=1))
+            hourly["shortwave_radiation"][index] = light * 820
+            hourly["direct_normal_irradiance"][index] = light * 650
+            hourly["diffuse_radiation"][index] = light * 170
+            hourly["temperature_2m"][index] = 14 + 10 * light
+            hourly["wind_speed_10m"][index] = 3.0
+        if (
+            attempt.buyer == "morning"
+            and attempt.opportunity_at == MORNING
+            and key.model == "icon_global"
+        ):
+            hourly["direct_normal_irradiance"][57] = None
+        return httpx.Response(200, json=data)
 
     patch.setattr(
         fetch,
@@ -2338,6 +2373,14 @@ def drain(clock: Clock) -> None:
                 message = Message.decode(queue.get_nowait())
                 if message.actor_name == METHOD_ISSUE.actor:
                     deliver_method_issue(message.args[0], monotonic=clock.monotonic)
+                elif message.actor_name == "collect_morning_weather":
+                    deliver_morning_opportunity(
+                        message.args[0], monotonic=clock.monotonic, wait=clock.sleep
+                    )
+                elif message.actor_name == "deliver_weather_feed":
+                    deliver_weather_feed(
+                        message.args[0], monotonic=clock.monotonic, sleep=clock.sleep
+                    )
                 else:
                     actors[message.actor_name](*message.args)
                 queue.task_done()
@@ -2529,6 +2572,7 @@ def observation_digests() -> dict[tuple[str, str], str]:
         for model in (
             HostedRun,
             HostedRunRecheck,
+            MorningOpportunity,
             HostedRunEvidence,
             HostedRunAvailability,
             WeatherPurchaseAttempt,

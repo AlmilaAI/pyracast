@@ -26,13 +26,14 @@ from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.operations import configure_reminders
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.dispatcher import phases
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from tests.support.domain import System
 from tests.support.hosted_weather import POINT, recorded_history
@@ -142,15 +143,19 @@ class Morning:
         actors = register_actors(broker)
         for _, operation in phases(actors, at):
             assert not operation().error
-        sent = {
-            name: [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]
+        messages = {
+            name: [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
             for name, queue in broker.queues.items()
         }
         if deliver:
-            for job in sent[actors[METHOD_ISSUE.actor].queue_name]:
-                deliver_method_issue(job)
+            deliveries: dict[str, Callable[[int], None]] = {
+                METHOD_ISSUE.actor: deliver_method_issue,
+                MORNING_WEATHER.actor: deliver_morning_opportunity,
+            }
+            for message in messages[METHOD_ISSUE.queue]:
+                deliveries[message.actor_name](message.args[0])
         broker.close()
-        return sent
+        return {name: [m.args[0] for m in queue] for name, queue in messages.items()}
 
     def rows(self) -> QuerySet[MethodIssue]:
         return MethodIssue.objects.filter(plant=self.plant).order_by("issued_at", "target_date")
@@ -203,6 +208,10 @@ class Morning:
 
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    return make_morning(monkeypatch, settings)
+
+
+def make_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")

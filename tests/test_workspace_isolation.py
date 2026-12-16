@@ -96,11 +96,12 @@ from tests.support.workspace_isolation import (
     database_fingerprint,
     drain,
     enroll_at_covered_point,
-    held_weather,
     observation_digests,
+    point_evidence,
     row_changes,
     rows_as_json,
     session_rows,
+    start_weather,
     weather_attempts,
 )
 
@@ -978,6 +979,7 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
 
 
 def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
+    from pyracast.hosted_weather.models import WeatherHistorySettings
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
@@ -1029,6 +1031,10 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
         if index >= 7 and history in ("owner", "connected"):
             _neighbor_action(index, b, operator)
+        if index == 14:
+            WeatherHistorySettings.objects.filter(pk=1).update(
+                calls_per_point_entry=510 if extended else 300
+            )
         drain(clock)
         if index >= 2:
             current = a.code()
@@ -1083,10 +1089,7 @@ def _twin(history: str) -> dict[str, Any]:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         weather_calls = weather_attempts(patch, clock)
-        if history in ("established", "newcomer"):
-            held_weather(OLDER_START, MORNING.date() + timedelta(days=4))
-        else:
-            held_weather()
+        start_weather()
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
         assert {table for table, _ in observations} >= {
@@ -1100,8 +1103,17 @@ def _twin(history: str) -> dict[str, Any]:
         assert {table for table, _ in after.keys() - observations.keys()} == {
             "hosted_weather_weatherfeed",
             "hosted_weather_weatherpointspend",
+            "hosted_weather_weatherpointrepairallowance",
+            "hosted_weather_hostedrun",
+            "hosted_weather_hostedrunevidence",
+            "hosted_weather_hostedrunavailability",
+            "hosted_weather_hostedrunrecheck",
+            "hosted_weather_weatherpurchaseattempt",
+            "hosted_weather_weatherlivefeedback",
+            "hosted_weather_morningopportunity",
         }
-        assert not weather_calls
+        assert {call[5] for call in weather_calls} == {"history", "morning"}
+        assert any(call[6] == "repair" for call in weather_calls)
         canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
         for page in reviews:
@@ -1117,6 +1129,7 @@ def _twin(history: str) -> dict[str, Any]:
             },
             "xlsx": _comparison_workbook(a),
             "observations": observations,
+            "evidence": point_evidence(),
             "mail": _forecast_message(a, canonical),
             "reviews": reviews,
             "records": rows,
@@ -1230,20 +1243,26 @@ def test_private_results_survive_neighboring_plant_histories(
     together = _twin(history)
     if history == "former":
         # A purged first approval leaves a platform feed. Only the console estimate changes.
+        from pyracast.hosted_weather.plan import feed_entry_plan
+
+        today = MORNING.date()
+        calls = len(feed_entry_plan(today - timedelta(days=365), today, TIMEZONE, CONNECTION_TIME))
+        tr_calls = f"{calls:,}".replace(",", ".")
         reviews = [page.copy() for page in baseline["reviews"]]
         for pending in reviews[:2]:
             for language, cold, covered in (
                 (
                     "en",
                     "Approving opens ongoing weather collection for this location: "
-                    "0 initial weather requests, then daily published runs.",
+                    f"about {calls:,} initial weather requests, then daily published runs.",
                     "Weather collection is already active for this location "
                     "(0 additional initial calls).",
                 ),
                 (
                     "tr",
                     "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
-                    "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
+                    f"yaklaş\u0131k {tr_calls} başlang\u0131ç isteği ve ard\u0131ndan "
+                    "günlük yay\u0131mlanan "
                     "çal\u0131şmalar.",
                     "Bu konum için hava verisi toplama zaten etkin "
                     "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
@@ -1289,10 +1308,11 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         control_run(patch, clock)
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
-        held_weather()
+        start_weather()
         weather_calls = weather_attempts(patch, clock)
         a, operator, reviews = _run_history("alone", clock)
         shared = observation_digests()
+        purchases = list(weather_calls)
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
         workbook = _comparison_workbook(a)
@@ -1372,7 +1392,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         assert _forecast_message(a, comparison_for(a, operator)) == message
         after = observation_digests()
         assert {key: after[key] for key in shared} == shared
-        assert not weather_calls
+        assert weather_calls == purchases
+        assert purchases
         return {
             "weather": weather_calls,
             "records": snapshots,

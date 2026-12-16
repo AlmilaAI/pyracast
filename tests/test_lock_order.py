@@ -1084,8 +1084,8 @@ def test_a_workspace_lock_through_a_person_subquery_is_no_evidence_of_a_person_l
 
 
 @contextmanager
-def weather_lock_order() -> Iterator[list[list[int]]]:
-    transactions: list[list[int]] = []
+def weather_lock_order() -> Iterator[list[list[float]]]:
+    transactions: list[list[float]] = []
     levels = {
         **dict.fromkeys(
             (
@@ -1093,11 +1093,18 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
                 "regions_region",
                 "plants_plant",
                 "method_forecasts_methodslotjob",
+                "auth_user",
+            ),
+            1,
+        ),
+        "hosted_weather_morningopportunity": 1.75,
+        **dict.fromkeys(
+            (
                 "hosted_weather_weatherfeed",
                 "hosted_weather_weatherpointspend",
                 "hosted_weather_weatherpointrepairallowance",
             ),
-            1,
+            1.5,
         ),
         **dict.fromkeys(
             (
@@ -1112,7 +1119,7 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
             ("hosted_weather_hostedrunrecheck", "hosted_weather_weatherpurchaseattempt"), 3
         ),
     }
-    locks: list[int] = []
+    locks: list[float] = []
 
     def inspect(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
@@ -1134,6 +1141,7 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
         yield transactions
     assert order.late == []
     assert all(row == sorted(row) for row in transactions), transactions
+    assert all(1.75 not in row or not {1, 1.5}.intersection(row) for row in transactions)
 
 
 def test_history_purchase_retry_and_expiry_take_platform_locks_last(
@@ -1176,9 +1184,9 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
         weather.reconcile()
     assert len(weather.requests) > 1
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {
-        (1, 2, 3),
+        (1.5, 2, 3),
         (2, 3),
-        (1, 2),
+        (1.5, 2),
         (3,),
     }
 
@@ -1197,7 +1205,7 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
     with weather_lock_order() as transactions:
         morning.cycle(REFERENCE)
     assert morning.received
-    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3,)}
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1,), (1.75, 2, 3), (3,)}
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")
@@ -1265,7 +1273,7 @@ def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
     with weather_lock_order() as transactions:
         change = set_weather_history_limits(Platform(weather.admin), 2, 3, 4, expected=(1, 2, 2))
     assert change.changed
-    assert any(locks[:3] == [1, 1, 1] and locks[-1] == 2 for locks in transactions)
+    assert any(locks[:3] == [1.5, 1.5, 1.5] and locks[-1] == 2 for locks in transactions)
     feed.refresh_from_db()
     assert not feed.entry_limit_reached
     assert feed.repair_limit_month is None

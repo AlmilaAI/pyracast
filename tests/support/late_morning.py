@@ -6,7 +6,7 @@ from functools import partial
 import httpx
 
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.method_forecasts import runtime
+from pyracast.method_forecasts import morning_opportunities, runtime
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Access, configured_access
@@ -61,9 +61,29 @@ class ComputeClock:
     def install(self, morning: Morning) -> None:
         morning.monkeypatch.setattr(
             morning_support,
-            "deliver_method_issue",
-            partial(runtime.deliver_method_issue, monotonic=lambda: self.elapsed),
+            "deliver_morning_opportunity",
+            partial(
+                morning_opportunities.deliver_morning_opportunity,
+                monotonic=lambda: self.elapsed,
+            ),
         )
+        morning.monkeypatch.setattr(
+            morning_support,
+            "deliver_method_issue",
+            lambda pk: runtime.deliver_method_issue(pk, monotonic=self.private_time()),
+        )
+
+    def private_time(self) -> Callable[[], float]:
+        first = True
+
+        def elapsed() -> float:
+            nonlocal first
+            if first:
+                first = False
+                return 0.0
+            return self.elapsed
+
+        return elapsed
 
     def counted(self, answer: Answer) -> Answer:
         def respond(request: httpx.Request) -> httpx.Response:
@@ -78,15 +98,16 @@ class ComputeClock:
 
 
 def fail_access_once(morning: Morning) -> None:
-    failed: list[bool] = []
+    failed: list[datetime] = []
 
     def access() -> Access:
         if not failed:
-            failed.append(True)
+            failed.append(morning.now)
+        if morning.now == failed[0]:
             raise OpenMeteoError("provider_request_failed", retryable=True)
         return configured_access()
 
-    morning.monkeypatch.setattr(runtime, "configured_access", access)
+    morning.monkeypatch.setattr(morning_opportunities, "configured_access", access)
 
 
 def retry_after_a_minute(morning: Morning) -> None:

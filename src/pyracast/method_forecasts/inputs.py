@@ -232,6 +232,7 @@ def history_refusal(
     thresholds: HistoryThresholds,
     *,
     as_of: datetime,
+    weather_ids: list[int] | None = None,
 ) -> dict[date, HistoryCoverageRefusal] | None:
     if not target_days:
         return None
@@ -250,7 +251,9 @@ def history_refusal(
         policy=MEASUREMENT_POLICY,
     )
     meter_starts = tuple(row.starts_at for row in rows)
-    weather = visible_weather_snapshot(site, as_of=as_of) if meter_starts else ()
+    weather = (
+        visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids) if meter_starts else ()
+    )
     return assemble_history_refusal(
         site.plant, site.slot, first, weather, meter_starts, target_days, thresholds, as_of=as_of
     )

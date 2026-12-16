@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
@@ -41,9 +42,16 @@ class Candidate:
         return self.priority, self.due_at, self.kind != PLAN, self.work_id, self.kind
 
 
-def history_allowed(now: datetime) -> bool:
+type LiveDue = Callable[[datetime, datetime], bool]
+
+
+def history_allowed(now: datetime, extra_live_due: LiveDue | None = None) -> bool:
     duration = ACTORS[METER].longest_run
-    return not update_windows(now, duration) and not method_work_due(now, now + duration)
+    return (
+        not update_windows(now, duration)
+        and not method_work_due(now, now + duration)
+        and not (extra_live_due and extra_live_due(now, now + duration))
+    )
 
 
 def _daily_meter() -> Q:
@@ -134,7 +142,9 @@ def eligible_meter_jobs() -> QuerySet[EpiasCollectionJob]:
     )
 
 
-def leading(now: datetime, *, background_meter_id: int | None = None) -> Candidate | None:
+def leading(
+    now: datetime, *, background_meter_id: int | None = None, extra_live_due: LiveDue | None = None
+) -> Candidate | None:
     plans = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
     meters = (due_epias_jobs(now) & eligible_meter_jobs()).filter(
         Q(background=False) | Q(pk=background_meter_id)
@@ -168,7 +178,7 @@ def leading(now: datetime, *, background_meter_id: int | None = None) -> Candida
     )
     if discovery:
         return Candidate(DISCOVERY, discovery[0], 2, discovery[1])
-    allowed = history_allowed(now)
+    allowed = history_allowed(now, extra_live_due)
     if allowed:
         directories = [
             Candidate(kind, item[1], 3, item[0])

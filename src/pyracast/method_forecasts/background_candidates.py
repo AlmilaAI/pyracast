@@ -29,6 +29,7 @@ from pyracast.update_clock import in_update_window
 
 from .background_admission import BackgroundKind, quiet
 from .models import RetrospectiveUnit, UnitStatus
+from .morning_schedule import morning_opportunity_open
 from .retrospective import due_units
 from .weather_feeds import active_feeds
 from .weather_history_spending import allowance_used, history_hold, hold_blocks
@@ -161,7 +162,13 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
 def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
     if (
         candidate.kind == BackgroundKind.PRODUCTION
-        and reserve(now, METER, background_meter_id=candidate.job_id) is None
+        and reserve(
+            now,
+            METER,
+            background_meter_id=candidate.job_id,
+            extra_live_due=morning_opportunity_open,
+        )
+        is None
     ):
         return False
     due: dict[

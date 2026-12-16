@@ -7,7 +7,7 @@ import httpx
 import pytest
 from django.contrib.auth.models import User
 
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.models import HostedRun, MorningOpportunity
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.irradiance import local_day_bounds
@@ -179,15 +179,18 @@ def _run_morning_slot(weather: WeatherScenario, slot_time: datetime) -> None:
     weather.clock.now = slot_time
     weather.phase("method")
     queue = weather.actors[METHOD_ISSUE.actor].queue_name
-    messages = weather.messages(queue)
-    assert len(messages) == 1
-    job_id = messages[0].args[0]
+    point, private = weather.messages(queue)
+    assert (point.actor_name, private.actor_name) == ("collect_morning_weather", METHOD_ISSUE.actor)
+    weather.actors[point.actor_name](*point.args)
+    sent = len(weather.requests)
+    job_id = private.args[0]
     deliver_method_issue(job_id)
     job = MethodSlotJob.objects.get(pk=job_id)
     while job.status == SlotStatus.RETRY:
         weather.clock.now = job.available_at
         deliver_method_issue(job.pk)
         job.refresh_from_db()
+    assert len(weather.requests) == sent
 
 
 def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
@@ -282,10 +285,10 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         reason="Fixed roof plant enrolled",
     )
 
-    # (a1) Before enough matched weather days are held -> short_meter_history with 0 morning calls.
+    # (a1) Before enough matched weather days are held -> short_meter_history.
     before_a1 = len(weather.requests)
     _run_morning_slot(weather, day_a1)
-    assert len(weather.requests) == before_a1
+    assert len(weather.requests) == before_a1 + 4
     slot_a1 = day_a1.replace(second=0)
     rows_a1 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a1).order_by("target_date"))
     assert len(rows_a1) == 3
@@ -302,6 +305,8 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     _seed_solar_items(plant, pending_a2, day_a2 - timedelta(hours=1))
     before_a2 = len(weather.requests)
     _run_morning_slot(weather, day_a2)
+    held = MorningOpportunity.objects.get(check_at=day_a2.replace(second=0))
+    assert held.all_gates_settled, (held.runs, held.outcomes)
     assert len(weather.requests) == before_a2
     slot_a2 = day_a2.replace(second=0)
     rows_a2 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a2).order_by("target_date"))

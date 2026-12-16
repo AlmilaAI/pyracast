@@ -15,6 +15,7 @@ from pyracast.epias import EpiasClient, EpiasCredentialsError, EpiasError
 from pyracast.metering import market_admission
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.eic_directory import matching_plants
+from pyracast.metering.market_priority import LiveDue
 from pyracast.metering.models import EpiasConnection, EpiasJobError
 from pyracast.metering.operations import (
     lock_metering_codes,
@@ -73,8 +74,10 @@ def _operator_for(lookup_id: int) -> tuple[int, int] | None:
 
 
 @transaction.atomic
-def _claim(lookup_id: int, now: datetime) -> Claim | None:
-    if not market_admission.may_claim(ACTOR, lookup_id, now, require_reservation=True):
+def _claim(lookup_id: int, now: datetime, extra_live_due: LiveDue | None = None) -> Claim | None:
+    if not market_admission.may_claim(
+        ACTOR, lookup_id, now, require_reservation=True, extra_live_due=extra_live_due
+    ):
         return None
     assigned = _operator_for(lookup_id)
     operator = lock_platform_operator(assigned[1]) if assigned is not None else None
@@ -171,9 +174,11 @@ def _read_directories(client: EpiasClient, claim: Claim, deadline: float) -> Dir
     )
 
 
-def run_eic_lookup(lookup_id: int, *, client: EpiasClient | None = None) -> None:
+def run_eic_lookup(
+    lookup_id: int, *, client: EpiasClient | None = None, extra_live_due: LiveDue | None = None
+) -> None:
     clock = Clock(timezone.now())
-    claim = _claim(lookup_id, clock.entered)
+    claim = _claim(lookup_id, clock.entered, extra_live_due)
     if claim is None:
         return
     matches = None

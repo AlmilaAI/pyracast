@@ -20,7 +20,7 @@ from pyracast.metering.market_admission import (
     owns_permit,
     request_scope,
 )
-from pyracast.metering.market_priority import SETTLEMENT
+from pyracast.metering.market_priority import SETTLEMENT, LiveDue
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.operations import locked_metering_plant, locked_open_proposal
 from pyracast.metering.plant_code_models import DirectoryCandidate
@@ -38,10 +38,16 @@ logger = logging.getLogger(__name__)
 
 @transaction.atomic
 def _claim(
-    work_id: int, clock: Clock, *, require_reservation: bool
+    work_id: int, clock: Clock, *, require_reservation: bool, extra_live_due: LiveDue | None = None
 ) -> tuple[UUID, list[EpiasConnection]] | None:
     now = clock.now()
-    if not may_claim(SETTLEMENT, work_id, now, require_reservation=require_reservation):
+    if not may_claim(
+        SETTLEMENT,
+        work_id,
+        now,
+        require_reservation=require_reservation,
+        extra_live_due=extra_live_due,
+    ):
         return None
     batch = due_settlement_connections(now, BATCH_SIZE)
     if not batch or batch[0].pk != work_id:
@@ -130,11 +136,19 @@ def _apply_result(
 
 
 def refresh_settlement_directory(
-    work_id: int, *, now: datetime | None = None, require_reservation: bool = False
+    work_id: int,
+    *,
+    now: datetime | None = None,
+    require_reservation: bool = False,
+    extra_live_due: LiveDue | None = None,
 ) -> bool:
     clock = Clock(now or timezone.now())
     claim = claim_unless_contended(
-        SETTLEMENT, work_id, lambda: _claim(work_id, clock, require_reservation=require_reservation)
+        SETTLEMENT,
+        work_id,
+        lambda: _claim(
+            work_id, clock, require_reservation=require_reservation, extra_live_due=extra_live_due
+        ),
     )
     if claim is None:
         return False
@@ -162,5 +176,5 @@ def refresh_settlement_directory(
     return finished and error is None
 
 
-def deliver_settlement_directory(work_id: int) -> None:
-    refresh_settlement_directory(work_id, require_reservation=True)
+def deliver_settlement_directory(work_id: int, *, extra_live_due: LiveDue | None = None) -> None:
+    refresh_settlement_directory(work_id, require_reservation=True, extra_live_due=extra_live_due)

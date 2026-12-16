@@ -23,6 +23,7 @@ from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import pending_calibration_ids
 from pyracast.update_clock import in_update_window
 
+from .morning_schedule import morning_opportunity_open
 from .slots import method_slot_open
 
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
@@ -53,6 +54,7 @@ def live_work_open(now: datetime) -> bool:
     lookahead = now + LIVE_WORK_LOOKAHEAD
     return (
         method_slot_open(now, lookahead)
+        or morning_opportunity_open(now, lookahead)
         or CollectionJob.objects.filter(
             holding(CollectionJobStatus.RUNNING, now)
             | Q(pk__in=ready_jobs(now).values("pk"))

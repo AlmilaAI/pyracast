@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import TypedDict
 
+from django.db import close_old_connections
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from dramatiq import Actor
 
@@ -14,6 +15,7 @@ from pyracast.background.failures import (
     ItemsFailedError,
     PhaseOutcome,
     isolate,
+    log_failure,
     publish_after,
 )
 from pyracast.background.lease import claimable, holding
@@ -43,6 +45,7 @@ from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .inputs import facts_in_cell_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
+from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid
 from .slots import WAITING, claimable_slots, issuable, morning_to_open
 from .weather_history_reconcile import reconcile_weather_availability, sweep_expired_weather_claims
@@ -268,17 +271,26 @@ def pending_method_job_ids(now: datetime) -> list[int]:
     )
 
 
-def dispatch_method_issues(actor: Actor[[int], None], now: datetime) -> PhaseOutcome:
+def dispatch_method_issues(
+    weather: Actor[[int], None], actor: Actor[[int], None], now: datetime
+) -> PhaseOutcome:
     reconcile_weather_availability()
     sweep_expired_weather_claims()
-    try:
-        published = publish_after(
-            partial(_schedule_enrolled, now),
-            partial(pending_method_job_ids, now),
-            actor,
-            logger=logger,
-            phase="method",
-        )
-    except ItemsFailedError as error:
-        return PhaseOutcome(error.published, f"method_plants_failed:{error.count}")
-    return PhaseOutcome(published)
+    published = 0
+    failures = []
+    for group, schedule, pending, target in (
+        ("points", schedule_morning_opportunities, pending_morning_opportunity_ids, weather),
+        ("plants", _schedule_enrolled, pending_method_job_ids, actor),
+    ):
+        try:
+            published += publish_after(
+                partial(schedule, now), partial(pending, now), target, logger=logger, phase="method"
+            )
+        except ItemsFailedError as error:
+            published += error.published or 0
+            failures.append(f"method_{group}_failed:{error.count}")
+        except Exception as error:
+            failures.append(type(error).__name__)
+            log_failure(logger, "method_publish_failed", error, group=group)
+            close_old_connections()
+    return PhaseOutcome(published, ",".join(failures))

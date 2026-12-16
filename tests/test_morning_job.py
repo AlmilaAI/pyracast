@@ -14,6 +14,7 @@ from pyracast.accounts.authorization import Platform
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
+from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
@@ -314,16 +315,17 @@ def test_an_interrupted_check_before_an_outage_leaves_the_final_check_paid_once(
 ) -> None:
     provider = interrupted_before_the_final_check(morning)
     before = len(provider.requests)
-    morning.cycle(LATE)
-    assert len(provider.requests) == before
     if final_interrupted:
         provider.answer = stop
         with pytest.raises(SystemExit):
-            morning.cycle(LATE + 30 * SECOND)
+            morning.cycle(LATE)
         provider.answer = weather
-        morning.cycle(LATE + 30 * SECOND + LEASE)
+        morning.cycle(LATE + LEASE)
     else:
+        morning.cycle(LATE)
         morning.cycle(LATE + 30 * SECOND)
+    recovered = MorningOpportunity.objects.get(check_at=CATCH_UP[-2])
+    assert (recovered.status, recovered.attempts) == ("sealed", 2)
     assert len(provider.requests) == before + 1
     assert is_gate(provider.requests[-1], ICON)
     for at in (LATE + 30 * MINUTE, LATE.replace(hour=14)):
@@ -507,15 +509,21 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
     started = check + timedelta(seconds=seconds)
     with pytest.raises(SystemExit):
         morning.cycle(started)
-    assert morning.job().status == "running"
+
+    lost = MorningOpportunity.objects.get(check_at=check)
+    assert (lost.status, lost.attempts, lost.paid_budget_spent) == ("running", 1, True)
+    assert morning.job().status == "retry"
     assert not morning.checks().filter(check_at=check).exists()
 
     morning.transport(late_icon)
     reclaimed = started + LEASE
     morning.cycle(reclaimed)
-    assert morning.received == []
+    lost.refresh_from_db()
+    assert (lost.status, lost.attempts) == ("sealed", 2)
+    assert len(morning.received) == int(check == WINDOW[1])
     if check == WINDOW[1]:
-        assert (morning.job().available_at, morning.job().attempts) == (WINDOW[-1], 1)
+        assert is_gate(morning.received[0], ICON)
+        assert (morning.job().available_at, morning.job().attempts) == (WINDOW[-1], 0)
         morning.cycle(WINDOW[-1] + TICK)
         assert_rows(morning.rows(), check=3)
     else:
@@ -862,9 +870,11 @@ def test_approval_after_the_reference_opens_the_first_job_the_next_morning(
     morning.cycle(REFERENCE + TICK)
     old.refresh_from_db()
     assert (old.status, old.last_error) == ("stale", "region_changed")
-    assert not morning.received
+    assert len(morning.received) == 4
+    assert MorningOpportunity.objects.get().all_gates_settled
     assert not morning.rows().exists()
 
+    morning.transport()
     morning.cycle(REFERENCE + DAY + TICK)
     later = MethodSlotJob.objects.get(plant=morning.plant, slot_at=REFERENCE + DAY)
     assert later.status == "succeeded"
@@ -896,12 +906,17 @@ def test_an_interrupted_catch_up_skips_elapsed_requests(morning: Morning, last: 
     assert not morning.received
     assert list(morning.rows().values_list("pk", flat=True)) == before
     job = morning.job()
-    assert job.attempts == 1
+    assert job.attempts == 0
+    recovered = MorningOpportunity.objects.get(check_at=at)
+    assert (recovered.status, recovered.attempts, recovered.paid_budget_spent) == (
+        "sealed",
+        2,
+        True,
+    )
+    assert morning.checks().get(check_at=at).started_at == at + TICK
     if last:
-        assert morning.checks().get(check_at=at).started_at == at + TICK + LEASE
         assert job.status == "succeeded"
     else:
-        assert not morning.checks().filter(check_at=at).exists()
         assert (job.status, job.available_at) == ("retry", CATCH_UP[1])
 
 
