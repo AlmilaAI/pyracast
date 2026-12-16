@@ -150,6 +150,16 @@ def issue(
         payloads={"60": normal} if status == "issued" else None,
         outage_scenarios={} if status == "issued" else None,
         steps=steps if status == "issued" else None,
+        inputs={
+            "site": {
+                "latitude": float(facts.latitude),
+                "longitude": float(facts.longitude),
+                "timezone": "Europe/Istanbul",
+            },
+            "as_of": (slot + delay).isoformat(),
+            "weather_ids": [],
+            "meter_snapshot_ids": [],
+        },
         **({"stages": stages} if stages is not None else {}),
     )
 

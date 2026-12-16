@@ -69,7 +69,6 @@ from pyracast.metering.plant_codes import (
     withdraw_proposal,
 )
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, PlantEventAction
 from pyracast.plants.operations import create_plant
@@ -85,6 +84,7 @@ from pyracast.platform_admin.production_review import (
 from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.metering import connect
 
@@ -1252,7 +1252,8 @@ def test_trash_restore_without_connection_and_with_open_proposal_only() -> None:
     assert not open_after_trash.exists()
     restore_region(Member(member), plant.region.tenant_id, plant.region.pk)
     open_after_restore = PlantCodeProposal.objects.open().filter(plant=plant)
-    assert not open_after_restore.exists()
+    restored = open_after_restore.get()
+    assert (restored.eic, restored.restored_from_id, restored.accepted_at) == (CODE_A, None, None)
 
 
 def test_proposing_connected_code_withdraws_visible_open_proposal_only() -> None:

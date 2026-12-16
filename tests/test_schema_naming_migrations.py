@@ -108,7 +108,9 @@ ADDED: dict[str, dict[str, object]] = {
         "last_call": "",
         "last_call_status": "",
         "attempt_ended_at": None,
+        "active_meter_request_id": None,
     },
+    "metering_epiassnapshot": {"meter_publication_id": None},
     "metering_epiasconnection": {
         "disconnect_cause": "",
         "disconnected_by_id": None,
@@ -669,13 +671,28 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         assert rows == [], table
     weather_history_settings = after.pop("hosted_weather_weatherhistorysettings")
     assert weather_history_settings == [
-        {"key": 1, "calls_per_load": 2500, "calls_per_month": 10000}
+        {
+            "key": 1,
+            "calls_per_point_entry": 2500,
+            "calls_per_point_repair_month": 500,
+            "calls_per_month": 10000,
+        }
     ]
     weather_history_hold = after.pop("hosted_weather_weatherhistoryhold")
-    assert weather_history_hold == [{"key": 1, "access_refused": False, "until": None}]
+    assert weather_history_hold == [
+        {
+            "key": 1,
+            "access_refused": False,
+            "until": None,
+            "access_refused_at": None,
+            "refusal_generation": 0,
+        }
+    ]
     for table in (
         "weatherhistoryallowance",
-        "weatherhistoryload",
+        "weatherfeed",
+        "weatherpointspend",
+        "weatherpointrepairallowance",
         "hostedrunrecheck",
         "weatherpurchaseattempt",
         "weatheracquisitionconflict",
@@ -702,6 +719,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     for table in (
         "metering_plantcodeproposal",
         "metering_eicverification",
+        "metering_meterrequest",
+        "metering_metersend",
+        "metering_meterreceipt",
+        "metering_meteredition",
+        "metering_meterpublication",
+        "metering_meterwithdrawal",
         "metering_officialschedulehour",
         "metering_officialschedulebasis",
         "metering_schedulediscoveryjob",
@@ -709,6 +732,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "metering_officialschedulemapping",
         "metering_officialschedulesnapshot",
         "metering_officialscheduleunit",
+        "metering_schedulereceipt",
+        "metering_schedulestate",
         *RECIPIENT_TABLES,
     ):
         rows = after.pop(table)
@@ -720,6 +745,27 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ] == [
         (row["id"], 1, row["provider_plant_id"], row["eic"])
         for row in before["metering_epiasconnection"]
+    ]
+    [revision] = revisions
+    [configuration] = before["plants_plantconfiguration"]
+    pending_id = before["plants_plantsubmission"][0]["plant_id"]
+    knowledge = after.pop("metering_scheduleknowledge")
+    assert all(row["available_at"] == row["recorded_at"] == NOW.isoformat() for row in knowledge)
+    assert all(row["history_uncertain_before"] is row["basis_id"] is None for row in knowledge)
+    assert sorted(
+        (
+            row["plant_id"],
+            row["sequence"],
+            row["configuration_id"],
+            row["enabled_connection_revision_id"],
+            row["comparison_eic"],
+        )
+        for row in knowledge
+    ) == [
+        (plant_id, 1, configuration["id"], None, ""),
+        (plant_id, 2, configuration["id"], revision["id"], revision["eic"]),
+        (plant_id, 3, configuration["id"], revision["id"], revision["eic"]),
+        (pending_id, 1, None, None, None),
     ]
     for row in before["forecasts_forecastsnapshot"]:
         del row["weather_payload"], row["weather_error"]

@@ -48,6 +48,13 @@ def _feedback(token: UUID) -> WeatherHistoryHold | WeatherLiveFeedback:
     return lock_feedback(current.item.mode, current.slot_at)
 
 
+def refuse_history_access(hold: WeatherHistoryHold, now: datetime) -> None:
+    hold.access_refused = True
+    hold.refusal_generation += 1
+    hold.access_refused_at = now
+    hold.save(update_fields=("access_refused", "refusal_generation", "access_refused_at"))
+
+
 def _fault(
     attempt: WeatherPurchaseAttempt,
     now: datetime,
@@ -64,8 +71,11 @@ def _fault(
     if outcome in (*ABSENCE, AttemptOutcome.UNSUPPORTED_REQUEST):
         observe(attempt, now)
     if outcome == AttemptOutcome.ACCESS_REFUSED and feedback is not None:
-        feedback.access_refused = True
-        feedback.save(update_fields=("access_refused",))
+        if isinstance(feedback, WeatherHistoryHold):
+            refuse_history_access(feedback, now)
+        else:
+            feedback.access_refused = True
+            feedback.save(update_fields=("access_refused",))
     until = backoff
     if error.retry_after_seconds is not None:
         limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)

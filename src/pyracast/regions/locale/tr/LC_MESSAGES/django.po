@@ -8,9 +8,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-msgid "%(calls)s calls in this load"
-msgstr "Bu yüklemede %(calls)s çağrı"
-
 msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
 
@@ -48,6 +45,20 @@ msgid "%(count)s record awaiting recheck"
 msgid_plural "%(count)s records awaiting recheck"
 msgstr[0] "%(count)s kayıt yeniden kontrol edilmeyi bekliyor"
 msgstr[1] "%(count)s kayıt yeniden kontrol edilmeyi bekliyor"
+
+#, python-format
+msgid ""
+"%(count)s saved day has no usable total because a single publication could "
+"not be verified."
+msgid_plural ""
+"%(count)s saved days have no usable total because a single publication could"
+" not be verified."
+msgstr[0] ""
+"%(count)s kayıtlı günün kullanılabilir toplamı yok çünkü tek bir yayına ait "
+"olduğu doğrulanamadı."
+msgstr[1] ""
+"%(count)s kayıtlı günün kullanılabilir toplamı yok çünkü tek bir yayına ait "
+"olduğu doğrulanamadı."
 
 msgid ""
 "%(count)s stored plan day is not compared with measured energy until you "
@@ -422,8 +433,20 @@ msgstr ""
 msgid "Approved"
 msgstr "Onaylandı"
 
-msgid "Approving loads weather history: about %(calls)s paid calls."
-msgstr "Onaylayınca hava geçmişi yüklenir: yaklaşık %(calls)s ücretli çağrı."
+msgid ""
+"Approving opens ongoing weather collection for this location: 0 initial "
+"weather requests, then daily published runs."
+msgstr ""
+"Onaylama bu konum için sürekli hava verisi toplamayı başlatır: 0 başlangıç "
+"isteği ve ardından günlük yayımlanan çalışmalar."
+
+#, python-format
+msgid ""
+"Approving opens ongoing weather collection for this location: about "
+"%(calls)s initial weather requests, then daily published runs."
+msgstr ""
+"Onaylama bu konum için sürekli hava verisi toplamayı başlatır: yaklaşık "
+"%(calls)s başlangıç isteği ve ardından günlük yayımlanan çalışmalar."
 
 msgid "Archived days"
 msgstr "Arşivlenen günler"
@@ -442,9 +465,9 @@ msgid ""
 msgstr "Kayıtlı alıcı adreslerini çalışma alanı yöneticisi düzeltmeli."
 
 msgid ""
-"At least 20 requests yielded no weather history. Check the archive requests."
+"At least 20 requests yielded no weather data. Check the point in Settings."
 msgstr ""
-"En az 20 istekte hava geçmişi alınamadı. Arşiv isteklerini kontrol edin."
+"En az 20 istekte hava verisi alınamadı. Ayarlar'dan noktayı kontrol edin."
 
 msgid "Attempt limit reached"
 msgstr "Deneme sınırına ulaşıldı"
@@ -568,12 +591,6 @@ msgstr "Kalibrasyon çalışması sayfaları"
 
 msgid "Calibration runs"
 msgstr "Kalibrasyon çalışmaları"
-
-msgid "Call limit per load"
-msgstr "Yükleme başına çağrı sınırı"
-
-msgid "Calls in previous load: %(calls)s"
-msgstr "Önceki yüklemedeki çağrı sayısı: %(calls)s"
 
 msgctxt "console"
 msgid "Cancel"
@@ -836,6 +853,9 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 
 msgid "Code holder"
 msgstr "Kod tutucu"
+
+msgid "Collecting"
+msgstr "Toplanıyor"
 
 msgid "Collection"
 msgstr "Veri toplama"
@@ -1156,13 +1176,13 @@ msgid "EPİAŞ access unavailable"
 msgstr "EPİAŞ erişimi yok"
 
 msgid ""
-"EPİAŞ answered in a form or with values the collection cannot use, so "
-"nothing was stored. Run the market response check on the host and update the"
-" collection."
+"EPİAŞ answered in a form or with values this plant cannot use, so its values"
+" were not updated. Run the market response check on the host and check the "
+"plant's capacity."
 msgstr ""
-"EPİAŞ toplamanın kullanamadığı bir biçimde ya da değerlerle yanıt verdi; "
-"hiçbir değer kaydedilmedi. Sunucuda piyasa yanıtı denetimini çalıştırın ve "
-"toplamayı güncelleyin."
+"EPİAŞ bu santralin kullanamadığı bir biçimde ya da değerlerle yanıt verdi; "
+"santralin değerleri güncellenmedi. Sunucuda piyasa yanıtı denetimini "
+"çalıştırın ve santralin kapasitesini kontrol edin."
 
 msgid "EPİAŞ connection"
 msgstr "EPİAŞ bağlantısı"
@@ -1732,6 +1752,16 @@ msgstr "İncelemede"
 msgid "Inactive account"
 msgstr "Devre dışı hesap"
 
+msgid "Initial call limit per point"
+msgstr "Nokta başına başlangıç çağrı sınırı"
+
+#, python-format
+msgid "Initial limit per point: %(limit)s calls."
+msgstr "Nokta başına başlangıç sınırı: %(limit)s çağrı."
+
+msgid "Initial limit reached"
+msgstr "Başlangıç sınırına ulaşıldı"
+
 msgid "Inside licence"
 msgstr "Lisans içinde"
 
@@ -1942,15 +1972,6 @@ msgstr "Bugün kalan"
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
 
-msgid "Load limit reached"
-msgstr "Yükleme sınırına ulaşıldı"
-
-msgid "Loading"
-msgstr "Yükleniyor"
-
-msgid "Loading stops at %(limit)s calls."
-msgstr "Yükleme %(limit)s çağrıda durur."
-
 msgid "Local days"
 msgstr "Yerel tarihler"
 
@@ -2049,6 +2070,9 @@ msgstr "E-posta göndericisine izin verilmedi"
 
 msgid "Make workspace administrator"
 msgstr "Çalışma alanı yöneticisi yap"
+
+msgid "Manage in settings"
+msgstr "Ayarlarda yönet"
 
 msgid "Manage the provider account"
 msgstr "Sağlayıcı hesabını yönet"
@@ -2162,6 +2186,12 @@ msgstr "Aylık çağrı sınırı"
 msgid "Monthly limit reached · Resumes %(date)s"
 msgstr "Aylık sınıra ulaşıldı · %(date)s itibarıyla devam eder"
 
+msgid "Monthly repair call limit per point"
+msgstr "Nokta başına aylık onarım çağrı sınırı"
+
+msgid "Monthly repair limit reached"
+msgstr "Aylık onarım sınırına ulaşıldı"
+
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
 
@@ -2258,6 +2288,9 @@ msgstr "Değişiklik yok"
 
 msgid "No collection jobs yet."
 msgstr "Henüz veri toplama işi yok."
+
+msgid "No data"
+msgstr "Veri yok"
 
 msgid "No day is waiting to be tried again."
 msgstr "Yeniden denenecek gün yok."
@@ -2407,6 +2440,9 @@ msgstr "Teknik bilgi yok"
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
+
+msgid "No weather collection point needs attention."
+msgstr "Dikkat gerektiren hava verisi toplama noktası yok."
 
 msgid "No workspace administrator"
 msgstr "Çalışma alanı yöneticisi yok"
@@ -2567,14 +2603,18 @@ msgstr "Açık"
 msgid "Open EPİAŞ settings"
 msgstr "EPİAŞ ayarlarını aç"
 
+msgid ""
+"Open Settings to inspect the stopped point or access hold and choose Retry."
+msgstr ""
+"Duran noktayı veya erişim bekletmesini inceleyip Yeniden dene'yi seçmek için"
+" Ayarlar'ı açın."
+
+msgid "Open Settings to review the point entry or monthly repair limit."
+msgstr ""
+"Nokta başlangıç veya aylık onarım sınırını incelemek için Ayarlar'ı açın."
+
 msgid "Open operations"
 msgstr "İşlemleri aç"
-
-msgid "Open the plant and choose Retry."
-msgstr "Santrali açın ve Yeniden dene'yi seçin."
-
-msgid "Open the plant to review the load limit."
-msgstr "Yükleme sınırını incelemek için santrali açın."
 
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
@@ -3409,9 +3449,11 @@ msgctxt "production lookup"
 msgid "Retry"
 msgstr "Yeniden dene"
 
-msgctxt "weather history action"
-msgid "Retry"
-msgstr "Yeniden dene"
+msgid "Retry point"
+msgstr "Noktayı yeniden dene"
+
+msgid "Retry weather service access"
+msgstr "Hava servisi erişimini yeniden dene"
 
 msgid "Retry window expired"
 msgstr "Yeniden deneme süresi doldu"
@@ -3548,6 +3590,9 @@ msgstr ""
 msgid "Review the request"
 msgstr "Talebi incele"
 
+msgid "Review weather collection"
+msgstr "Hava verisi toplamayı incele"
+
 msgid "Revision"
 msgstr "Revizyon"
 
@@ -3605,6 +3650,9 @@ msgstr "Kayıtlı bağlantı"
 msgid "Saved day"
 msgstr "Arşivlenmiş gün"
 
+msgid "Saved days without a usable total"
+msgstr "Kullanılabilir toplamı olmayan kayıtlı günler"
+
 msgid ""
 "Saving a changed setup creates a new pending revision that must be validated"
 " and approved again. Saving the same setup changes nothing."
@@ -3641,6 +3689,9 @@ msgstr "Plan veya yetki değişti"
 
 msgid "Scheduled for"
 msgstr "Planlanan zaman"
+
+msgid "Scheduled for weather collection"
+msgstr "Hava verisi toplamaya alındı"
 
 msgid "Scheduled in the last 24 hours"
 msgstr "Son 24 saat için planlanan"
@@ -3957,9 +4008,6 @@ msgid_plural "All %(total)s days since %(first)s received."
 msgstr[0] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
 msgstr[1] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
 
-msgid "The 30-day restore period has ended."
-msgstr "30 günlük geri yükleme süresi doldu."
-
 msgid "The DC to AC ratio differs between the connections."
 msgstr "DC/AC oranı bağlantılar arasında farklı."
 
@@ -4155,8 +4203,11 @@ msgstr "Kesinti bitişi başlangıcından sonra olmalıdır."
 msgid "The passkey could not be confirmed. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
 
-msgid "The per-load limit cannot exceed the monthly limit."
-msgstr "Yükleme başına çağrı sınırı, aylık sınırı aşamaz."
+msgid "The per-point initial limit cannot exceed the monthly limit."
+msgstr "Nokta başına başlangıç sınırı, aylık sınırı aşamaz."
+
+msgid "The per-point monthly repair limit cannot exceed the monthly limit."
+msgstr "Nokta başına aylık onarım sınırı, aylık sınırı aşamaz."
 
 msgid ""
 "The plant changed after this page opened. Reload the plant and review it "
@@ -4357,6 +4408,9 @@ msgstr ""
 
 msgid "The response could not be read"
 msgstr "Yanıt okunamadı"
+
+msgid "The restore period has ended."
+msgstr "Geri yükleme süresi doldu."
 
 msgid "The review changed. Check the updated summary before confirming."
 msgstr "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin."
@@ -4938,9 +4992,6 @@ msgstr "EPİAŞ bağlantısı doğrulanıyor."
 msgid "View all"
 msgstr "Tümünü gör"
 
-msgid "View limits"
-msgstr "Sınırları gör"
-
 msgid "Viewed %(resource)s"
 msgstr "%(resource)s görüntülendi"
 
@@ -4974,6 +5025,27 @@ msgstr "Yeniden deneme bekleniyor."
 msgid "Warnings"
 msgstr "Uyarılar"
 
+msgid "Weather collection at point limit"
+msgstr "Hava verisi toplama nokta sınırında"
+
+msgid "Weather collection call limits saved."
+msgstr "Hava verisi toplama çağrı sınırları kaydedildi."
+
+msgid "Weather collection for this point will try again."
+msgstr "Bu nokta için hava verisi toplama yeniden denenecek."
+
+msgid ""
+"Weather collection is already active for this location (0 additional initial"
+" calls)."
+msgstr ""
+"Bu konum için hava verisi toplama zaten etkin (0 ek başlangıç çağrısı)."
+
+msgid "Weather collection requests returned no data"
+msgstr "Hava verisi toplama isteklerinden veri alınamadı"
+
+msgid "Weather collection stopped"
+msgstr "Hava verisi toplama durdu"
+
 msgid "Weather data key refused"
 msgstr "Hava verisi anahtarı reddedildi"
 
@@ -4993,23 +5065,8 @@ msgstr "Hava ızgara hücresi veya rakımı değişti"
 msgid "Weather history"
 msgstr "Hava geçmişi"
 
-msgid "Weather history at load limit"
-msgstr "Hava geçmişi yükleme sınırında"
-
-msgid "Weather history call limits saved."
-msgstr "Hava geçmişi çağrı sınırları kaydedildi."
-
 msgid "Weather history could not be processed"
 msgstr "Hava geçmişi işlenemedi"
-
-msgid "Weather history requests returned no data"
-msgstr "Hava geçmişi isteklerinden veri alınamadı"
-
-msgid "Weather history stopped"
-msgstr "Hava geçmişi durdu"
-
-msgid "Weather history will try again."
-msgstr "Hava geçmişi yüklemesi yeniden denenecek."
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"

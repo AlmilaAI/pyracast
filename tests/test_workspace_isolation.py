@@ -2,8 +2,9 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -19,7 +20,7 @@ from django.core.cache import caches
 from django.core.handlers.wsgi import WSGIRequest
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.http import QueryDict
 from django.test import Client
 from django.urls import get_resolver, reverse
@@ -30,13 +31,37 @@ from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
+from pyracast.accounts import support
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import UserLanguagePreference, WorkspaceInvitation
+from pyracast.accounts.models import (
+    Membership,
+    SupportClosing,
+    SupportRead,
+    UserLanguagePreference,
+    WorkspaceInvitation,
+)
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasSnapshot,
+    MeterEdition,
+    MeterReceipt,
+    MeterSend,
+    MeterWithdrawal,
+    OfficialScheduleHour,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+    PlantCodeProposal,
+)
+from pyracast.metering.official_schedules import production_plant_code
+from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import (
@@ -51,21 +76,40 @@ from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
 from pyracast.plants.comparison_workbook import XLSX_MIME
-from pyracast.plants.models import MethodIssue, Plant, PlantRegimeEvidence
+from pyracast.plants.measurements import meter_hours_by_source
+from pyracast.plants.models import (
+    MeasurementBasis,
+    MethodIssue,
+    Plant,
+    PlantRegimeEvidence,
+    ProductionObservation,
+)
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import purge_expired, trash_region
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
-from tests.support.meter_periods import CODE, OTHER_CODE, attach, release
-from tests.support.metering import FixtureClient
+from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
+from tests.support.metering import FixtureClient, run_admitted_epias_job
+from tests.support.metering_settlement import month_data
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
 from tests.support.openapi import components, document
+from tests.support.plant_operations import make_plant
+from tests.support.production_changes import provider
+from tests.support.provisional_measurements import acquisition
 from tests.support.route_requests import concrete, walk_routes
+from tests.support.series_reads import HOUR, SeriesReads, company_plan, local_day, plan_day_start
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.support_visits import (
+    editing_on,
+    operator_in_visit,
+    support_headers,
+    switch_editing,
+)
 from tests.support.weather_loads import Clock, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import (
@@ -93,16 +137,19 @@ from tests.support.workspace_isolation import (
     build_pair,
     comparison_for,
     control_run,
+    copied_history,
     database_fingerprint,
     drain,
     enroll_at_covered_point,
     held_weather,
     observation_digests,
+    record_plan_receipt,
     row_changes,
     rows_as_json,
     session_rows,
     weather_attempts,
 )
+from tests.support.workspace_screens import client_for
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse
@@ -685,65 +732,21 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
     # Cross-tenant admin and viewer cannot read or mutate workspace A's plant or console layout.
     for role in ("administrator", "viewer"):
         client = pair.clients[role]
-        assert (
-            client.get(
-                f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/"
-            ).status_code
-            == 403
-        )
-        assert (
-            client.put(
-                plant_a_url,
-                {
-                    "name": "Hijack",
-                    "production_start": "2025-10-23",
-                    "measurement_basis": "net_export",
-                    "expected_revision": 1,
-                },
-                content_type="application/json",
-            ).status_code
-            == 403
-        )
-        assert (
-            client.post(
-                f"{plant_a_url}capacity/",
-                {
-                    "operation": "correct",
-                    "revision": 1,
-                    "entry": 1,
-                    "first_day": "2025-10-23",
-                    "dc_capacity_mw": 10.0,
-                    "export_limit_mw": 8.0,
-                    "inverter_station_count": None,
-                },
-                content_type="application/json",
-            ).status_code
-            == 403
-        )
-        assert client.get(layout_a_url).status_code in (302, 403)
-        assert client.post(layout_a_url, {}).status_code in (302, 403)
-
-    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
-    viewer_b = pair.clients["viewer"]
-    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
-    assert listed.status_code == 200
-    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
-    assert (
-        viewer_b.put(
-            plant_b_url,
+        plants = client.get(f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/")
+        assert plants.status_code == 403
+        edit = client.put(
+            plant_a_url,
             {
-                "name": "Viewer edit",
+                "name": "Hijack",
                 "production_start": "2025-10-23",
                 "measurement_basis": "net_export",
                 "expected_revision": 1,
             },
             content_type="application/json",
-        ).status_code
-        == 403
-    )
-    assert (
-        viewer_b.post(
-            f"{plant_b_url}capacity/",
+        )
+        assert edit.status_code == 403
+        correction = client.post(
+            f"{plant_a_url}capacity/",
             {
                 "operation": "correct",
                 "revision": 1,
@@ -754,15 +757,51 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
                 "inverter_station_count": None,
             },
             content_type="application/json",
-        ).status_code
-        == 403
+        )
+        assert correction.status_code == 403
+        layout = client.get(layout_a_url)
+        assert layout.status_code in (302, 403)
+        submission = client.post(layout_a_url, {})
+        assert submission.status_code in (302, 403)
+
+    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
+    viewer_b = pair.clients["viewer"]
+    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
+    assert listed.status_code == 200
+    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
+    edit = viewer_b.put(
+        plant_b_url,
+        {
+            "name": "Viewer edit",
+            "production_start": "2025-10-23",
+            "measurement_basis": "net_export",
+            "expected_revision": 1,
+        },
+        content_type="application/json",
     )
+    assert edit.status_code == 403
+    correction = viewer_b.post(
+        f"{plant_b_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": "2025-10-23",
+            "dc_capacity_mw": 10.0,
+            "export_limit_mw": 8.0,
+            "inverter_station_count": None,
+        },
+        content_type="application/json",
+    )
+    assert correction.status_code == 403
 
     # Same-tenant workspace admin gets 403/redirect on console layout route.
     admin_b = pair.clients["administrator"]
     layout_b_url = reverse("admin:workspace_plant_layout", args=(pair.b.region_id, 1))
-    assert admin_b.get(layout_b_url).status_code in (302, 403)
-    assert admin_b.post(layout_b_url, {}).status_code in (302, 403)
+    layout = admin_b.get(layout_b_url)
+    assert layout.status_code in (302, 403)
+    submission = admin_b.post(layout_b_url, {})
+    assert submission.status_code in (302, 403)
 
 
 def _creation_step(index: int) -> None:
@@ -800,7 +839,8 @@ def _pending_confirmation(
         monkeypatch.setattr(timezone, "now", lambda at=moment: at)
         if step == "a" or not alone:
             if step == "purge":
-                assert purge_expired(moment + timedelta(days=31))["plants"] == 1
+                purged = purge_expired(moment + timedelta(days=31))
+                assert purged["plants"] == 1
             else:
                 _creation_step(index)
                 system = make_system(label=step, approved=step == "former")
@@ -870,6 +910,190 @@ def test_pending_code_responses_are_independent_of_another_workspace(
     assert [status for status, _ in alone[-2:]] == [409, 200]
 
 
+def _archive_plan(plant: Plant, day: date, retrieved: datetime, amount: int) -> None:
+    start, _ = local_day_bounds(day, TIMEZONE.key)
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=day,
+        ends_before=day + timedelta(days=1),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        plant_eic=production_plant_code(plant.pk),
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"
+    )
+    snapshot = OfficialScheduleSnapshot.objects.create(
+        mapping=mapping, target_date=day, retrieved_at=retrieved, content_sha256=f"{amount:064x}"
+    )
+    OfficialScheduleHour.objects.bulk_create(
+        OfficialScheduleHour(
+            snapshot=snapshot,
+            interval_start=start + index * HOUR,
+            planned_mwh=Decimal(amount if index == 12 else 0),
+        )
+        for index in range(24)
+    )
+    record_plan_receipt(snapshot)
+
+
+def _assert_market_readings(body: bytes) -> None:
+    originals = [
+        original
+        for interval in json.loads(body)["intervals"]
+        for original in interval["provider_originals"]
+    ]
+    assert originals
+    for original in originals:
+        assert set(original) == {
+            "starts_at",
+            "ends_at",
+            "source_kind",
+            "energy_mwh",
+            "quality",
+            "provisional",
+        }
+
+
+def _assert_plan_day(body: bytes, amount: int) -> None:
+    [day] = json.loads(body)["days"]
+    plan = day["plan_comparison"]
+    assert plan["source"] == "first_kgup"
+    assert plan["planned_energy_mwh"] == amount
+    assert {"retrieved_at", "source_version"}.isdisjoint(plan)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "production",
+        "performance",
+        "performance/export",
+        "production/changes/preview",
+        "production/changes",
+    ],
+)
+def test_market_results_require_current_workspace_authority(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    config = plant.current_configuration
+    assert config is not None
+    acquisition((config, provider(system, plant)), day=local_day(-1))
+    _archive_plan(plant, local_day(-1), NOW - HOUR, 12)
+    company_plan(read, -1, {12: 14}, priced=True)
+    start = plan_day_start(read, -1)
+    read.issue(-1, issued_at=start - 13 * HOUR, power_mw=9)
+    other, foreign = make_plant(monkeypatch, label="second")
+    other_meter = EpiasConnection.objects.create(
+        plant=foreign, provider_plant_id=2, eic=OTHER_CODE, name="Second", connected_by=other.member
+    )
+    acquisition((foreign.current_configuration, other_meter), day=local_day(-1), values=["7"] * 24)
+    _archive_plan(foreign, local_day(-1), NOW - timedelta(minutes=11), 22)
+    viewer = User.objects.create_user("viewer")
+    membership = Membership.objects.create(tenant=system.tenant, user=viewer)
+    Membership.objects.create(tenant=other.tenant, user=system.member)
+    member = client_for(viewer)
+    operator, visit = operator_in_visit(system.tenant)
+    headers = support_headers(operator, visit)
+    editing_on(operator, visit)
+    assert switch_editing(operator, visit, False).status_code == 200
+    day = local_day(-1).isoformat()
+    url = read.path(route)
+    write = route.startswith("production/changes")
+    preview = route.endswith("preview")
+
+    def request(
+        client: Client,
+        path: str = url,
+        *,
+        configuration: int = config.pk,
+        source: str = "first_kgup",
+    ) -> _MonkeyPatchedWSGIResponse:
+        auth = headers if client == operator else {}
+        if write:
+            body = {
+                "configuration_id": configuration,
+                "unit": "MWh",
+                "changes": [
+                    {
+                        "action": "set",
+                        "starts_at": start.isoformat(),
+                        "ends_at": (start + HOUR).isoformat(),
+                        "energy": 2,
+                        "expected_revision_id": None,
+                    }
+                ],
+            }
+            return client.post(path, body, content_type="application/json", headers=auth)
+        query = {"start_date": day, "end_date": day}
+        if route.startswith("performance"):
+            query.update(plan_source=source, plan_mode="live")
+        return client.get(path, query, headers=auth)
+
+    def refused(client: Client, code: str) -> None:
+        response = request(client)
+        assert (response.status_code, response.json()["code"]) == (403, code)
+
+    mixed = url.replace(f"/plants/{plant.pk}/", f"/plants/{foreign.pk}/")
+    absent = url.replace(f"/plants/{plant.pk}/", "/plants/999999999/")
+    for client in (read.client, member):
+        foreign_answer = request(client, mixed)
+        assert foreign_answer.status_code == (
+            403 if write and not preview and client == member else 404
+        )
+        assert _answer(foreign_answer) == _answer(request(client, absent))
+    if write:
+        invalid = request(read.client, configuration=foreign.current_configuration.pk)
+        assert invalid.status_code == 404
+        assert _answer(invalid) == _answer(request(read.client, configuration=999999999))
+        refused(operator, "support_read_only")
+        if preview:
+            assert request(member).status_code == 200
+        else:
+            refused(member, "workspace_admin_required")
+    else:
+        for client in (read.client, member, operator):
+            response = request(client)
+            assert response.status_code == 200
+            if route == "production":
+                _assert_market_readings(response.content)
+            else:
+                company = request(client, source="company")
+                assert company.status_code == 200
+                if route == "performance":
+                    _assert_plan_day(response.content, 12)
+                    assert (company.json()["plan_comparison"]["financial_scenario"] is None) == (
+                        client == member
+                    )
+                else:
+                    assert load_workbook(BytesIO(response.content)).worksheets[2].max_column == 7
+                    assert load_workbook(BytesIO(company.content)).worksheets[2].max_column == (
+                        7 if client == member else 9
+                    )
+        assert SupportRead.objects.filter(visit=visit, site_id=plant.region_id).exists()
+        second = (
+            f"/api/tenants/{other.tenant.pk}/regions/{other.region.pk}/plants/{foreign.pk}/{route}/"
+        )
+        authorized = request(read.client, second)
+        assert authorized.status_code == 200
+        if route == "production":
+            assert authorized.json()["intervals"][0]["provider_originals"][0]["energy_mwh"] == 7
+        elif route == "performance":
+            _assert_plan_day(authorized.content, 22)
+        else:
+            assert load_workbook(BytesIO(authorized.content)).worksheets[2]["B14"].value == 22
+    membership.delete()
+    refused(member, "membership_required")
+    refused(client_for(other.member), "membership_required")
+    support.close(visit, SupportClosing.LEFT)
+    refused(operator, "support_ended")
+    assert not ProductionObservation.objects.filter(plant__in=[plant, foreign]).exists()
+    if write:
+        assert request(read.client).status_code == 200
+        assert ProductionObservation.objects.filter(plant=plant).count() == int(not preview)
+
+
 def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     if index == 7:
         PlantRegimeEvidence.objects.create(
@@ -881,11 +1105,15 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
         )
         b.approve(operator)
     elif index == 8:
+        _archive_plan(
+            b.plant, MORNING.date() - timedelta(days=1), timezone.now() - timedelta(minutes=13), 22
+        )
         b.correct()
         b.report_outage()
         b.schedule()
     elif index == 9:
-        assert decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        suspended = decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        assert suspended
     elif index == 10:
         b.approve(operator)
     elif index in (11, 13, 76):
@@ -893,7 +1121,8 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     elif index in (12, 14):
         b.restore()
     elif index == 77:
-        assert purge_expired(timezone.now() + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        purged = purge_expired(timezone.now() + timedelta(days=31))
+        assert purged == {"plants": 1, "regions": 1}
 
 
 def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
@@ -974,7 +1203,8 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
             assert north[key] != south[key], key
         assert set(south["weather_ids"]) < set(north["weather_ids"])
         trash_region(Member(member), b.region.tenant_id, b.region_id)
-        assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        purged = purge_expired(clock.now + timedelta(days=31))
+        assert purged == {"plants": 1, "regions": 1}
 
 
 def _while_reviewing(a: Applicant, admin: Client, operator: User, clock: Clock) -> None:
@@ -1021,14 +1251,18 @@ def _while_reviewing(a: Applicant, admin: Client, operator: User, clock: Clock) 
         assert observations() == before
 
 
-def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
+def _run_history(
+    history: str, clock: Clock, publications: Market | None = None, *, archive_plan: bool = True
+) -> tuple[Applicant, User, Client, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
     admin, operator = verified_admin()
     start = clock.now
-    extended = history in ("established", "newcomer")
-    for index in (*range(15), 35, 55, 65, 75, 76, 77, 2880):
+    extended = history == "established"
+    # Finish the replacement before issuance so both histories pin the same committed attempts.
+    replacement = (54,) if publications is not None else ()
+    for index in (*range(15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
         clock.advance(start + timedelta(minutes=index) - clock.now)
         if index in (0, 2, 3, 6):
             _creation_step(index)
@@ -1036,7 +1270,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant(
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
-                MORNING.date() - timedelta(days=4),
+                MORNING.date() - timedelta(days=25 if publications else 4),
+                display_name="North" if history == "connected" else None,
             )
         if index == 1 and history == "former":
             b.approve(operator)
@@ -1047,10 +1282,14 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 expected_version=matched["version"],
             )
             assert state["proposal"]["state"] == "accepted"
-            assert reconcile_production() == [matched["proposal"]["id"]]
+            reconciled = reconcile_production()
+            assert reconciled == [matched["proposal"]["id"]]
             state = b.code()
             assert state["connection"]["state"] == "connected"
             b.code(operation="remove", code=CODE, expected_version=state["version"])
+            _archive_plan(
+                b.plant, MORNING.date() - timedelta(days=1), clock.now - timedelta(minutes=23), 22
+            )
             b.bin()
         if index == 2:
             a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
@@ -1060,7 +1299,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
             if history == "former":
-                assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                purged = purge_expired(clock.now + timedelta(days=31))
+                assert purged["plants"] == 1
         if index == 4:
             a.confirm()
             if history == "connected":
@@ -1068,6 +1308,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
         if index == 5:
             if history == "connected":
                 assert b.plant.pk < a.plant.pk
+                assert b.tenant.name == a.tenant.name
+                assert b.plant.name == a.plant.name
                 b.approve(operator)
             a.approve(operator)
             a.schedule()
@@ -1075,7 +1317,37 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
         if index >= 7 and history in ("owner", "connected"):
             _neighbor_action(index, b, operator)
+        if index == 2880 and archive_plan:
+            age = timedelta(hours=1, minutes=17)
+            _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
+        if publications is not None and index in (6, 8, 35, 54):
+            from tests.support.workspace_isolation import collect_meter_editions
+
+            collect_meter_editions(publications, index, a, b if history == "connected" else None)
         drain(clock)
+        if index == 35:
+            edition = MeterEdition.objects.get(
+                product="settlement_injection",
+                provider_identifier=701 if publications is not None else 71,
+                wire_start_day=FIRST_DAY.replace(day=1),
+            )
+            assert edition.period_complete
+            assert len(edition.readings) == 744
+            assert edition.receipts.filter(page_count=8, received_item_count=744).exists()
+            withdrawn_hour = edition.period_start + timedelta(days=10, hours=12)
+            withdraw_meter_edition(
+                operator.pk,
+                edition_id=edition.pk,
+                expected_content_sha256=edition.content_sha256,
+                starts_at=withdrawn_hour,
+                ends_at=withdrawn_hour + timedelta(hours=1),
+                notice_reference="Recalled hour",
+                notice_sha256="d" * 64,
+                reason="Provider correction",
+            )
+        assert not OfficialScheduleJob.objects.exists()
+        if publications is not None and index == 55:
+            assert _issued_manifest(a.plant, clock)["meter_snapshot_ids"]
         if index >= 2:
             current = a.code()
             if index in (2, 3, 6, 77):
@@ -1092,17 +1364,15 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                         proposal_id=a.responses[2][1]["proposal"]["id"],
                     )
         if index == 3 and history in ("earlier", "later"):
-            assert b.code()["proposal"]["state"] == "found"
+            proposal = b.code()
+            assert proposal["proposal"]["state"] == "found"
         if index == 6 and history in ("owner", "connected"):
             neighbor = b.code()
             if history == "owner":
                 assert neighbor["proposal"]["state"] == "found"
             else:
                 assert neighbor["connection"]["state"] == "connected"
-    if extended:
-        _next_morning(a, operator, clock, together=history == "newcomer")
-        reviews.append(_review(a, admin, operator))
-    return a, operator, reviews
+    return a, operator, admin, reviews
 
 
 def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1116,11 +1386,19 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
-def _twin(history: str) -> dict[str, Any]:
+def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
+    reference, result = _histories(history, publications=publications)
+    assert reference is None
+    return result
+
+
+def _histories(
+    history: str, *, publications: bool = False
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
-    market = Market(clock)
+    market = Market(clock, settlement_directory={}) if publications else Market(clock)
     with (
         pytest.MonkeyPatch.context() as patch,
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
@@ -1129,39 +1407,110 @@ def _twin(history: str) -> dict[str, Any]:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         weather_calls = weather_attempts(patch, clock)
-        if history in ("established", "newcomer"):
+        if history == "established":
             held_weather(OLDER_START, MORNING.date() + timedelta(days=4))
         else:
             held_weather()
         observations = observation_digests()
-        a, operator, reviews = _run_history(history, clock)
-        assert {table for table, _ in observations} >= {
-            "hosted_weather_weatherpurchaseattempt",
-            "hosted_weather_weatheracquisitionconflict",
-            "hosted_weather_weatherlivefeedback",
-        }
-        assert observations
-        assert observation_digests() == observations
-        assert not weather_calls
-        canonical = comparison_for(a, operator)
-        rows = canonical.snapshot()
-        for page in reviews:
-            for language in ("en", "tr"):
-                page[language] = canonical.text(page[language])
-        return {
-            "code": a.responses,
-            "calls": _attempts(a, market, history),
-            "weather": weather_calls,
-            "responses": {
-                path: body if path == "code/" else canonical.response(body)
-                for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
-            },
-            "xlsx": _comparison_workbook(a),
-            "observations": observations,
-            "mail": _forecast_message(a, canonical),
-            "reviews": reviews,
-            "records": rows,
-        }
+        a, operator, admin, reviews = _run_history(history, clock, market if publications else None)
+
+        def snapshot(*, together: bool = False) -> dict[str, Any]:
+            pages = [page.copy() for page in reviews]
+            if history == "established":
+                _next_morning(a, operator, clock, together=together)
+                pages.append(_review(a, admin, operator))
+            assert {table for table, _ in observations} >= {
+                "hosted_weather_weatherpurchaseattempt",
+                "hosted_weather_weatheracquisitionconflict",
+                "hosted_weather_weatherlivefeedback",
+            }
+            assert observations
+            after = observation_digests()
+            assert {key: after[key] for key in observations} == observations
+            assert {table for table, _ in after.keys() - observations.keys()} == {
+                "hosted_weather_weatherfeed",
+                "hosted_weather_weatherpointspend",
+                "metering_meterrequest",
+                "metering_metersend",
+                "metering_meterreceipt",
+                "metering_meteredition",
+                "metering_meterpublication",
+                "metering_meterwithdrawal",
+            }
+            assert MeterWithdrawal.objects.count() == 1
+            assert MeterSend.objects.filter(call_kind="settlement_injection").count() == sum(
+                item.endpoint == "injection-quantity" for _, item in market.calls
+            )
+            assert (
+                MeterReceipt.objects.filter(outcome="admitted").count()
+                >= MeterEdition.objects.count()
+            )
+            assert EpiasSnapshot.objects.filter(
+                connection__plant=a.plant,
+                meter_publication__edition__product="settlement_injection",
+            ).exists()
+            assert not weather_calls
+            transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
+            calls = list(market.calls)
+            day = MORNING.date() + timedelta(days=1)
+            responses = a.responses_for_day(day)
+            query = {
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+                "plan_source": "first_kgup",
+                "plan_mode": "live",
+            }
+            live = a.client.get(a.url + "performance/", query)
+            assert live.status_code == 200
+            responses["live"] = live.content
+            automatic = a.client.get(a.url + "performance/", query | {"plan_mode": "automatic"})
+            assert automatic.status_code == 200
+            responses["automatic"] = automatic.content
+            exported = a.client.get(a.url + "performance/export/", query)
+            assert exported.status_code == 200
+            canonical = comparison_for(a, operator)
+            workbook = _comparison_workbook(a, canonical)
+            assert market.calls == calls
+            _assert_market_readings(responses["production/"])
+            for key in ("performance/", "live", "automatic"):
+                _assert_plan_day(responses[key], 12)
+            report = load_workbook(BytesIO(exported.content))
+            sheet = report.worksheets[2]
+            assert sheet.max_column == 7
+            stamp = OfficialScheduleSnapshot.objects.get(mapping__plant=a.plant).retrieved_at
+            assert all(
+                stamp.astimezone(TIMEZONE).replace(tzinfo=None) not in row for row in sheet.values
+            )
+            rows = canonical.snapshot()
+            for page in pages:
+                for language in ("en", "tr"):
+                    page[language] = canonical.text(page[language])
+            result = {
+                "code": a.responses.copy(),
+                "calls": _attempts(a, market, history),
+                "editions": [canonical.response(body) for body in market.production_responses]
+                if publications
+                else [],
+                "weather": weather_calls.copy(),
+                "responses": {
+                    path: body if path == "code/" else canonical.response(body)
+                    for path, body in responses.items()
+                },
+                "xlsx": workbook,
+                "official": canonical.workbook(exported.content),
+                "observations": observations,
+                "mail": _forecast_message(a, canonical),
+                "reviews": pages,
+                "records": rows,
+            }
+            assert transports == (len(market.calls), len(market.sign_ins), len(weather_calls))
+            return result
+
+        if history != "established":
+            return None, snapshot()
+        with copied_history(market):
+            alone = snapshot()
+        return alone, snapshot(together=True)
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
@@ -1214,10 +1563,12 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     assert message.alternatives[0][0]
     assert message.attachments[0][1]
     mime = message.message()
+    [(name, content, mime_type)] = message.attachments
+    assert isinstance(content, bytes)
     assert mime["Message-ID"] == message_id(delivery)
     return {
-        "attachments": message.attachments,
-        "subject": message.subject,
+        "attachments": [(canonical.text(str(name)), canonical.workbook(content), mime_type)],
+        "subject": canonical.text(str(message.subject)),
         "text": canonical.text(str(message.body)),
         "html": canonical.text(str(message.alternatives[0][0])),
         "headers": [
@@ -1228,7 +1579,7 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     }
 
 
-def _comparison_workbook(a: Applicant) -> bytes:
+def _comparison_workbook(a: Applicant, canonical: Comparison) -> tuple[str, dict[str, str]]:
     day = (MORNING.date() + timedelta(days=1)).isoformat()
     export = a.client.get(
         a.url + "performance/export/",
@@ -1244,7 +1595,7 @@ def _comparison_workbook(a: Applicant) -> bytes:
     assert any(
         isinstance(row[2], (float, int)) and row[2] > 0 and row[3] is not None for row in hourly
     )
-    return export.content
+    return canonical.text(export["Content-Disposition"]), canonical.workbook(export.content)
 
 
 @pytest.fixture(scope="module")
@@ -1252,9 +1603,37 @@ def solo_run() -> Callable[[], dict[str, Any]]:
     # Build the reference under the same per-test clock, network guard and workbook fixture.
     @cache
     def alone() -> dict[str, Any]:
-        return _twin("alone")
+        reference, result = _histories("alone")
+        assert reference is None
+        return result
 
     return alone
+
+
+def _with_active_feed_estimate(baseline: dict[str, Any], first_pending: int) -> dict[str, Any]:
+    # A purged first approval leaves a platform feed. Only the console estimate changes.
+    reviews = [page.copy() for page in baseline["reviews"]]
+    for pending in reviews[first_pending:2]:
+        for language, cold, covered in (
+            (
+                "en",
+                "Approving opens ongoing weather collection for this location: "
+                "0 initial weather requests, then daily published runs.",
+                "Weather collection is already active for this location "
+                "(0 additional initial calls).",
+            ),
+            (
+                "tr",
+                "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
+                "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
+                "çal\u0131şmalar.",
+                "Bu konum için hava verisi toplama zaten etkin "
+                "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
+            ),
+        ):
+            assert pending[language].count(cold) == 1
+            pending[language] = pending[language].replace(cold, covered)
+    return baseline | {"reviews": reviews}
 
 
 @pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
@@ -1268,10 +1647,60 @@ def test_private_results_survive_neighboring_plant_histories(
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     baseline = solo_run()
-    together = _twin(history)
+    reference, together = _histories(history)
+    assert reference is None
+    if history == "former":
+        baseline = _with_active_feed_estimate(baseline, first_pending=0)
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
+
+
+def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(
+    monkeypatch: pytest.MonkeyPatch, stable_workbook: None
+) -> None:
+    day = local_day(-1)
+    answers = []
+    for history in ("empty", "retained", "purged"):
+        call_command("flush", verbosity=0, interactive=False)
+        if history != "empty":
+            neighbor, other = make_plant(monkeypatch, label="neighbor")
+            _archive_plan(other, day, NOW - timedelta(minutes=33), 22)
+            trash_region(Member(neighbor.member), neighbor.tenant.pk, other.region_id)
+            if history == "purged":
+                assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+        assert OfficialScheduleSnapshot.objects.count() == int(history == "retained")
+        system, plant = make_plant(monkeypatch, label="control")
+        acquisition((plant.current_configuration, provider(system, plant)), day=day)
+        age = timedelta(hours=19 if history == "retained" else 1, minutes=13)
+        _archive_plan(plant, day, NOW - age, 12)
+        a = Applicant(system.member, system.tenant, client_for(system.member), plant)
+        query = {
+            "start_date": day.isoformat(),
+            "end_date": day.isoformat(),
+            "plan_mode": "live",
+            "plan_source": "first_kgup",
+        }
+        plan = a.client.get(a.url + "performance/", query)
+        assert plan.status_code == 200
+        _assert_plan_day(plan.content, 12)
+        export = a.client.get(a.url + "performance/export/", query)
+        assert export.status_code == 200
+        production = a.client.get(
+            a.url + "production/", {"start_date": day.isoformat(), "end_date": day.isoformat()}
+        )
+        assert production.status_code == 200
+        _assert_market_readings(production.content)
+        assert production.json()["intervals"][0]["can_edit"]
+        canonical = comparison_for(a, system.admin)
+        answers.append(
+            (
+                canonical.response(plan.content),
+                canonical.response(production.content),
+                canonical.workbook(export.content),
+            )
+        )
+    assert answers[0] == answers[1] == answers[2]
 
 
 def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
@@ -1281,8 +1710,8 @@ def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    alone = _twin("established")
-    together = _twin("newcomer")
+    alone, together = _histories("established")
+    assert alone is not None
     assert alone.keys() == together.keys()
     for key, expected in alone.items():
         assert expected == together[key], key
@@ -1307,10 +1736,12 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
-        a, operator, reviews = _run_history("alone", clock)
+        weather_calls = weather_attempts(patch, clock)
+        a, operator, _, reviews = _run_history("alone", clock)
+        shared = observation_digests()
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
-        workbook = _comparison_workbook(a)
+        workbook = _comparison_workbook(a, before)
         issues = list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values())
         _creation_step(100)
         state = a.code()
@@ -1328,7 +1759,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             b.approve(operator)
             attach(patch, b.plant, operator, clock.now, Meter(82, code=OTHER_CODE))
         attempts = [attempt for plant, attempt in market.calls if plant == a.plant.pk]
-        assert a.code() == matched
+        current = a.code()
+        assert current == matched
         a.code(
             409, operation="connect", proposal_id=proposal_id, expected_version=checking["version"]
         )
@@ -1340,9 +1772,10 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         for step in ("enabled", "suspended", "held", "bin", "restored", "released", "purged"):
             if together:
                 if step == "suspended":
-                    assert decide_review(
+                    suspended = decide_review(
                         operator, b.plant.region_id, "suspend", reason="Check readings"
                     )
+                    assert suspended
                 elif step == "held":
                     b.approve(operator)
                     detach(patch, b.plant, operator, clock.now)
@@ -1361,18 +1794,19 @@ def _switch_twin(together: bool) -> dict[str, Any]:
                     )
                 elif step == "purged":
                     b.bin()
-                    assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                    purged = purge_expired(clock.now + timedelta(days=31))
+                    assert purged["plants"] == 1
                 if step not in ("released", "purged"):
-                    assert reconcile_production() == []
-            assert a.code() == accepted
-            assert (
-                a.code(
-                    operation="connect",
-                    proposal_id=proposal_id,
-                    expected_version=matched["version"],
-                )
-                == accepted
+                    reconciled = reconcile_production()
+                    assert reconciled == []
+            current = a.code()
+            assert current == accepted
+            repeated = a.code(
+                operation="connect",
+                proposal_id=proposal_id,
+                expected_version=matched["version"],
             )
+            assert repeated == accepted
             a.code(
                 409,
                 operation="withdraw",
@@ -1383,9 +1817,14 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             snapshots.append(comparison_for(a, operator).snapshot())
         assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
-        assert _comparison_workbook(a) == workbook
+        exported = _comparison_workbook(a, before)
+        assert exported == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
+        after = observation_digests()
+        assert {key: after[key] for key in shared} == shared
+        assert not weather_calls
         return {
+            "weather": weather_calls,
             "records": snapshots,
             "code": a.responses,
             "reviews": reviews,
@@ -1406,19 +1845,11 @@ def test_code_wait_keeps_live_service_and_local_answers_identical(
         assert together[key] == expected, key
 
 
-class NeighborPurchaseError(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=NeighborPurchaseError,
-    reason="S66: B manual days trigger a history purchase A can read until WF6",
-)
 def test_manual_days_in_another_workspace_do_not_change_available_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
+    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
     from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
@@ -1429,9 +1860,12 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     from tests.support.method_issues import capacity_of
     from tests.support.production_files import enter_observations
     from tests.support.weather_loads import (
+        ANNUAL_FLOOR,
+        AS_OF,
         DAY,
         HOUR,
         TODAY,
+        WEATHER_ACTOR,
         WeatherKey,
         complete_horizon,
         midnight,
@@ -1442,59 +1876,581 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     day = TODAY - 7 * DAY
     first = day - 7 * DAY
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(day))
-    a = weather.plant("North", first=first)
-    link = weather.connect(a, measured=False)
-    EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
-    facts = store_facts(
-        weather.admin,
-        a,
-        1000,
-        first,
-        "Site survey",
-        expected_revision=0,
-        region_revision=a.region.revision,
-    )
-    seed_held(a, complete_horizon(first) - {missing})
-    site = past_weather_site(a, facts, capacity_of(a), weather.clock.now, Mode.PAID, "net_export")
-    weather.reconcile()
-    assert not weather.loads(a).exists()
-    alone = visible_weather_snapshot(site, as_of=weather.clock.now)
-    assert alone
-    b = weather.plant("South", first=first, reference_days=(day,))
-    tenant_id = b.region.tenant_id
-    member = Membership.objects.get(tenant_id=tenant_id).user
-    start = midnight(day) + 9 * HOUR
-    assert b.current_configuration_id is not None
-    enter_observations(
-        Member(member),
-        tenant_id,
-        b.region_id,
-        b.pk,
-        configuration_id=b.current_configuration_id,
-        unit="MWh",
-        observations=[ObservationInput(start, start + HOUR, 1, "valid")],
-    )
-    from pyracast.plants.models import CalibrationRun, CalibrationStatus
-    from pyracast.plants.training import run_calibration
 
-    for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
-        assert run_calibration(run.pk)
-    weather.reconcile()
-    if load := weather.loads(b).first():
-        weather.slice(load.pk)
-    together = visible_weather_snapshot(site, as_of=weather.clock.now)
-    if weather.requests:
-        assert [request_key(request) for _, request in weather.requests] == [missing]
-        assert len(together) == len(alone) + 1
-        assert set(alone) < set(together)
-        (added,) = set(together) - set(alone)
-        assert (added.member.value, added.first_hour, added.kind) == (
-            missing.model,
-            missing.first_hour,
-            missing.kind,
+    def purchases(neighbor: bool) -> tuple[list[WeatherKey], set[object]]:
+        call_command("flush", verbosity=0, interactive=False)
+        weather.clock.now = AS_OF
+        weather.requests.clear()
+        weather.client, weather.admin = verified_admin()
+        WeatherHistorySettings.objects.get_or_create()
+        WeatherHistoryHold.objects.get_or_create()
+        a = weather.plant("North", first=first)
+        link = weather.connect(a, measured=False)
+        EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
+        facts = store_facts(
+            weather.admin,
+            a,
+            1000,
+            first,
+            "Site survey",
+            expected_revision=0,
+            region_revision=a.region.revision,
         )
-        raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
-    assert alone == together
+        seed_held(a, complete_horizon(ANNUAL_FLOOR) - {missing})
+        site = past_weather_site(
+            a, facts, capacity_of(a), weather.clock.now, Mode.PAID, "net_export"
+        )
+        before = visible_weather_snapshot(site, as_of=weather.clock.now)
+        assert before
+        if neighbor:
+            b = weather.plant("South", first=first, reference_days=(day,))
+            tenant_id = b.region.tenant_id
+            member = Membership.objects.get(tenant_id=tenant_id).user
+            start = midnight(day) + 9 * HOUR
+            assert b.current_configuration_id is not None
+            enter_observations(
+                Member(member),
+                tenant_id,
+                b.region_id,
+                b.pk,
+                configuration_id=b.current_configuration_id,
+                unit="MWh",
+                observations=[ObservationInput(start, start + HOUR, 1, "valid")],
+            )
+            from pyracast.plants.models import CalibrationRun, CalibrationStatus
+            from pyracast.plants.training import run_calibration
+
+            for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
+                completed = run_calibration(run.pk)
+                assert completed
+        for _ in range(2):
+            weather.reconcile()
+        for message in weather.publish():
+            assert message.actor_name == WEATHER_ACTOR
+            weather.deliver(message.args[0])
+        together = visible_weather_snapshot(site, as_of=weather.clock.now)
+        calls = [request_key(request) for _, request in weather.requests]
+        if calls:
+            assert calls == [missing]
+            assert len(together) == len(before) + 1
+            assert set(before) < set(together)
+            (added,) = set(together) - set(before)
+            assert (added.member.value, added.first_hour, added.kind) == (
+                missing.model,
+                missing.first_hour,
+                missing.kind,
+            )
+        return calls, set(together)
+
+    alone = purchases(False)
+    together = purchases(True)
+    assert alone[0] == together[0]
+    assert alone[0] == [missing]
+    assert alone[1] == together[1]
+
+
+def test_workspace_comparison_detects_a_foreign_region_using_the_plants_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.regions.models import Region
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    a = Applicant(system.member, system.tenant, Client(), plant)
+    b = make_system(label="other")
+
+    def regions() -> set[int]:
+        return {row["id"] for row in comparison_for(a, system.admin).rows[Region]}
+
+    @transaction.atomic
+    def cross_link() -> None:
+        Region.objects.filter(pk=b.region.pk).update(approved_binding=system.binding)
+        assert regions() == {system.region.pk, b.region.pk}
+
+    assert regions() == {system.region.pk}
+    with pytest.raises(IntegrityError, match="region_approved_binding_fk"):
+        cross_link()
+
+
+def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    from pyracast.accounts.models import Membership, OutboundMail, WorkspaceRole
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock)
+    with httpx.Client(transport=httpx.MockTransport(market.respond)) as http:
+        control_run(monkeypatch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather()
+        a, operator, _, _ = _run_history("alone", clock)
+        before = comparison_for(a, operator).snapshot()
+        workbook = _comparison_workbook(a, comparison_for(a, operator))
+        message = _forecast_message(a, comparison_for(a, operator))
+        attempts = [item for plant, item in market.calls if plant == a.plant.pk]
+        _creation_step(100)
+        b = applicant("South", OTHER_CODE, FIRST_DAY)
+        Membership.objects.create(tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER)
+        combined = comparison_for(a, operator)
+        assert {row["tenant_id"] for row in combined.rows[Membership]} == {a.tenant.pk}
+        assert combined.snapshot() == before
+        drain(clock)
+        b.confirm()
+        b.approve(operator)
+        drain(clock)
+        assert b.code()["connection"]["state"] == "connected"
+        b.code(operation="propose", code=CODE, expected_version=b.code()["version"])
+        b.bin()
+        b.restore()
+        assert b.code()["proposal"]["code"] == CODE
+        drain(clock)
+        b.confirm()
+        drain(clock)
+        assert b.code()["proposal"]["state"] == "accepted"
+        b.bin()
+        assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+        assert not PlantCodeProposal.objects.filter(plant_id=b.plant.pk).exists()
+        assert not OutboundMail.objects.filter(recipient=b.member.email).exists()
+        assert comparison_for(a, operator).snapshot() == before
+        assert attempts == [item for plant, item in market.calls if plant == a.plant.pk]
+        assert _forecast_message(a, comparison_for(a, operator)) == message
+        exported = _comparison_workbook(a, comparison_for(a, operator))
+        assert exported == workbook
+
+
+def test_shared_addresses_and_subject_ids_do_not_cross_an_interrupted_plant_purge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from allauth.account.models import EmailAddress
+
+    from pyracast.accounts.models import (
+        Membership,
+        OutboundMail,
+        WorkspaceAdminChange,
+        WorkspaceRole,
+    )
+    from pyracast.accounts.operations import reassign_workspace_admin
+    from pyracast.metering.models import EicVerification
+    from pyracast.notifications.models import ReminderSchedule
+    from pyracast.purge_warning import warn_before_purge
+    from pyracast.regions.models import AuditEvent, Region
+
+    call_command("flush", verbosity=0, interactive=False)
+    clock = Clock(CONNECTION_TIME)
+    control_run(monkeypatch, clock)
+    _, operator = verified_admin()
+    _creation_step(0)
+    a = applicant("North", CODE, FIRST_DAY)
+    b = applicant("South", OTHER_CODE, FIRST_DAY)
+    Membership.objects.create(tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER)
+    b.bin()
+    b.restore()
+    b.bin()
+    assert warn_before_purge(clock.now + timedelta(days=24)) == 1
+    warning = OutboundMail.objects.get(plant=b.plant)
+    assert warning.recipient_user_id == b.member.pk
+    for member, address in ((b.member, "changed@example.com"), (a.member, warning.recipient)):
+        EmailAddress.objects.filter(user=member).update(email=address)
+        member.email = address
+        member.save(update_fields=["email"])
+    before = comparison_for(a, operator).snapshot()
+    assert reassign_workspace_admin(
+        operator, b.tenant.pk, a.member.pk, expected_admin_id=b.member.pk
+    )
+    change = WorkspaceAdminChange.objects.get()
+    assert change.pk == a.plant.region_id == AuditEvent.objects.earliest("pk").pk
+    schedule, _ = ReminderSchedule.objects.get_or_create(
+        region_id=b.plant.region_id, defaults={"effective_from": clock.now}
+    )
+    sentinel = "private-southern-forecast"
+    NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=clock.now,
+        available_at=clock.now,
+        preparation_deadline=clock.now,
+        region_revision=1,
+        prepared_message={"format": "plain", "body": sentinel},
+    )
+    neighbor = comparison_for(b, operator).snapshot()
+    assert sentinel in json.dumps(neighbor)
+    assert len(neighbor[OutboundMail._meta.label]) == 3
+    assert comparison_for(a, operator).snapshot() == before
+    proposals = list(PlantCodeProposal.objects.filter(plant=b.plant).values_list("pk", flat=True))
+    assert len(proposals) == 2
+    due = clock.now + timedelta(days=31)
+    with monkeypatch.context() as cut:
+        cut.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 2)
+        assert purge_expired(due)["regions"] == 0
+    scrubbed = OutboundMail.objects.get(pk=warning.pk)
+    assert (scrubbed.recipient, scrubbed.context, scrubbed.recipient_user_id) == ("", {}, None)
+    assert (scrubbed.plant_id, scrubbed.audit_event_id, scrubbed.tenant_id) == (None, None, None)
+    assert comparison_for(a, operator).snapshot() == before
+    assert purge_expired(due)["regions"] == 1
+    assert not Region.objects.filter(pk=b.plant.region_id).exists()
+    assert not PlantCodeProposal.objects.filter(pk__in=proposals).exists()
+    assert not EicVerification.objects.filter(lookup_id__in=proposals).exists()
+    assert not NotificationDelivery.objects.filter(schedule_id=schedule.pk).exists()
+    assert sentinel not in json.dumps(rows_as_json(frozenset(database_fingerprint())))
+    assert comparison_for(a, operator).snapshot() == before
+
+
+def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.models import (
+        PLANT_NOTICE_MAIL,
+        Membership,
+        OutboundMail,
+        OutboundMailKind,
+        WorkspaceAdminChange,
+    )
+    from pyracast.notifications.scheduler import enqueue_due
+    from pyracast.regions.models import AuditEvent
+    from tests.support.notification_groups import group
+    from tests.support.notifications import SLOT
+    from tests.support.plant_operations import make_plant
+
+    a, plant = make_plant(monkeypatch, label="first")
+    b, other = make_plant(monkeypatch, label="second")
+    a.member.email = "common@example.com"
+    a.member.save(update_fields=["email"])
+    Membership.objects.create(tenant=b.tenant, user=a.member)
+    identity = Applicant(a.member, a.tenant, Client(), plant)
+    expected = set()
+    for system, site in ((a, plant), (b, other)):
+        change = WorkspaceAdminChange.objects.create(
+            tenant=system.tenant, actor=a.admin, administrator=system.member
+        )
+        event = AuditEvent.objects.filter(region=system.region).latest("pk")
+        deadline = NOW + timedelta(days=2)
+        invitation = WorkspaceInvitation.objects.create(
+            tenant=system.tenant,
+            email="new@example.com",
+            created_by=system.member,
+            expires_at=deadline,
+        )
+        for kind, subject in [
+            (OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED, change),
+            (OutboundMailKind.WORKSPACE_ADMIN_RELEASED, change),
+            (OutboundMailKind.PURGE_WARNING, event),
+            (OutboundMailKind.PLANT_APPROVED, event),
+            (OutboundMailKind.PLANT_REJECTED, event),
+            (OutboundMailKind.PLANT_SUSPENDED, event),
+            (OutboundMailKind.WORKSPACE_INVITATION, None),
+            (OutboundMailKind.PASSWORD_CHANGED, None),
+        ]:
+            invited = kind == OutboundMailKind.WORKSPACE_INVITATION
+            notice = kind in PLANT_NOTICE_MAIL
+            intent = OutboundMail.objects.create(
+                kind=kind,
+                recipient=invitation.email if invited else a.member.email,
+                language="en",
+                created_at=NOW,
+                available_at=NOW,
+                expires_at=deadline,
+                invitation=invitation if invited else None,
+                recipient_user=a.member if notice else None,
+                tenant_id=system.tenant.pk if notice else None,
+                plant=site if notice else None,
+                audit_event=event if notice else None,
+                context={"subject_id": str(change.pk)} if subject is change else {},
+            )
+            if system is a and (subject or invited):
+                expected.add(intent.pk)
+    group(a, ["other@example.com"])
+    enqueue_due(SLOT)
+    NotificationDelivery.objects.filter(schedule__region=a.region).update(
+        prepared_message={"format": "plain", "body": "No forecast", "subject": "Unavailable"}
+    )
+    canonical = comparison_for(identity, a.admin)
+    assert {row["tenant_id"] for row in canonical.rows[Membership]} == {a.tenant.pk}
+    assert set(canonical.ranks[OutboundMail]) == expected
+    for intent_row in canonical.rows[OutboundMail]:
+        canonical._embedded(OutboundMail, intent_row)
+    [plain] = canonical.rows[NotificationDelivery]
+    canonical._embedded(NotificationDelivery, plain)
+    assert plain["prepared_message"]["body"] == "No forecast"
+
+
+def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts import support
+    from pyracast.accounts.models import Membership, SupportClosing, WorkspaceRole
+    from tests.support.method_issues import FACTS, enrol_capacity, enroll, neutral_plant
+    from tests.support.series_reads import ROWS, SeriesReads, company_plan, local_day
+    from tests.support.support_visits import operator_in_visit, support_headers
+
+    client = Client()
+    reads = []
+    for label, rows in [("north", ROWS), ("south", FACTS)]:
+        system, plant = neutral_plant(monkeypatch, label=label)
+        system.tenant.name = "Delta"
+        system.tenant.save(update_fields=["name"])
+        plant.name = "Ova"
+        plant.save(update_fields=["name"])
+        facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=rows)
+        read = SeriesReads(system, plant, facts, client)
+        plan = company_plan(read, -1, {12: 18}, priced=True)
+        read.issue(-1, issued_at=plan.decision_at, power_mw=10)
+        read.meter(-1, 8)
+        reads.append(read)
+    a, b = reads
+    member = a.system.member
+    other = Membership.objects.create(tenant=b.system.tenant, user=member)
+    client.force_login(member)
+    day = local_day(-1).isoformat()
+    query = {"start_date": day, "end_date": day, "plan_mode": "live", "plan_source": "company"}
+    for read, limit in [(a, 76), (b, 70)]:
+        answer = read.read("performance", **query)
+        assert answer["workspace_name"] == "Delta"
+        result = answer["days"][0]
+        assert result["forecast_basis"]["limit_mw"] == limit
+        assert (result["plan_comparison"]["hours"][0]["savings"] is not None) == (read is a)
+        download = client.get(read.path("performance/export"), query)
+        tenant = read.system.tenant.pk
+        site = read.plant.region_id
+        assert f"w{tenant}-delta-p{site}-ova" in download["Content-Disposition"]
+        sheet = load_workbook(BytesIO(download.content)).worksheets[-1]
+        assert sheet["B1"].value == f"Delta (#{tenant})"
+        assert sheet["B2"].value == f"Ova (#{site})"
+        assert sheet["F8"].value == limit
+    for region_id in (a.plant.region_id, b.plant.region_id):
+        mixed = (
+            f"/api/tenants/{a.system.tenant.pk}/regions/{region_id}/"
+            f"plants/{b.plant.pk}/performance/export/"
+        )
+        refusal = client.get(mixed, query)
+        assert refusal.status_code == 404
+        assert "Content-Disposition" not in refusal
+    before = b.forecast(-1)
+    enrol_capacity(a.plant, a.system.admin, NOW)
+    a.meter(-2)
+    after = b.forecast(-1)
+    assert after == before
+    Membership.objects.filter(user=member, tenant=a.system.tenant).update(role=WorkspaceRole.VIEWER)
+    performance = a.read("performance", **query)
+    assert performance["days"][0]["plan_comparison"]["hours"][0]["savings"] is None
+    other.delete()
+    denied = client.get(b.path("performance/export"), query)
+    assert denied.status_code == 403
+    operator, visit = operator_in_visit(a.system.tenant)
+    headers = support_headers(operator, visit)
+    allowed = operator.get(a.path("performance/export"), query, headers=headers)
+    assert allowed.status_code == 200
+    support.close(visit, SupportClosing.LEFT)
+    for response in (
+        operator.get(a.path("performance/export"), query, headers=headers),
+        operator.delete(
+            f"/api/tenants/{a.system.tenant.pk}/regions/{a.plant.region_id}/", headers=headers
+        ),
+    ):
+        assert response.status_code == 403
+        assert response.json()["code"] == "support_ended"
+
+
+def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> None:
+    from pyracast.accounts.models import Tenant
+    from pyracast.regions.models import Region
+
+    report = Comparison(User(), {Tenant: [{"id": 2}], Region: [{"id": 1}]})
+    assert report.text("pyracast-w2-west-p1-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
+    report = Comparison(User(), {Tenant: [{"id": 1}], Region: [{"id": 27}]})
+    assert report.text("pyracast-w1-west-p27-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
+    assert report.text("West (#1) · Plant (#27)") == "West (#1) · Plant (#1)"
+
+
+@pytest.mark.parametrize("arrival", [(7, 8), (8, 7)])
+@pytest.mark.parametrize("purge", [(7, 8), (8, 7)])
+def test_meter_archive_survives_both_purge_orders_without_granting_a_new_plant_access(
+    monkeypatch: pytest.MonkeyPatch,
+    arrival: tuple[int, int],
+    purge: tuple[int, int],
+) -> None:
+    month = date(2026, 10, 1)
+    end = date(2026, 10, 31)
+
+    def enter(identifier: int, label: str, *, days: int = 0) -> tuple[System, Plant]:
+        system, plant = make_plant(monkeypatch, label=label)
+        meter = Meter(identifier, identifier, CODE if identifier == 7 else OTHER_CODE)
+        at = NOW + timedelta(days=days)
+        monkeypatch.setattr(timezone, "now", lambda: at)
+        link = attach(monkeypatch, plant, system.admin, at, meter)
+        job = EpiasCollectionJob.objects.get(
+            connection=link, target_date=month, source_kind="settlement_injection"
+        )
+        assert not EpiasSnapshot.objects.filter(connection=link).exists()
+        assert run_admitted_epias_job(
+            job.pk,
+            now=at,
+            fetch=lambda identity, start: replace(
+                month_data(identity, start, end), collected_at=at
+            ),
+        )
+        assert EpiasSnapshot.objects.filter(job=job).count() == 31
+        return system, plant
+
+    plants = {key: enter(key, f"initial-{key}") for key in arrival}
+    edition = MeterEdition.objects.get(provider_identifier=7)
+    start, stop = edition.period_start, edition.period_end
+    cutoff = NOW + timedelta(hours=1)
+    first, other = plants[7][1], plants[8][1]
+    cold = dict(meter_hours_by_source(first, start, stop, cutoff).settlement)
+    assert len(cold) == 744
+    assert meter_hours_by_source(other, start, stop, cutoff).settlement == cold
+    withdraw_meter_edition(
+        plants[7][0].admin.pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=start,
+        ends_at=start + timedelta(hours=1),
+        notice_reference="correction",
+        notice_sha256="c" * 64,
+        reason="First reading revoked",
+        now=cutoff,
+    )
+    assert meter_hours_by_source(other, start, stop, cutoff).settlement == cold
+    withdrawn = cold.pop(start)
+    assert withdrawn == 1.5
+    assert meter_hours_by_source(first, start, stop, cutoff).settlement == cold
+    before = observation_digests()
+    for key in purge:
+        system, plant = plants[key]
+        trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+        assert observation_digests() == before
+    assert not EpiasSnapshot.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+    _, later = enter(7, "returning", days=32)
+    assert MeterSend.objects.count() == 3
+    assert MeterEdition.objects.count() == 2
+    assert edition.receipts.count() == 2
+    assert meter_hours_by_source(later, start, stop, cutoff + timedelta(days=32)).settlement == cold
+    assert before.items() <= observation_digests().items()
+
+
+def test_meter_replacements_and_neighbor_corrections_leave_private_results_unchanged(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _twin("alone", publications=True)
+    together = _twin("connected", publications=True)
+    assert alone.keys() == together.keys()
+    for key, expected in alone.items():
+        assert together[key] == expected, key
+    calls = alone["calls"]["market"]
+    settlement = [c for c in calls if c.endpoint == "injection-quantity"]
+    assert {c.identity for c in settlement} == {701}
+    assert {c.outcome for c in settlement} >= {"complete", "partial", "empty"}
+    assert max(c.page for c in settlement) > 1
+    assert any(c.kind == "refresh_settlement_directory" for c in alone["calls"]["directory"])
+    assert any(c.endpoint == "realtime-generation" and c.identity == 71 for c in calls)
+    assert len(alone["editions"]) == 4
+    for response, expected_total in zip(alone["editions"], (36, 36, 36, 54), strict=True):
+        (day,) = json.loads(response)["days"]
+        assert day["complete"]
+        assert day["total_mwh"] == expected_total
+
+
+def _plan_twin(order: str, *, purge: bool = False) -> dict[str, Any]:
+    from tests.support.workspace_isolation import exercise_plan_decisions
+
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock)
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
+    ):
+        control_run(patch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather()
+        held = observation_digests()
+        a, operator, _, _ = _run_history("alone", clock, archive_plan=False)
+        weather = {
+            key: value
+            for key, value in observation_digests().items()
+            if key[0].startswith("hosted_weather_")
+        }
+        assert {key: weather[key] for key in held} == held
+        assert sorted(table for table, _ in weather.keys() - held.keys()) == [
+            "hosted_weather_weatherfeed",
+            "hosted_weather_weatherpointspend",
+        ]
+        decisions = exercise_plan_decisions(a, operator, market, order, purge=purge)
+        retained = observation_digests()
+        assert {
+            key: value for key, value in retained.items() if key[0].startswith("hosted_weather_")
+        } == weather
+        canonical = comparison_for(a, operator)
+        rows = canonical.snapshot()
+        for table in (
+            "metering.ScheduleKnowledge",
+            "metering.ScheduleState",
+            "metering.ScheduleReceipt",
+            "metering.OfficialScheduleBasis",
+            "metering.OfficialScheduleHour",
+            "metering.OfficialScheduleSnapshot",
+        ):
+            assert rows[table]
+        return {
+            "decisions": decisions,
+            "rows": rows,
+            "responses": {
+                path: canonical.response(body)
+                for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
+            },
+            "workbook": _comparison_workbook(a, canonical),
+            "mail": _forecast_message(a, canonical),
+            "manifest": _issued_manifest(
+                a.plant,
+                Clock(
+                    MethodIssue.objects.filter(plant=a.plant, origin="live", status="issued")
+                    .earliest("slot_at")
+                    .slot_at
+                ),
+            ),
+        }
+
+
+def test_official_plan_decisions_and_requests_survive_neighbor_lifecycle_and_vetoes(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _plan_twin("alone")
+    for order in ("first", "last"):
+        together = _plan_twin(order)
+        for key, value in alone.items():
+            assert together[key] == value, key
+
+
+def test_inverse_purge_of_neighbor_plan_evidence_preserves_remaining_workspace_and_shared_weather(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    from pyracast.metering.models import ScheduleKnowledge, ScheduleReceipt, ScheduleState
+    from tests.support.workspace_isolation import purge_plan_owner
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _plan_twin("alone")
+    after = _plan_twin("first", purge=True)
+    for key, value in alone.items():
+        assert after[key] == value, key
+    plant = Plant.objects.get()
+    before = observation_digests()
+    purge_plan_owner(plant)
+    assert observation_digests() == before
+    for model in (ScheduleReceipt, ScheduleState, ScheduleKnowledge):
+        assert not model.objects.exists()
 
 
 def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
@@ -1515,5 +2471,6 @@ def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
     assert evidence["code"] == CODE
     assert evidence["proposal_id"] == alone["records"]["metering.PlantCodeProposal"][0]["id"]
     together = _twin("open")
+    alone = _with_active_feed_estimate(alone, first_pending=1)
     for key, value in alone.items():
         assert together[key] == value, key

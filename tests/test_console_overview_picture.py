@@ -28,7 +28,7 @@ from pyracast.platform_admin.read_models import overview_context, plant_list_con
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
-from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
 from tests.support.providers import replace_key
@@ -185,13 +185,14 @@ def test_the_overview_omits_the_plant_schedule_panel_when_no_step_waits(
     if case == "confirmed":
         mapping = automatic_mapping(system, plant, TODAY, NOW, unit=UNIT)
         stored_snapshot(mapping, TODAY, NOW)
-        OfficialScheduleBasis.objects.create(
+        basis = OfficialScheduleBasis.objects.create(
             mapping=mapping,
             starts_on=TODAY,
             measurement_basis=MeasurementBasis.NET_EXPORT,
             confirmed_by=system.admin,
             confirmed_at=NOW,
         )
+        record_basis(basis)
     page = verified_admin()[0].get(reverse("admin:index")).content.decode()
     assert "Plant schedule (KGÜP)" not in page
 

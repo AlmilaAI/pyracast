@@ -1837,6 +1837,26 @@ export interface components {
             | "participant_changed"
             | "balance_group_overlap"
             | "plant_edit_blocked";
+        ForecastBasisOutput: {
+            /** Format: double */
+            panel_capacity_mwp: number;
+            /** Format: double */
+            limit_mw: number | null;
+            limit_kind:
+                | (
+                      | components["schemas"]["LimitKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            /** Format: date */
+            history_from: string | null;
+            /** Format: date */
+            history_through: string | null;
+            meter_days: number | null;
+            simulated: boolean;
+            configuration_assumed: boolean | null;
+        };
         ForecastDayOutput: {
             /** Format: date */
             date: string;
@@ -1854,6 +1874,8 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            assumed_state: components["schemas"]["AssumedStateOutput"] | null;
+            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
             issue?: components["schemas"]["IssueOutput"] | null;
@@ -2252,6 +2274,12 @@ export interface components {
          * @enum {string}
          */
         LicenceKindEnum: "licensed" | "unlicensed";
+        /**
+         * @description * `export_limit` - export_limit
+         *     * `inverter_capacity` - inverter_capacity
+         * @enum {string}
+         */
+        LimitKindEnum: "export_limit" | "inverter_capacity";
         LivePlantCodeConnectionOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -2777,6 +2805,7 @@ export interface components {
             | "several_directions"
             | "not_sure";
         PerformanceDay: {
+            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
             /** Format: date */
             date: string;
             status: components["schemas"]["PerformanceDayStatusEnum"];
@@ -2837,6 +2866,9 @@ export interface components {
             provisional_production: boolean;
         };
         PerformanceOutput: {
+            tenant_id: number;
+            workspace_name: string;
+            region_id: number;
             plant_id: number;
             configuration_id: number | null;
             timezone: string;
@@ -2863,6 +2895,7 @@ export interface components {
             days: components["schemas"]["PerformanceDay"][];
         };
         PlanComparisonDayOutput: {
+            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
             source: components["schemas"]["SourceEnum"];
             measurement_basis:
                 | (
@@ -2875,8 +2908,6 @@ export interface components {
             decision_at: string | null;
             /** Format: date-time */
             comparison_cutoff_at: string;
-            /** Format: date-time */
-            retrieved_at: string | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
             /** Format: date-time */
@@ -3028,6 +3059,9 @@ export interface components {
             current: components["schemas"]["PlantOutput"];
         };
         PlantDaysOutput: {
+            tenant_id: number;
+            workspace_name: string;
+            region_id: number;
             plant_id: number;
             name: string;
             /** Format: date */
@@ -3100,6 +3134,11 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            tenant_id: number;
+            workspace_name: string;
+            region_id: number;
+            plant_name: string;
+            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
@@ -3110,7 +3149,8 @@ export interface components {
             result: components["schemas"]["PlantForecastResultOutput"] | null;
             outage_scenario?:
                 components["schemas"]["OutageScenarioOutput"] | null;
-            retrospective?: components["schemas"]["RetrospectiveOutput"] | null;
+            retrospective?:
+                components["schemas"]["RetrospectiveValueOutput"] | null;
         };
         /** @description Energy in MWh and mean power in MW on the measurement basis of the plant. */
         PlantForecastResultOutput: {
@@ -3545,12 +3585,6 @@ export interface components {
             energy_mwh: number;
             quality: string;
             source_kind: string;
-            snapshot_id: number;
-            /** Format: date-time */
-            collected_at: string;
-            /** Format: date-time */
-            available_at: string;
-            content_sha256: string;
             provisional: boolean;
         };
         ProductionRequestInput: {
@@ -4050,7 +4084,7 @@ export interface components {
             coverage_fraction?: number | null;
             complete?: boolean;
         };
-        RetrospectiveOutput: {
+        RetrospectiveValueOutput: {
             /** Format: date-time */
             start?: string;
             /** Format: date-time */
@@ -4065,6 +4099,8 @@ export interface components {
             complete?: boolean;
             daylight?: components["schemas"]["DaylightOutput"];
             intervals?: components["schemas"]["RetrospectiveIntervalOutput"][];
+            assumed_state: components["schemas"]["AssumedStateOutput"] | null;
+            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
         };
         RevertIntervalOutput: {
             /** Format: date-time */

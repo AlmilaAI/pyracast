@@ -11,7 +11,6 @@ from pyracast.metering.models import (
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
@@ -23,6 +22,7 @@ from pyracast.metering.official_schedule_scheduler import enqueue_official_sched
 from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW
 from tests.support.metering import connect
+from tests.support.official_schedule import stored_snapshot
 from tests.support.official_schedule_jobs import MIDNIGHT
 from tests.support.plant_operations import make_plant
 
@@ -100,9 +100,7 @@ def test_automatic_seeding_respects_precedence_and_does_not_reopen_terminal_work
             "last_error": OfficialScheduleDiscoveryError.MAPPING_CHANGED,
         },
     )
-    OfficialScheduleSnapshot.objects.create(
-        mapping=manual, target_date=TODAY, retrieved_at=NOW - DAY, content_sha256="0" * 64
-    )
+    stored_snapshot(manual, TODAY, NOW - DAY, digest="0" * 64)
     changed = OfficialScheduleJob.objects.create(
         mapping=automatic,
         target_date=TODAY - 4 * DAY,

@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -231,6 +232,19 @@ def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool)
     return bool(declared - evidenced)
 
 
+type ApprovalHook = Callable[[Region, tuple[Plant, ...], datetime], None]
+
+
+def locked_plant_id(region: Region) -> int | None:
+    return (
+        Plant.objects.select_for_update(no_key=True)
+        .filter(region=region)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
 def approve_region(
     actor: User,
     region_id: int,
@@ -240,6 +254,7 @@ def approve_region(
     seen: ReviewSnapshot | None = None,
     credential_revision: int | None = None,
     verified_market_code: ReviewedMarketCode | Literal[False] | None,
+    on_approved: ApprovalHook | None = None,
 ) -> Approval:
     require_platform_admin(actor)
     market_code = None if verified_market_code is False else verified_market_code
@@ -278,7 +293,7 @@ def approve_region(
             return Approval(job, False)
         if seen is not None:
             require_seen_status(region, seen.status)
-        list(Plant.objects.select_for_update().filter(region=region))
+        plant_id = locked_plant_id(region)
         records = declarations(region.pk)
         if seen is not None and seen.declaration != fingerprint_of(
             records, market_code=market_code
@@ -293,8 +308,17 @@ def approve_region(
             )
         if binding is None and not any(record is not None for _, record in records):
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
+        if records and on_approved is None:
+            raise ValueError("Plant approval requires an on_approved hook.")
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
+        if on_approved is not None and records:
+            activated = tuple(
+                Plant.objects.filter(region=region)
+                .select_related("current_configuration", "region")
+                .order_by("pk")
+            )
+            on_approved(region, activated, now)
         event = record_audit(
             actor=actor,
             region=region,
@@ -305,7 +329,9 @@ def approve_region(
                 "market_code": market_code.audit_details() if market_code else None,
             },
         )
-        enqueue_review_mail(region.tenant_id, event.pk, RegionStatus.APPROVED, now)
+        enqueue_review_mail(
+            region.tenant_id, event.pk, RegionStatus.APPROVED, now, plant_id=plant_id
+        )
         if binding is None:
             return Approval(None, True)
         job, _ = CollectionJob.objects.get_or_create(
@@ -351,6 +377,7 @@ def decide_review(
         if region.status == target:
             return False
         _require_seen(region, seen)
+        plant_id = locked_plant_id(region)
         set_review_status(region, target)
         event = record_audit(
             actor=actor,
@@ -359,7 +386,7 @@ def decide_review(
             revision=region.revision,
             details={"reason": reason},
         )
-        enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now())
+        enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now(), plant_id=plant_id)
     return True
 
 

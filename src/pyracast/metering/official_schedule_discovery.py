@@ -35,6 +35,7 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_schedule_knowledge import reconcile_official_schedule_availability
 from pyracast.metering.official_schedule_scheduler import removed_under, verified_by
 from pyracast.plants.models import active_plant
 from pyracast.regions.models import approved_at_current_revision
@@ -291,6 +292,7 @@ def _reserve(now: datetime) -> list[int]:
 
 
 def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: datetime) -> int:
+    reconcile_official_schedule_availability()
     return publish_after(
         partial(enqueue_discovery, now),
         partial(_reserve, now),

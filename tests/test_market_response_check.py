@@ -33,7 +33,7 @@ from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.official_schedule import automatic_mapping
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import manual_mapping
 from tests.support.plant_operations import make_plant
 
@@ -268,9 +268,7 @@ def store_realtime_day(connection: EpiasConnection, day: date, value: str = VALU
 
 
 def store_plan_day(mapping: OfficialScheduleMapping, day: date) -> None:
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping, target_date=day, retrieved_at=NOW, content_sha256="0" * 64
-    )
+    snapshot = stored_snapshot(mapping, day, NOW, digest="0" * 64)
     OfficialScheduleHour.objects.bulk_create(
         OfficialScheduleHour(snapshot=snapshot, interval_start=stamp, planned_mwh=Decimal(VALUE))
         for stamp in day_hours(day)
@@ -359,6 +357,29 @@ ALL_PERIODS = (
     "--settlement-month",
     SETTLEMENT_MONTH.strftime("%Y-%m"),
 )
+
+
+@pytest.fixture(autouse=True)
+def read_only_archive() -> Iterator[None]:
+    from pyracast.metering.models import (
+        MeterEdition,
+        MeterPublication,
+        MeterReceipt,
+        MeterRequest,
+        MeterSend,
+        MeterWithdrawal,
+    )
+
+    yield
+    for model in (
+        MeterRequest,
+        MeterSend,
+        MeterReceipt,
+        MeterEdition,
+        MeterPublication,
+        MeterWithdrawal,
+    ):
+        assert not model.objects.exists()
 
 
 def test_every_call_through_the_production_path_matches_what_is_stored(site: Site) -> None:
@@ -1341,3 +1362,38 @@ def test_corrections_refuse_before_any_request(site: Site) -> None:
     result = corrections(site)
     assert (result.returncode, result.message) == (2, "market account busy")
     assert site.market.requests == []
+
+
+def test_read_plan_reports_withheld_and_ignores_withheld_or_superseded_stored_snapshots(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored(site)
+
+    def split(observer: market_checks.AnswerRecorder) -> EpiasClient:
+        return EpiasClient(
+            httpx.Client(transport=httpx.MockTransport(site.market.handle)),
+            username=USERNAME,
+            password=PASSWORD,
+            observer=observer,
+            page_size=12,
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(market_checks, "observed_epias_client", split)
+        result = check_responses(site, *ALL_PERIODS)
+        assert result.outcomes()["plan"] == "withheld"
+        assert result.returncode == 1
+        line = result.lines()["plan"]
+        assert "rows 24" in line
+        assert "gunes: number 24" in line
+        assert "hours compared" not in line
+    assert not site.mapping.receipts.filter(outcome="withheld").exists()
+    with httpx.Client(transport=httpx.MockTransport(site.market.handle)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD, page_size=12)
+        receipt = official_schedules.collect_official_schedule(
+            site.mapping.pk, TODAY, client=client
+        )
+        assert receipt is not None
+        assert receipt.outcome == "withheld"
+    assert market_checks.stored_plan_hours(site.mapping.pk, TODAY, None) == {}
+    assert check_responses(site, *ALL_PERIODS).outcomes()["plan"] == "not compared"

@@ -1,6 +1,7 @@
 import hashlib
 import json
 from collections.abc import Collection, Sequence
+from copy import copy
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -13,6 +14,8 @@ from pyracast.metering.plant_code_models import (
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
+    ProposalOrigin,
+    ProposalResolution,
 )
 from pyracast.plants.approval import ReviewedMarketCode
 from pyracast.plants.events import DisconnectCause
@@ -268,17 +271,24 @@ def _is_approved(plant: Plant) -> bool:
 
 
 def intact_identity(proposal: PlantCodeProposal) -> bool:
+    settlement_id = proposal.settlement_plant_id
+    if (
+        settlement_id is None
+        and proposal.resolution == ProposalResolution.CONNECTED
+        and proposal.accepted_origin == ProposalOrigin.PLATFORM
+    ):
+        settlement_id = proposal.accepted_settlement_id
     if (
         proposal.offer_realtime_id != proposal.provider_plant_id
         or proposal.offer_registered_name != proposal.epias_name
-        or proposal.offer_settlement_id != proposal.settlement_plant_id
+        or proposal.offer_settlement_id != settlement_id
     ):
         return False
     return proposal.accepted_at is None or (
         proposal.accepted_eic == proposal.eic
         and proposal.accepted_realtime_id == proposal.provider_plant_id
         and proposal.accepted_registered_name == proposal.epias_name
-        and proposal.accepted_settlement_id in (None, proposal.settlement_plant_id)
+        and proposal.accepted_settlement_id in (None, settlement_id)
     )
 
 
@@ -578,6 +588,17 @@ def code_review(plant: Plant, *, lock: bool = False) -> CodeReview:
 
 def plant_code_state(plant: Plant) -> PlantCodeState:
     return code_review(plant).state
+
+
+def acceptance_matches(
+    plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
+) -> bool:
+    # A retry keeps the last match and its decision until another lookup completes.
+    if proposal.outcome == LookupOutcome.PENDING:
+        proposal = copy(proposal)
+        proposal.outcome = LookupOutcome.MATCHED
+    state = _proposal_state(plant, connection, proposal, as_unaccepted=True)
+    return isinstance(state, FoundProposal) and intact_identity(proposal)
 
 
 def workspace_code_state(plant: Plant) -> PlantCodeState:

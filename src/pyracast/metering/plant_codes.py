@@ -48,6 +48,7 @@ from pyracast.metering.code_state import (
     workspace_code_state,
 )
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.operations import (
     NoConnectionWrite,
     SettlementEnrichmentWrite,
@@ -179,6 +180,7 @@ def require_acceptable_new_code(
     value: str,
     *,
     own_connection_code: str = "",
+    admitted_code: str = "",
     confirmed_as_registered: bool = False,
     allow_confirmation: bool = False,
     field: str = "code",
@@ -191,7 +193,7 @@ def require_acceptable_new_code(
             return code, False
         case refused:
             if refused.reason == EicRefusal.MISTYPED:
-                if own_connection_code and normalized == own_connection_code:
+                if normalized in (own_connection_code, admitted_code):
                     return normalized, False
                 if confirmed_as_registered and allow_confirmation:
                     return normalized, True
@@ -335,25 +337,8 @@ def propose_code(
             )
             record_support_change(access)
             return _state_for(access, plant)
-        created = _replace_open_proposal(
-            plant,
-            open_proposal,
-            canonical,
-            now,
-            proposed_by_id=by.person.pk,
-            proposed_at=now,
-            origin=by.role,
-        )
-        record_plant_event(
-            plant_id=plant.pk,
-            actor=by.person,
-            action=PlantEventAction.PLANT_CODE_PROPOSED,
-            details={
-                "proposal_id": created.pk,
-                "code": canonical,
-                "origin": by.role.value,
-                "eic_confirmed_as_registered": used_confirmation,
-            },
+        _record_proposal(
+            plant, open_proposal, canonical, by, now, confirmed_as_registered=used_confirmation
         )
         record_support_change(access)
         return _state_for(access, plant)
@@ -365,17 +350,33 @@ def propose_restored_code(
     *,
     by: ActedBy,
     restored_from: PlantCodeProposal | None,
+    admitted_code: str = "",
 ) -> PlantCodeProposal:
     lock_metering_codes(plant, code)
     connection = locked_connection(plant)
     own_code = connection.eic if connection is not None else ""
-    canonical, _ = require_acceptable_new_code(code, own_connection_code=own_code, field="code")
+    canonical, _ = require_acceptable_new_code(
+        code, own_connection_code=own_code, admitted_code=admitted_code
+    )
     open_proposal = locked_open_proposal(plant)
     now = timezone.now()
+    return _record_proposal(plant, open_proposal, canonical, by, now, restored_from=restored_from)
+
+
+def _record_proposal(
+    plant: Plant,
+    open_proposal: PlantCodeProposal | None,
+    code: str,
+    by: ActedBy,
+    now: datetime,
+    *,
+    restored_from: PlantCodeProposal | None = None,
+    confirmed_as_registered: bool = False,
+) -> PlantCodeProposal:
     created = _replace_open_proposal(
         plant,
         open_proposal,
-        canonical,
+        code,
         now,
         proposed_by_id=by.person.pk,
         proposed_at=now,
@@ -388,9 +389,9 @@ def propose_restored_code(
         action=PlantEventAction.PLANT_CODE_PROPOSED,
         details={
             "proposal_id": created.pk,
-            "code": canonical,
+            "code": code,
             "origin": by.role.value,
-            "eic_confirmed_as_registered": False,
+            "eic_confirmed_as_registered": confirmed_as_registered,
         },
     )
     return created
@@ -553,6 +554,7 @@ def remove_code(
         by = ActedBy.of(access)
         now = timezone.now()
         connection.release_declaration(by=by, cause=DisconnectCause.CODE_REMOVED)
+        record_knowledge(plant.pk)
         if open_proposal is not None:
             _retire_proposal(open_proposal, ProposalResolution.SUPERSEDED, now)
         record_plant_event(
@@ -656,9 +658,10 @@ def _connect_proposal(
     changed = _apply_connection_write(plant, connection, meter, plan, by)
     EicVerification.objects.filter(lookup=proposal).delete()
     if by.role == ActingRole.PLATFORM:
-        proposal.settlement_plant_id = plan.settlement_plant_id
         proposal.freeze_offer()
         _record_acceptance(proposal, by, now, accepted_version)
+        # The console may retain a settlement ID the directory did not return for this revision.
+        proposal.offer_settlement_id = proposal.accepted_settlement_id = plan.settlement_plant_id
     proposal.retired_at = now
     proposal.resolution = ProposalResolution.CONNECTED
     proposal.connected_revision = plan.revision
@@ -668,7 +671,6 @@ def _connect_proposal(
         update_fields=(
             *OFFER_FIELDS,
             *ACCEPTANCE_FIELDS,
-            "settlement_plant_id",
             "retired_at",
             "resolution",
             "connected_revision",
@@ -752,30 +754,42 @@ def _carry_restored_acceptance(
 ) -> None:
     if (
         proposal.restored_from_id is None
-        or connection is None
-        or not is_bin_reservation(connection)
-        or connection.eic != proposal.eic
-        or connection.provider_plant_id != proposal.provider_plant_id
+        or proposal.accepted_at is not None
         or not isinstance(workspace_code_state(plant).proposal, FoundProposal)
     ):
         return
     source = PlantCodeProposal.objects.filter(
         pk=proposal.restored_from_id,
         plant=plant,
-        resolution=ProposalResolution.CONNECTED,
-        connected_revision=connection.revision,
         accepted_by__isnull=False,
         eic=proposal.eic,
         provider_plant_id=proposal.provider_plant_id,
         epias_name=proposal.epias_name,
     ).first()
-    if source is None or (source.accepted_realtime_id is not None and not intact_identity(source)):
+    if source is None:
+        return
+    same_meter = (
+        connection is not None
+        and connection.eic == proposal.eic
+        and connection.provider_plant_id == proposal.provider_plant_id
+    )
+    if source.resolution == ProposalResolution.CONNECTED:
+        if (
+            connection is None
+            or not same_meter
+            or not is_bin_reservation(connection)
+            or source.connected_revision != connection.revision
+        ):
+            return
+    elif source.resolution != ProposalResolution.SUPERSEDED or source.accepted_realtime_id is None:
+        return
+    if source.accepted_realtime_id is not None and not intact_identity(source):
         return
     known = {
         source.accepted_settlement_id,
         source.offer_settlement_id,
         source.settlement_plant_id,
-        connection.settlement_plant_id,
+        connection.settlement_plant_id if connection is not None and same_meter else None,
         proposal.settlement_plant_id,
     } - {None}
     if len(known) > 1:

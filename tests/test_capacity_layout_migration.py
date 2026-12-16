@@ -38,7 +38,6 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.satellite import SATELLITE_MODEL
 from pyracast.plants import tracking
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.models import (
@@ -52,6 +51,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.regions.models import Region
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, seed_binding
 from tests.support.method_issues import HISTORY_FROM, recorded_access
 from tests.support.migrations import (
@@ -432,7 +432,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY cap.plant_id, s.number
                 """
             )
-            assert [(*item[:5], _jsonb(item[5])) for item in cursor.fetchall()] == [
+            stations = cursor.fetchall()
+            assert [(*item[:5], _jsonb(item[5])) for item in stations] == [
                 (fixed_plant.pk, number, "", None, "", {}) for number in (1, 2, 3)
             ]
 
@@ -471,7 +472,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY plant_id
                 """
             )
-            assert cursor.fetchall() == [
+            configurations = cursor.fetchall()
+            assert configurations == [
                 (live_one.pk, "tracking", None),
                 (live_two.pk, "tracking", None),
                 (fixed_plant.pk, "fixed", 5.0),
@@ -484,7 +486,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY plant_id
                 """
             )
-            assert cursor.fetchall() == [
+            submissions = cursor.fetchall()
+            assert submissions == [
                 (reapproval_plant.pk, "tracking", None),
                 (pending_plant.pk, "fixed", 4.5),
             ]
@@ -859,14 +862,21 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         delivery_ids = enqueue_due(email_slot)
         assert len(delivery_ids) == 1
         mail.outbox.clear()
-        assert process_notification(delivery_ids[0], email_slot)
+        delivered = process_notification(delivery_ids[0], email_slot)
+        assert delivered
         assert len(mail.outbox) == 1
-        assert mail.outbox[0].subject == BASELINE_EMAIL_SUBJECT
+        assert mail.outbox[0].subject == BASELINE_EMAIL_SUBJECT + " · Tenant a"
         expected_body = (
-            "Plant a: generation forecast\n\n"
+            "Plant a: generation forecast\n"
+            "Workspace: Tenant a\n\n"
             "Tomorrow (Fri 4 Dec 2026): 600.00 MWh\n"
             "Assumes: whole plant in service (130.48 MWp of panel capacity) since 1 Nov 2025\n"
-            "Today (Thu 3 Dec 2026): 600.00 MWh\n\n"
+            "Grid export limit: 100 MW · Meter point: Energy delivered to the grid · "
+            "History used: 1 Nov 2025 \u2013 2 Dec 2026 (30 measured days)\n"
+            "Today (Thu 3 Dec 2026): 600.00 MWh\n"
+            "Assumes: whole plant in service (130.48 MWp of panel capacity) since 1 Nov 2025\n"
+            "Grid export limit: 100 MW · Meter point: Energy delivered to the grid · "
+            "History used: 1 Nov 2025 \u2013 1 Dec 2026 (30 measured days)\n\n"
             "Forecast data: 3 Dec 2026, 08:40 (UTC+3)\n"
             "Hourly values are in the attached Excel file.\n\n"
             "Open forecast in Pyracast:\n"

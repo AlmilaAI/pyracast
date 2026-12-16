@@ -12,11 +12,11 @@ from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
-from pyracast.plants.approval import approve_region
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

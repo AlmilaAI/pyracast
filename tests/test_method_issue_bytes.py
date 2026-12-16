@@ -58,7 +58,8 @@ def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, 
 def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     delivery = NotificationDelivery.objects.get(schedule__region_id=region_id, scheduled_for=when)
     with CaptureQueriesContext(connection) as queries:
-        assert process_notification(delivery.pk, when)
+        delivered = process_notification(delivery.pk, when)
+        assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.prepared_message is not None
@@ -79,6 +80,7 @@ def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     }
 
 
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> None:
     morning.hold_previous()
     fake_version(morning.monkeypatch)
@@ -148,3 +150,24 @@ def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) 
         formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
         assert formatted in str(message.alternatives[0][0])
         assert "/outages/" not in message.body
+
+
+def test_each_prepared_day_carries_its_issued_basis(morning: Morning) -> None:
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    deliver_method_issue(morning.job().pk)
+    when = REFERENCE + 20 * MINUTE
+    morning.cycle(when)
+    sent_message(when, morning.system.region.pk)
+    delivery = NotificationDelivery.objects.get(
+        schedule__region=morning.system.region, scheduled_for=when
+    )
+    assert delivery.prepared_message
+    report = delivery.prepared_message["report_context"]
+    assert report["tenant_id"] == morning.system.tenant.pk
+    assert "assumed_state" not in report
+    for day in report["days"]:
+        assert day["issue_id"]
+        assert day["assumed_state"]
+        assert day["forecast_basis"]["limit_mw"] == day["normal"]["limit_mw"]

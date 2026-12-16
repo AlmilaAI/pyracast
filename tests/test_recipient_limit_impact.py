@@ -94,18 +94,19 @@ def test_weather_settings_preserve_recipients_and_their_separate_save_guard() ->
     weather_model = apps.all_models["hosted_weather"].get("weatherhistorysettings")
     if weather_model is not None:
         weather_model._default_manager.update_or_create(
-            pk=1, defaults={"calls_per_load": 2500, "calls_per_month": 10000}
+            pk=1, defaults={"calls_per_point_entry": 2500, "calls_per_month": 10000}
         )
     before = client.get(url)
     assert b'name="expected_max_recipients" value="5"' in before.content
-    assert "Call limit per load" in before.content.decode()
+    assert "Initial call limit per point" in before.content.decode()
     seen = form_fields(before.content, "save_weather_history")
     saved = client.post(
         url,
         {
             **seen,
             "action": "save_weather_history",
-            "calls_per_load": 2200,
+            "calls_per_point_entry": 2200,
+            "calls_per_point_repair_month": 500,
             "calls_per_month": 8800,
             "max_recipients": 1,
             "expected_max_recipients": 5,
@@ -119,7 +120,7 @@ def test_weather_settings_preserve_recipients_and_their_separate_save_guard() ->
     assert limit() == 4
     assert weather_model is not None
     assert weather_model._default_manager.values_list(
-        "calls_per_load", "calls_per_month"
+        "calls_per_point_entry", "calls_per_month"
     ).get() == (
         2200,
         8800,

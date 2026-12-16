@@ -32,6 +32,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.plant_code_models import (
     EicVerification,
     LookupOutcome,
@@ -608,6 +609,7 @@ def _apply_connection_write(
             )
             from pyracast.metering.scheduler import enqueue_initial_backfill
 
+            record_knowledge(plant.pk)
             enqueue_initial_backfill(connection, timezone.now())
             return True
 
@@ -647,6 +649,7 @@ def disconnect_epias(
         changed = connection.disable(
             by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
         )
+        record_knowledge(plant.pk)
         if changed and proposal is not None and proposal.retired_at is None:
             proposal.clear_acceptance()
         return changed

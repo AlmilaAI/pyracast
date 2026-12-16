@@ -15,7 +15,7 @@ from tests.support.migrations import forward, historical_rows, migrate, migrate_
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
-PREVIOUS = ("metering", "0018_plant_code_proposal")
+PREVIOUS = ("metering", "0020_meter_editions")
 CODE = "40W0000000000014"
 
 

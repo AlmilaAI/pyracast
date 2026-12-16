@@ -51,6 +51,10 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    MeterEdition,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
     OfficialScheduleJob,
     PlantCodeProposal,
     ProposalResolution,
@@ -59,6 +63,8 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis,
     OfficialScheduleMapping,
+    ScheduleKnowledge,
+    ScheduleReceipt,
 )
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -341,6 +347,25 @@ def _forecast_snapshot(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return snapshot_for(make_system(), NOW.date())
 
 
+def _meter_receipt(monkeypatch: pytest.MonkeyPatch) -> MeterReceipt:
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).earliest("pk")
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
+    return MeterReceipt.objects.get()
+
+
+def _meter_edition(monkeypatch: pytest.MonkeyPatch) -> MeterEdition:
+    receipt = _meter_receipt(monkeypatch)
+    assert receipt.edition is not None
+    return receipt.edition
+
+
+def _meter_send(monkeypatch: pytest.MonkeyPatch) -> MeterSend:
+    return MeterSend.objects.get(request=_meter_receipt(monkeypatch).request)
+
+
 def _epias_snapshot(monkeypatch: pytest.MonkeyPatch) -> EpiasSnapshot:
     return archive_source(connected(monkeypatch)[2], "realtime_generation", {0: "1"})
 
@@ -412,6 +437,19 @@ def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialSched
     system, plant = make_plant(monkeypatch)
     return OfficialScheduleMapping.objects.create(
         plant=plant, starts_on=NOW.date(), configured_by=system.admin
+    )
+
+
+def _schedule_receipt(monkeypatch: pytest.MonkeyPatch) -> ScheduleReceipt:
+    mapping = _official_schedule_mapping(monkeypatch)
+    return ScheduleReceipt.objects.create(
+        knowledge=ScheduleKnowledge.objects.filter(plant=mapping.plant).latest("pk"),
+        mapping=mapping,
+        target_date=NOW.date(),
+        completeness="incomplete",
+        outcome="partial",
+        proof_kind="unproven",
+        retrieved_at=NOW,
     )
 
 
@@ -775,6 +813,19 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         EpiasCollectionJob, "last_error", _epias_job, published=False, retired=("upstream_error",)
     ),
+    *(
+        StoredVocabulary(
+            MeterRequest, field, lambda patch: _meter_receipt(patch).request, published=False
+        )
+        for field in ("provider", "product")
+    ),
+    *(
+        StoredVocabulary(MeterEdition, field, _meter_edition, published=False)
+        for field in ("provider", "product", "energy_unit")
+    ),
+    StoredVocabulary(MeterSend, "call_kind", _meter_send, published=False),
+    StoredVocabulary(MeterReceipt, "call_name", _meter_receipt, published=False),
+    StoredVocabulary(MeterReceipt, "outcome", _meter_receipt, published=False),
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot, published=False),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job, published=False),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job, published=False),
@@ -792,6 +843,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         OfficialScheduleMapping, "source", _official_schedule_mapping, published=False
     ),
+    StoredVocabulary(ScheduleReceipt, "completeness", _schedule_receipt, published=False),
+    StoredVocabulary(ScheduleReceipt, "outcome", _schedule_receipt, published=False),
+    StoredVocabulary(ScheduleReceipt, "proof_kind", _schedule_receipt, published=False),
     StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
@@ -1246,6 +1300,25 @@ FREE_TEXT = frozenset(
         ("metering.EicVerification", "expected_eic"),
         ("metering.EicVerification", "last_call_status"),
         ("metering.EpiasCollectionJob", "last_call_status"),
+        ("metering.MeterRequest", "market_zone"),
+        ("metering.MeterRequest", "normalization_contract"),
+        ("metering.MeterRequest", "endpoint"),
+        ("metering.MeterRequest", "eic"),
+        ("metering.MeterRequest", "directory_edition_ref"),
+        ("metering.MeterEdition", "market_zone"),
+        ("metering.MeterEdition", "normalization_contract"),
+        ("metering.MeterEdition", "edition_key"),
+        ("metering.MeterEdition", "supplied_revision"),
+        ("metering.MeterEdition", "content_sha256"),
+        ("metering.MeterReceipt", "call_status"),
+        ("metering.MeterReceipt", "error_code"),
+        ("metering.MeterReceipt", "pages_sha256"),
+        ("metering.MeterReceipt", "supplied_revision"),
+        ("metering.MeterReceipt", "candidate_content_sha256"),
+        ("metering.MeterReceipt", "quarantine_reason"),
+        ("metering.MeterWithdrawal", "notice_reference"),
+        ("metering.MeterWithdrawal", "notice_sha256"),
+        ("metering.MeterWithdrawal", "reason"),
         ("metering.MarketAccount", "kind"),
         ("metering.MarketAccount", "last_call_status"),
         ("metering.ScheduleDiscoveryJob", "last_call_status"),
@@ -1256,6 +1329,9 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
         ("metering.OfficialScheduleJob", "last_call_status"),
+        ("metering.ScheduleKnowledge", "comparison_eic"),
+        ("metering.ScheduleReceipt", "proof_edition"),
+        ("metering.ScheduleReceipt", "content_sha256"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),

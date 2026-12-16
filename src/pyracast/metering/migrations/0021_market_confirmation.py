@@ -147,7 +147,7 @@ def refuse_lossy_rollback(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -
 
 
 class Migration(migrations.Migration):
-    dependencies: ClassVar = [("metering", "0018_plant_code_proposal")]
+    dependencies: ClassVar = [("metering", "0020_meter_editions")]
 
     operations: ClassVar[list[Operation]] = [
         migrations.AddField(

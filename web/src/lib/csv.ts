@@ -1,3 +1,4 @@
+import { namedWithId } from "./identity";
 import { fileNumber } from "./format/number";
 import type { components } from "./schema";
 import type { Vocabulary } from "./vocabulary";
@@ -10,6 +11,13 @@ export type CsvUnits = Pick<
 export type CsvValue = string | number | null;
 
 export type CsvColumn =
+    | "workspace"
+    | "power_limit_mw"
+    | "limit_basis"
+    | "history_from"
+    | "history_through"
+    | "measured_history_days"
+    | "settings_assumed"
     | "plant"
     | "start"
     | "end"
@@ -46,6 +54,10 @@ export type CsvColumn =
     | "eic";
 
 export type CsvWord =
+    | "yes"
+    | "no"
+    | "export_limit"
+    | "inverter_capacity"
     | "mixed"
     | "settlement"
     | "provisional"
@@ -64,7 +76,15 @@ type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];
 export type CsvText =
     { kind: "word"; word: CsvWord } | ({ kind: "label" } & Label);
 
-export type CsvCell = CsvValue | CsvText;
+export type CsvCell =
+    | CsvValue
+    | CsvText
+    | {
+          kind: "identity";
+          column: "plant" | "workspace";
+          name: string;
+          id: number;
+      };
 
 export type CsvExport = {
     filename: string;
@@ -79,8 +99,12 @@ export type CsvTexts = {
 };
 
 export function readable(file: CsvExport, texts: CsvTexts) {
-    const value = (cell: CsvCell): CsvValue =>
-        cell !== null && typeof cell === "object" ? texts.text(cell) : cell;
+    const value = (cell: CsvCell): CsvValue => {
+        if (cell === null || typeof cell !== "object") return cell;
+        if (cell.kind === "identity")
+            return namedWithId(cell.name, cell.id, texts.column(cell.column));
+        return texts.text(cell);
+    };
     return {
         header: file.header.map((column) => texts.column(column, file.units)),
         rows: file.rows.map((row) => row.map(value)),

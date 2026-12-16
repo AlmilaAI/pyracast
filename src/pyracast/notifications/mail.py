@@ -48,7 +48,7 @@ def render_message(
                 prepared_at=prepared_at,
                 report_context=report_context,
                 stale=stale,
-                mail=forecast_mail(delivery),
+                mail=forecast_mail(delivery, cast(str, report_context["plant_name"])),
             ),
         )
 

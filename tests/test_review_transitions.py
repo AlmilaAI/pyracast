@@ -23,7 +23,6 @@ from pyracast.plants.approval import (
     UNDECLARED_FIELDS,
     ReviewDecision,
     ReviewSnapshot,
-    approve_region,
     decide_review,
     declaration_fingerprint,
 )
@@ -33,6 +32,7 @@ from pyracast.plants.parameters import declared_parameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.review import TRANSITIONS, set_review_status
 from tests.support.admin_setup import review_snapshot, submitted_plant
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.method_issues import capacity_of
 

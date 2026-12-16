@@ -11,12 +11,13 @@ from tests.support.weather_loads import weather as weather
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_import_precedes_weather_and_planning_waits_for_the_last_chunk(
+def test_import_runs_first_without_changing_the_weather_feed(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.plants.models import ProductionImportJob
 
     plant = weather.plant()
+    opened = weather.feeds(plant).get()
     client = Client()
     tenant = plant.region.tenant_id
     client.force_login(Membership.objects.get(tenant_id=tenant).user)
@@ -36,10 +37,10 @@ def test_import_precedes_weather_and_planning_waits_for_the_last_chunk(
         == 200
     )
     weather.reconcile()
-    assert not weather.loads(plant).exists()
+    assert weather.feeds(plant).get() == opened
     weather.actors[message.actor_name](job.pk)
     job.refresh_from_db()
     assert job.status == "succeeded"
     weather.reconcile()
-    assert weather.loads(plant).exists()
+    assert weather.feeds(plant).get() == opened
     assert not weather.requests

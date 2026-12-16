@@ -72,7 +72,7 @@ from tests.support.outage_scan import benchmark, legacy_state, reference_models_
 from tests.support.plant_operations import make_plant
 from tests.support.satellite import serve_satellite, steady
 from tests.support.trash_operations import sibling_plant
-from tests.support.weather_loads import history_load
+from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 KEY = "steps_waiting_for_platform_admin"
@@ -447,7 +447,7 @@ def test_states_outside_the_class_raise_no_step(
 def test_a_stopped_weather_history_keeps_its_own_alarm_and_raises_no_step(
     plant: tuple[System, Plant],
 ) -> None:
-    history_load(plant[1], "stopped")
+    weather_feed(plant[1], "stopped")
 
     counts = delivery_health(NOW).counts
 

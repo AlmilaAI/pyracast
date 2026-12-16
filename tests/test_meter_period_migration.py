@@ -24,6 +24,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
     PlantCodeProposal,
+    ScheduleKnowledge,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
@@ -413,9 +414,11 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     first = EpiasConnectionRevision.objects.get(
         connection_id=latest["Out of order"].connection_id, revision=1
     )
+    rowless = EpiasConnectionRevision.objects.get(connection__plant=plants["Rowless"], revision=3)
+    ScheduleKnowledge.objects.filter(enabled_connection_revision__in=(first, rowless)).delete()
     first.delete()
     first.save(force_insert=True)
-    EpiasConnectionRevision.objects.filter(connection__plant=plants["Rowless"], revision=3).delete()
+    rowless.delete()
     candidate(plants["Listed evidence"], admin, [latest["Listed evidence"].pk])
 
     try:

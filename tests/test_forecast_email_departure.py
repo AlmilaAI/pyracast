@@ -34,9 +34,9 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import AddressChoice, MemberChoice
 from pyracast.notifications.recipients import Headers
-from pyracast.plants.approval import approve_region
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, FakeAdapter, System, make_system, seed_binding
 from tests.support.notification_groups import member, second_workspace

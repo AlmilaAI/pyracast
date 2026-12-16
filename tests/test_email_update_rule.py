@@ -18,9 +18,9 @@ from pyracast.notifications.preparation import compose
 from pyracast.notifications.reminder_slot import update_slot
 from pyracast.notifications.report_data import ReportDay
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.approval import approve_region
 from pyracast.regions.models import Region
 from pyracast.regions.operations import configure_binding, correct_location
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll, neutral_plant

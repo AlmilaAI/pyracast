@@ -12,8 +12,11 @@ from pyracast.notifications.rendering import (
     ForecastMail,
     no_forecast_sentence,
     no_forecast_subject,
+    workspace_line,
 )
+from pyracast.notifications.report_data import needs_plant_id
 from pyracast.notifications.send_window import is_late
+from pyracast.plants.report_identity import MailIdentity
 
 
 def reminder_headers(language: str) -> dict[str, str]:
@@ -24,12 +27,12 @@ def reminder_headers(language: str) -> dict[str, str]:
     }
 
 
-def reminder_footer(delivery: NotificationDelivery) -> str:
+def reminder_footer(delivery: NotificationDelivery, plant: str) -> str:
     region = delivery.schedule.region
     return _(
         "Forecast email of %(plant)s in %(workspace)s. The workspace's administrators manage "
         "who receives it."
-    ) % {"workspace": region.tenant.name, "plant": plant_name(region)}
+    ) % {"workspace": region.tenant.name, "plant": plant}
 
 
 def due_line(delivery: NotificationDelivery) -> str:
@@ -42,9 +45,9 @@ def due_line(delivery: NotificationDelivery) -> str:
     }
 
 
-def forecast_mail(delivery: NotificationDelivery) -> ForecastMail:
+def forecast_mail(delivery: NotificationDelivery, plant: str) -> ForecastMail:
     return ForecastMail(
-        footer=reminder_footer(delivery),
+        footer=reminder_footer(delivery, plant),
         plant_url=plant_url(delivery.schedule.region),
         outages_url=outages_url(delivery.schedule.region),
         edition=edition(delivery),
@@ -59,9 +62,20 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
     tomorrow = delivery.scheduled_for.astimezone(ZoneInfo(region.timezone)).date() + timedelta(
         days=1
     )
+    name = plant_name(region)
+    identity = MailIdentity(
+        region.tenant_id,
+        region.tenant.name,
+        region.pk,
+        name,
+        show_plant_id=needs_plant_id(delivery, name),
+    )
     late = due_line(delivery)
     body = "\n".join(
         (
+            identity.mail_plant(),
+            workspace_line(identity),
+            "",
             no_forecast_sentence(tomorrow),
             *((late,) if late else ()),
             "",
@@ -69,7 +83,7 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
             plant_url(region),
             "",
             "--",
-            reminder_footer(delivery),
+            reminder_footer(delivery, name),
         )
     )
-    return no_forecast_subject(plant_name(region), tomorrow, edition(delivery)), body
+    return no_forecast_subject(identity, tomorrow, edition(delivery)), body

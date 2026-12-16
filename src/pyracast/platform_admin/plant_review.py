@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import QuerySet
-from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -62,8 +62,8 @@ from pyracast.method_forecasts.operator import (
 )
 from pyracast.method_forecasts.readiness import ForecastWaitCode, plant_forecast_reasons
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
+from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
-from pyracast.method_forecasts.weather_history_operations import retry_weather_history
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
     DECLARATION_CHANGED,
@@ -112,7 +112,6 @@ from pyracast.platform_admin.forms import (
     RegimeEvidenceForm,
     ReviewDecisionForm,
     UnlicensedGridLevelForm,
-    WeatherHistoryRetryForm,
     add_refusal,
     form_data,
     validation_failure_message,
@@ -476,6 +475,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     seen=seen,
                     credential_revision=form.cleaned_data["credential_revision"],
                     verified_market_code=market_code,
+                    on_approved=open_feeds_for_approval,
                 )
         except Region.DoesNotExist as missing:
             raise Http404 from missing
@@ -1095,8 +1095,6 @@ def _apply_action(request: HttpRequest, page: PlantPage, action: str) -> Notice 
 @require_http_methods(["GET", "POST"])
 def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     action = request.POST.get("action") if request.method == "POST" else None
-    if action == "retry_weather_history":
-        return _retry_history(request, region_id)
     submitted = None
     if request.method == "POST":
         page = _page(request, region_id, action or "")
@@ -1138,33 +1136,6 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
                 grid_level_form=submitted.grid_level_form,
             )
         return _render(request, site, page).render()
-
-
-def _retry_history(request: HttpRequest, region_id: int) -> HttpResponse:
-    form = WeatherHistoryRetryForm(request.POST)
-    if not form.is_valid():
-        return HttpResponseBadRequest()
-    region = get_object_or_404(Region.objects.active().only("tenant_id"), pk=region_id)
-    plant_id = Plant.objects.filter(region=region).values_list("pk", flat=True).first()
-    access_refused = form.cleaned_data["reason"] == "access"
-    changed = plant_id is not None and retry_weather_history(
-        Platform(_actor(request)),
-        region.tenant_id,
-        plant_id,
-        timezone.now(),
-        expected_access_refused=access_refused,
-        load_id=form.cleaned_data["load_id"],
-    )
-    if changed:
-        notice = (
-            _("The weather service can be tried again.")
-            if access_refused
-            else _("Weather history will try again.")
-        )
-        messages.success(request, notice, extra_tags=HISTORY_ANCHOR)
-    else:
-        messages.info(request, _("Nothing to retry."), extra_tags=HISTORY_ANCHOR)
-    return redirect(reverse("admin:workspace_plant", args=(region.pk,), fragment=HISTORY_ANCHOR))
 
 
 DECISION_NOTICES = {

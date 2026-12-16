@@ -22,7 +22,6 @@ from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.metering.plant_codes import propose_code, remove_code
 from pyracast.plants.activation import activate_calibration, reset_calibration
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -49,6 +48,7 @@ from pyracast.plants.production_changes import (
     change_production,
 )
 from pyracast.regions.models import AuditEvent, Region
+from tests.support.approvals import approve_region
 from tests.support.domain import (
     NOW,
     FakeAdapter,
