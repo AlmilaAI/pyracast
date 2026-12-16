@@ -307,13 +307,14 @@ def test_migrations_close_superseded_invitations_and_keep_every_valid_row() -> N
 
 @pytest.mark.usefixtures("leaf")
 def test_migration_uses_the_earliest_successor_time_in_primary_key_order() -> None:
-    case = previous_case(migrate_schema(*PREVIOUS.values()))
+    schema = migrate_schema(*PREVIOUS.values())
+    case = previous_case(schema)
     older = invited(case, ADDRESS, START, START + timedelta(days=4))
     middle = invited(case, ADDRESS, START + timedelta(days=5), START + timedelta(days=3))
     latest = invited(case, ADDRESS, START + timedelta(days=3), START + WEEK)
     invitations = previous_invitations()
     other = invitations.create(
-        tenant_id=Tenant.objects.create(name="Other workspace").pk,
+        tenant_id=historical_rows(schema, Tenant).create(name="Other workspace").pk,
         created_by_id=case.system.member.pk,
         email=ADDRESS,
         token_hash=uuid4().hex,
