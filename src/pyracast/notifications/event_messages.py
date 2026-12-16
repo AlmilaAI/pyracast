@@ -188,7 +188,10 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
 
 def _still_member(tenant_id: int, address: str) -> bool:
     return Membership.objects.filter(
-        tenant_id=tenant_id, user__is_active=True, user__email__iexact=address
+        tenant_id=tenant_id,
+        tenant__is_internal=False,
+        user__is_active=True,
+        user__email__iexact=address,
     ).exists()
 
 

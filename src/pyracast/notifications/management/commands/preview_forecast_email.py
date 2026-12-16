@@ -100,7 +100,12 @@ class Command(BaseCommand):
         message.to = [address]
         domain = parseaddr(message.from_email)[1].rpartition("@")[2]
         message.extra_headers["Message-ID"] = f"<preview.{delivery.message_token}@{domain}>"
-        send(message)
+
+        def before_send() -> bool:
+            _authorize(options["username"], address)
+            return True
+
+        send(message, before_send=before_send)
         self.stdout.write(f"Forecast kind {forecast.kind}")
         for day in cast(list[ReportDay], forecast.context["days"]):
             self.stdout.write(f"{day['date']} issue {day['issue_id']}")

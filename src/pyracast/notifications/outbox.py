@@ -5,10 +5,11 @@ from datetime import datetime, timedelta
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.account_mail import compose_account_mail
+from pyracast.accounts.fairness import advance_turn, band, select_fair_ids
 from pyracast.accounts.invitations import compose_invitation
 from pyracast.accounts.mail_intents import CODE_CONTEXT
 from pyracast.accounts.models import (
@@ -20,6 +21,7 @@ from pyracast.accounts.models import (
     OutboundMail,
     OutboundMailError,
     OutboundMailStatus,
+    Tenant,
     WorkspaceInvitation,
 )
 from pyracast.background.claims import claim_unless_contended
@@ -37,6 +39,7 @@ from pyracast.mail.errors import (
 )
 from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
+from pyracast.notifications.mail_queue import WORKSPACE_KINDS, reminders, scoped_mail
 from pyracast.notifications.transmitting import sender_at_work
 
 logger = logging.getLogger(__name__)
@@ -64,6 +67,55 @@ def requested_mail(after: int) -> Q:
     return Q(pk__gt=after, kind__in=REQUESTED_MAIL)
 
 
+def protected_mail_due(now: datetime) -> bool:
+    return scoped_mail().filter(_due(now), internal_mail=False).exists()
+
+
+def _prioritized(
+    rows: QuerySet[OutboundMail], limit: int, now: datetime, *, urgent_only: bool = False
+) -> list[int]:
+    personal = rows.exclude(kind__in=WORKSPACE_KINDS)
+    ids = list(personal.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
+    if len(ids) < limit:
+        notices = rows.filter(kind__in=WORKSPACE_KINDS)
+        internal = not notices.filter(internal_mail=False).exists()
+        if internal and (
+            ids or urgent_only or protected_mail_due(now) or reminders(now, internal=False).exists()
+        ):
+            return ids
+        ids.extend(
+            select_fair_ids(
+                band("mail:notices", internal),
+                notices.filter(internal_mail=internal),
+                tenant_field="workspace_key",
+                plant_field="pk",
+                limit=limit - len(ids),
+            )
+        )
+    return ids
+
+
+def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> bool:
+    rows = scoped_mail().filter(_due(now), eligible or Q())
+    if ids := _prioritized(rows, 1, now, urgent_only=True):
+        # A failed or uncertain exchange also consumes this actor's whole transport budget.
+        send_outbound_mail(ids[0], now)
+        return True
+    return False
+
+
+def _lock_workspace(mail_id: int) -> Tenant | None:
+    workspace_id = (
+        scoped_mail()
+        .filter(pk=mail_id, kind__in=WORKSPACE_KINDS)
+        .values_list("workspace_key", flat=True)
+        .first()
+    )
+    if workspace_id is None:
+        return None
+    return Tenant.objects.select_for_update(no_key=True).filter(pk=workspace_id).first()
+
+
 def publish_due_mail(
     publish: Callable[[int], object],
     now: datetime,
@@ -74,13 +126,18 @@ def publish_due_mail(
     """Hand each due intent to the mailer at most once a minute; a lost message is published
     again by a later call. `eligible`, when given, narrows the mail that may go out."""
     with transaction.atomic():
-        ids = list(
-            OutboundMail.objects.select_for_update(skip_locked=True)
+        rows = (
+            scoped_mail()
             .filter(_due(now), eligible or Q())
             .filter(Q(published_at__isnull=True) | Q(published_at__lte=now - REPUBLISH_AFTER))
-            .order_by("available_at", "pk")
-            .values_list("pk", flat=True)[:limit]
         )
+        ids = _prioritized(rows, limit, now)
+        available = set(
+            OutboundMail.objects.select_for_update(skip_locked=True)
+            .filter(pk__in=ids)
+            .values_list("pk", flat=True)
+        )
+        ids = [pk for pk in ids if pk in available]
         OutboundMail.objects.filter(pk__in=ids).update(published_at=now)
     for mail_id in ids:
         publish(mail_id)
@@ -110,6 +167,8 @@ def invitation_delivery(status: str, error: str) -> InvitationDeliveryStatus | N
     """What an invitation shows of its mail's final status and error; None leaves it as it is."""
     if status in (OutboundMailStatus.SENT, *UNDELIVERED):
         return InvitationDeliveryStatus(status)
+    if status == OutboundMailStatus.SKIPPED and error == OutboundMailError.RECIPIENT_UNAVAILABLE:
+        return InvitationDeliveryStatus.FAILED
     if error == OutboundMailError.RESTORED:
         return InvitationDeliveryStatus.UNCERTAIN
     return None
@@ -154,7 +213,8 @@ def _recover(mail: OutboundMail, now: datetime) -> None:
 
 def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None:
     with transaction.atomic():
-        mail = OutboundMail.objects.select_for_update().filter(pk=mail_id).first()
+        tenant = _lock_workspace(mail_id)
+        mail = OutboundMail.objects.select_for_update(skip_locked=True).filter(pk=mail_id).first()
         if mail is None or mail.status not in OPEN_MAIL:
             return None
         if mail.status == OutboundMailStatus.SENDING:
@@ -166,9 +226,23 @@ def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None
         if mail.expires_at <= now:
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
             return None
+        if (
+            tenant
+            and tenant.is_internal
+            and (protected_mail_due(now) or reminders(now, internal=False).exists())
+        ):
+            return None
         token = take(mail, OutboundMailStatus.SENDING, now, LEASE_DURATION)
         mail.transmit_started_at = None
         mail.save()
+        if tenant:
+            advance_turn(
+                band("mail:notices", tenant.is_internal),
+                workspace_id=tenant.pk,
+                item_id=0,
+                is_internal=tenant.is_internal,
+                now=now,
+            )
         return mail, token
 
 
@@ -208,6 +282,7 @@ def _authorize(
     the intent, renders the message in memory, checks them again on a fresh reading, since the
     budget lock and the composition may outlast the lease, and sets the transmit marker to it."""
     with transaction.atomic():
+        _lock_workspace(mail_id)
         mail = OutboundMail.objects.select_for_update().filter(pk=mail_id).first()
         now = clock()
         if mail is None or not carries(mail, token, OutboundMailStatus.SENDING):
