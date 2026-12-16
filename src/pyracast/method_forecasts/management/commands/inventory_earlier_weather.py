@@ -146,6 +146,8 @@ def _buyable_days(feed: WeatherFeed, spans: tuple[Span, ...], now: datetime) -> 
 
 
 def _inactive_reason(region: Region, site: HistorySite | None) -> str | None:
+    if region.tenant.is_internal:
+        return "internal"
     if site is not None:
         return None
     if region.deleted_at:
@@ -160,7 +162,7 @@ def inventory(now: datetime) -> dict[str, Any]:
     inactive = []
     grouped: dict[str, tuple[PointFields, list[Span]]] = {}
     for ordinal, plant in enumerate(
-        Plant.objects.select_related("region", "current_configuration").order_by("pk"), 1
+        Plant.objects.select_related("region__tenant", "current_configuration").order_by("pk"), 1
     ):
         region = plant.region
         site = history_site(plant, now)

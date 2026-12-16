@@ -2,8 +2,9 @@
 
 ## Authority
 
-- An approved plant with a supported layout can add earlier local days at an existing
-  [weather point](hosted-weather.md). Use the latest recorded start in its cell, bounded by
+- In an ordinary workspace, an approved plant with a supported layout can add earlier local
+  days at an existing [weather point](hosted-weather.md). Correcting an internal plant's start
+  never authorizes purchases. Use the latest recorded start in the plant's cell, bounded by
   production and dated capacity. Without a record, count back 365 days from the later of
   creation and approval. Readings, imports, incidents and subscriptions confer no authority.
 - Approval, corrected facts and a rotating discovery pass check eligibility. Exclude the day
@@ -36,9 +37,9 @@
 ## Verify before enabling fixed purchases
 
 1. On a copy, run the ordinary cutover rehearsal and
-   `inventory_earlier_weather --username USER`. The read-only inventory separates inactive
-   records, counts potential daylight pairs and deduplicates point costs. Save its output and
-   pass it back with `--compare-before FILE` to measure changes after acquisition.
+   `inventory_earlier_weather --username USER`. The read-only inventory lists internal plants
+   with inactive demand, counts potential daylight pairs and deduplicates point costs. Save
+   its output and pass it back with `--compare-before FILE` to measure changes after acquisition.
 2. Run `evaluate_earlier_weather --username USER --plant-id ID` offline. Compare day-ahead
    issues from 4 April through 13 December 2026 against archived fixed history on simulated
    turns. Require 60 paired days spanning spring, summer and autumn, including 20 with changed

@@ -2,12 +2,19 @@ from datetime import date
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import set_workspace_designation
-from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
+from pyracast.hosted_weather.models import (
+    WeatherArchiveFloor,
+    WeatherFeed,
+    WeatherHistoryAllowance,
+    WeatherPointSpend,
+    WeatherPurchaseAttempt,
+)
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.management.commands.inventory_earlier_weather import inventory
@@ -17,13 +24,23 @@ from pyracast.method_forecasts.weather_extension_discovery import (
     discover_weather_extensions,
 )
 from pyracast.method_forecasts.weather_feeds import point_fields
+from pyracast.method_forecasts.weather_history_operations import record_weather_archive_floor
+from pyracast.method_forecasts.weather_history_state import lock_history_plant
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.models import RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change
 from pyracast.trash import trash_region
+from tests.support.admin_setup import form_fields
 from tests.support.ob4 import site_free_approval
-from tests.support.weather_loads import ANNUAL_FLOOR, AS_OF, DAY, WeatherScenario, weather_feed
+from tests.support.weather_loads import (
+    ANNUAL_FLOOR,
+    AS_OF,
+    DAY,
+    MIDNIGHT_MODELS,
+    WeatherScenario,
+    weather_feed,
+)
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -81,6 +98,88 @@ def test_earlier_weather_inventory_distinguishes_inactive_plants(weather: Weathe
     assert report["records"] == report["points"] == []
 
 
+def _correct_start(weather: WeatherScenario, plant: Plant) -> None:
+    _record_start(weather, plant, ANNUAL_FLOOR)
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    action = "save_forecast_details"
+    fields = form_fields(weather.client.get(url).content, action)
+    response = weather.client.post(
+        url,
+        {
+            **fields,
+            "action": action,
+            "facts-altitude_m": "1000",
+            "facts-history_from": FIRST.isoformat(),
+            "facts-reason": "Earlier production confirmed",
+        },
+    )
+    assert response.status_code == 302
+    assert PlantMethodFacts.objects.get(plant=plant, revision=2).history_from == FIRST
+
+
+def test_only_an_ordinary_plant_review_can_buy_earlier_weather_at_a_shared_point(
+    weather: WeatherScenario,
+) -> None:
+    ordinary = weather.plant()
+    feed = _ready_feed(ordinary)
+    internal = weather.plant("Internal")
+    _designate(weather, internal, internal=True)
+    floor, _ = WeatherArchiveFloor.objects.get_or_create(
+        mode=feed.mode, model=MIDNIGHT_MODELS[0], kind="fixed_24h"
+    )
+    record_weather_archive_floor(
+        Platform(weather.admin),
+        floor.mode,
+        floor.model,
+        floor.kind,
+        FIRST - DAY,
+        "archive_audit",
+        "Verified coverage",
+        expected_revision=floor.revision,
+        now=AS_OF,
+    )
+    point = point_fields(feed)
+    before = WeatherPointSpend.objects.values().get(**point)
+    _correct_start(weather, internal)
+    assert admitted_spans(point) == ()
+    assert weather.publish() == []
+    weather.deliver(feed.pk)
+    assert WeatherPointSpend.objects.values().get(**point) == before
+    assert not WeatherPurchaseAttempt.objects.exists()
+    assert not WeatherHistoryAllowance.objects.exists()
+    assert weather.requests == []
+
+    _correct_start(weather, ordinary)
+    assert admitted_spans(point) == ((FIRST, ANNUAL_FLOOR),)
+    spend = WeatherPointSpend.objects.get(**point)
+    assert (spend.extension_revision, spend.extension_next_work_at) == (1, AS_OF)
+    weather.slice(feed.pk)
+    spend.refresh_from_db()
+    assert WeatherPurchaseAttempt.objects.filter(stored_run__isnull=False).count() == 2
+    assert len(weather.requests) == 2
+    assert spend.entry_calls == WeatherHistoryAllowance.objects.get().calls == 2
+
+
+def test_internal_history_is_inactive_and_adds_no_days_to_the_shared_point(
+    weather: WeatherScenario,
+) -> None:
+    _ready_feed(weather.plant())
+    internal = weather.plant("Internal")
+    _record_start(weather, internal, FIRST)
+    _designate(weather, internal, internal=True)
+
+    report = inventory(AS_OF)
+    assert [row["ordinal"] for row in report["records"]] == [1]
+    (inactive,) = report["inactive_demand"]
+    assert (inactive["ordinal"], inactive["inactive_reason"]) == (2, "internal")
+    (site,) = inactive["sites"]
+    assert site["distinct_eligible_local_days"] == 2
+    (point,) = report["points"]
+    assert point["point_digest"] == site["point_digest"]
+    assert point["days_wanted"] == point["admissible_calls"] == 0
+    assert weather.requests == []
+
+
 def test_discovery_only_extends_a_shared_feed_after_the_workspace_becomes_ordinary(
     weather: WeatherScenario,
 ) -> None:
@@ -88,12 +187,17 @@ def test_discovery_only_extends_a_shared_feed_after_the_workspace_becomes_ordina
     plant = weather.plant("Second workspace")
     _record_start(weather, plant, FIRST)
     _designate(weather, plant, internal=True)
+    scope = plant.region.tenant_id, plant.region_id, plant.pk
+    with transaction.atomic():
+        assert lock_history_plant(*scope) is None
     discover_weather_extensions(AS_OF)
     assert admitted_spans(point) == ()
     spend = WeatherPointSpend.objects.get(**point)
     assert (spend.extension_revision, spend.extension_next_work_at) == (0, None)
 
     _designate(weather, plant, internal=False)
+    with transaction.atomic():
+        assert lock_history_plant(*scope) == plant
     discover_weather_extensions(AS_OF)
     assert admitted_spans(point) == ((FIRST, ANNUAL_FLOOR),)
     spend.refresh_from_db()

@@ -138,6 +138,8 @@ def admit_extension_spans(
 
 
 def admit_plant(plant: Plant, now: datetime, *, nowait: bool = False) -> None:
+    if plant.region.tenant.is_internal:
+        return
     if result := applicable_site_intervals(plant, now):
         admit_extension_spans(result.point, result.spans, now, nowait=nowait)
 
