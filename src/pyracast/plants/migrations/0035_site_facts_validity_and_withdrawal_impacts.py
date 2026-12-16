@@ -10,7 +10,7 @@ from pyracast.schema_objects import operations
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("hosted_weather", "0008_weather_withdrawals"),
+        ("hosted_weather", "0009_weather_withdrawals"),
         ("plants", "0034_production_import_job"),
         ("regions", "0013_region_purge_not_before"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),

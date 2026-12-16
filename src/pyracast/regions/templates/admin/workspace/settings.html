@@ -47,6 +47,7 @@
     <div class="panel-head"><h2 id="weather-history-title">{% translate "Weather history" %}</h2></div>
     <p><a href="{% url 'admin:workspace_weather_runs' %}">{% translate "Weather observations and withdrawals" %}</a></p>
     {% if weather_history_notices %}<div class="notices">{% include "admin/workspace/notices.html" with notices=weather_history_notices only %}</div>{% endif %}
+    {% include "admin/workspace/weather_account.html" %}
     <p class="row-meta">{% blocktranslate with used=weather_calls_used limit=weather_month_limit %}Used this month: {{ used }} of {{ limit }}{% endblocktranslate %}</p>
     <form method="post" class="form">
       {% csrf_token %}
@@ -66,14 +67,6 @@
     </form>
     {% if not weather_budget.remaining %}<p>{% blocktranslate with date=weather_budget.resets_at|date:"j M Y" %}Monthly limit reached · Resumes {{ date }}{% endblocktranslate %}</p>{% endif %}
     {% if health_filter %}<h3>{{ health_filter.label }}</h3><p>{{ health_filter.help }}</p>{% endif %}
-    {% if weather_hold %}
-      <p>{% translate "The weather service refused access" %} · {{ weather_hold.access_refused_at }}</p>
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="expected_generation" value="{{ weather_hold.refusal_generation|unlocalize }}">
-        <button type="submit" name="action" value="retry_weather_access" class="btn btn--quiet">{% translate "Retry weather service access" %}</button>
-      </form>
-    {% endif %}
     <ul class="plain-list">
     {% for point in weather_points %}
       <li>

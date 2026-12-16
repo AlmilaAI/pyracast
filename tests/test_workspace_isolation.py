@@ -66,6 +66,7 @@ from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
 from tests.support.openapi import components, document
 from tests.support.route_requests import concrete, walk_routes
+from tests.support.weather_accounts import seed_services
 from tests.support.weather_loads import Clock, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import (
@@ -791,6 +792,7 @@ def _pending_confirmation(
     monkeypatch: pytest.MonkeyPatch, history: tuple[str, ...], *, alone: bool
 ) -> list[Answer]:
     call_command("flush", verbosity=0, interactive=False)
+    seed_services()
     answers: list[Answer] = []
     provider = FixtureClient()
     monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
@@ -1080,6 +1082,7 @@ def _twin(history: str) -> dict[str, Any]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         weather_calls = weather_attempts(patch, clock)
@@ -1092,7 +1095,12 @@ def _twin(history: str) -> dict[str, Any]:
         assert {table for table, _ in observations} >= {
             "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
-            "hosted_weather_weatherlivefeedback",
+            "hosted_weather_weatherreceipt",
+            "hosted_weather_weatherusage",
+            "hosted_weather_weatherservice",
+            "hosted_weather_weatherterms",
+            "hosted_weather_weatherperiod",
+            "hosted_weather_weatherincident",
         }
         assert observations
         after = observation_digests()
@@ -1287,6 +1295,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
@@ -1399,7 +1408,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+    from pyracast.hosted_weather.models import WeatherHistorySettings
     from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
@@ -1429,11 +1438,11 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
 
     def purchases(neighbor: bool) -> tuple[list[WeatherKey], set[object]]:
         call_command("flush", verbosity=0, interactive=False)
+        seed_services()
         weather.clock.now = AS_OF
         weather.requests.clear()
         weather.client, weather.admin = verified_admin()
         WeatherHistorySettings.objects.get_or_create()
-        WeatherHistoryHold.objects.get_or_create()
         a = weather.plant("North", first=first)
         link = weather.connect(a, measured=False)
         EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)

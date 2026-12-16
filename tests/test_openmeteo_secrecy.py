@@ -114,7 +114,7 @@ def test_a_malformed_key_is_refused_at_access_without_a_request(
         ("long_reason", 400, REFUSED, False, None, None, "r" * 300),
         ("split_reason", 400, REFUSED, False, None, None, "***"),
         ("nonstring_reason", 400, REFUSED, False, None, None, None),
-        ("plain", 401, "provider_access_denied", False, None, None, None),
+        ("plain", 401, "provider_authentication_failed", False, None, None, None),
         ("plain", 403, "provider_access_denied", False, None, None, None),
         ("plain", 404, REFUSED, False, None, None, None),
         ("plain", 408, FAILED, True, None, None, None),

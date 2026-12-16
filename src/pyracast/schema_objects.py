@@ -1109,7 +1109,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Weather withdrawals are immutable' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0008_weather_withdrawals"),
+        ("hosted_weather", "0009_weather_withdrawals"),
     ),
     RowTrigger(
         "hostedrunwithdrawal_time_guard",
@@ -1127,7 +1127,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0008_weather_withdrawals"),
+        ("hosted_weather", "0009_weather_withdrawals"),
     ),
     _immutable(
         "plants_plantmethodfacts",
@@ -1295,6 +1295,76 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         END;
         """,
         ("hosted_weather", "0006_weather_acquisition_coordination"),
+    ),
+    RowTrigger(
+        "weatherterms_lifecycle",
+        "hosted_weather_weatherterms",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weatherterms",
+        """
+        BEGIN
+            RAISE EXCEPTION 'Weather terms are immutable' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0008_weather_accounts"),
+    ),
+    RowTrigger(
+        "weatherreceipt_lifecycle",
+        "hosted_weather_weatherreceipt",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weatherreceipt",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR (OLD.status,NEW.status) NOT IN (
+                    ('reserved','armed'),('reserved','abandoned_unsent'),
+                    ('reserved','cancelled_unsent'),('armed','settled'),
+                    ('armed','expired_in_flight'),('expired_in_flight','settled')
+                ) OR OLD.processing_released AND NOT NEW.processing_released
+                OR OLD.charge_refunded AND NOT NEW.charge_refunded
+                OR OLD.weight_reconciled AND NOT NEW.weight_reconciled
+                OR OLD.possible_transmission AND NOT NEW.possible_transmission
+                OR (OLD.id,OLD.token,OLD.service_id,OLD.credential_generation,OLD.attempt_id,
+                    OLD.terms_id,OLD.period_id,OLD.utc_date,OLD.usage_class,OLD.estimated_weight,
+                    OLD.endpoint,OLD.exchange_kind,OLD.purpose,OLD.site_scoped,OLD.point_latitude,
+                    OLD.point_longitude,OLD.point_mode,OLD.charge_bucket,OLD.debit_month)
+                IS DISTINCT FROM
+                   (NEW.id,NEW.token,NEW.service_id,NEW.credential_generation,NEW.attempt_id,
+                    NEW.terms_id,NEW.period_id,NEW.utc_date,NEW.usage_class,NEW.estimated_weight,
+                    NEW.endpoint,NEW.exchange_kind,NEW.purpose,NEW.site_scoped,NEW.point_latitude,
+                    NEW.point_longitude,NEW.point_mode,NEW.charge_bucket,NEW.debit_month)
+            THEN
+                RAISE EXCEPTION 'Invalid weatherreceipt transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0008_weather_accounts"),
+    ),
+    RowTrigger(
+        "weatherincident_lifecycle",
+        "hosted_weather_weatherincident",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weatherincident",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR OLD.status='resolved' OR NEW.last_observed_at < """
+        """OLD.last_observed_at
+                OR (OLD.id,OLD.service_id,OLD.generation,OLD.kind,OLD.scope,OLD.scope_key,
+                    OLD.opened_at,OLD.site_scoped_origin,OLD.credential_generation,
+                    OLD.trigger_receipt_id,OLD.endpoint,OLD.exchange_kind,OLD.contract_sha256,
+                    OLD.point_latitude,OLD.point_longitude,OLD.model)
+                IS DISTINCT FROM
+                   (NEW.id,NEW.service_id,NEW.generation,NEW.kind,NEW.scope,NEW.scope_key,
+                    NEW.opened_at,NEW.site_scoped_origin,NEW.credential_generation,
+                    NEW.trigger_receipt_id,NEW.endpoint,NEW.exchange_kind,NEW.contract_sha256,
+                    NEW.point_latitude,NEW.point_longitude,NEW.model)
+            THEN
+                RAISE EXCEPTION 'Invalid weatherincident transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0008_weather_accounts"),
     ),
     RowTrigger(
         "supportvisit_close_once",

@@ -21,6 +21,10 @@ from pyracast.platform_admin.health import WEATHER_HISTORY_NO_DATA_HELP
 
 HISTORY_ANCHOR = "weather-history"
 STOP_REASONS = {
+    "provider_authentication_failed": gettext_lazy("Weather credential rejected"),
+    "provider_quota_exceeded": gettext_lazy("Weather account quota reached"),
+    "admission_paused": gettext_lazy("Weather requests are paused for credential rotation."),
+    "stale_credential_generation": gettext_lazy("Weather credential needs verification"),
     ACCESS_REFUSED: gettext_lazy("The weather service refused access"),
     "provider_unavailable": gettext_lazy("The weather service is not responding"),
     "request_refused": gettext_lazy("The weather service refused the requests"),
@@ -80,13 +84,14 @@ class ApprovalEstimate:
 def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | None:
     estimate = initial_requests(shown, now)
     if not estimate:
-        return None
+        return ApprovalEstimate(_("Estimate unavailable"))
     if estimate.active:
         return ApprovalEstimate(
             _(
                 "Weather collection is already active for this location "
                 "(0 additional initial calls)."
-            )
+            ),
+            _("0 calls (0 weight)"),
         )
     calls = estimate.calls
     if not calls:
@@ -94,7 +99,8 @@ def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | 
             _(
                 "Approving opens ongoing weather collection for this location: "
                 "0 initial weather requests, then daily published runs."
-            )
+            ),
+            _("0 calls (0 weight)"),
         )
     budget = history_budget(now)
     date = date_format(budget.resets_at, "j M Y")
@@ -102,6 +108,16 @@ def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | 
         "Approving opens ongoing weather collection for this location: "
         "about %(calls)s initial weather requests, then daily published runs."
     ) % {"calls": number_format(calls, force_grouping=True)}
+    notice += " " + _("%(calls)s calls (%(weight)s weight)") % {
+        "calls": number_format(calls, force_grouping=True),
+        "weight": number_format(estimate.weight.normalize(), force_grouping=True),
+    }
+    if estimate.rolling:
+        notice += " " + _("Rolling usage limit applies.")
+    if estimate.protected:
+        notice += " " + _("Some requests must wait to protect capacity for operations.")
+    if estimate.notice:
+        return ApprovalEstimate(notice, stopped_reason(estimate.notice))
     if not budget.remaining:
         return ApprovalEstimate(
             notice,

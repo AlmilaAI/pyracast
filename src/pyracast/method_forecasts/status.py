@@ -48,7 +48,13 @@ def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, i
     issue_refusals = live.filter(
         reference_at=Subquery(latest_reference),
         issued_at__gte=since,
-        inputs__provider_outcomes__access="provider_access_denied",
+        inputs__provider_outcomes__access__in=(
+            "provider_access_denied",
+            "provider_authentication_failed",
+            "provider_quota_exceeded",
+            "stale_credential_generation",
+            "admission_paused",
+        ),
     ).values_list("plant__region_id", flat=True)
     jobs = MethodSlotJob.objects.filter(status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED))
     latest_job = (

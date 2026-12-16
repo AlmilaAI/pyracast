@@ -9,24 +9,33 @@ from django.db import transaction
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.weather_selection import RunSummary
+from pyracast.hosted_weather.accounting import lock_receipt, reserve_receipt
+from pyracast.hosted_weather.capacity import (
+    ACCESS_CODES,
+    CREDENTIAL_ERRORS,
+    Admission,
+    admission,
+    item_spec,
+    lock_service,
+)
 from pyracast.hosted_weather.coordination import (
     arm_attempt,
     expire_weather_claim,
     lock_attempt,
-    lock_feedback,
     lock_item,
     reserve_attempt,
 )
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
-    AttemptBuyer,
     AttemptOutcome,
     AttemptPurpose,
     AttemptStatus,
     HostedRunRecheck,
     RecheckCause,
-    WeatherLiveFeedback,
+    Usage,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
@@ -207,7 +216,7 @@ class Fetches:
 
     def _record_key_refusal(self) -> None:
         self.key_refused = True
-        self.outcomes["access"] = KEY_REFUSED
+        self.outcomes.setdefault("access", KEY_REFUSED)
         self.refuse_key()
 
     def _record_request_block(self, blocked_until: datetime) -> None:
@@ -226,14 +235,30 @@ class Fetches:
     def _gate(
         self,
         held: HeldItem,
-        feedback: WeatherLiveFeedback,
+        service: WeatherService,
         receipt: HostedRunRecheck,
-    ) -> Observation | None:
+        own: WeatherReceipt | None = None,
+    ) -> Observation | Admission:
         now = self.clock()
-        if feedback.access_refused:
-            return Observation(RunOutcome.KEY_REFUSED)
-        if feedback.blocked_until and feedback.blocked_until > now:
-            return Observation(RunOutcome.BLOCKED, feedback.blocked_until)
+        decision = admission(
+            service,
+            self.access,
+            item_spec(receipt.kind, self.access.mode),
+            Usage.MORNING,
+            now,
+            own=own,
+        )
+        if isinstance(decision, str):
+            if decision in CREDENTIAL_ERRORS:
+                self.outcomes["access"] = decision
+                return Observation(RunOutcome.BLOCKED)
+            if decision in ACCESS_CODES.values():
+                self.outcomes["access"] = decision
+                return Observation(RunOutcome.KEY_REFUSED)
+            return Observation(
+                RunOutcome.BLOCKED,
+                service.rate_limited_until if decision == "rate_limited" else None,
+            )
         if receipt.retry_after_until and receipt.retry_after_until > now:
             return Observation(RunOutcome.BLOCKED)
         if (
@@ -246,7 +271,7 @@ class Fetches:
             return Observation()
         if self.elapsed() >= LAST_REQUEST_START:
             return Observation(RunOutcome.TRANSIENT, yielded=True)
-        return None
+        return decision
 
     @transaction.atomic(durable=True)
     def _claim(
@@ -255,13 +280,13 @@ class Fetches:
         deadline = self.lease_deadline()
         if deadline is None:
             return Observation(lost=True)
-        feedback = lock_feedback(self.access.mode, self.site.slot)
+        service = lock_service(self.access.mode, self.access)
         receipt = lock_item(self.site.point, self.access.mode, item)
         held = self._held(item, days)
-        veto = self._gate(held, feedback, receipt)
+        veto = self._gate(held, service, receipt)
         if self.clock() >= deadline:
             return Observation(lost=True)
-        if veto:
+        if isinstance(veto, Observation):
             return veto
         if receipt.active_claim_token:
             return WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token), False
@@ -269,27 +294,46 @@ class Fetches:
         purpose = AttemptPurpose.REPAIR if version > 1 else AttemptPurpose.INITIAL
         if item.run_time != gate_run(Member(item.model), self.site.slot):
             purpose = AttemptPurpose.FALLBACK
-        return reserve_attempt(
+        attempt = reserve_attempt(
             receipt,
             version,
             self.clock(),
             purpose=purpose,
             slot=self.site.slot,
             opportunity=self.check_at,
-        ), True
+        )
+        reserve_receipt(
+            service,
+            veto,
+            item_spec(item.kind, self.access.mode),
+            Usage.MORNING,
+            attempt.reserved_at,
+            attempt=attempt,
+        )
+        return attempt, True
 
     @transaction.atomic(durable=True)
     def _arm(
         self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
     ) -> Observation | None:
         deadline = self.lease_deadline()
-        feedback = lock_feedback(self.access.mode, self.site.slot)
+        charge = lock_receipt(claim.token)
         attempt = lock_attempt(claim.token)
-        veto = self._gate(self._held(item, days), feedback, attempt.item) if deadline else None
+        decision = (
+            self._gate(self._held(item, days), charge.service, attempt.item, charge)
+            if deadline
+            else None
+        )
+        veto = decision if isinstance(decision, Observation) else None
         sampled = self.clock()
         if deadline is None or sampled >= deadline:
             veto = Observation(lost=True)
-        if arm_attempt(attempt, sampled, allowed=veto is None):
+        if arm_attempt(
+            attempt,
+            sampled,
+            receipt=charge,
+            allowed=veto is None and charge.utc_date == sampled.date(),
+        ):
             return None
         return veto or Observation(RunOutcome.TRANSIENT, yielded=True)
 
@@ -301,11 +345,14 @@ class Fetches:
                 requested=sent,
                 version=result.stored_run.version if sent and result.stored_run else None,
             )
-        if result.buyer == AttemptBuyer.HISTORY and result.outcome in (
-            AttemptOutcome.ACCESS_REFUSED,
-            AttemptOutcome.RATE_LIMITED,
-        ):
-            return Observation(RunOutcome.TRANSIENT, yielded=True)
+        denial = {
+            AttemptOutcome.AUTHENTICATION_FAILED: "provider_authentication_failed",
+            AttemptOutcome.QUOTA_EXCEEDED: "provider_quota_exceeded",
+            AttemptOutcome.UNKNOWN_DENIAL: KEY_REFUSED,
+        }.get(AttemptOutcome(result.outcome))
+        if denial:
+            self.outcomes["access"] = denial
+            return Observation(RunOutcome.KEY_REFUSED, requested=sent)
         fault = {
             AttemptOutcome.WITHDRAWN_REPEAT: RunOutcome.REFUSED,
             AttemptOutcome.EXPLICIT_EMPTY: RunOutcome.EMPTY,

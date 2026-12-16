@@ -1,21 +1,16 @@
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
-from typing import cast
+from datetime import UTC, datetime, timedelta
 
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     UNSENT,
-    ChargeBucket,
     WeatherFeed,
-    WeatherPointRepairAllowance,
-    WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.rechecks import DeliveryOutcome, apply_history_response
 from pyracast.provider_retry import MAX_RETRY_AT
 
-from .weather_feeds import point_fields
 from .weather_history_state import PENDING_FIELDS, clear_pending
 
 MAX_FAILURES = 6
@@ -58,35 +53,11 @@ def pending_attempt(feed: WeatherFeed) -> WeatherPurchaseAttempt | None:
 def reconcile_pending_feed_attempt(
     feed: WeatherFeed,
     attempt: WeatherPurchaseAttempt,
-    *,
-    counters: tuple[WeatherPointSpend, WeatherPointRepairAllowance] | None = None,
-    nowait: bool = False,
 ) -> DeliveryOutcome:
     if attempt.token != feed.pending_attempt_token or attempt.status in ACTIVE_CLAIMS:
         return DeliveryOutcome.NEUTRAL
     outcome = DeliveryOutcome.NEUTRAL
     if attempt.status in UNSENT:
-        if feed.pending_attempt_bucket == ChargeBucket.ENTRY:
-            spend = (
-                counters[0]
-                if counters
-                else WeatherPointSpend.objects.select_for_update(nowait=nowait).get(
-                    **point_fields(feed)
-                )
-            )
-            spend.entry_calls -= 1
-            spend.save(update_fields=("entry_calls",))
-        elif feed.pending_attempt_bucket == ChargeBucket.REPAIR:
-            # weatherpurchaseattempt_scope_chk requires a debit month for history purchases.
-            repair = (
-                counters[1]
-                if counters
-                else WeatherPointRepairAllowance.objects.select_for_update(nowait=nowait).get(
-                    **point_fields(feed), month=cast(date, attempt.debit_month)
-                )
-            )
-            repair.calls -= 1
-            repair.save(update_fields=("calls",))
         if feed.pending_attempt_trial:
             feed.next_trial_at = feed.pending_attempt_prev_trial_at
     else:

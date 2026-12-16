@@ -4,11 +4,12 @@ import os
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import datetime
 
 import django
 import httpx
 from django.apps import apps
+from django.utils import timezone
 
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -50,7 +51,14 @@ def _report(result: ModelSeries) -> dict[str, object]:
         "model": result.model,
         "window": asdict(result.window),
         "requests": [
-            asdict(record) | {"params": dict(record.params)} for record in result.requests
+            asdict(record)
+            | {
+                "params": dict(record.params),
+                "reported_cost": str(record.reported_cost)
+                if record.reported_cost is not None
+                else None,
+            }
+            for record in result.requests
         ],
         "missing": [asdict(cell) for cell in result.missing],
         "cell": asdict(result.cell),
@@ -79,23 +87,39 @@ def main(argv: Sequence[str] | None = None, *, transport: httpx.BaseTransport | 
         os.environ.setdefault("DJANGO_SETTINGS_MODULE", "pyracast.settings")
         django.setup()
 
-    def now() -> datetime:
-        return datetime.now(UTC)
+    from pyracast.method_forecasts.weather_requests import diagnostic_meter
+
+    now = timezone.now
 
     try:
         access = configured_access()
+        meter = diagnostic_meter(access, now)
         window = HourWindow(args.start, args.end)
         if args.lead is not None:
             result = fetch_by_lead(
-                access, args.model, args.point, window, args.lead, now=now, transport=transport
+                access,
+                args.model,
+                args.point,
+                window,
+                args.lead,
+                now=now,
+                transport=transport,
+                meter=meter,
             )
         elif args.run is not None:
             result = fetch_run(
-                access, args.model, args.point, args.run, window, now=now, transport=transport
+                access,
+                args.model,
+                args.point,
+                args.run,
+                window,
+                now=now,
+                transport=transport,
+                meter=meter,
             )
         else:
             result = fetch_newest(
-                access, args.model, args.point, window, now=now, transport=transport
+                access, args.model, args.point, window, now=now, transport=transport, meter=meter
             )
     except ValueError as error:
         parser.error(str(error))

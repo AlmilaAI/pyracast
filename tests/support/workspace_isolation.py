@@ -52,10 +52,15 @@ from pyracast.hosted_weather.models import (
     HostedRunRecheck,
     WeatherAcquisitionConflict,
     WeatherFeed,
-    WeatherLiveFeedback,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
@@ -2083,10 +2088,9 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
 
 
 def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+    from pyracast.hosted_weather.models import WeatherHistorySettings
 
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.get_or_create(pk=1)
     first = min(first, CONNECTION_TIME.date() - timedelta(days=367))
     rows = []
     for key in sorted(
@@ -2123,6 +2127,9 @@ def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
         )
     seed_hosted_runs(rows)
     platform_observations(Point(*POINT))
+    # The seeded account deadline predates both workspace histories.
+    weather_history_reconcile.reconcile_weather_feeds(timezone.now())
+    assert WeatherService.objects.get(mode="paid").rate_limited_until is None
     sample = rows[0]
     HostedRunRecheck.objects.create(
         contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
@@ -2534,7 +2541,12 @@ def observation_digests() -> dict[tuple[str, str], str]:
             HostedRunAvailability,
             WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
-            WeatherLiveFeedback,
+            WeatherReceipt,
+            WeatherUsage,
+            WeatherService,
+            WeatherTerms,
+            WeatherIncident,
+            WeatherPeriod,
             WeatherFeed,
             WeatherPointSpend,
             WeatherPointRepairAllowance,
@@ -2824,8 +2836,10 @@ def withdrawal_twin(
     from tests.support.method_email import prepared_message
     from tests.support.morning import MINUTE, REFERENCE, TOMORROW, build_morning, morning_version
     from tests.support.retrospective import SLOT, held_run
+    from tests.support.weather_accounts import seed_services
 
     call_command("flush", verbosity=0, interactive=False)
+    seed_services()
     with monkeypatch.context() as patch:
         scenario = build_morning(patch, settings)
         morning_version(scenario)

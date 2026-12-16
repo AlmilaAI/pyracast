@@ -46,7 +46,7 @@ from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
-    weather_access_refused,
+    weather_counts,
 )
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
@@ -466,6 +466,11 @@ def _counts(window: Window) -> dict[str, int]:
     counts: dict[str, int] = {}
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
+        if scope == "weather":
+            counts |= weather_counts(
+                {item.key: condition for item, condition in conditions.items()}
+            )
+            continue
         counts |= (
             table()
             .filter(reduce(or_, conditions.values()))
@@ -479,12 +484,7 @@ def _counts(window: Window) -> dict[str, int]:
             )
             .aggregate(
                 **{
-                    item.key: (
-                        Count(f"matched_{item.key}")
-                        + Case(When(weather_access_refused(), then=1), default=0)
-                        if item.key == "weather_history_stopped"
-                        else Count(f"matched_{item.key}", distinct=item.per_account)
-                    )
+                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
                     for item in conditions
                 }
             )

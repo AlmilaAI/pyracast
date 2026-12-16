@@ -679,27 +679,31 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             "calls_per_point_entry": 2500,
             "calls_per_point_repair_month": 500,
             "calls_per_month": 10000,
+            "monthly_guard_review": "seeded_default",
         }
     ]
-    weather_history_hold = after.pop("hosted_weather_weatherhistoryhold")
-    assert weather_history_hold == [
-        {
-            "key": 1,
-            "access_refused": False,
-            "until": None,
-            "access_refused_at": None,
-            "refusal_generation": 0,
-        }
-    ]
+    services = after.pop("hosted_weather_weatherservice")
+    terms = after.pop("hosted_weather_weatherterms")
+    assert len(services) == len(terms) == 2
+    assert {row["mode"] for row in services} == {"paid", "free"}
+    for service in services:
+        (active,) = [term for term in terms if term["id"] == service["active_terms_id"]]
+        assert active["service_id"] == service["id"]
+        assert active["version"] == 1
+        assert service["incident_sequence"] == 0
+        assert service["rate_limited_until"] is None
+        assert service["admission_paused"] is False
     for table in (
-        "weatherhistoryallowance",
+        "weatherusage",
+        "weatherperiod",
+        "weatherincident",
+        "weatherreceipt",
         "weatherfeed",
         "weatherpointspend",
         "weatherpointrepairallowance",
         "hostedrunrecheck",
         "weatherpurchaseattempt",
         "weatheracquisitionconflict",
-        "weatherlivefeedback",
         "hostedrunevidence",
         "hostedrunavailability",
         "hostedrunwithdrawal",

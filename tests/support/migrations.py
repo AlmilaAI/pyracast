@@ -204,18 +204,54 @@ def leaf_nodes() -> list[tuple[str, str]]:
 def migrate(*targets: tuple[str, str]) -> None:
     executor = MigrationExecutor(connection)
     plan = executor.migration_plan(list(targets))
+    months = []
+    refusals = []
     for migration, backwards in plan:
-        # Historical fixtures need the earlier schema only. No inverse transfer exists.
         if backwards and (migration.app_label, migration.name) == (
             "hosted_weather",
-            "0007_weather_feeds",
+            "0008_weather_accounts",
+        ):
+            from django.db.models import Sum
+            from django.db.models.functions import TruncMonth
+
+            from pyracast.hosted_weather.models import HISTORY, WeatherIncident, WeatherUsage
+
+            months = list(
+                WeatherUsage.objects.filter(usage_class__in=HISTORY)
+                .annotate(month=TruncMonth("utc_date"))
+                .values("month")
+                .annotate(calls=Sum("calls"))
+            )
+            refusals = list(
+                WeatherIncident.objects.filter(
+                    scope__in=["account", "credential_generation"], status="open"
+                ).values_list("opened_at", flat=True)
+            )
+        # Historical fixtures need the earlier schema only. No inverse transfer exists.
+        if (
+            backwards
+            and migration.app_label == "hosted_weather"
+            and migration.name in ("0007_weather_feeds", "0008_weather_accounts")
         ):
             operations = migration.operations
             assert isinstance(operations, list)
             operations[:] = [
                 op for op in migration.operations if not isinstance(op, migrations.RunPython)
             ]
-    executor.migrate(list(targets), plan=plan)
+    state = executor.migrate(list(targets), plan=plan)
+    if months or refusals:
+        tables = connection.introspection.table_names()
+        if "hosted_weather_weatherhistoryallowance" in tables:
+            for month in months:
+                state.apps.get_model(
+                    "hosted_weather", "WeatherHistoryAllowance"
+                )._default_manager.create(**month)
+            if refusals:
+                hold = state.apps.get_registered_model("hosted_weather", "WeatherHistoryHold")
+                fields: dict[str, object] = {"access_refused": True}
+                if "access_refused_at" in {field.name for field in hold._meta.fields}:
+                    fields.update(access_refused_at=max(refusals), refusal_generation=1)
+                hold._default_manager.update_or_create(pk=1, defaults=fields)
 
 
 def migrate_schema(*targets: tuple[str, str]) -> Apps:

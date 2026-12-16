@@ -1,18 +1,26 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db.models import Sum
 from django.utils import timezone
 
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
+from pyracast.hosted_weather.capacity import capacity
 from pyracast.hosted_weather.models import (
+    ACTIVE_CLAIMS,
     ChargeBucket,
     WeatherFeed,
+    WeatherHistorySettings,
+    WeatherIncident,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
+    WeatherReceipt,
+    WeatherService,
+    WeatherUsage,
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem, candidate_days
 from pyracast.hosted_weather.points import coordinate_decimal_sql
@@ -143,7 +151,49 @@ def rehearsal(now: datetime) -> dict[str, object]:
         )
     if total > budget.remaining:
         stops.append("monthly allowance")
-    return {"points": points, "stops": stops, "combined_calls": total}
+    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    terms = service.active_terms
+    incidents = list(
+        WeatherIncident.objects.filter(status="open")
+        .order_by("pk")
+        .values("id", "service__mode", "kind", "scope", "scope_key", "generation", "opened_at")
+    )
+    if incidents:
+        stops.append("open weather incidents")
+    if not terms or terms.monthly_allowance is None:
+        stops.append("missing monthly allowance")
+    room = capacity(service, terms, now) if terms else None
+    if room and room.operations <= 0:
+        stops.append("no operational capacity")
+    ambiguous = WeatherUsage.objects.filter(
+        service=service, utc_date__range=(now.date() - timedelta(days=31), now.date())
+    ).aggregate(total=Sum("ambiguous_weight", default=0))["total"]
+    return {
+        "points": points,
+        "stops": stops,
+        "combined_calls": total,
+        "terms_verified": bool(terms and terms.verified),
+        "monthly_allowance": str(terms.monthly_allowance)
+        if terms and terms.monthly_allowance is not None
+        else None,
+        "reset_kind": terms.reset_kind if terms else None,
+        "unverified_opening_weight": str(service.unverified_opening_weight)
+        if service.unverified_opening_weight is not None
+        else None,
+        "rolling_ops": str(room.known_ops) if room else None,
+        "rolling_non_ops": str(room.known_other) if room else None,
+        "rolling_ambiguous": str(ambiguous),
+        "operational_room": str(room.operations) if room else None,
+        "non_operational_room": str(room.other) if room else None,
+        "history": WeatherHistorySettings.objects.values(
+            "calls_per_month",
+            "monthly_guard_review",
+            "calls_per_point_entry",
+            "calls_per_point_repair_month",
+        ).first(),
+        "active_receipts": WeatherReceipt.objects.filter(status__in=ACTIVE_CLAIMS).count(),
+        "incidents": incidents,
+    }
 
 
 class Command(BaseCommand):

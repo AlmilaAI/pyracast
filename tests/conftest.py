@@ -329,3 +329,14 @@ def database_maintenance_timeout(django_db_modify_db_settings: None) -> Iterator
         yield
     finally:
         connection_created.disconnect(set_maintenance_deadline)
+
+
+@pytest.fixture(autouse=True)
+def weather_services(request: pytest.FixtureRequest) -> None:
+    # Transactional tests flush the migration's platform accounts between examples.
+    if not request.node.get_closest_marker("django_db"):
+        return
+    request.getfixturevalue("_django_db_helper")
+    from tests.support.weather_accounts import seed_services
+
+    seed_services()

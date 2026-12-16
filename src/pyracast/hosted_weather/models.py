@@ -1,7 +1,9 @@
+from decimal import Decimal
 from typing import ClassVar
 
 from django.conf import settings
-from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import ArrayField, DateTimeRangeField
 from django.db import models
 from django.db.models.functions import Cast, Mod
 from django.db.models.lookups import Exact, IContains
@@ -17,11 +19,9 @@ from .plan import KINDS, LEAD_DAYS
 RUN_UNIQUE = "hostedrun_point_model_kind_hour_mode_version_uniq"
 
 
-def _cycle(seconds: int) -> models.Q:
+def _utc_aligned(field: str, seconds: int) -> models.Q:
     decimal = models.DecimalField(max_digits=24, decimal_places=6)
-    epoch = models.Func(
-        "first_hour", template="EXTRACT(EPOCH FROM %(expressions)s)", output_field=decimal
-    )
+    epoch = models.Func(field, template="EXTRACT(EPOCH FROM %(expressions)s)", output_field=decimal)
     return models.Q(Exact(Mod(epoch, seconds, output_field=decimal), 0))
 
 
@@ -152,8 +152,8 @@ class HostedRun(models.Model):
                 name="%(class)s_shape_chk",
             ),
             models.CheckConstraint(
-                condition=(models.Q(kind="single_run") & _cycle(21_600))
-                | (~models.Q(kind="single_run") & _cycle(86_400)),
+                condition=(models.Q(kind="single_run") & _utc_aligned("first_hour", 21_600))
+                | (~models.Q(kind="single_run") & _utc_aligned("first_hour", 86_400)),
                 name="%(class)s_cycle_chk",
             ),
             *(_hour_array(field) for field in VALUE_ARRAYS),
@@ -472,6 +472,9 @@ class AttemptOutcome(models.TextChoices):
     UNSUPPORTED_REQUEST = "unsupported_request"
     MALFORMED_RESPONSE = "malformed_response"
     ACCESS_REFUSED = "access_refused"
+    AUTHENTICATION_FAILED = "authentication_failed"
+    QUOTA_EXCEEDED = "quota_exceeded"
+    UNKNOWN_DENIAL = "unknown_denial"
     RATE_LIMITED = "rate_limited"
     TRANSIENT_FAILURE = "transient_failure"
 
@@ -566,8 +569,8 @@ class HostedRunRecheck(models.Model):
                 name="%(class)s_generation_chk",
             ),
             models.CheckConstraint(
-                condition=(models.Q(kind="single_run") & _cycle(21600))
-                | (~models.Q(kind="single_run") & _cycle(86400)),
+                condition=(models.Q(kind="single_run") & _utc_aligned("first_hour", 21600))
+                | (~models.Q(kind="single_run") & _utc_aligned("first_hour", 86400)),
                 name="%(class)s_cycle_chk",
             ),
             _digest_check("contract_sha256"),
@@ -602,37 +605,45 @@ class HostedRunRecheck(models.Model):
         )
 
 
-class WeatherHistoryAllowance(models.Model):
-    month = models.DateField(unique=True)
-    calls = models.PositiveIntegerField(default=0)
-
-    class Meta:
-        constraints = (
-            models.CheckConstraint(condition=models.Q(month__day=1), name="%(class)s_month_chk"),
-        )
+class Review(models.TextChoices):
+    SEEDED = "seeded_default"
+    DELIBERATE = "deliberate_lower"
+    PENDING = "pending_review"
+    REVIEWED = "reviewed"
 
 
-class WeatherHistoryHold(models.Model):
-    key = models.PositiveSmallIntegerField(primary_key=True, default=1)
-    until = models.DateTimeField(null=True)
-    access_refused = models.BooleanField(default=False)
-    refusal_generation = models.PositiveBigIntegerField(default=0)
-    access_refused_at = models.DateTimeField(null=True)
+class Usage(models.TextChoices):
+    ENTRY = "history_entry"
+    REPAIR = "history_repair"
+    FORWARD = "history_forward"
+    MORNING = "morning"
+    SATELLITE = "satellite"
+    DIAGNOSTIC = "diagnostic"
 
-    class Meta:
-        constraints = (
-            models.CheckConstraint(condition=models.Q(key=1), name="%(class)s_key_chk"),
-            models.CheckConstraint(
-                condition=models.Q(access_refused=False, access_refused_at__isnull=True)
-                | models.Q(
-                    access_refused=True, refusal_generation__gte=1, access_refused_at__isnull=False
-                ),
-                name="%(class)s_refusal_chk",
-            ),
-        )
+
+OPERATIONS = (Usage.MORNING, Usage.SATELLITE)
+HISTORY = (Usage.ENTRY, Usage.REPAIR, Usage.FORWARD)
+
+
+class IncidentKind(models.TextChoices):
+    QUOTA = "quota_exceeded"
+    AUTH = "authentication_failed"
+    DENIAL = "unknown_denial"
+    PRICE = "pricing_underestimated"
+    ENDPOINT = "endpoint_refused"
+    CONTRACT = "contract_refused"
+    POINT = "point_model_refused"
+
+
+class Reset(models.TextChoices):
+    UNKNOWN = "unverified"
+    SUBSCRIPTION = "subscription_day"
+    MONTH = "utc_month"
+    FREE = "rolling_free"
 
 
 class WeatherHistorySettings(models.Model):
+    monthly_guard_review = models.CharField(max_length=20, choices=Review, default=Review.SEEDED)
     key = models.PositiveSmallIntegerField(primary_key=True, default=1)
     calls_per_point_repair_month = models.PositiveIntegerField(
         default=DEFAULT_HISTORY_POINT_REPAIR_CALLS
@@ -823,17 +834,346 @@ class WeatherAcquisitionConflict(models.Model):
         ]
 
 
-class WeatherLiveFeedback(models.Model):
-    mode = models.CharField(max_length=4, choices=[(mode.value, mode.value) for mode in Mode])
-    slot_at = models.DateTimeField()
-    access_refused = models.BooleanField(default=False)
-    blocked_until = models.DateTimeField(null=True)
+def nonnegative(*names: str) -> models.CheckConstraint:
+    return models.CheckConstraint(
+        condition=models.Q(**{f"{name}__gte": 0 for name in names}), name="%(class)s_weights_chk"
+    )
+
+
+class WeatherService(models.Model):
+    mode = models.CharField(
+        max_length=4, unique=True, choices=[(mode.value, mode.value) for mode in Mode]
+    )
+    active_terms = models.ForeignKey(
+        "WeatherTerms", on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    credential_generation = models.PositiveIntegerField(default=1)
+    credential_fingerprint = models.CharField(max_length=64, blank=True)
+    credential_deployment_ref = models.CharField(max_length=120, blank=True)
+    credential_attested_at = models.DateTimeField(null=True)
+    admission_paused = models.BooleanField(default=False)
+    rate_limited_until = models.DateTimeField(null=True)
+    unverified_opening_weight = models.DecimalField(
+        max_digits=16, decimal_places=4, null=True, default=None
+    )
+    incident_sequence = models.PositiveBigIntegerField(default=0)
+    revision = models.PositiveBigIntegerField(default=1)
 
     class Meta:
         constraints = (
-            models.UniqueConstraint(fields=("mode", "slot_at"), name="%(class)s_mode_slot_uniq"),
+            nonnegative("unverified_opening_weight"),
             models.CheckConstraint(
-                condition=models.Q(mode__in=[mode.value for mode in Mode]),
+                condition=models.Q(mode__in=list(Mode), credential_generation__gte=1),
                 name="%(class)s_mode_chk",
+            ),
+        )
+
+
+class WeatherTerms(models.Model):
+    service = models.ForeignKey(WeatherService, on_delete=models.PROTECT)
+    version = models.PositiveIntegerField()
+    monthly_allowance = models.DecimalField(
+        max_digits=16, decimal_places=4, null=True, default=None
+    )
+    operations_reserve_fraction = models.DecimalField(
+        max_digits=5, decimal_places=4, default=Decimal("0.2000")
+    )
+    reset_kind = models.CharField(max_length=20, choices=Reset)
+    reset_day = models.PositiveSmallIntegerField(null=True)
+    reset_hour_utc = models.PositiveSmallIntegerField(null=True)
+    reset_timezone = models.CharField(max_length=64, default="UTC")
+    max_processing_slots = models.PositiveSmallIntegerField(default=2)
+    max_pending_queue = models.PositiveIntegerField(default=256)
+    free_per_minute = models.PositiveIntegerField(null=True)
+    free_per_hour = models.PositiveIntegerField(null=True)
+    free_per_day = models.PositiveIntegerField(null=True)
+    weight_rules = models.JSONField(default=dict)
+    verified = models.BooleanField(default=False)
+    evidence_reference = models.CharField(max_length=200, blank=True)
+    effective_from = models.DateTimeField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("service", "version"), name="%(class)s_version_uniq"),
+            choices_check("reset_kind", Reset),
+            nonnegative("monthly_allowance"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    reset_day__range=(1, 31),
+                    reset_hour_utc__lte=23,
+                    max_processing_slots__gte=1,
+                    max_pending_queue__gte=1,
+                    operations_reserve_fraction=Decimal("0.2"),
+                ),
+                name="%(class)s_limits_chk",
+            ),
+        )
+
+
+class WeatherPeriod(models.Model):
+    service = models.ForeignKey(WeatherService, on_delete=models.PROTECT)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    opening_calls = models.PositiveIntegerField(default=0)
+    opening_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    opening_lag_buffer = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    opening_verified = models.BooleanField(default=False)
+    opening_evidence_at = models.DateTimeField(null=True)
+    opening_reference = models.CharField(max_length=200, blank=True)
+    ops_calls = models.PositiveIntegerField(default=0)
+    ops_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    ops_reported_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    non_ops_calls = models.PositiveIntegerField(default=0)
+    non_ops_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    non_ops_reported_weight = models.DecimalField(
+        max_digits=16, decimal_places=4, default=Decimal(0)
+    )
+    ambiguous_calls = models.PositiveIntegerField(default=0)
+    ambiguous_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=models.Q(ends_at__gt=models.F("starts_at")), name="%(class)s_dates_chk"
+            ),
+            ExclusionConstraint(
+                name="weatherperiod_span_excl",
+                expressions=[
+                    ("service", "="),
+                    (
+                        models.Func(
+                            "starts_at",
+                            "ends_at",
+                            function="tstzrange",
+                            output_field=DateTimeRangeField(),
+                        ),
+                        "&&",
+                    ),
+                ],
+            ),
+            nonnegative(
+                "opening_weight",
+                "opening_lag_buffer",
+                "ops_weight",
+                "ops_reported_weight",
+                "non_ops_weight",
+                "non_ops_reported_weight",
+                "ambiguous_weight",
+            ),
+        )
+
+
+class WeatherUsage(models.Model):
+    service = models.ForeignKey(WeatherService, on_delete=models.PROTECT)
+    utc_date = models.DateField()
+    usage_class = models.CharField(max_length=20, choices=Usage)
+    calls = models.PositiveIntegerField(default=0)
+    billed_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    reported_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    ambiguous_calls = models.PositiveIntegerField(default=0)
+    ambiguous_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("service", "utc_date", "usage_class"), name="%(class)s_day_class_uniq"
+            ),
+            nonnegative("billed_weight", "reported_weight", "ambiguous_weight"),
+            choices_check("usage_class", Usage),
+        )
+
+
+RECEIPT_TIMES = (
+    "reserved_at",
+    "expires_at",
+    "armed_at",
+    "processing_released_at",
+    "settled_at",
+    "refunded_at",
+    "weight_reconciled_at",
+)
+
+
+class WeatherReceipt(models.Model):
+    token = models.UUIDField(unique=True)
+    service = models.ForeignKey(WeatherService, on_delete=models.PROTECT)
+    terms = models.ForeignKey(WeatherTerms, on_delete=models.PROTECT)
+    period = models.ForeignKey(WeatherPeriod, null=True, on_delete=models.PROTECT)
+    credential_generation = models.PositiveIntegerField()
+    attempt = models.OneToOneField(WeatherPurchaseAttempt, null=True, on_delete=models.DO_NOTHING)
+    utc_date = models.DateField()
+    usage_class = models.CharField(max_length=20, choices=Usage)
+    purpose = models.CharField(max_length=24)
+    endpoint = models.CharField(max_length=16)
+    exchange_kind = models.CharField(max_length=16)
+    site_scoped = models.BooleanField(default=False)
+    point_latitude = models.DecimalField(max_digits=5, decimal_places=2, null=True)
+    point_longitude = models.DecimalField(max_digits=5, decimal_places=2, null=True)
+    point_mode = models.CharField(max_length=4, blank=True)
+    charge_bucket = models.CharField(max_length=12, choices=ChargeBucket, blank=True)
+    debit_month = models.DateField(null=True)
+    estimated_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    reported_weight = models.DecimalField(max_digits=16, decimal_places=4, null=True, default=None)
+    billed_weight = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal(0))
+    reported_cost_status = models.CharField(max_length=20, default="unreported")
+    status = models.CharField(max_length=20, choices=AttemptStatus, default=AttemptStatus.RESERVED)
+    possible_transmission = models.BooleanField(default=False)
+    outcome = models.CharField(max_length=64, blank=True)
+    http_status = models.PositiveSmallIntegerField(null=True)
+    processing_released = models.BooleanField(default=False)
+    charge_refunded = models.BooleanField(default=False)
+    weight_reconciled = models.BooleanField(default=False)
+    reserved_at = models.DateTimeField(null=True)
+    expires_at = models.DateTimeField(null=True)
+    armed_at = models.DateTimeField(null=True)
+    processing_released_at = models.DateTimeField(null=True)
+    settled_at = models.DateTimeField(null=True)
+    refunded_at = models.DateTimeField(null=True)
+    weight_reconciled_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=("expires_at", "id"),
+                condition=models.Q(status__in=ACTIVE_CLAIMS),
+                name="weatherreceipt_due_idx",
+            ),
+            models.Index(
+                fields=("service", "armed_at"),
+                condition=models.Q(billed_weight__gt=0),
+                name="weatherreceipt_free_idx",
+            ),
+        ]
+        constraints = (
+            choices_check("usage_class", Usage),
+            choices_check("status", AttemptStatus),
+            choices_check("charge_bucket", ChargeBucket, blank=True),
+            nonnegative("estimated_weight", "reported_weight", "billed_weight"),
+            models.CheckConstraint(
+                condition=models.Q(site_scoped=False)
+                & ~models.Q(usage_class=Usage.SATELLITE)
+                & ~models.Q(endpoint="satellite")
+                | (
+                    models.Q(
+                        site_scoped=True,
+                        usage_class=Usage.SATELLITE,
+                        endpoint="satellite",
+                        purpose="outage_scan",
+                        exchange_kind="satellite",
+                        attempt__isnull=True,
+                        point_latitude__isnull=True,
+                        point_longitude__isnull=True,
+                        point_mode="",
+                        charge_bucket="",
+                        debit_month__isnull=True,
+                    )
+                    & (
+                        models.Q(status__in=ACTIVE_CLAIMS)
+                        | models.Q(**{f"{key}__isnull": True for key in RECEIPT_TIMES})
+                    )
+                ),
+                name="%(class)s_site_scoped_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status__in=ACTIVE_CLAIMS,
+                        processing_released=False,
+                        reserved_at__isnull=False,
+                        expires_at__isnull=False,
+                    )
+                    & (
+                        models.Q(
+                            status="reserved", armed_at__isnull=True, possible_transmission=False
+                        )
+                        | models.Q(
+                            status="armed", armed_at__isnull=False, possible_transmission=True
+                        )
+                    )
+                )
+                | (~models.Q(status__in=ACTIVE_CLAIMS) & models.Q(processing_released=True)),
+                name="%(class)s_processing_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=UNSENT,
+                    charge_refunded=True,
+                    possible_transmission=False,
+                    billed_weight=0,
+                )
+                | (
+                    ~models.Q(status__in=UNSENT)
+                    & models.Q(
+                        charge_refunded=False, billed_weight__gte=models.F("estimated_weight")
+                    )
+                ),
+                name="%(class)s_refund_chk",
+            ),
+        )
+
+
+class WeatherIncident(models.Model):
+    service = models.ForeignKey(WeatherService, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=32, choices=IncidentKind)
+    scope = models.CharField(max_length=32)
+    scope_key = models.CharField(max_length=160)
+    credential_generation = models.PositiveIntegerField(null=True)
+    endpoint = models.CharField(max_length=16, blank=True)
+    exchange_kind = models.CharField(max_length=16, blank=True)
+    contract_sha256 = models.CharField(max_length=64, blank=True)
+    point_latitude = models.DecimalField(max_digits=5, decimal_places=2, null=True)
+    point_longitude = models.DecimalField(max_digits=5, decimal_places=2, null=True)
+    model = models.CharField(max_length=48, blank=True)
+    observed_weight = models.DecimalField(max_digits=16, decimal_places=4, null=True, default=None)
+    site_scoped_origin = models.BooleanField(default=False)
+    generation = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=12, default="open")
+    trigger_receipt = models.ForeignKey(WeatherReceipt, null=True, on_delete=models.PROTECT)
+    opened_at = models.DateTimeField()
+    last_observed_at = models.DateTimeField()
+    resolved_at = models.DateTimeField(null=True)
+    resolution_evidence_kind = models.CharField(max_length=40, blank=True)
+    resolution_reference = models.CharField(max_length=200, blank=True)
+    resolution_evidence_at = models.DateTimeField(null=True)
+    remedy_note = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        constraints = (
+            choices_check("kind", IncidentKind),
+            models.UniqueConstraint(
+                fields=("service", "kind", "scope_key"),
+                condition=models.Q(status="open"),
+                name="%(class)s_one_open_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("service", "generation"), name="%(class)s_service_gen_uniq"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status="open", resolved_at__isnull=True)
+                | (
+                    models.Q(
+                        status="resolved",
+                        resolved_at__isnull=False,
+                        resolution_evidence_at__isnull=False,
+                    )
+                    & ~models.Q(resolution_reference="")
+                ),
+                name="%(class)s_resolution_chk",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(site_scoped_origin=False) & ~models.Q(endpoint="satellite"))
+                | (
+                    models.Q(
+                        trigger_receipt__isnull=True,
+                        point_latitude__isnull=True,
+                        point_longitude__isnull=True,
+                        model="",
+                        contract_sha256="",
+                    )
+                    & _utc_aligned("opened_at", 86400)
+                    & _utc_aligned("last_observed_at", 86400)
+                ),
+                name="%(class)s_site_scoped_chk",
             ),
         )

@@ -15,6 +15,7 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
+from pyracast.hosted_weather.capacity import lock_service
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
@@ -22,13 +23,12 @@ from pyracast.hosted_weather.models import (
     AttemptOutcome,
     WeatherFeed,
     WeatherFeedStatus,
-    WeatherHistoryHold,
     WeatherHistoryStop,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import DeliveryOutcome
-from pyracast.hosted_weather.settlement import refuse_history_access, settle_acquisition_attempt
+from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.series import ModelSeries, Point
@@ -49,7 +49,7 @@ from .weather_history_reservations import (
     arm_history,
     reserve_weather_call,
 )
-from .weather_history_spending import history_hold, hold_blocks
+from .weather_history_spending import background_allowance
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def _claim(
             feed.next_work_at is None
             or feed.next_work_at > sampled
             or (due_at is not None and due_at > sampled)
-            or hold_blocks(history_hold(), sampled)
+            or not background_allowance(sampled).endpoints
             or not may_claim_background(sampled, BackgroundKind.WEATHER, feed.pk)
         ):
             WeatherFeed.objects.filter(pk=feed.pk).update(dispatched_at=None)
@@ -209,11 +209,10 @@ def _refuse_access(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
         if locked is None:
             return
         feed, _ = locked
-        hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
+        lock_service(feed.mode)
         sampled = now()
         if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, sampled):
             return
-        refuse_history_access(hold, sampled)
         _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
 
 
@@ -250,7 +249,12 @@ def _apply_response(
         accepted = reconcile_pending_feed_attempt(feed, attempt)
         if feed.status == WeatherFeedStatus.STOPPED:
             return None
-        if attempt.outcome == AttemptOutcome.ACCESS_REFUSED:
+        if attempt.outcome in (
+            AttemptOutcome.ACCESS_REFUSED,
+            AttemptOutcome.AUTHENTICATION_FAILED,
+            AttemptOutcome.UNKNOWN_DENIAL,
+            AttemptOutcome.QUOTA_EXCEEDED,
+        ):
             _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
             return None
         if attempt.outcome in (AttemptOutcome.TRANSIENT_FAILURE, AttemptOutcome.RATE_LIMITED):
@@ -389,7 +393,7 @@ def deliver_weather_feed(
     if lease is None:
         return
     try:
-        items = delivery_items(lease.feed, now())
+        items = background_allowance(now()).eligible(lease.feed, delivery_items(lease.feed, now()))
         if not items:
             _finish_slice(lease, now, DeliveryOutcome.NEUTRAL)
             return

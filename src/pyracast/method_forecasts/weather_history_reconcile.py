@@ -18,6 +18,7 @@ from pyracast.hosted_weather.models import (
     RecheckCause,
     WeatherFeed,
     WeatherFeedStatus,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal_sql
@@ -149,7 +150,7 @@ def _close(pk: int, now: datetime) -> int | None:
     if previous := pending_attempt(feed):
         if previous.status in ACTIVE_CLAIMS:
             return previous.pk if previous.claim_expires_at <= now else None
-        reconcile_pending_feed_attempt(feed, previous, nowait=True)
+        reconcile_pending_feed_attempt(feed, previous)
     if feed.status == WeatherFeedStatus.COLLECTING:
         release(feed)
         feed.status = WeatherFeedStatus.ACTIVE
@@ -212,7 +213,9 @@ _progress_checks = _Rotation()
 
 
 def reconcile_weather_feeds(now: datetime) -> None:
-    if not quiet_for_planning(max(now, timezone.now())):
+    sampled = max(now, timezone.now())
+    WeatherService.objects.filter(rate_limited_until__lte=sampled).update(rate_limited_until=None)
+    if not quiet_for_planning(sampled):
         return
     failures = 0
     for rotation, rows, step in (

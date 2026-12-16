@@ -16,13 +16,14 @@ from pyracast.accounts.authorization import (
     lock_platform_operator,
 )
 from pyracast.errors import ConflictError, ErrorCode, ForbiddenError
+from pyracast.hosted_weather.capacity import account_refusal, history_guard, lock_service
 from pyracast.hosted_weather.models import (
     HISTORY_MAX_MONTHLY_CALLS as HISTORY_MAX_MONTHLY_CALLS,
 )
 from pyracast.hosted_weather.models import (
+    Review,
     WeatherFeed,
     WeatherFeedStatus,
-    WeatherHistoryHold,
     WeatherHistorySettings,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
@@ -122,13 +123,19 @@ def set_weather_history_limits(
         current = (calls_per_point_entry, calls_per_point_repair_month, calls_per_month)
         if calls_per_point_entry > expected[0] or calls_per_point_repair_month > expected[1]:
             _unlock_capped_work(timezone.now(), calls_per_point_entry, calls_per_point_repair_month)
+        service = lock_service("paid")
+        if service.active_terms and service.active_terms.monthly_allowance is not None:
+            _validate_limit("calls_per_month", calls_per_month, history_guard(service.active_terms))
         settings, _created = WeatherHistorySettings.objects.select_for_update().get_or_create(pk=1)
         previous = (
             settings.calls_per_point_entry,
             settings.calls_per_point_repair_month,
             settings.calls_per_month,
         )
-        if current == previous:
+        if current == previous and settings.monthly_guard_review not in (
+            Review.SEEDED,
+            Review.PENDING,
+        ):
             return WeatherHistoryLimitChange(previous, current)
         if previous != expected:
             raise ConflictError(
@@ -139,8 +146,12 @@ def set_weather_history_limits(
             settings.calls_per_point_repair_month,
             settings.calls_per_month,
         ) = current
+        settings.monthly_guard_review = Review.REVIEWED
+        service.revision += 1
+        service.save(update_fields=["revision"])
         settings.save(
             update_fields=(
+                "monthly_guard_review",
                 "calls_per_point_entry",
                 "calls_per_point_repair_month",
                 "calls_per_month",
@@ -161,32 +172,6 @@ def set_weather_history_limits(
 
 
 @transaction.atomic
-def retry_weather_access(
-    access: WorkspaceAccess, *, expected_generation: int, now: datetime
-) -> bool:
-    actor = _locked_platform(access).user
-    hold = (
-        WeatherHistoryHold.objects.select_for_update()
-        .filter(pk=1, access_refused=True, refusal_generation=expected_generation)
-        .first()
-    )
-    if not hold:
-        return False
-    hold.access_refused = False
-    hold.access_refused_at = None
-    hold.save(update_fields=("access_refused", "access_refused_at"))
-    LogEntry.objects.create(
-        user=actor,
-        content_type=ContentType.objects.get_for_model(hold),
-        object_id=str(hold.pk),
-        object_repr="Weather service access",
-        action_flag=CHANGE,
-        change_message=f"Cleared refusal {expected_generation} at {now.isoformat()}.",
-    )
-    return True
-
-
-@transaction.atomic
 def retry_weather_feed(
     access: WorkspaceAccess, feed_id: int, *, expected_generation: int, now: datetime
 ) -> bool:
@@ -199,8 +184,8 @@ def retry_weather_feed(
     # Rollover may have inserted a successor while we waited for the old row.
     if not feed or not current_point_feeds().filter(pk=feed.pk).exists():
         return False
-    hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
-    if hold.access_refused:
+    service = lock_service(feed.mode)
+    if account_refusal(service):
         return False
     reason = feed.stop_reason
     feed.status = WeatherFeedStatus.ACTIVE

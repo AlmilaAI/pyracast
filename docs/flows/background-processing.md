@@ -15,6 +15,8 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   plants. Unarmed calls refund the original month. Armed calls retain the charge. The point feed
   consumes each outcome once. Quiet passes open qualifying feeds and close fulfilled entry work
   even behind a hold or limit.
+- Weather candidates skip locked points. Account admission runs before dispatch and again under
+  lock before purchase. Expiry and publication still run during account holds.
 - Background loads (production file imports, weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
 - `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks it at tier −1,

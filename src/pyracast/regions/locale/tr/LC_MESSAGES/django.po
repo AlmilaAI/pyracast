@@ -8,6 +8,9 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "%(calls)s calls (%(weight)s weight)"
+msgstr "%(calls)s çağrı (%(weight)s ağırlık)"
+
 msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
 
@@ -143,6 +146,9 @@ msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yükle
 
 msgid "(%(count)s already saved)"
 msgstr "(%(count)s zaten kayıtlı)"
+
+msgid "0 calls (0 weight)"
+msgstr "0 çağrı (0 ağırlık)"
 
 msgid "30 minutes"
 msgstr "30 dakika"
@@ -498,6 +504,13 @@ msgstr "Otomatik"
 msgid "Automatic verification"
 msgstr "Otomatik doğrulama"
 
+msgid ""
+"Available account capacity must be positive before resolving a quota "
+"incident."
+msgstr ""
+"Kota olayını kapatmadan önce kullanılabilir hesap kapasitesi sıfırdan büyük "
+"olmalıdır."
+
 msgid "Available days"
 msgstr "Verisi olan günler"
 
@@ -553,6 +566,9 @@ msgid "Bifaciality must be above 0 up to 1 when bifacial is yes."
 msgstr ""
 "Çift yüzeyli seçildiğinde çift yüzeylilik katsayısı 0 ile 1 arasında "
 "olmalıdır."
+
+msgid "Billing period usage"
+msgstr "Fatura dönemi kullanımı"
 
 msgid "Binding not current"
 msgstr "Bağlantı güncel değil"
@@ -676,6 +692,10 @@ msgstr ""
 msgid "Check the EPİAŞ identifiers and message below."
 msgstr "EPİAŞ kimliklerini ve aşağıdaki mesajı denetleyin."
 
+msgid "Check the billing dates, existing periods and pending requests."
+msgstr ""
+"Fatura tarihlerini, mevcut dönemleri ve bekleyen istekleri kontrol edin."
+
 msgid "Check the calibration worker and the dispatcher."
 msgstr "Kalibrasyon işçisini ve dağıtıcıyı denetleyin."
 
@@ -719,8 +739,20 @@ msgstr "Santral kodunu kontrol edin"
 msgid "Check the production dispatcher and worker."
 msgstr "Üretim dağıtıcısını ve işçisini denetleyin."
 
+msgid "Check the reset and processing limits."
+msgstr "Sıfırlama ve işleme sınırlarını kontrol edin."
+
 msgid "Check the value and messages below."
 msgstr "Değeri ve aşağıdaki mesajları denetleyin."
+
+msgid "Check the weather account fields and try again."
+msgstr "Hava verisi hesabı alanlarını kontrol edip yeniden deneyin."
+
+msgid "Check the weather account terms."
+msgstr "Hava verisi hesabının koşullarını kontrol edin."
+
+msgid "Check the weight rules."
+msgstr "Ağırlık kurallarını kontrol edin."
 
 msgid "Checked at"
 msgstr "Kontrol zamanı"
@@ -934,6 +966,9 @@ msgstr "Geçiş anahtarınızla onaylayın, ardından ziyareti yeniden başlatı
 msgid "Confirm your identity to see progress."
 msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
 
+msgid "Confirmed cause and remedy"
+msgstr "Doğrulanan neden ve çözüm"
+
 msgid "Confirmed site settings and installation date are required."
 msgstr "Doğrulanmış site ayarları ve kurulum tarihi gereklidir."
 
@@ -1014,6 +1049,9 @@ msgstr "Geçiş anahtarı oluştur"
 msgid "Create workspace"
 msgstr "Çalışma alanı oluştur"
 
+msgid "Credential generation"
+msgstr "Kimlik bilgisi sürümü"
+
 msgid "Current"
 msgstr "Güncel"
 
@@ -1090,11 +1128,27 @@ msgstr "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı
 msgid "Delivery deadline exceeded"
 msgstr "Teslim süresi aşıldı"
 
+msgid ""
+"Deploy and attest a new credential generation before confirming rotation."
+msgstr ""
+"Değişimi onaylamadan önce yeni bir kimlik bilgisi sürümü yayımlayıp "
+"doğrulayın."
+
+msgid ""
+"Deployed weather credential does not match attested generation #%(gen)s. "
+"Paid requests are blocked until attested."
+msgstr ""
+"Yayındaki hava verisi kimlik bilgisi doğrulanmış %(gen)s. sürümle "
+"eşleşmiyor. Doğrulanana kadar ücretli istekler engellenir."
+
 msgid "Describe the mount (one sentence)"
 msgstr "Montajı açıklayın (bir cümle)"
 
 msgid "Details"
 msgstr "Ayrıntılar"
+
+msgid "Diagnostics: %(calls)s calls · %(weight)s weight"
+msgstr "Tanı istekleri: %(calls)s çağrı · %(weight)s ağırlık"
 
 msgid "Direction (° from north)"
 msgstr "Yön (kuzeyden °)"
@@ -1322,6 +1376,9 @@ msgstr "Bu değişiklik için bir gerekçe girin."
 msgid "Enter a reason of at most 1,000 characters."
 msgstr "En fazla 1.000 karakterlik bir gerekçe girin."
 
+msgid "Enter a reference."
+msgstr "Referans girin."
+
 msgid "Enter a rotation limit above 0 up to 90 degrees."
 msgstr "0'dan büyük, en fazla 90 derece dönüş sınırı girin."
 
@@ -1336,6 +1393,9 @@ msgstr "En fazla 200 karakterlik bir başlık girin."
 
 msgid "Enter a unit manually"
 msgstr "Birimi elle gir"
+
+msgid "Enter a valid weight."
+msgstr "Geçerli bir ağırlık girin."
 
 msgid "Enter a value."
 msgstr "Bir değer girin."
@@ -1403,6 +1463,9 @@ msgstr "EPİAŞ sağlayıcı hatası"
 msgid "Error"
 msgstr "Hata"
 
+msgid "Estimate unavailable"
+msgstr "Tahmin hesaplanamıyor"
+
 msgid ""
 "Every interval stays below 1% of the reference capacity; check the file's "
 "unit."
@@ -1417,6 +1480,9 @@ msgid "Every station would be out on %(date)s. Report a full outage instead."
 msgstr ""
 "%(date)s günü tüm istasyonlar devre dışı olur. Bunun yerine tam kesinti "
 "bildirin."
+
+msgid "Evidence date (UTC)"
+msgstr "Kanıt tarihi (UTC)"
 
 msgid "Existing Solcast account"
 msgstr "Mevcut Solcast hesabı"
@@ -1640,6 +1706,9 @@ msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 msgid "Formula cell"
 msgstr "Formül hücresi"
 
+msgid "Free account"
+msgstr "Ücretsiz hesap"
+
 msgid "From"
 msgstr "Başlangıç"
 
@@ -1766,6 +1835,9 @@ msgstr "Dosya boş olmamalı ve 7 MiB boyutunu aşmamalıdır."
 
 msgid "History already archived"
 msgstr "Geçmiş veriler zaten arşivde"
+
+msgid "History and preparation: %(calls)s calls · %(weight)s weight"
+msgstr "Geçmiş ve hazırlık: %(calls)s çağrı · %(weight)s ağırlık"
 
 msgid "History budget reserved"
 msgstr "Geçmiş veriler için bütçe ayrıldı"
@@ -2008,6 +2080,12 @@ msgstr "Düzen"
 msgid "Layout saved."
 msgstr "Düzen kaydedildi."
 
+msgid ""
+"Leave blank to pause history and diagnostics while usage is unverified."
+msgstr ""
+"Kullanım doğrulanana kadar geçmiş ve tanı isteklerini duraklatmak için boş "
+"bırakın."
+
 msgid "Leave empty to list market units for this organization."
 msgstr "Bu kuruluşun piyasa birimlerini listelemek için boş bırakın."
 
@@ -2089,6 +2167,9 @@ msgstr "Kayıplar (%)"
 
 msgid "Losses must be between 0 and 100 percent."
 msgstr "Kayıplar yüzde 0 ile 100 arasında olmalıdır."
+
+msgid "Lower monthly limit kept pending review."
+msgstr "Düşük aylık sınır inceleme bekliyor."
 
 msgid ""
 "Lowering the limit pauses the forecast email of plants whose saved recipient"
@@ -2238,8 +2319,14 @@ msgstr "Bir saatte farklı durumlar"
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
 
+msgid "Monthly allowance"
+msgstr "Aylık kota"
+
 msgid "Monthly call limit"
 msgstr "Aylık çağrı sınırı"
+
+msgid "Monthly history weight (UTC)"
+msgstr "Aylık geçmiş ağırlığı (UTC)"
 
 msgid "Monthly limit reached · Resumes %(date)s"
 msgstr "Aylık sınıra ulaşıldı · %(date)s itibarıyla devam eder"
@@ -2508,6 +2595,13 @@ msgstr "Teknik bilgi yok"
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
 
+msgid ""
+"No verified safe capacity bound is recorded for history and diagnostics. "
+"Operational forecasts keep the protected fifth."
+msgstr ""
+"Geçmiş ve tanı için doğrulanmış güvenli kapasite sınırı kayıtlı değil. "
+"İşletme tahminleri korunan beşte birlik payı kullanır."
+
 msgid "No weather collection point needs attention."
 msgstr "Dikkat gerektiren hava verisi toplama noktası yok."
 
@@ -2676,15 +2770,16 @@ msgstr "Açık"
 msgid "Open EPİAŞ settings"
 msgstr "EPİAŞ ayarlarını aç"
 
-msgid ""
-"Open Settings to inspect the stopped point or access hold and choose Retry."
-msgstr ""
-"Duran noktayı veya erişim bekletmesini inceleyip Yeniden dene'yi seçmek için"
-" Ayarlar'ı açın."
-
 msgid "Open Settings to review the point entry or monthly repair limit."
 msgstr ""
 "Nokta başlangıç veya aylık onarım sınırını incelemek için Ayarlar'ı açın."
+
+msgid ""
+"Open Settings to review the stopped point, credential status or open weather"
+" incident and record recovery evidence."
+msgstr ""
+"Duran noktayı, kimlik bilgisi durumunu veya açık hava verisi olayını "
+"inceleyip kurtarma kanıtını kaydetmek için Ayarlar'ı açın."
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
@@ -2692,11 +2787,26 @@ msgstr "İşlemleri aç"
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
 
+msgid "Open weather incidents"
+msgstr "Açık hava verisi olayları"
+
+msgid "Opening balance unverified"
+msgstr "Açılış bakiyesi doğrulanmadı"
+
+msgid "Opening calls"
+msgstr "Açılıştaki çağrı sayısı"
+
+msgid "Opening weight excluding recorded usage"
+msgstr "Kayıtlı kullanım hariç açılış ağırlığı"
+
 msgid "Operational reason (no customer or plant names)"
 msgstr "Operasyonel gerekçe (müşteri veya santral adı yazmayın)"
 
 msgid "Operations"
 msgstr "İşlemler"
+
+msgid "Operations (mornings and scans): %(calls)s calls · %(weight)s weight"
+msgstr "İşletme (sabahlar ve taramalar): %(calls)s çağrı · %(weight)s ağırlık"
 
 msgid "Organization ID"
 msgstr "Kuruluş kimliği"
@@ -2761,6 +2871,9 @@ msgstr "Sayfa"
 
 msgid "Page %(number)s of %(total)s"
 msgstr "Sayfa %(number)s / %(total)s"
+
+msgid "Paid account"
+msgstr "Ücretli hesap"
 
 msgid "Panel arrays"
 msgstr "Panel dizileri"
@@ -2829,8 +2942,17 @@ msgstr "Bekliyor"
 msgid "Pending invitations to their addresses expire."
 msgstr "Adreslerine gönderilmiş bekleyen davetlerin süresi dolar."
 
+msgid "Pending request limit"
+msgstr "Bekleyen istek sınırı"
+
 msgid "Period"
 msgstr "Dönem"
+
+msgid "Period end (UTC)"
+msgstr "Dönem sonu (UTC)"
+
+msgid "Period start (UTC)"
+msgstr "Dönem başlangıcı (UTC)"
 
 msgid "Period start/end bounds disagree with the interval duration."
 msgstr "Başlangıç ve bitiş saatleri periyot süresiyle uyuşmuyor."
@@ -3052,6 +3174,9 @@ msgid "Private provider setup saved. Validate the connection before approval."
 msgstr ""
 "Özel sağlayıcı kurulumu kaydedildi. Onaydan önce bağlantıyı doğrulayın."
 
+msgid "Processing slots"
+msgstr "Eşzamanlı işlem sayısı"
+
 msgid "Product"
 msgstr "Veri ürünü"
 
@@ -3118,6 +3243,9 @@ msgstr "Kodu öner"
 msgid "Protect the console with a passkey."
 msgstr "Konsolu bir geçiş anahtarıyla koruyun."
 
+msgid "Provide dated evidence matching this incident."
+msgstr "Bu olaya uygun tarihli kanıt girin."
+
 msgid "Provider access denied"
 msgstr "Sağlayıcı erişimi reddetti"
 
@@ -3136,8 +3264,14 @@ msgstr "Sağlayıcı kimlik doğrulaması başarısız"
 msgid "Provider bindings"
 msgstr "Sağlayıcı bağlantıları"
 
+msgid "Provider clarification and remedy confirmed"
+msgstr "Sağlayıcı açıklaması ve çözümü doğrulandı"
+
 msgid "Provider configuration invalid"
 msgstr "Sağlayıcı ayarları geçersiz"
+
+msgid "Provider confirmed credential reinstated"
+msgstr "Sağlayıcı kimlik bilgisinin yeniden etkinleştirildiğini doğruladı"
 
 msgid "Provider connection configured"
 msgstr "Sağlayıcı bağlantısı yapılandırıldı"
@@ -3150,6 +3284,9 @@ msgstr "Sağlayıcı bağlantısı doğrulanamadı"
 
 msgid "Provider delay"
 msgstr "Sağlayıcı beklemesi"
+
+msgid "Provider delay active until %(when)s."
+msgstr "Sağlayıcı beklemesi %(when)s zamanına kadar etkin."
 
 msgid "Provider delay until"
 msgstr "Sağlayıcı beklemesinin sonu:"
@@ -3334,6 +3471,9 @@ msgstr "Alıcılar bilinmiyor"
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"
 
+msgid "Record opening balance statement"
+msgstr "Açılış bakiyesi beyanını kaydet"
+
 msgid ""
 "Record the authorization permitting this account to be used by this service."
 msgstr ""
@@ -3352,6 +3492,9 @@ msgstr ""
 
 msgid "Records:"
 msgstr "Kayıtlar:"
+
+msgid "Reference (invoice, ticket or release ID)"
+msgstr "Referans (fatura, destek kaydı veya sürüm kimliği)"
 
 msgid "Reference DC capacity (kW, optional)"
 msgstr "Referans DC kapasitesi (kW, isteğe bağlı)"
@@ -3407,6 +3550,10 @@ msgstr "Santrali yeniden yükle"
 
 msgid "Reload this page"
 msgstr "Bu sayfayı yeniden yükleyin"
+
+msgid ""
+"Remaining room: %(ops)s operations · %(non_ops)s history and diagnostics"
+msgstr "Kalan kapasite: %(ops)s işletme · %(non_ops)s geçmiş ve tanı"
 
 msgid "Reminder times must use HH:MM."
 msgstr "Hatırlatıcı saatleri SS:DD biçiminde olmalıdır."
@@ -3472,6 +3619,12 @@ msgstr "Yenilendi"
 msgid "Reported production"
 msgstr "Bildirilen üretim"
 
+msgid "Reported request weight exceeded configured estimate"
+msgstr "Bildirilen istek ağırlığı kayıtlı tahmini aştı"
+
+msgid "Reporting delay buffer"
+msgstr "Raporlama gecikme payı"
+
 msgid ""
 "Request a fresh market check for one archived day. A verified correction is "
 "saved as a new revision."
@@ -3485,8 +3638,14 @@ msgstr "Talep onaylandı"
 msgid "Request attempts"
 msgstr "İstek denemeleri"
 
+msgid "Request contract or endpoint fixed"
+msgstr "İstek sözleşmesi veya uç noktası düzeltildi"
+
 msgid "Request rejected"
 msgstr "Talep reddedildi"
+
+msgid "Request weights"
+msgstr "İstek ağırlıkları"
 
 msgid "Requested"
 msgstr "İstendi"
@@ -3499,6 +3658,9 @@ msgstr "Talep edilen konum"
 
 msgid "Requests"
 msgstr "İstekler"
+
+msgid "Requests in progress"
+msgstr "Devam eden istekler"
 
 msgid ""
 "Requests resume automatically after the provider delay. Preserve the shared "
@@ -3521,6 +3683,18 @@ msgstr "Ayrılmış (geri dönüşüm kutusunda)"
 
 msgid "Reserved (restoring)"
 msgstr "Ayrılmış (geri yükleniyor)"
+
+msgid "Reserved for operations (20%%)"
+msgstr "İşletme için ayrılan (%%20)"
+
+msgid "Reset day of month"
+msgstr "Ayın sıfırlama günü"
+
+msgid "Reset hour (UTC)"
+msgstr "Sıfırlama saati (UTC)"
+
+msgid "Resolve incident"
+msgstr "Olayı kapat"
 
 msgid "Resolve the file conflicts before importing."
 msgstr "İçe aktarmadan önce dosyadaki uyuşmazlıkları giderin."
@@ -3546,9 +3720,6 @@ msgstr "Yeniden dene"
 
 msgid "Retry point"
 msgstr "Noktayı yeniden dene"
-
-msgid "Retry weather service access"
-msgstr "Hava servisi erişimini yeniden dene"
 
 msgid "Retry window expired"
 msgstr "Yeniden deneme süresi doldu"
@@ -3703,6 +3874,12 @@ msgstr "Yetki kalktı"
 msgid "Role"
 msgstr "Rol"
 
+msgid "Rolling usage (31 days)"
+msgstr "Kayan kullanım (31 gün)"
+
+msgid "Rolling usage limit applies."
+msgstr "Kayan kullanım sınırı geçerli."
+
 msgid "Rotation limit (°)"
 msgstr "Dönüş sınırı (°)"
 
@@ -3730,11 +3907,20 @@ msgstr "Verileri kaydet"
 msgid "Save limit"
 msgstr "Sınırı kaydet"
 
+msgid "Save opening balance"
+msgstr "Açılış bakiyesini kaydet"
+
 msgid "Save private setup"
 msgstr "Özel kurulumu kaydet"
 
+msgid "Save unverified buffer"
+msgstr "Doğrulanmamış payı kaydet"
+
 msgid "Save values for at most 31 days at a time."
 msgstr "Tek seferde en fazla 31 günlük değer kaydedin."
+
+msgid "Save verified terms"
+msgstr "Doğrulanmış koşulları kaydet"
 
 msgid "Saved"
 msgstr "Kaydedildi"
@@ -3951,6 +4137,9 @@ msgstr "Bu santral için Solcast kurulumu"
 
 msgid "Some hours could not be calculated"
 msgstr "Bazı saatler hesaplanamadı"
+
+msgid "Some requests must wait to protect capacity for operations."
+msgstr "İşletme kapasitesini korumak için bazı istekler bekleyecek."
 
 msgid ""
 "Some values exceed what the plant can produce. Check the unit, then confirm "
@@ -4611,9 +4800,6 @@ msgstr "Hava verisi anahtarı son güncellemede reddedildi."
 msgid "The weather history call limits are already set to these values."
 msgstr "Hava geçmişi çağrı sınırları zaten bu değerlerde."
 
-msgid "The weather service can be tried again."
-msgstr "Hava servisine yeniden erişim denenebilir."
-
 msgid ""
 "The weather service changed the grid cell or height it uses for these "
 "plants' locations. Stored data stays as it is and forecasts continue."
@@ -4785,6 +4971,13 @@ msgid ""
 msgstr ""
 "Bu form güncel değil. Yazdıklarınızı kopyalayın, sayfayı yenileyin ve tekrar"
 " deneyin."
+
+msgid ""
+"This incident has already changed. Reload Settings to review current "
+"incidents."
+msgstr ""
+"Bu olay zaten değişti. Güncel olayları görmek için Ayarlar sayfasını "
+"yenileyin."
 
 msgid ""
 "This is historical model data for the selected reference configuration."
@@ -4964,6 +5157,9 @@ msgstr "UEVÇB kimliği veya EIC kodu"
 msgid "Uncertain"
 msgstr "Belirsiz"
 
+msgid "Uncertain transmissions: %(calls)s calls · %(weight)s weight"
+msgstr "Belirsiz gönderimler: %(calls)s çağrı · %(weight)s ağırlık"
+
 msgid "Unit"
 msgstr "Birim"
 
@@ -4988,12 +5184,24 @@ msgstr "Okunamayan değer"
 msgid "Unspecified"
 msgstr "Belirtilmedi"
 
+msgid "Unverified prior exposure buffer (weight)"
+msgstr "Doğrulanmamış önceki tüketim payı (ağırlık)"
+
+msgid "Unverified terms — rolling limit active"
+msgstr "Doğrulanmamış koşullar — kayan sınır etkin"
+
 msgid "Update the private API key before validating this connection again."
 msgstr ""
 "Bu bağlantıyı yeniden doğrulamadan önce özel API anahtarını güncelleyin."
 
 msgid "Update time"
 msgstr "Güncelleme saati"
+
+msgid "Update verified provider terms"
+msgstr "Doğrulanmış sağlayıcı koşullarını güncelle"
+
+msgid "Updated verified weight rules"
+msgstr "Doğrulanmış ağırlık kuralları güncellendi"
 
 msgid "Updates paused. Last updated %(time)s."
 msgstr "Güncellemeler durduruldu. Son güncelleme %(time)s."
@@ -5006,6 +5214,13 @@ msgstr "Mevcut hesap kullan (paylaşılan anahtar ve kota)"
 
 msgid "Use at most 500 characters for the reason."
 msgstr "Gerekçe en fazla 500 karakter olabilir."
+
+msgid ""
+"Use base_variables and base_hours for the formula and forecast, "
+"previous_runs, single_runs, metadata or satellite for minimum weights."
+msgstr ""
+"Formül için base_variables ve base_hours, asgari ağırlıklar için forecast, "
+"previous_runs, single_runs, metadata veya satellite kullanın."
 
 msgid "Use data from"
 msgstr "Verilerin kullanılacağı ilk gün"
@@ -5071,11 +5286,20 @@ msgstr "Doğrulama"
 msgid "Verification"
 msgstr "Doğrulama"
 
+msgid "Verification evidence"
+msgstr "Doğrulama kanıtı"
+
 msgid "Verification is already queued or was requested recently."
 msgstr "Doğrulama zaten sırada veya yakın zamanda istendi."
 
 msgid "Verification queued for the saved day."
 msgstr "Arşivlenmiş gün için doğrulama sıraya alındı."
+
+msgid "Verified additional capacity"
+msgstr "Doğrulanmış ek kapasite"
+
+msgid "Verified billing period renewal"
+msgstr "Doğrulanmış fatura dönemi yenilemesi"
 
 msgid "Verified from the EPİAŞ production connection"
 msgstr "EPİAŞ üretim bağlantısından doğrulandı"
@@ -5088,6 +5312,12 @@ msgstr "Doğrulanmış piyasa birimi eşlemeleri"
 
 msgid "Verified measurement basis"
 msgstr "Doğrulanmış ölçüm esası"
+
+msgid "Verified rotated credential deployed"
+msgstr "Doğrulanmış yeni kimlik bilgisi yayında"
+
+msgid "Verified terms"
+msgstr "Doğrulanmış koşullar"
 
 msgid "Verify a saved day again"
 msgstr "Arşivlenmiş bir günü yeniden doğrula"
@@ -5137,6 +5367,18 @@ msgstr "Yeniden deneme bekleniyor."
 msgid "Warnings"
 msgstr "Uyarılar"
 
+msgid "Weather access refused (cause unconfirmed)"
+msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"
+
+msgid "Weather account"
+msgstr "Hava verisi hesabı"
+
+msgid "Weather account quota reached"
+msgstr "Hava verisi hesap kotası doldu"
+
+msgid "Weather account updated."
+msgstr "Hava verisi hesabı güncellendi."
+
 msgid "Weather collection at point limit"
 msgstr "Hava verisi toplama nokta sınırında"
 
@@ -5158,6 +5400,12 @@ msgstr "Hava verisi toplama isteklerinden veri alınamadı"
 msgid "Weather collection stopped"
 msgstr "Hava verisi toplama durdu"
 
+msgid "Weather credential needs verification"
+msgstr "Hava verisi kimlik bilgisi doğrulanmalı"
+
+msgid "Weather credential rejected"
+msgstr "Hava verisi kimlik bilgisi reddedildi"
+
 msgid "Weather data key refused"
 msgstr "Hava verisi anahtarı reddedildi"
 
@@ -5171,6 +5419,9 @@ msgstr "Hava verileri hazır; tahmin bilgileri kaydedilecek."
 msgid "Weather data unreadable"
 msgstr "Hava verisi okunamadı"
 
+msgid "Weather endpoint refused requests"
+msgstr "Hava verisi uç noktası istekleri reddetti"
+
 msgid "Weather grid cell or height changed"
 msgstr "Hava ızgara hücresi veya rakımı değişti"
 
@@ -5179,6 +5430,9 @@ msgstr "Hava geçmişi"
 
 msgid "Weather history could not be processed"
 msgstr "Hava geçmişi işlenemedi"
+
+msgid "Weather incident #%(generation)s resolved."
+msgstr "%(generation)s numaralı hava verisi olayı kapatıldı."
 
 msgid "Weather model"
 msgstr "Hava modeli"
@@ -5191,6 +5445,12 @@ msgstr "Hava gözlemleri"
 
 msgid "Weather observations and withdrawals"
 msgstr "Hava gözlemleri ve geri çekmeler"
+
+msgid "Weather request refused at this point"
+msgstr "Bu noktada hava verisi isteği reddedildi"
+
+msgid "Weather requests are paused for credential rotation."
+msgstr "Hava istekleri kimlik bilgisi değişimi için duraklatıldı."
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"

@@ -10,7 +10,7 @@ from pyracast.schema_objects import operations
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("hosted_weather", "0007_weather_feeds"),
+        ("hosted_weather", "0008_weather_accounts"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -95,6 +95,9 @@ class Migration(migrations.Migration):
                     ("unsupported_request", "Unsupported Request"),
                     ("malformed_response", "Malformed Response"),
                     ("access_refused", "Access Refused"),
+                    ("authentication_failed", "Authentication Failed"),
+                    ("quota_exceeded", "Quota Exceeded"),
+                    ("unknown_denial", "Unknown Denial"),
                     ("rate_limited", "Rate Limited"),
                     ("transient_failure", "Transient Failure"),
                 ],
@@ -120,6 +123,9 @@ class Migration(migrations.Migration):
                     ("unsupported_request", "Unsupported Request"),
                     ("malformed_response", "Malformed Response"),
                     ("access_refused", "Access Refused"),
+                    ("authentication_failed", "Authentication Failed"),
+                    ("quota_exceeded", "Quota Exceeded"),
+                    ("unknown_denial", "Unknown Denial"),
                     ("rate_limited", "Rate Limited"),
                     ("transient_failure", "Transient Failure"),
                 ],
@@ -184,6 +190,9 @@ class Migration(migrations.Migration):
                             "unsupported_request",
                             "malformed_response",
                             "access_refused",
+                            "authentication_failed",
+                            "quota_exceeded",
+                            "unknown_denial",
                             "rate_limited",
                             "transient_failure",
                         ],
@@ -212,6 +221,9 @@ class Migration(migrations.Migration):
                             "unsupported_request",
                             "malformed_response",
                             "access_refused",
+                            "authentication_failed",
+                            "quota_exceeded",
+                            "unknown_denial",
                             "rate_limited",
                             "transient_failure",
                         ],
@@ -275,5 +287,5 @@ class Migration(migrations.Migration):
                 name="hostedrunwithdrawal_reason_chk",
             ),
         ),
-        *operations("hosted_weather", "0008_weather_withdrawals"),
+        *operations("hosted_weather", "0009_weather_withdrawals"),
     ]

@@ -15,7 +15,7 @@ from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRun, WeatherFeed
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherService
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import HISTORY_RECHECK_INTERVAL
@@ -561,7 +561,9 @@ def test_weather_faults_preserve_their_longer_retry_and_scope(
         due,
     )
     assert _breaker(load)[0] == (20 if tripped else 1)
-    assert history_rows("WeatherHistoryHold").get().until == (due if status == 429 else None)
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == (
+        due if status == 429 else None
+    )
     neighbor = _plant(weather, keys[:1], longitude=36)
     neighbor_load = _load(weather, neighbor)
     weather.answer = weather_answer

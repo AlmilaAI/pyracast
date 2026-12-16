@@ -7,30 +7,32 @@ from uuid import UUID
 from django.db import transaction
 
 from pyracast.background.lease import owns
+from pyracast.hosted_weather.accounting import lock_receipt, reserve_receipt
+from pyracast.hosted_weather.capacity import Admission, admission, item_spec, lock_service
 from pyracast.hosted_weather.coordination import (
     ARMED_CLAIM_TTL,
     arm_attempt,
     expire_weather_claim,
-    lock_allowance,
     lock_attempt,
     lock_item,
     reserve_attempt,
 )
+from pyracast.hosted_weather.incidents import point_key
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptPurpose,
     ChargeBucket,
+    Usage,
     WeatherFeed,
     WeatherFeedStatus,
-    WeatherHistoryHold,
     WeatherHistorySettings,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
-    monthly_history_limit,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import next_history_trial_at
+from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
@@ -43,7 +45,7 @@ from .weather_history_attempts import (
     reconcile_pending_feed_attempt,
     weather_attempt_at,
 )
-from .weather_history_spending import hold_blocks, in_month_end_guard, month_start
+from .weather_history_spending import in_month_end_guard, month_start
 from .weather_history_state import PENDING_FIELDS
 
 MINIMUM_REQUEST_LEASE = ARMED_CLAIM_TTL
@@ -78,7 +80,6 @@ def request_fits_lease(expires: datetime | None, now: datetime) -> bool:
 
 def _request_closed(
     feed: WeatherFeed,
-    hold: WeatherHistoryHold,
     sampled: datetime,
     within_actor_time: Callable[[], bool],
 ) -> bool:
@@ -87,7 +88,6 @@ def _request_closed(
     return (
         in_update_window(sampled)
         or in_month_end_guard(sampled)
-        or hold_blocks(hold, sampled)
         or (due_at is not None and due_at > sampled)
         or not within_actor_time()
         or not request_fits_lease(feed.lease_expires_at, sampled)
@@ -99,21 +99,13 @@ def _lock_counters(
 ) -> tuple[WeatherPointSpend, WeatherPointRepairAllowance]:
     key = point_fields(feed)
     spend = WeatherPointSpend.objects.select_for_update().get(**key)
-    debit = month
-    if previous and feed.pending_attempt_bucket == ChargeBucket.REPAIR and previous.debit_month:
-        debit = previous.debit_month
-    repairs = {}
-    for period in sorted({month, debit}):
-        if period == month:
-            WeatherPointRepairAllowance.objects.bulk_create(
-                [WeatherPointRepairAllowance(**key, month=month)], ignore_conflicts=True
-            )
-        repairs[period] = WeatherPointRepairAllowance.objects.select_for_update().get(
-            **key, month=period
-        )
+    WeatherPointRepairAllowance.objects.bulk_create(
+        [WeatherPointRepairAllowance(**key, month=month)], ignore_conflicts=True
+    )
+    repair = WeatherPointRepairAllowance.objects.select_for_update().get(**key, month=month)
     if previous:
-        reconcile_pending_feed_attempt(feed, previous, counters=(spend, repairs[debit]))
-    return spend, repairs[month]
+        reconcile_pending_feed_attempt(feed, previous)
+    return spend, repair
 
 
 def reserve_weather_call(
@@ -158,14 +150,12 @@ def _reserve(
         return ReservationDecision.LOST
     if not request_fits_lease(feed.lease_expires_at, sampled) or not within_actor_time():
         return ReservationDecision.PAUSE
-    hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
-    if hold_blocks(hold, now()):
-        return ReservationDecision.PAUSE
+    access = configured_access()
+    service = lock_service(feed.mode, access)
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
     sampled = now()
-    if _request_closed(feed, hold, sampled, within_actor_time) or live_priority(sampled):
+    if _request_closed(feed, sampled, within_actor_time) or live_priority(sampled):
         return ReservationDecision.PAUSE
-    allowance = lock_allowance(month)
     receipt = lock_item(Point(float(feed.latitude), float(feed.longitude)), feed.mode, item)
     purchase = pending_purchase(feed, item, now(), own=receipt.active_claim_token)
     if purchase is None:
@@ -177,11 +167,14 @@ def _reserve(
     if live_priority(now()):
         return ReservationDecision.PAUSE
     sampled = now()
-    if _request_closed(feed, hold, sampled, within_actor_time):
+    if _request_closed(feed, sampled, within_actor_time):
         return ReservationDecision.PAUSE
     if month != month_start(sampled):
         raise MonthChangedError
-    if allowance.calls >= monthly_history_limit(settings.calls_per_month):
+    usage = Usage("history_" + purchase.bucket)
+    spec = item_spec(item.kind)
+    decision = admission(service, access, spec, usage, sampled, item_key=point_key(receipt))
+    if isinstance(decision, str):
         return ReservationDecision.PAUSE
     if purchase.bucket == ChargeBucket.ENTRY:
         if spend.entry_calls >= settings.calls_per_point_entry:
@@ -210,8 +203,9 @@ def _reserve(
         opportunity=opportunity(feed, sampled),
         month=month,
     )
-    allowance.calls += 1
-    allowance.save(update_fields=("calls",))
+    reserve_receipt(
+        service, decision, spec, usage, sampled, attempt=attempt, bucket=purchase.bucket
+    )
     feed.pending_attempt_token = attempt.token
     feed.pending_attempt_trial = trial
     feed.pending_attempt_recheck = recheck
@@ -221,10 +215,10 @@ def _reserve(
         feed.next_trial_at = next_history_trial_at(now())
     feed.save(update_fields=("next_trial_at", *PENDING_FIELDS))
     final = now()
-    if _request_closed(feed, hold, final, within_actor_time):
+    if _request_closed(feed, final, within_actor_time):
         transaction.set_rollback(True)
         return ReservationDecision.PAUSE
-    if month != month_start(final):
+    if final.date() != sampled.date() or (decision.period and final >= decision.period.ends_at):
         raise MonthChangedError
     return ReservedCall(purchase.version, sampled, attempt.token, month, trial, recheck)
 
@@ -245,9 +239,8 @@ def arm_history(
         feed = active_feeds().select_for_update().filter(pk=feed_id).first()
         if feed is not None:
             spend, repair = _lock_counters(feed, reservation.debit_month)
-        hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
+        charge = lock_receipt(reservation.token, refund=feed is None)
         settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
-        allowance = lock_allowance(reservation.debit_month)
         attempt = lock_attempt(reservation.token)
         allowed = False
         if feed and feed.pending_attempt_token == attempt.token:
@@ -256,7 +249,6 @@ def arm_history(
                 purchase
                 and purchase.bucket == feed.pending_attempt_bucket
                 and purchase.version == attempt.target_version
-                and allowance.calls <= monthly_history_limit(settings.calls_per_month)
                 and (
                     purchase.bucket != ChargeBucket.ENTRY
                     or spend.entry_calls <= settings.calls_per_point_entry
@@ -277,10 +269,34 @@ def arm_history(
             and not in_update_window(sampled)
             and not in_month_end_guard(sampled)
             and month_start(sampled) == reservation.debit_month
-            and not hold_blocks(hold, sampled)
+            and isinstance(
+                admission(
+                    charge.service,
+                    configured_access(),
+                    item_spec(item.kind),
+                    charge.usage_class,
+                    sampled,
+                    own=charge,
+                    item_key=point_key(attempt.item),
+                ),
+                Admission,
+            )
         )
-        if arm_attempt(attempt, sampled, allowed=allowed):
+        final = now()
+        if arm_attempt(
+            attempt,
+            final,
+            receipt=charge,
+            allowed=bool(
+                allowed
+                and feed
+                and request_fits_lease(feed.lease_expires_at, final)
+                and within_actor_time()
+                and not in_update_window(final)
+                and not live_priority(final)
+            ),
+        ):
             return
         if feed and feed.pending_attempt_token == attempt.token:
-            reconcile_pending_feed_attempt(feed, attempt, counters=(spend, repair))
+            reconcile_pending_feed_attempt(feed, attempt)
     raise RequestNotSentError

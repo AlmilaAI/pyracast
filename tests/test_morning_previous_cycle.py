@@ -42,6 +42,7 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.openmeteo import empty_run
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 PREVIOUS = datetime(2026, 12, 2, 18, tzinfo=UTC)
@@ -223,7 +224,7 @@ def test_gate_requests_finish_before_the_previous_cycle(
             return empty_answer(request)
         if is_gate(request, GFS):
             if morning.now < WINDOW[-1]:
-                return httpx.Response(400)
+                return verified_absence(request)
             if last_gfs == "cooldown":
                 return httpx.Response(429, headers={"Retry-After": "600"})
         return weather(request)
@@ -269,7 +270,7 @@ def test_previous_cycle_outcomes_do_not_retire_the_gate(
             if kind == "partial":
                 return weather(request, missing=63)
             if kind == "refused":
-                return httpx.Response(400)
+                return verified_absence(request)
             return empty_answer(request)
         return weather(request)
 
@@ -308,7 +309,7 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
 
     def answer(request: httpx.Request) -> httpx.Response:
         if is_gate(request, ICON):
-            return httpx.Response(401 if morning.now >= WINDOW[-1] else 400)
+            return httpx.Response(401) if morning.now >= WINDOW[-1] else verified_absence(request)
         return weather(request)
 
     morning.transport(answer)

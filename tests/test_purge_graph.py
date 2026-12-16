@@ -28,10 +28,15 @@ from pyracast.hosted_weather.models import (
     HostedRunRecheck,
     WeatherAcquisitionConflict,
     WeatherFeed,
-    WeatherLiveFeedback,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
@@ -497,7 +502,12 @@ OBSERVATIONS = (
     HostedRunAvailability,
     WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
-    WeatherLiveFeedback,
+    WeatherReceipt,
+    WeatherIncident,
+    WeatherService,
+    WeatherTerms,
+    WeatherPeriod,
+    WeatherUsage,
     WeatherFeed,
     WeatherPointSpend,
     WeatherPointRepairAllowance,
@@ -517,6 +527,21 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
                 )
             elif model is WeatherAcquisitionConflict and field.name == "attempt":
                 assert field.related_model is WeatherPurchaseAttempt
+            elif field.is_relation and model in (
+                WeatherReceipt,
+                WeatherIncident,
+                WeatherService,
+                WeatherTerms,
+                WeatherPeriod,
+                WeatherUsage,
+            ):
+                assert field.related_model in (
+                    WeatherService,
+                    WeatherPeriod,
+                    WeatherTerms,
+                    WeatherPurchaseAttempt,
+                    WeatherReceipt,
+                )
             else:
                 assert not field.is_relation
             assert not set(field.name.split("_")) & {

@@ -19,6 +19,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.forecasts.timing import update_start
+from pyracast.hosted_weather.capacity import provider_denial
 from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -328,6 +329,18 @@ def _exhaust(
         _schedule_check(job, following, SlotPhase.CATCH_UP)
 
 
+def _access_outcomes(job: MethodSlotJob) -> dict[str, str]:
+    if not job.key_refused:
+        return {}
+    if job.check_retry and (saved := job.check_retry["outcomes"].get("access")):
+        return {"access": saved}
+    try:
+        mode = configured_access().mode
+    except OpenMeteoError:
+        mode = Mode.PAID
+    return {"access": provider_denial(mode) or KEY_REFUSED}
+
+
 def _await_weather(job: MethodSlotJob, now: datetime) -> None:
     window = window_checks(job.slot_at)
     job.check_retry = None
@@ -412,8 +425,7 @@ def _claim(scope: Scope) -> Lease | None:
             site = _site(job, facts, capacity, Mode.PAID, configuration)
             days = checked_days(site, configuration, late_claim_at(job.slot_at, now))
             unwritten = Progress(_held_issues(job)).unwritten(days)
-            outcomes = {"access": KEY_REFUSED} if job.key_refused else {}
-            _exhaust(job, site, configuration, unwritten, outcomes, now)
+            _exhaust(job, site, configuration, unwritten, _access_outcomes(job), now)
             return None
         if (check := _select_check(job, now)) is None:
             return None
@@ -712,7 +724,7 @@ def _deliver_check(lease: Lease, elapsed: Callable[[], float]) -> None:
         if replay is None
         else replay.label(job.slot_at)
     )
-    errors = {"access": KEY_REFUSED} if job.key_refused else {}
+    errors = _access_outcomes(job)
     refused = refusal(lease.configuration, lease.capacity, lease.facts, job.plant.region)
     if refused is not None:
         _fail(lease, site, Writable(days, label), refused, errors, error=refused)
@@ -725,7 +737,7 @@ def _deliver_check(lease: Lease, elapsed: Callable[[], float]) -> None:
             site,
             Writable(days, label),
             MethodIssueStatus.ATTEMPTS_EXHAUSTED,
-            {"access": error.code},
+            errors or {"access": error.code},
             error=error.code,
             retry=True,
         )
