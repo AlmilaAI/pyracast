@@ -38,7 +38,6 @@ from tests.support.migrations import (
     forward,
     historical_create,
     historical_rows,
-    leaf_nodes,
     migrate,
     migrate_schema,
     table_columns,
@@ -301,7 +300,11 @@ def test_history_upgrade_seeds_limits_and_enforces_open_load_and_month_uniquenes
     _system, plant, _provider = setup
     try:
         migrate(*BEFORE_BACKGROUND)
-        forward()
+        current = migrate_schema(
+            ("hosted_weather", "0006_weather_acquisition_coordination"),
+            ("forecasts", "0012_preparation_and_background"),
+            ("plants", "0034_production_import_job"),
+        )
         with connection.cursor() as cursor:
             tables = set(connection.introspection.table_names(cursor))
         assert {
@@ -311,11 +314,14 @@ def test_history_upgrade_seeds_limits_and_enforces_open_load_and_month_uniquenes
             "hosted_weather_weatherhistorysettings",
             "hosted_weather_hostedrunrecheck",
         } <= tables
-        current = MigrationExecutor(connection).loader.project_state(leaf_nodes()).apps
-        settings = current.get_model("hosted_weather", "WeatherHistorySettings")._default_manager
+        settings = current.get_registered_model(
+            "hosted_weather", "WeatherHistorySettings"
+        )._default_manager
         holds = current.get_model("hosted_weather", "WeatherHistoryHold")._default_manager
         allowances = current.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
-        loads = current.get_model("hosted_weather", "WeatherHistoryLoad")._default_manager
+        loads = current.get_registered_model(
+            "hosted_weather", "WeatherHistoryLoad"
+        )._default_manager
         assert settings.values_list("calls_per_load", "calls_per_month").get() == (2500, 10000)
         assert holds.values_list("until", "access_refused").get() == (None, False)
         assert not allowances.exists()
@@ -344,7 +350,7 @@ def test_history_upgrade_seeds_limits_and_enforces_open_load_and_month_uniquenes
             "created_at": NOW,
             "planned": 1,
         }
-        load = loads.create(**load_values)
+        load: Any = loads.create(**load_values)
         assert (load.status, load.calls, load.failures, load.attempts) == ("queued", 0, 0, 0)
         assert (load.dispatched_at, load.lease_token, load.lease_expires_at) == (None, None, None)
         with pytest.raises(IntegrityError) as duplicate_load, transaction.atomic():
@@ -435,7 +441,7 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         allowance_before = list(allowance.values())
         latest = migrate_schema(WITH_RECHECKS)
         receipts = latest.get_model("hosted_weather", "HostedRunRecheck")._default_manager
-        loads = latest.get_model("hosted_weather", "WeatherHistoryLoad")._default_manager
+        loads = latest.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
         allowance = latest.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
         assert list(receipts.order_by("pk").values()) == receipts_before
         assert list(allowance.values()) == allowance_before
@@ -465,7 +471,8 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         assert quote_weather_history(primary, AS_OF).deferred_until is None
         assert "Stopped: The weather service returned no data" in weather.page(historic_empty)
         assert "Durdu: Hava servisi veri döndürmedi" in weather.page(historic_empty, "tr")
-        assert 'value="retry_weather_history"' in weather.page(historic_empty)
+        assert "Manage in settings" in weather.page(historic_empty)
+        assert "retry_weather_feed" in weather.client.get("/admin/settings/").content.decode()
     finally:
         forward()
 

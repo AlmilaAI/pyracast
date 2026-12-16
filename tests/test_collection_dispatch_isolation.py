@@ -18,11 +18,12 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.scheduler import CollectionSchedulingError, enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.providers import normalize_payload
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, purge_expired, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, make_system, seed_binding
 from tests.support.jobs import calculate, collect
 

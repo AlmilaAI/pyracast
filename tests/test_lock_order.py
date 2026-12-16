@@ -1093,7 +1093,9 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
                 "regions_region",
                 "plants_plant",
                 "method_forecasts_methodslotjob",
-                "hosted_weather_weatherhistoryload",
+                "hosted_weather_weatherfeed",
+                "hosted_weather_weatherpointspend",
+                "hosted_weather_weatherpointrepairallowance",
             ),
             1,
         ),
@@ -1141,8 +1143,11 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
 def test_history_purchase_retry_and_expiry_take_platform_locks_last(
     weather: WeatherScenario,
 ) -> None:
-    from pyracast.hosted_weather.models import WeatherHistoryLoad
-    from pyracast.method_forecasts.weather_history_operations import retry_weather_history
+    from pyracast.hosted_weather.models import WeatherFeed
+    from pyracast.method_forecasts.weather_history_operations import (
+        retry_weather_access,
+        retry_weather_feed,
+    )
     from tests.support.weather_acquisitions import NAMED, purchase
     from tests.support.weather_loads import DAY, TODAY, weather_answer
 
@@ -1157,10 +1162,19 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
     weather.answer = answer
     with weather_lock_order() as transactions:
         weather.reconcile()
-        load = WeatherHistoryLoad.objects.get()
+        load = WeatherFeed.objects.get()
         weather.slice(load.pk)
-        assert retry_weather_history(
-            Platform(weather.admin), plant.region.tenant_id, plant.pk, weather.clock.now
+        assert retry_weather_access(
+            Platform(weather.admin), expected_generation=1, now=weather.clock.now
+        )
+        from tests.support.weather_loads import weather_feed
+
+        stopped = weather_feed(plant, "stopped", calls=1)
+        assert retry_weather_feed(
+            Platform(weather.admin),
+            load.pk,
+            expected_generation=stopped.stop_generation,
+            now=weather.clock.now,
         )
         weather.deliver(load.pk)
         weather.reconcile()
@@ -1236,3 +1250,28 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherPointRepairAllowance
+    from pyracast.method_forecasts.weather_history_operations import set_weather_history_limits
+    from tests.support.weather_loads import AS_OF, TODAY, weather_feed
+
+    plant = weather.plant()
+    month = TODAY.replace(day=1)
+    weather.limits(1, 2)
+    feed = weather_feed(plant, calls=1, entry_limit_reached=True, repair_limit_month=month)
+    WeatherPointRepairAllowance.objects.create(
+        latitude=39, longitude=35, mode="paid", month=month, calls=2
+    )
+    with weather_lock_order() as transactions:
+        change = set_weather_history_limits(Platform(weather.admin), 2, 3, 4, expected=(1, 2, 2))
+    assert change.changed
+    assert any(locks[:3] == [1, 1, 1] and locks[-1] == 2 for locks in transactions)
+    feed.refresh_from_db()
+    assert not feed.entry_limit_reached
+    assert feed.repair_limit_month is None
+    assert (feed.next_work_tier, feed.next_work_at) == (0, AS_OF)
+    assert weather.requests == []

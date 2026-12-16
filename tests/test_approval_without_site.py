@@ -24,18 +24,14 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import _create_slot, enqueue_due
-from pyracast.plants.approval import (
-    ReviewSnapshot,
-    approve_region,
-    decide_review,
-    declaration_fingerprint,
-)
+from pyracast.plants.approval import ReviewSnapshot, decide_review, declaration_fingerprint
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location, submit_region
 from pyracast.regions.review import SETUP_CHANGED
+from tests.support.approvals import approve_region
 from tests.support.domain import declared_start
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, verify_queued_meter
 from tests.support.method_email import issue

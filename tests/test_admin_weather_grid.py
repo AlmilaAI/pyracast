@@ -46,7 +46,7 @@ from tests.support.weather_acquisitions import (
     grid_run,
     series,
 )
-from tests.support.weather_loads import history_load
+from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True, databases="__all__")
 INDEX = "/admin/weather-grid/"
@@ -76,7 +76,7 @@ def test_console_counts_zero_and_multiple_plants_stopped_feed_unpublished_and_bo
     system, plant = neutral_plant(monkeypatch)
     second = sibling_plant(system)
     Region.objects.filter(pk=second.region_id).update(latitude=39.001, longitude=35)
-    history_load(plant, "stopped", calls=3, failures=6, stop_reason="provider_unavailable")
+    weather_feed(plant, "stopped", calls=3, failures=6, stop_reason="provider_unavailable")
     assert grid_review_summary() == GridChangeSummary(1, 1, 0, 0)
     page = client.get(detail)
     assert page.context["detail"].matching_plant_count == 2

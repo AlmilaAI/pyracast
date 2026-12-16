@@ -33,9 +33,10 @@ from pyracast.metering.official_schedule_runtime import (
 )
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.orchestration.kinds import OFFICIAL_SCHEDULE_DISCOVERY
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.models import Plant
 from pyracast.trash import restore_region, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import connect

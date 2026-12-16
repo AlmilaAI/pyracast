@@ -29,7 +29,6 @@ from pyracast.calculation import calculate
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Row, Values
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import forecast_payload, power_intervals
@@ -45,6 +44,7 @@ from pyracast.plants.transfer import transfer_model
 from pyracast.providers import FixtureProvider
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.gateway import Gateway
 from tests.support.jobs import collect

@@ -18,12 +18,12 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
 )
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 

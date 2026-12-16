@@ -34,6 +34,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_loads import complete_horizon, seed_held
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -138,6 +139,12 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     worker = HealthyWorker(morning)
     morning_version(morning)
     send_reminders_at(morning, *REMINDERS)
+    last_day = WALK_START.date() - 2 * DAY
+    seed_held(
+        morning.plant,
+        complete_horizon(last_day - 365 * DAY, last_day),
+        fetched_at=WALK_START - DAY - timedelta(hours=6),
+    )
     for at in production_cycles(WALK_START - DAY, WALK_END - DAY):
         worker.cycle(at)
     mail.outbox.clear()

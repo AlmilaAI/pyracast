@@ -43,10 +43,10 @@ from pyracast.method_forecasts.scheduler import (
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
 from pyracast.method_forecasts.slots import due_slot_jobs, issuable
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
+from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
-    limited_history_regions,
-    stopped_history_loads,
-    tripped_history_loads,
+    attention_conditions,
+    weather_access_refused,
 )
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
@@ -75,7 +75,7 @@ STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
 type Scope = Literal[
-    "grid", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
+    "grid", "weather", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
 ]
 
 
@@ -128,6 +128,7 @@ def _plants() -> QuerySet[Region]:
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
+    "weather": current_point_feeds,
     "plants": _plants,
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
@@ -237,18 +238,18 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         "weather_history_stopped",
-        "plants",
-        lambda _: Q(Exists(stopped_history_loads().filter(plant__region_id=OuterRef("pk")))),
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_history_stopped"],
     ),
     Check(
         "weather_history_no_data",
-        "plants",
-        lambda _: Q(Exists(tripped_history_loads().filter(plant__region_id=OuterRef("pk")))),
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_history_no_data"],
     ),
     Check(
         "weather_history_load_limit",
-        "plants",
-        lambda window: Q(pk__in=limited_history_regions(window.now)),
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_history_load_limit"],
         alarm=False,
     ),
     Check(
@@ -473,17 +474,19 @@ def _counts(window: Window) -> dict[str, int]:
             )
             for item, condition in conditions.items()
         }
+        refusal = {"weather_access_refused": weather_access_refused()} if scope == "weather" else {}
         scopes.append(
             table()
             .filter(reduce(or_, conditions.values()))
             .order_by()
             .values(scope=Value(scope))
-            .annotate(totals=JSONObject(**totals))
+            .annotate(totals=JSONObject(**totals, **refusal))
             .values_list("totals", flat=True)
         )
     counts: dict[str, int] = {}
     for row in scopes[0].union(*scopes[1:], all=True):
         counts.update(row)
+    counts["weather_history_stopped"] += counts.pop("weather_access_refused")
     return {item.key: counts[item.key] for item in CHECKS}
 
 

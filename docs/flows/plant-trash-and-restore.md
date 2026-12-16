@@ -2,7 +2,7 @@
 
 Deleting, restoring and purging a plant with its location (`src/pyracast/trash.py`).
 
-- Deleting stops collection, weather loads, calibration, forecast email and the meter feed in one transaction,
+- Platform weather feeds survive deletion and purge. Deleting stops collection, calibration, forecast email and the meter feed in one transaction,
   retiring any open code proposal. Enabled meters keep their codes reserved. Operator holds and voluntary
   removals retain their restrictions and never reconnect on restore.
   An email whose transmission may have begun stays uncertain and keeps its lease, so a late outcome lands.
