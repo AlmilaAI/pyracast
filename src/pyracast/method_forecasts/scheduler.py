@@ -40,7 +40,7 @@ from pyracast.update_clock import (
 from .assemble import slot_day
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
-from .inputs import valid_site_facts_queryset
+from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .readiness import ever_issued_live_paid
 from .slots import WAITING, claimable_slots, issuable, morning_to_open
@@ -118,8 +118,8 @@ def missing_tomorrow_reference(now: datetime) -> datetime:
 
 def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     reference = missing_tomorrow_reference(now)
-    enrolled = valid_site_facts_queryset(reference, withdrawal_as_of=now).filter(
-        plant_id=OuterRef("pk")
+    enrolled = site_epoch_facts_queryset().filter(
+        plant_id=OuterRef("pk"), recorded_at__lte=reference
     )
     ever_issued = ever_issued_live_paid(now)
     saved = ever_issued.filter(reference_at__gte=reference)

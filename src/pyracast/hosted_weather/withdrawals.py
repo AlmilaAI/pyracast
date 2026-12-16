@@ -106,6 +106,8 @@ def record_run_withdrawal(
         run=run, actor=actor, reason=reason, replacement_state=state, withdrawn_at=now
     )
     repair = state == State.REPAIR_QUEUED
+    if not repair and receipt.cause != RecheckCause.WITHDRAWN_REPAIR:
+        return decision
     receipt.cause = RecheckCause.WITHDRAWN_REPAIR if repair else ""
     receipt.due_at = now if repair else None
     receipt.recorded_at = now

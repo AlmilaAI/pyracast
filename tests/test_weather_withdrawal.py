@@ -239,6 +239,9 @@ def test_capacity_edit_after_withdrawal_refreshes_past_days_once_without_explici
 
     later = WITHDRAW + HOUR
     monkeypatch.setattr(timezone, "now", lambda: later)
+    if held:
+        held_run(RUN, fetched_at=later, version=2, elevation_m=890)
+        assert latest_facts(plant, later) is None
     survivor = held_run(RUN, fetched_at=later, member=Member.GFS)
     capacity = count_stations(plant, system.admin, later)
     reconcile_retrospective(later)
@@ -831,8 +834,9 @@ def test_late_answer_cannot_reopen_or_erase_a_completed_withdrawal_repair(
     assert admissible_runs(Mode.PAID, now).get() == second.stored_run
 
 
+@pytest.mark.parametrize("facts_only", [False, True])
 def test_withdrawal_fences_an_estimate_requested_before_the_decision(
-    site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch
+    site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch, facts_only: bool
 ) -> None:
     from pyracast.method_forecasts.retrospective import start_retrospective
     from tests.support.retrospective import DAY as TARGET_DAY
@@ -840,6 +844,8 @@ def test_withdrawal_fences_an_estimate_requested_before_the_decision(
 
     system, plant, run = site
     fake_version(monkeypatch)
+    if facts_only:
+        run = held_run(RUN + DAY, fetched_at=NOW - 2 * HOUR, elevation_m=890)
     facts = automatic(plant, run)
     held_run(RUN, fetched_at=NOW, member=Member.GFS)
     request = start_retrospective(

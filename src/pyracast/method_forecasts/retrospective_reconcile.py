@@ -30,7 +30,7 @@ from pyracast.update_clock import QUALIFIED_ZONES
 from . import retrospective
 from .assemble import horizons
 from .background_admission import quiet_for_planning
-from .inputs import automatic_retrospective_facts_queryset
+from .inputs import automatic_retrospective_facts_queryset, site_epoch_facts_queryset
 from .models import (
     RequestOrigin,
     RequestStatus,
@@ -60,7 +60,7 @@ def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
         plant_id=OuterRef("plant_id"), recorded_at__lte=now
     ).order_by("-revision")
     facts = (
-        automatic_retrospective_facts_queryset(now)
+        automatic_retrospective_facts_queryset(now, retained_id=OuterRef("facts_id"))
         .filter(plant_id=OuterRef("plant_id"))
         .order_by("-revision")
     )
@@ -123,7 +123,7 @@ def _sweep(plant: Plant, request_id: int, now: datetime) -> bool:
     request = RetrospectiveRequest.objects.select_for_update(nowait=True).get(pk=request_id)
     assessments: dict[Slot, SlotAssessment] = {}
     slots = tuple(Slot(unit.target_date, unit.slot_at) for unit in waiting)
-    inputs = retrospective.latest_inputs(plant, now, automatic=True)
+    inputs = retrospective.latest_inputs(plant, now, automatic=True, retained_id=request.facts_id)
     if inputs and update_start(plant.region) and plant.current_configuration_id:
         assessments = {a.slot: a for a in classify_slots(plant, *inputs, slots, now)}
     changes: dict[tuple[UnitOutcome, str], list[int]] = {}
@@ -148,9 +148,9 @@ def _sweep(plant: Plant, request_id: int, now: datetime) -> bool:
     return request.status == RequestStatus.OPEN
 
 
-def classify_plant_stored(
-    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, now: datetime
-) -> tuple[SlotAssessment, ...]:
+def _stored_slots(
+    plant: Plant, facts: PlantMethodFacts, now: datetime
+) -> dict[PlantMethodFacts, list[Slot]]:
     zone = plant.region.timezone
     rows = MethodIssue.objects.filter(
         plant=plant,
@@ -161,14 +161,34 @@ def classify_plant_stored(
         rows = rows.filter(target_date__lt=first)
     if morning := retrospective.first_morning_at(plant):
         rows = rows.filter(slot_at__lt=morning)
-    slots = tuple(
-        Slot(day, at)
-        for day, at in rows.order_by("-target_date", "-slot_at", "pk").values_list(
-            "target_date", "slot_at"
-        )
-        if horizons(at, zone)[0] == day
+    # A manual range can adopt a newer altitude for just the days it computed.
+    newer = (
+        site_epoch_facts_queryset()
+        .filter(plant=plant, recorded_at__lte=now, revision__gt=facts.revision)
+        .in_bulk()
     )
-    return classify_slots(plant, facts, capacity, slots, now)
+    groups: dict[PlantMethodFacts, list[Slot]] = {}
+    for day, at, pk in rows.order_by("-target_date", "-slot_at", "pk").values_list(
+        "target_date", "slot_at", "facts_id"
+    ):
+        if horizons(at, zone)[0] == day:
+            groups.setdefault(newer.get(pk, facts), []).append(Slot(day, at))
+    return groups
+
+
+def _replacement_work(
+    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slots: list[Slot], now: datetime
+) -> tuple[SlotAssessment, ...]:
+    candidates = [a for a in classify_slots(plant, facts, capacity, slots, now) if not a.saved]
+    refused = set(
+        retrospective.refused_units(plant)
+        .filter(replacement_key__in=[a.replacement_key for a in candidates])
+        .exclude(replacement_key="")
+        .values_list("replacement_key", flat=True)
+    )
+    return tuple(a for a in candidates if a.replacement_key not in refused)[
+        : retrospective.MAX_UNITS
+    ]
 
 
 def _plan(plant: Plant, now: datetime) -> None:
@@ -181,20 +201,15 @@ def _plan(plant: Plant, now: datetime) -> None:
     inputs = retrospective.latest_inputs(plant, now, automatic=True)
     if inputs is None or configuration is None:
         return
-    facts, capacity = inputs
+    default_facts, capacity = inputs
     if not method_serves_rows(capacity_rows(capacity), configuration.measurement_basis):
         return
-    candidates = [a for a in classify_plant_stored(plant, facts, capacity, now) if not a.saved]
-    refused = set(
-        retrospective.refused_units(plant)
-        .filter(replacement_key__in=[a.replacement_key for a in candidates])
-        .exclude(replacement_key="")
-        .values_list("replacement_key", flat=True)
-    )
-    work = tuple(a for a in candidates if a.replacement_key not in refused)[
-        : retrospective.MAX_UNITS
-    ]
-    if not work or not quiet_for_planning(max(now, timezone.now())):
+    for facts, slots in _stored_slots(plant, default_facts, now).items():
+        if work := _replacement_work(plant, facts, capacity, slots, now):
+            break
+    else:
+        return
+    if not quiet_for_planning(max(now, timezone.now())):
         return
     zone = ZoneInfo(plant.region.timezone)
     request = RetrospectiveRequest(

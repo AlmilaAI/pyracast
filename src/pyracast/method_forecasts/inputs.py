@@ -131,7 +131,9 @@ def valid_site_facts_queryset(
     return rows.filter(valid | Exists(confirmed.filter(valid)))
 
 
-def automatic_retrospective_facts_queryset(as_of: datetime) -> QuerySet[PlantMethodFacts]:
+def automatic_retrospective_facts_queryset(
+    as_of: datetime, *, retained_id: int | OuterRef | None = None
+) -> QuerySet[PlantMethodFacts]:
     adopted = RetrospectiveRequest.objects.filter(
         plant_id=OuterRef("plant_id"),
         facts_id=OuterRef("pk"),
@@ -139,7 +141,8 @@ def automatic_retrospective_facts_queryset(as_of: datetime) -> QuerySet[PlantMet
         created_at__lte=as_of,
     )
     return site_epoch_facts_queryset().filter(
-        Q(effective_from__isnull=True) | Exists(adopted), recorded_at__lte=as_of
+        Q(effective_from__isnull=True) | Exists(adopted) | Q(pk=retained_id),
+        recorded_at__lte=as_of,
     )
 
 

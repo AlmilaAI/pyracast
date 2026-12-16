@@ -480,11 +480,11 @@ def selection_plant(region_id: int) -> Plant | None:
 
 
 def latest_inputs(
-    plant: Plant, now: datetime, *, automatic: bool = False
+    plant: Plant, now: datetime, *, automatic: bool = False, retained_id: int | None = None
 ) -> tuple[PlantMethodFacts, PlantCapacity] | None:
     capacity = latest_capacity(plant.pk, as_of=now)
     facts = (
-        automatic_retrospective_facts_queryset(now)
+        automatic_retrospective_facts_queryset(now, retained_id=retained_id)
         .filter(plant=plant)
         .order_by("-revision")
         .first()

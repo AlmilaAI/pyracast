@@ -201,7 +201,12 @@ def _key_held(unit: RetrospectiveUnit) -> bool:
 def _replacement(unit: RetrospectiveUnit, now: datetime) -> SlotAssessment | None:
     request = unit.request
     plant = request.plant
-    inputs = latest_inputs(plant, now, automatic=request.origin == RequestOrigin.AUTOMATIC)
+    inputs = latest_inputs(
+        plant,
+        now,
+        automatic=request.origin == RequestOrigin.AUTOMATIC,
+        retained_id=request.facts_id,
+    )
     if inputs is None:
         return None
     facts, capacity = inputs
@@ -385,6 +390,18 @@ def _finish_replacement(
         _done(unit, now, UnitOutcome.REPLACED)
 
 
+def _withdrawn_inputs(unit: RetrospectiveUnit, row: MethodIssue, now: datetime) -> bool:
+    if HostedRunWithdrawal.objects.filter(
+        run_id__in=row.inputs.get("weather_ids", ()), withdrawn_at__lte=now
+    ).exists():
+        return True
+    # Replacements validate their own historical or prospective facts under the swap lock.
+    return (
+        unit.replaces_issue_id is None
+        and not valid_site_facts_queryset(now).filter(pk=unit.request.facts_id).exists()
+    )
+
+
 def _finish(
     scope: UnitScope,
     lease: UnitLease,
@@ -406,13 +423,7 @@ def _finish(
             if (
                 result.reason is None
                 and result.rows
-                and (
-                    HostedRunWithdrawal.objects.filter(
-                        run_id__in=result.rows[0].inputs.get("weather_ids", ()),
-                        withdrawn_at__lte=now,
-                    ).exists()
-                    or not valid_site_facts_queryset(now).filter(pk=unit.request.facts_id).exists()
-                )
+                and _withdrawn_inputs(unit, result.rows[0], now)
             ):
                 _done(
                     unit,

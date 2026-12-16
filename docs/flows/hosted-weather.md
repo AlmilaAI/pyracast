@@ -26,7 +26,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
   Platform administrators can withdraw an observation after reviewing affected forecasts and mail.
   Issued forecasts, frozen mail and replay survive. Recheck dependent automatic altitudes before reuse.
-  A named gap allows one budgeted repair. Repeated withdrawn values and fixed leads stay gaps.
+  A named gap allows one budgeted repair. Other withdrawals preserve existing rechecks.
+  Repeated withdrawn values and fixed leads stay gaps.
 - Per-variable bit masks record finite values. For each named run and required local day, choose
   the newest available version covering every daylight hour with all three radiation components
   and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
