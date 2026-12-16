@@ -10,6 +10,7 @@ from django.db import close_old_connections, connections
 
 from pyracast.collection_window import nightly_window
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
+from pyracast.metering.jobs import claim_epias_job, expire_meter_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.regions.models import Region
@@ -297,3 +298,44 @@ def test_a_suspended_plant_is_not_repaired(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert enqueue_due_epias_jobs(now=NEXT_NIGHT) == []
     assert repairs(NEXT_NIGHT) == []
+
+
+def test_partial_snapshot_outside_rolling_window_remains_eligible_for_bounded_repair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connected(monkeypatch)
+    day = date(2026, 10, 20)
+    job = EpiasCollectionJob.objects.get(target_date=day)
+
+    def partial(plant: EpiasPlant, target: date) -> EpiasDay:
+        answer = day_data(plant, target)
+        return replace(answer, readings=answer.readings[:12])
+
+    assert not run_admitted_epias_job(job.pk, fetch=partial, now=NOW)
+    assert EpiasSnapshot.objects.filter(job=job, complete=False).exists()
+    fail([day])
+    enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    assert repairs(NEXT_NIGHT) == [day]
+
+
+def abandon_repair(day: date, at: datetime) -> None:
+    slot, deadline = window(at)
+    nightly = EpiasCollectionJob.objects.filter(scheduled_for=slot)
+    urgent = nightly.get(target_date=at.date() - timedelta(days=1))
+    assert run_admitted_epias_job(urgent.pk, fetch=day_data, now=at)
+    assert claim_epias_job(nightly.get(target_date=day).pk, at) is not None
+    expire_meter_jobs(deadline)
+
+
+def test_claimed_repair_abandoned_before_send_and_expired_at_09_spends_zero_repair_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connected(monkeypatch)
+    day = date(2026, 10, 20)
+    fail([day])
+    for offset in range(3):
+        enqueue_due_epias_jobs(now=night(offset))
+        assert day in repairs(night(offset))
+        abandon_repair(day, night(offset))
+    enqueue_due_epias_jobs(now=night(3))
+    assert day in repairs(night(3))

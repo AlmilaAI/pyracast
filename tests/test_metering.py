@@ -1,7 +1,7 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier, Event
@@ -39,8 +39,11 @@ from pyracast.metering.operations import (
 from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jobs
 from pyracast.metering.status import get_epias_status
 from pyracast.method_forecasts.background_admission import admit_production
+from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import declared_parameters
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired, trash_region
 from tests.support.domain import NOW
@@ -701,3 +704,71 @@ def test_a_live_job_lease_refuses_redelivery_even_if_the_market_permit_is_free(
     job.refresh_from_db()
     assert (job.status, job.attempts, job.lease_token) == ("running", 1, lease.token)
     assert not EpiasSnapshot.objects.exists()
+
+
+def test_public_nightly_schedule_uses_istanbul_clock_regardless_of_region_timezone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, _ = connected(monkeypatch)
+    Region.objects.filter(pk=system.region.pk).update(timezone="America/New_York")
+    midnight = NEXT_NIGHT - timedelta(hours=3)
+    assert enqueue_due_epias_jobs(now=midnight - timedelta(seconds=1)) == []
+    assert len(enqueue_due_epias_jobs(now=midnight)) == 7
+    assert enqueue_due_epias_jobs(now=midnight + timedelta(hours=9)) == []
+
+
+def test_reapproving_suspended_region_with_unchanged_configuration_reopens_metering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, link = connected(monkeypatch)
+    plant.refresh_from_db()
+    previous = plant.current_configuration_id
+    assert decide_review(system.admin, system.region.pk, "suspend", reason="Verify the meter")
+    link.supersede_open_jobs()
+    assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 0
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=True
+    )
+    plant.refresh_from_db()
+    assert plant.current_configuration_id == previous
+    assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs > 0
+
+
+def test_config_edit_and_reconnect_on_warm_feed_with_partial_periods_transmit_zero_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, link = connected(monkeypatch)
+    day = NOW.date() - timedelta(days=10)
+    calls: list[date] = []
+
+    def partial(meter: EpiasPlant, target: date) -> EpiasDay:
+        calls.append(target)
+        answer = day_data(meter, target)
+        return replace(answer, readings=answer.readings[:12])
+
+    jobs = EpiasCollectionJob.objects.filter(connection=link, target_date=day)
+    assert not run_admitted_epias_job(jobs.get().pk, fetch=partial, now=NOW)
+    assert calls == [day]
+    assert EpiasSnapshot.objects.filter(connection=link, target_date=day, complete=False).exists()
+    calls.clear()
+    plant.refresh_from_db()
+    parameters = declared_parameters(plant)
+    assert parameters is not None
+    at = NOW + timedelta(minutes=1)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    revised = revise_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        replace(parameters, production_start=parameters.production_start - timedelta(days=1)),
+    )
+    assert revised.current_configuration_id != plant.current_configuration_id
+    for job in jobs.filter(configuration_id=revised.current_configuration_id, status="pending"):
+        run_admitted_epias_job(job.pk, fetch=partial, now=at)
+    assert disconnect(revised, system.admin)
+    reconnected = connect(revised, system.admin)
+    assert reconnected.revision > link.revision
+    for job in jobs.filter(connection_revision=reconnected.revision, status="pending"):
+        run_admitted_epias_job(job.pk, fetch=partial, now=at)
+    assert calls == []

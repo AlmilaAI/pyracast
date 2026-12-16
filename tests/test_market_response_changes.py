@@ -56,6 +56,8 @@ from pyracast.plants.measurements import select_measurements, select_plant_meter
 from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
 from pyracast.plants.production import production_total
 from pyracast.platform_admin.health import summarize_health
+from pyracast.regions.models import Region
+from pyracast.trash import purge_expired
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import (
@@ -972,3 +974,24 @@ def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
     job.refresh_from_db()
     assert job.last_error == "epias_response_changed"
     assert not OfficialScheduleSnapshot.objects.exists()
+
+
+def test_market_response_change_alarm_survives_24h_reconnect_and_plant_purge_until_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed = failed_reread(monkeypatch)
+    at = NIGHT_2 + timedelta(days=1, seconds=1)
+    assert changed_alarm(at) == 1
+    administrator = failed.connection.connected_by
+    assert administrator is not None
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    disconnect(failed.plant, administrator)
+    connect(failed.plant, administrator)
+    assert changed_alarm(at) == 1
+    region = failed.plant.region
+    Region.objects.filter(pk=region.pk).update(deleted_at=at)
+    later = at + timedelta(days=31)
+    assert purge_expired(later)["regions"] == 1
+    assert {"market_response_changed", "open_market_incidents"} & delivery_health(
+        later, LAG
+    ).alarms.keys()

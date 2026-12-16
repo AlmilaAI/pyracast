@@ -826,3 +826,19 @@ def test_moving_the_start_later_supersedes_pending_and_delayed_jobs_at_save(
 
     assert set(jobs.values_list("pk", flat=True)) == old_job_ids
     assert set(jobs.values_list("status", flat=True)) == {EpiasJobStatus.SUPERSEDED}
+
+
+def test_oldest_settlement_month_clips_private_days_to_366_days_before_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, link = enabled_feed(monkeypatch, date(2025, 1, 1))
+    enqueue_connection(link, AFTERNOON, initial=True)
+    first, last = date(2025, 12, 1), date(2025, 12, 31)
+    job = EpiasCollectionJob.objects.get(
+        connection=link, source_kind=SETTLEMENT_INJECTION, target_date=first
+    )
+    assert job.period_end_day == last
+    assert run_admitted_epias_job(
+        job.pk, fetch=lambda *_: month_data(SETTLEMENT, first, last), now=AFTERNOON
+    )
+    assert_complete_settlement(job, date(2025, 12, 9), last)

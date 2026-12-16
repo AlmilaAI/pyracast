@@ -1022,3 +1022,22 @@ def test_background_publication_rechecks_the_selected_unit_and_the_current_windo
     assert cycle.messages("retrospective") == []
     unit.refresh_from_db()
     assert (unit.status, unit.attempts, unit.dispatched_at) == ("pending", 0, None)
+
+
+def test_background_production_turn_order_ignores_neighbor_live_issue_status(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    system, first = tracking_site(monkeypatch)
+    second = other_tracking_plant(system)
+    facts = enroll(system, first, monkeypatch, at=NOW - 2 * DAY)
+    held_issue(
+        facts,
+        day=NOW.date() + DAY,
+        slot=NOW.replace(hour=5, minute=40),
+        issued_at=NOW.replace(hour=5, minute=45),
+        origin=MethodIssueOrigin.LIVE,
+    )
+    earlier = production_job(meter(system, first), NOW, available_at=NOW - STEP)
+    production_job(meter(system, second), NOW)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, earlier.pk)]
