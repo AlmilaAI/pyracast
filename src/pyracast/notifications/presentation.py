@@ -6,7 +6,7 @@ from typing import Any, Literal, cast
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
 from pyracast.plants.display_units import DisplayUnits
-from pyracast.plants.report_identity import ReportIdentity
+from pyracast.plants.report_identity import MailIdentity
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class ReportDay:
 
 
 @dataclass(frozen=True)
-class ForecastReport(ReportIdentity):
+class ForecastReport(MailIdentity):
     timezone: str
     prepared_at: datetime
     days: tuple[ReportDay, ...]
@@ -205,6 +205,7 @@ def present_report(
         region_id=cast(int, context["region_id"]),
         open_losses=tuple(cast(list[str], context.get("open_losses", []))),
         plant_name=cast(str, context["plant_name"]),
+        show_plant_id=cast(bool, context["show_plant_id"]),
         timezone=cast(str, context["timezone"]),
         prepared_at=prepared_at,
         days=tuple(days),

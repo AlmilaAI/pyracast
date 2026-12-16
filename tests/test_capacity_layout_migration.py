@@ -853,12 +853,10 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         mail.outbox.clear()
         assert process_notification(delivery_ids[0], email_slot)
         assert len(mail.outbox) == 1
-        assert mail.outbox[0].subject == (
-            BASELINE_EMAIL_SUBJECT + f" · Tenant a (#{sys_a.tenant.pk}/#{sys_a.region.pk})"
-        )
+        assert mail.outbox[0].subject == BASELINE_EMAIL_SUBJECT + " · Tenant a"
         expected_body = (
-            f"Plant a (#{sys_a.region.pk}): generation forecast\n"
-            f"Workspace: Tenant a (#{sys_a.tenant.pk})\n\n"
+            "Plant a: generation forecast\n"
+            "Workspace: Tenant a\n\n"
             "Tomorrow (Fri 4 Dec 2026): 600.00 MWh\n"
             "Assumes: whole plant in service (130.48 MWp of panel capacity) since 1 Nov 2025\n"
             "Grid export limit: 100 MW · Meter point: Energy delivered to the grid · "

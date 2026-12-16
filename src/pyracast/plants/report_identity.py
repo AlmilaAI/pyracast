@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from django.utils.translation import gettext as _
 
+_SUBJECT_NAME_LIMIT = 28
 _UNSAFE = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
 )
@@ -47,12 +48,22 @@ class ReportIdentity:
         return named_with_id(self.workspace_name, self.tenant_id, fallback=_("Workspace"))
 
 
-def subject_parts(identity: ReportIdentity) -> tuple[str, str, str]:
-    return (
-        truncate_label(clean_label(identity.plant_name, fallback=_("Plant")), 28),
-        truncate_label(clean_label(identity.workspace_name, fallback=_("Workspace")), 28),
-        f"(#{identity.tenant_id}/#{identity.region_id})",
-    )
+def mail_plant_name(name: str, *, short: bool = False) -> str:
+    label = clean_label(name, fallback=_("Plant"))
+    return truncate_label(label, _SUBJECT_NAME_LIMIT) if short else label
+
+
+@dataclass(frozen=True)
+class MailIdentity(ReportIdentity):
+    show_plant_id: bool
+
+    def mail_plant(self, *, short: bool = False) -> str:
+        label = mail_plant_name(self.plant_name, short=short)
+        return f"{label} (#{self.region_id})" if self.show_plant_id else label
+
+    def mail_workspace(self, *, short: bool = False) -> str:
+        label = clean_label(self.workspace_name, fallback=_("Workspace"))
+        return truncate_label(label, _SUBJECT_NAME_LIMIT) if short else label
 
 
 def workbook_heading(identity: ReportIdentity, suffix: str = "") -> str:

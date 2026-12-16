@@ -43,20 +43,20 @@ msgid "%(plant)s will be deleted permanently"
 msgstr "%(plant)s kalıcı olarak silinecek"
 
 #, python-format
-msgid "%(plant)s: forecast for %(date)s is incomplete · %(workspace)s %(tag)s"
-msgstr "%(plant)s: %(date)s tahmini eksik · %(workspace)s %(tag)s"
+msgid "%(plant)s: forecast for %(date)s is incomplete · %(workspace)s"
+msgstr "%(plant)s: %(date)s tahmini eksik · %(workspace)s"
 
 #, python-format
-msgid "%(plant)s: forecast for %(date)s · %(workspace)s %(tag)s"
-msgstr "%(plant)s: %(date)s üretim tahmini · %(workspace)s %(tag)s"
+msgid "%(plant)s: forecast for %(date)s · %(workspace)s"
+msgstr "%(plant)s: %(date)s üretim tahmini · %(workspace)s"
 
 #, python-format
 msgid "%(plant)s: generation forecast"
 msgstr "%(plant)s: üretim tahmini"
 
 #, python-format
-msgid "%(plant)s: no forecast for %(date)s · %(workspace)s %(tag)s"
-msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s %(tag)s"
+msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
+msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s"
 
 #, python-format
 msgid "%(state)s since %(day)s"

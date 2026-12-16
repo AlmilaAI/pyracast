@@ -407,9 +407,8 @@ FOOTER = "Forecast email of Site in Tenant. The workspace's administrators manag
 
 def expected_text(system: System, shape: str) -> str:
     plant = f"https://testserver/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
-    site = f"Site (#{system.region.pk})"
-    title = site if shape == "notice" else f"{site}: generation forecast"
-    heading = [title, f"Workspace: Tenant (#{system.tenant.pk})", ""]
+    title = "Site" if shape == "notice" else "Site: generation forecast"
+    heading = [title, "Workspace: Tenant", ""]
     if shape == "file":
         history = (
             "Panel capacity: 92 MWp · Grid export limit: 100 MW · Meter point: "

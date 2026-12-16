@@ -64,6 +64,7 @@ def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
         tenant_id=3,
         region_id=9,
         workspace_name="Delta",
+        show_plant_id=False,
         plant_name="=unsafe\x01",
         timezone="Europe/Berlin",
         prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),

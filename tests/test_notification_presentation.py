@@ -81,6 +81,7 @@ def context(
     return {
         "tenant_id": 3,
         "workspace_name": "Delta",
+        "show_plant_id": False,
         "region_id": 9,
         "plant_id": 1,
         "plant_name": "Example solar plant",
@@ -256,7 +257,7 @@ def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
     assert f'<span style="{font}font-size:15px;font-weight:normal;">MWh</span>' in html
     assert body.index(words[0]) < body.index(words[1])
     assert html.count("<h1") == 1
-    assert ">Example solar plant (#9)</h1>" in html
+    assert ">Example solar plant</h1>" in html
 
 
 @pytest.mark.parametrize(
@@ -281,7 +282,7 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
     source = context(tomorrow)
     source["plant_name"] = "Example  solar\nplant"
     message = rendered(source, language)
-    subject += " · Delta (#3/#9)"
+    subject += " · Delta"
     assert message["subject"] == subject
     assert message["attachment_name"] == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16.xlsx"
     assert f'aria-label="{subject}"' in message["html"]
@@ -608,11 +609,12 @@ def test_each_report_names_its_workspace_and_preserves_the_days_assumptions() ->
                     )
                 )
             result = rendered(source, language, stale=kind == "stale")
-            assert result["subject"].endswith(" · =Delta (#3/#9)")
+            assert result["subject"].endswith(" · =Delta")
             assert result["subject"].startswith("=Ova" + "Ş" * 23 + "…: ")
             for part in ("body", "html"):
-                assert "=Delta (#3)" in result[part]
-                assert "Ş (#9)" in result[part]
+                assert "=Delta" in result[part]
+                assert "=Ova" + "Ş" * 40 in result[part]
+                assert "(#" not in result[part]
                 assert "\u202e" not in result[part]
             if kind == "absent":
                 assert "attachment_name" not in result

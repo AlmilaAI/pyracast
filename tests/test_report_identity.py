@@ -30,6 +30,8 @@ def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
         identity = ReportIdentity(key, workspace, key + 20, plant)
         assert export_stem(identity) == stem
         assert file_name(identity, day, "09:15") == f"{stem}-{day}-0915.xlsx"
+        if plant == "Ova🌞GES":
+            assert identity.plant_label == f"Ova🌞GES (#{key + 20})"
 
 
 def test_display_names_keep_word_boundaries_when_flattened() -> None:

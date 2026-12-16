@@ -908,6 +908,8 @@ test("both forecast downloads distinguish equal and unsafe names across language
                 );
                 if (ref.workspaceName === "=1+1")
                     expect(values).toContain(`'=1+1 (#${key})`);
+                if (ref.name === "Ova🌞GES")
+                    expect(values).toContain(`Ova🌞GES (#${ref.regionId})`);
             }
         }
     }

@@ -92,9 +92,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     assert "generation forecast" in message.body
     assert "Today (Tue 10 Nov 2026): Data is missing for some hours" in message.body
     assert "Tomorrow (Wed 11 Nov 2026): Data is missing for some hours" in message.body
-    assert message.subject.endswith(
-        f"forecast for Wed 11 Nov is incomplete · Tenant (#{system.tenant.pk}/#{system.region.pk})"
-    )
+    assert message.subject == "Site: forecast for Wed 11 Nov is incomplete · Tenant"
     sheet = attached_sheet(message)
     for day in (10, 11):
         row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, day))
@@ -245,9 +243,7 @@ def test_override_and_no_saved_forecast_are_explicit() -> None:
     assert delivery.status == "pending"
     assert candidates(delivery) == ["override@example.com"]
     assert process_notification(delivery.pk, SLOT)
-    assert mail.outbox[0].subject.endswith(
-        f": no forecast for Wed 11 Nov · Tenant (#{system.tenant.pk}/#{system.region.pk})"
-    )
+    assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
     assert not mail.outbox[0].attachments
     saved(system)
     assert enqueue_due(SLOT) == ids

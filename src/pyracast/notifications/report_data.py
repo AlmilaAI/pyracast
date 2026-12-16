@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
+from django.utils import translation
+
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import open_partial_effects_known_at
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
@@ -20,6 +22,7 @@ from pyracast.plants.issued_forecasts import Issued
 from pyracast.plants.models import Plant
 from pyracast.plants.numerics import PowerInterval
 from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.report_identity import mail_plant_name
 from pyracast.solar import Daylight
 
 
@@ -41,6 +44,7 @@ class ReportContext(TypedDict):
     region_id: int
     plant_id: int | None
     plant_name: str
+    show_plant_id: bool
     timezone: str
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
@@ -119,6 +123,19 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
     return row
 
 
+def needs_plant_id(delivery: NotificationDelivery, name: str) -> bool:
+    region = delivery.schedule.region
+    others = (
+        Plant.objects.active()
+        .filter(region__tenant_id=region.tenant_id)
+        .exclude(region_id=region.pk)
+        .values_list("name", flat=True)
+    )
+    with translation.override(delivery.language):
+        label = mail_plant_name(name, short=True).casefold()
+        return any(mail_plant_name(other, short=True).casefold() == label for other in others)
+
+
 def report_context(
     delivery: NotificationDelivery,
     days: Mapping[date, Issued],
@@ -141,13 +158,15 @@ def report_context(
         except DamagedStoredDataError as damage:
             log_fault("plant", plant.pk, tomorrow, "open_losses", damage)
     region = plant.region if plant else delivery.schedule.region
+    name = plant.name if plant is not None else region.name
     context = ReportContext(
         tenant_id=region.tenant_id,
         workspace_name=region.tenant.name,
         region_id=region.pk,
         open_losses=losses,
         plant_id=plant.pk if plant is not None else None,
-        plant_name=plant.name if plant is not None else delivery.schedule.region.name,
+        plant_name=name,
+        show_plant_id=needs_plant_id(delivery, name),
         timezone=timezone,
         display_units=units.as_dict(),
         days=[_issued_day(day, days.get(day), known_at) for day in (today, tomorrow)],

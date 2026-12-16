@@ -86,9 +86,7 @@ def test_missing_saved_data_is_reported_in_the_pinned_language_without_inventing
     assert process_notification(delivery_id, SLOT)
     (message,) = mail.outbox
     assert isinstance(message, EmailMultiAlternatives)
-    assert message.subject.endswith(
-        f"{subject} · Tenant (#{_system.tenant.pk}/#{_system.region.pk})"
-    )
+    assert message.subject == f"Site: {subject} · Tenant"
     assert missing in message.body
     assert missing in str(message.alternatives[0][0])
     assert "kWh/m²" not in message.body

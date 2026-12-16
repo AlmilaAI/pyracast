@@ -29,7 +29,7 @@ from pyracast.notifications.presentation import (
 from pyracast.notifications.report_notes import NBSP, day_notes
 from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import DisplayUnits
-from pyracast.plants.report_identity import ReportIdentity, subject_parts
+from pyracast.plants.report_identity import MailIdentity
 
 
 @dataclass(frozen=True)
@@ -45,19 +45,21 @@ def text_heading(plant: str) -> str:
     return _("%(plant)s: generation forecast") % {"plant": plant}
 
 
-def _subject_values(identity: ReportIdentity, day: date) -> dict[str, str]:
-    plant, workspace, tag = subject_parts(identity)
-    return {"plant": plant, "workspace": workspace, "tag": tag, "date": subject_day(day)}
+def _subject_values(identity: MailIdentity, day: date) -> dict[str, str]:
+    return {
+        "plant": identity.mail_plant(short=True),
+        "workspace": identity.mail_workspace(short=True),
+        "date": subject_day(day),
+    }
 
 
-def workspace_line(identity: ReportIdentity) -> str:
-    return _("Workspace: %(workspace)s") % {"workspace": identity.workspace_label}
+def workspace_line(identity: MailIdentity) -> str:
+    return _("Workspace: %(workspace)s") % {"workspace": identity.mail_workspace()}
 
 
-def no_forecast_subject(plant: ReportIdentity, day: date, edition: str | None) -> str:
+def no_forecast_subject(plant: MailIdentity, day: date, edition: str | None) -> str:
     return with_edition(
-        _("%(plant)s: no forecast for %(date)s · %(workspace)s %(tag)s")
-        % _subject_values(plant, day),
+        _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day),
         edition,
     )
 
@@ -74,9 +76,9 @@ def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
         return no_forecast_subject(report, tomorrow.day, edition)
     values = _subject_values(report, tomorrow.day)
     if shown.gap == "incomplete":
-        subject = _("%(plant)s: forecast for %(date)s is incomplete · %(workspace)s %(tag)s")
+        subject = _("%(plant)s: forecast for %(date)s is incomplete · %(workspace)s")
     else:
-        subject = _("%(plant)s: forecast for %(date)s · %(workspace)s %(tag)s")
+        subject = _("%(plant)s: forecast for %(date)s · %(workspace)s")
     return with_edition(subject % values, edition)
 
 
@@ -155,15 +157,16 @@ def _data_line(slot_at: datetime | None, timezone: str) -> str:
 
 
 def render_no_forecast(
-    plant: ReportIdentity, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
+    plant: MailIdentity, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
 ) -> dict[str, str]:
+    label = plant.mail_plant()
     context = {
         **_loss_prompt(open_losses, mail),
         "subject": no_forecast_subject(plant, tomorrow, mail.edition),
-        "heading": text_heading(plant.plant_label),
+        "heading": text_heading(label),
         "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
-        "plant": plant.plant_label,
+        "plant": label,
         "no_data": no_forecast_sentence(tomorrow),
         "due_line": mail.due_line,
         "action_label": _("Open plant in Pyracast"),
@@ -198,13 +201,14 @@ def render_forecast(
         }
         for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))
     ]
+    label = report.mail_plant()
     template_context = {
         **_loss_prompt(report.open_losses, mail),
         "subject": subject,
-        "heading": text_heading(report.plant_label),
+        "heading": text_heading(label),
         "workspace": workspace_line(report),
         "kind": _("Generation forecast"),
-        "plant": report.plant_label,
+        "plant": label,
         "days": days,
         "unit": report.unit,
         "stale": _("Newer forecast data was not available.") if report.stale else "",

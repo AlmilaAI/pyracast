@@ -116,6 +116,7 @@ def _live_context(*, with_outage: bool) -> dict[str, object]:
         "tenant_id": 1,
         "region_id": 1,
         "workspace_name": "Delta",
+        "show_plant_id": False,
         "plant_name": "Karapinar 100 MW",
         "timezone": "Europe/Istanbul",
         "days": [
@@ -223,10 +224,14 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
     from tests.support.notification_report_data import report_delivery
 
     system, plant, delivery = report_delivery(monkeypatch)
-    for language in ("en", "tr"):
+    for language, workspace in (("en", "Workspace"), ("tr", "Çal\u0131şma alan\u0131")):
         with translation.override(language):
             subject, body = unavailable_text(delivery)
-            assert f"(#{system.tenant.pk}/#{system.region.pk})" in subject
-            assert f"{system.tenant.name} (#{system.tenant.pk})" in body
-            assert f"{plant.name} (#{system.region.pk})" in body
-            assert body.endswith(reminder_footer(delivery))
+            assert subject.startswith(f"{plant.name}: ")
+            assert subject.endswith(f" · {system.tenant.name}")
+            assert "(#" not in subject + body
+            assert body.splitlines()[:2] == [
+                plant.name,
+                f"{workspace}: {system.tenant.name}",
+            ]
+            assert body.endswith(reminder_footer(delivery, plant.name))
