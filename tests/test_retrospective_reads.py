@@ -22,6 +22,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 EARLY = time(8, 50)
 LATE = time(9, 50)
 ENVELOPE = {
+    "tenant_id",
+    "workspace_name",
+    "region_id",
+    "plant_name",
+    "forecast_basis",
     "assumed_state",
     "forecast_reasons",
     "plant_id",
@@ -39,6 +44,8 @@ ENVELOPE = {
     "retrospective",
 }
 FIGURE = {
+    "forecast_basis",
+    "assumed_state",
     "start",
     "end",
     "resolution_minutes",
@@ -74,6 +81,9 @@ INTERVAL = {
     "complete",
 }
 PRIVATE = {
+    "inputs",
+    "diagnostics",
+    "test_internal",
     "slot_at",
     "issued_at",
     "limit_mw",
@@ -109,6 +119,7 @@ def stored_days(series_reads: SeriesReads) -> dict[int, MethodIssue]:
 
 
 def assert_missing_issued_forecast(body: dict[str, Any]) -> None:
+    assert body["forecast_basis"] is None
     assert body["freshness"] == "missing"
     assert body["unavailable_reason"] == "forecast_unavailable"
     assert datetime.fromisoformat(body["as_of"]) == NOW
@@ -143,13 +154,20 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
     for (plant, offset), body in zip(requests, admin, strict=True):
         value = body["retrospective"]
         assert set(body) == ENVELOPE
+        assert body["tenant_id"] == plant.system.tenant.pk
+        assert body["workspace_name"] == plant.system.tenant.name
+        assert body["region_id"] == plant.plant.region_id
+        assert body["plant_name"] == plant.plant.name
         assert body["assumed_state"] is None
         assert body["forecast_reasons"] == []
         if plant is sibling or -6 <= offset <= -3:
             assert_missing_issued_forecast(body)
             assert set(value) == FIGURE
             assert value["resolution_minutes"] == resolution
+            assert value["assumed_state"] is None
+            assert value["forecast_basis"]["simulated"] is True
         elif offset in (-2, 0, 1):
+            assert body["forecast_basis"]["simulated"] is False
             assert body["result"] is not None
             assert body["issue"] is not None
             assert value is None
@@ -203,6 +221,17 @@ def test_the_estimate_exposes_only_its_public_figures(
     issue = stored_days[-4]
     value = series_reads.forecast(-4)["retrospective"]
     assert set(value) == FIGURE
+    assert value["forecast_basis"].pop("limit_mw") == 76
+    assert value["forecast_basis"] == {
+        "panel_capacity_mwp": 92,
+        "limit_kind": "export_limit",
+        "measurement_basis": "net_export",
+        "history_from": "2025-11-01",
+        "history_through": "2026-11-03",
+        "meter_days": None,
+        "simulated": True,
+        "configuration_assumed": None,
+    }
     assert set(value["daylight"]) == DAYLIGHT
     assert all(set(window) == {"start", "end"} for window in value["daylight"]["windows"])
     assert all(set(interval) == INTERVAL for interval in value["intervals"])
@@ -323,7 +352,8 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
         if offset == -4 and not query:
             columns = issue_queries[-1].partition(' FROM "plants_methodissue"')[0]
             assert '"payloads"' in columns
+            assert '"inputs"' in columns
+            assert '"diagnostics"' in columns
             assert all(
-                f'"{name}"' not in columns
-                for name in ("steps", "inputs", "diagnostics", "outage_scenarios")
+                f'"{name}"' not in columns for name in ("steps", "stages", "outage_scenarios")
             )

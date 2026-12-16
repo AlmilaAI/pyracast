@@ -375,6 +375,7 @@ def retrospective_days(
     issues = (
         _with_capacity(_retrospective_issues(plant_id, first, last, today))
         .select_related("configuration")
+        .defer("steps", "stages", "outage_scenarios")
         .distinct("target_date")
     )
     return {issue.target_date: issue for issue in issues}

@@ -382,14 +382,13 @@ def _basis_rows(
         for label, slot, basis in choices:
             if not basis or not slot:
                 continue
-            limit = basis["limit_mw"]
             yield (
                 day["date"],
                 label,
                 _moment_cell(slot.astimezone(zone)),
                 _forecast_type(basis),
-                basis["panel_capacity_mwp"] * units.scale,
-                limit * units.scale if limit is not None else None,
+                units.scale_mwh(basis["panel_capacity_mwp"]),
+                units.scale_mwh(basis["limit_mw"]),
                 limit_label(basis["limit_kind"]) if basis["limit_kind"] else None,
                 str(MeasurementBasis(basis["measurement_basis"]).label),
                 date.fromisoformat(basis["history_from"]) if basis["history_from"] else None,

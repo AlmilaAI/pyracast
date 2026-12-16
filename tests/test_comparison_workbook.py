@@ -22,6 +22,7 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedules import production_plant_code
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.display_units import display_units_for
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
@@ -44,6 +45,46 @@ MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
     return list(sheet.values)
+
+
+def test_unlicensed_basis_keeps_fractional_kw_in_numeric_cells() -> None:
+    day = NOW.date()
+    content = comparison_workbook(
+        {
+            "tenant_id": 1,
+            "workspace_name": "Delta",
+            "region_id": 11,
+            "plant_name": "Hill",
+            "timezone": "UTC",
+            "start_date": day,
+            "end_date": day,
+            "display_units": display_units_for(0.5086, "unlicensed"),
+            "days": [
+                {
+                    "date": day,
+                    "forecast_id": 1,
+                    "forecast_slot_at": NOW,
+                    "forecast_basis": {
+                        "panel_capacity_mwp": 0.5086,
+                        "limit_mw": 0.5005,
+                        "limit_kind": "export_limit",
+                        "measurement_basis": "net_export",
+                        "history_from": None,
+                        "history_through": None,
+                        "meter_days": None,
+                        "simulated": False,
+                    },
+                    "measured_energy_mwh": None,
+                    "predicted_energy_mwh": 0.25,
+                    "error_mwh": None,
+                    "hours": [ComparedHour(NOW, NOW + HOUR, None, 0.25, False)],
+                }
+            ],
+        }
+    )
+    basis = _rows(load_workbook(BytesIO(content)).worksheets[-1])
+    assert basis[6][4:6] == ("Panel capacity (kWp)", "Power limit (kW)")
+    assert basis[7][4:6] == (508.6, 500.5)
 
 
 @pytest.mark.django_db(transaction=True)

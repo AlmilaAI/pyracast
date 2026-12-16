@@ -43,7 +43,8 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   is available.
 - The subject, message, fallback and spreadsheet identify the plant and workspace by name and number.
   Each day describes the assumed state before any full outage and the capacity, limit, meter point
-  and history recorded for that issue. Shared spreadsheet notes appear once. Each kind of open
+  and history recorded for that issue. The spreadsheet combines identical notes. Different history
+  dates keep each day's note separate. Each kind of open
   partial loss known at composition gets one return reminder, even without a forecast. Recipients
   outside the workspace see no record details. One Outages link requires ordinary sign-in and access.
   Damaged evidence logs a fault and omits the affected text. The context freezes in
