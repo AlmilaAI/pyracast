@@ -30,10 +30,10 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput, SchedulePublication
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, plant_today, seed_binding
 from tests.support.sites import submit_site
 

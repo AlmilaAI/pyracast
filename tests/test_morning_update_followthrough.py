@@ -979,7 +979,6 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
     from dramatiq import Message
     from dramatiq.brokers.stub import StubBroker
 
-    from pyracast.hosted_weather.models import WeatherHistoryLoad, WeatherHistoryStatus
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.orchestration.dispatcher import phases
     from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
@@ -1062,31 +1061,22 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
     client, admin = verified_admin()
     UserLanguagePreference.objects.create(user=admin, language="en")
 
-    # (1a) Open WeatherHistoryLoad -> warming up, no tomorrow_missing alarm.
-    load = WeatherHistoryLoad.objects.create(
-        plant=plant,
-        region_revision=system.region.revision,
-        latitude=system.region.latitude,
-        longitude=system.region.longitude,
-        mode="paid",
-        first_day=HISTORY_FROM,
-        until=DUE,
-        planned=100,
-        calls=10,
-        status=WeatherHistoryStatus.QUEUED,
-        created_at=REFERENCE - timedelta(days=2),
-    )
+    # (1a) Open WeatherFeed -> warming up, no tomorrow_missing alarm.
+    from tests.support.weather_loads import weather_feed
+
+    load = weather_feed(plant, calls=10)
     assert list(regions_missing_tomorrow(DUE)) == []
     report = delivery_health(DUE)
     assert report.counts["tomorrow_missing"] == 0
     assert report.counts["plants_not_forecast_yet"] == 1
     assert report.healthy is True
     html = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"}).content.decode()
-    assert "Downloading weather history." in html
+    assert "No production data yet." in html
+    assert "Downloading weather history." not in html
 
     # (1b) Load finished; live rows are still short_meter_history / short_analog_history.
-    load.status = WeatherHistoryStatus.FINISHED
-    load.save(update_fields=("status",))
+    load.entry_complete_at = load.recent_entry_complete_at = DUE
+    load.save(update_fields=("entry_complete_at", "recent_entry_complete_at"))
     create_issue(
         facts,
         version=series,

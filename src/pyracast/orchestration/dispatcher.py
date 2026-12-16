@@ -47,7 +47,7 @@ from pyracast.orchestration.kinds import (
     REMINDER,
     RETROSPECTIVE_UNIT,
     REVALIDATION,
-    WEATHER_HISTORY,
+    WEATHER_FEED,
     register_actors,
 )
 from pyracast.orchestration.onboarding import reconcile_production
@@ -214,7 +214,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                     dispatch_background,
                     {
                         BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
-                        BackgroundKind.WEATHER: actors[WEATHER_HISTORY.actor],
+                        BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
                         BackgroundKind.PRODUCTION: actors[METERING.actor],
                         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
                     },

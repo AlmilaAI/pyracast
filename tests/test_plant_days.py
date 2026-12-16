@@ -53,7 +53,18 @@ pytestmark = pytest.mark.django_db(transaction=True)
 TODAY = date(2026, 11, 9)
 FAULTS = "pyracast.forecasts.faults"
 MISSING = object()
-ANSWER = {"plant_id", "name", "today", "timezone", "display_units", "forecast", "production"}
+ANSWER = {
+    "tenant_id",
+    "workspace_name",
+    "region_id",
+    "plant_id",
+    "name",
+    "today",
+    "timezone",
+    "display_units",
+    "forecast",
+    "production",
+}
 DISPLAY_UNITS = {
     "regime",
     "energy",
@@ -66,7 +77,20 @@ DISPLAY_UNITS = {
     "hourly_step",
     "hourly_decimals",
 }
+FORECAST_BASIS = {
+    "panel_capacity_mwp",
+    "limit_mw",
+    "limit_kind",
+    "measurement_basis",
+    "history_from",
+    "history_through",
+    "meter_days",
+    "configuration_assumed",
+    "simulated",
+}
 FORECAST_DAY = {
+    "forecast_basis",
+    "assumed_state",
     "date",
     "timezone",
     "daylight_windows",
@@ -163,6 +187,8 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "stale_reason": read["stale_reason"],
         "unavailable_reason": read["unavailable_reason"],
         "issue": issue,
+        "assumed_state": read["assumed_state"],
+        "forecast_basis": read["forecast_basis"],
         "rule": read["selection"]["rule"] if issue is not None else None,
         "total_mwh": total,
         "partial": partial,
@@ -280,6 +306,9 @@ def test_the_window_is_counted_in_plant_days_across_midnight(
     monkeypatch.setattr(timezone, "now", lambda: now)
     body = days_of(system, plant)
     assert set(body) == ANSWER
+    assert body["tenant_id"] == system.tenant.pk
+    assert body["workspace_name"] == system.tenant.name
+    assert body["region_id"] == system.region.pk
     assert body["plant_id"] == plant.pk
     assert body["name"] == "Plant"
     assert body["today"] == today.isoformat()
@@ -370,7 +399,8 @@ def test_a_daylight_saving_day_has_one_row_per_local_hour(
     client = client_for(system.member)
     read = forecast_read(client, system, plant, day)
     assert same_instants(forecast) == same_instants(reduced_forecast(read))
-    assert production_with_instants(production) == native_production_day(client, system, plant, day)
+    native = native_production_day(client, system, plant, day)
+    assert production_with_instants(production) == native
 
 
 def each_forecast_day_is_its_read(
@@ -394,7 +424,8 @@ def test_a_partial_forecast_without_daylight_coverage_has_no_saved_total(
     day = by_date(series_reads.read("days")["forecast"])[local_day(1)]
     assert day["total_mwh"] is None
     assert day["partial"] is True
-    assert same_instants(day) == same_instants(reduced_forecast(series_reads.forecast(1)))
+    forecast = series_reads.forecast(1)
+    assert same_instants(day) == same_instants(reduced_forecast(forecast))
 
 
 def test_each_forecast_day_is_the_reduced_automatic_forecast_read(
@@ -479,6 +510,8 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
         "issue": None,
+        "assumed_state": None,
+        "forecast_basis": None,
         "rule": None,
         "total_mwh": None,
         "partial": False,
@@ -490,9 +523,8 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
     for day in (empty_past, empty_future):
         assert day["rows"] == []
         assert day["total_mwh"] is None
-        assert day == same_instants(
-            reduced_forecast(forecast_read(client, system, plant, date.fromisoformat(day["date"])))
-        )
+        forecast = forecast_read(client, system, plant, date.fromisoformat(day["date"]))
+        assert day == same_instants(reduced_forecast(forecast))
 
 
 @pytest.mark.parametrize(("windows", "shown"), [(None, None), ([], [])], ids=["absent", "empty"])
@@ -531,7 +563,8 @@ def test_a_day_with_damaged_daylight_windows_is_refused(
     series_reads: SeriesReads, damage: str, fault: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     issue = series_reads.issue(0)
-    assert by_date(series_reads.read("days")["forecast"])[TODAY]["daylight_windows"]
+    before = series_reads.read("days")
+    assert by_date(before["forecast"])[TODAY]["daylight_windows"]
     assert issue.payloads is not None
     [window, *_] = issue.payloads["60"]["daylight"]["windows"]
     match damage:
@@ -605,7 +638,8 @@ def defect_logged(caplog: pytest.LogCaptureFixture, key: str) -> None:
     error = logged.exc_info[1]
     assert isinstance(error, KeyError)
     assert error.args == (key,)
-    assert "Traceback" in logging.Formatter().format(logged)
+    formatted = logging.Formatter().format(logged)
+    assert "Traceback" in formatted
 
 
 STORED_TEXT = "09.11.2026 09:15"
@@ -624,9 +658,8 @@ def test_a_meter_value_beyond_a_float_is_a_missing_hour_of_its_day(
     stored_again(snapshot, readings=readings)
     after = days_of(system, plant)
     damaged = by_date(after["production"])[PROVISIONAL_DAY]
-    assert production_with_instants(damaged) == native_production_day(
-        client_for(system.member), system, plant, PROVISIONAL_DAY
-    )
+    native = native_production_day(client_for(system.member), system, plant, PROVISIONAL_DAY)
+    assert production_with_instants(damaged) == native
     untouched = by_date(before["production"])[PROVISIONAL_DAY]
     assert damaged["complete"] is False
     assert damaged["rows"][5]["mwh"] is None
@@ -688,9 +721,8 @@ def test_an_outage_revision_without_a_start_refuses_only_the_days_it_can_reach(
     assert reached.status_code == 400, reached.content
     assert reached.json()["code"] == "calculation_out_of_range"
     later = TODAY - timedelta(days=1)
-    assert native_production_day(client, system, plant, later) == production_with_instants(
-        by_date(after["production"])[later]
-    )
+    native = native_production_day(client, system, plant, later)
+    assert native == production_with_instants(by_date(after["production"])[later])
 
 
 def test_a_refused_production_day_carries_the_timezone_of_the_answered_days(
@@ -812,9 +844,8 @@ def each_production_day_is_its_native_read(
     client: Client, system: System, plant: Plant, body: dict[str, Any]
 ) -> None:
     for day in body["production"]:
-        assert production_with_instants(day) == native_production_day(
-            client, system, plant, date.fromisoformat(day["date"])
-        )
+        native = native_production_day(client, system, plant, date.fromisoformat(day["date"]))
+        assert production_with_instants(day) == native
 
 
 def test_a_26_hour_day_answers_all_52_half_hourly_rows_of_its_native_read(
@@ -834,9 +865,8 @@ def test_a_26_hour_day_answers_all_52_half_hourly_rows_of_its_native_read(
     assert len(production["rows"]) == 52
     assert {row["mwh"] for row in production["rows"]} == {5}
     assert production["complete"] is True
-    assert production_with_instants(production) == native_production_day(
-        client_for(system.member), system, plant, day
-    )
+    native = native_production_day(client_for(system.member), system, plant, day)
+    assert production_with_instants(production) == native
 
 
 def test_production_days_are_the_reduced_native_production_read(
@@ -908,15 +938,23 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
     assert admin.status_code == viewer.status_code == 200
     assert admin.json() == viewer.json()
     body = admin.json()
-    assert keys(
-        body
-    ) == ANSWER | DISPLAY_UNITS | FORECAST_DAY | FORECAST_ROW | PRODUCTION_DAY | PRODUCTION_ROW | {
-        "slot_at",
-        "issued_at",
-        "status",
-        "starts_at",
-        "ends_at",
-    }
+    assert (
+        keys(body)
+        == ANSWER
+        | FORECAST_BASIS
+        | DISPLAY_UNITS
+        | FORECAST_DAY
+        | FORECAST_ROW
+        | PRODUCTION_DAY
+        | PRODUCTION_ROW
+        | {
+            "slot_at",
+            "issued_at",
+            "status",
+            "starts_at",
+            "ends_at",
+        }
+    )
     assert all(len(day["rows"]) <= 52 for day in body["forecast"] + body["production"])
 
 
@@ -956,7 +994,8 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         Values(10, 10),
     )
     member = client_for(system.member)
-    assert member.get(plant_path(system, plant)).status_code == 200
+    allowed = member.get(plant_path(system, plant))
+    assert allowed.status_code == 200
     for path in (
         plant_path(system, sibling),
         plant_path(system, foreign),
@@ -982,8 +1021,10 @@ def test_a_session_whose_membership_or_account_ended_reads_no_days(
     system, plant = make_plant(monkeypatch)
     viewer = viewer_of(system)
     former_member, suspended = client_for(viewer), client_for(system.member)
-    assert former_member.get(plant_path(system, plant)).status_code == 200
-    assert suspended.get(plant_path(system, plant)).status_code == 200
+    before_removal = former_member.get(plant_path(system, plant))
+    assert before_removal.status_code == 200
+    before_suspension = suspended.get(plant_path(system, plant))
+    assert before_suspension.status_code == 200
     Membership.objects.filter(user=viewer).delete()
     User.objects.filter(pk=system.member.pk).update(is_active=False)
     ended = former_member.get(plant_path(system, plant))
@@ -1009,9 +1050,11 @@ def test_the_days_read_has_a_budget_of_its_own(monkeypatch: pytest.MonkeyPatch) 
     client = client_for(system.member)
     forecast = {"date": TODAY.isoformat()}
     with one_a_minute("days"):
-        assert client.get(plant_path(system, plant)).status_code == 200
+        first = client.get(plant_path(system, plant))
+        assert first.status_code == 200
         refused = client.get(plant_path(system, plant))
-        assert client.get(plant_path(system, plant, "forecast"), forecast).status_code == 200
+        forecast_response = client.get(plant_path(system, plant, "forecast"), forecast)
+        assert forecast_response.status_code == 200
     assert refused.status_code == 429
     assert refused.json()["code"] == "throttled"
     assert 0 < int(refused["Retry-After"]) <= 60
@@ -1024,22 +1067,27 @@ def test_an_exhausted_forecast_budget_leaves_the_days_read_answering(
     client = client_for(system.member)
     forecast = {"date": TODAY.isoformat()}
     with one_a_minute("forecast"):
-        assert client.get(plant_path(system, plant, "forecast"), forecast).status_code == 200
-        assert client.get(plant_path(system, plant, "forecast"), forecast).status_code == 429
-        assert client.get(plant_path(system, plant)).status_code == 200
-        assert client.get(plant_path(system, plant)).status_code == 200
+        first = client.get(plant_path(system, plant, "forecast"), forecast)
+        assert first.status_code == 200
+        throttled = client.get(plant_path(system, plant, "forecast"), forecast)
+        assert throttled.status_code == 429
+        days = client.get(plant_path(system, plant))
+        assert days.status_code == 200
+        repeated = client.get(plant_path(system, plant))
+        assert repeated.status_code == 200
 
 
 def held_read(monkeypatch: pytest.MonkeyPatch, outcome: Exception | None) -> tuple[Event, Event]:
     entered, release = Event(), Event()
 
-    def held(*scope: Any) -> object:
+    def held(*scope: Any, **explanations: Any) -> object:
         if not entered.is_set():
             entered.set()
-            assert release.wait(30)
+            released = release.wait(30)
+            assert released
             if outcome is not None:
                 raise outcome
-        return plant_days(*scope)
+        return plant_days(*scope, **explanations)
 
     monkeypatch.setattr("pyracast.plants.api.plant_days", held)
     return entered, release
@@ -1075,18 +1123,21 @@ def test_one_days_read_at_a_time_and_the_next_after_it_ended_or_failed(
     with ThreadPoolExecutor(max_workers=1) as executor:
         first = executor.submit(status_of, system.member, path)
         try:
-            assert entered.wait(30)
+            started = entered.wait(30)
+            assert started
             caplog.clear()
             meanwhile = viewer.get(path)
             events = [record for record in caplog.records if record.name == "pyracast.security"]
         finally:
             release.set()
-        assert first.result(timeout=60) == first_status
+        status = first.result(timeout=60)
+        assert status == first_status
     assert meanwhile.status_code == 429
     assert meanwhile.json()["code"] == "throttled"
     assert meanwhile["Retry-After"] == "5"
     assert events == []
-    assert viewer.get(path).status_code == 200
+    after = viewer.get(path)
+    assert after.status_code == 200
 
 
 def status_in(client: Client, path: str) -> int:
@@ -1108,15 +1159,18 @@ def test_a_second_read_of_the_same_session_waits_for_it_and_is_refused_as_busy(
     with ThreadPoolExecutor(max_workers=1) as executor:
         first = executor.submit(status_in, first_tab, path)
         try:
-            assert entered.wait(30)
+            started = entered.wait(30)
+            assert started
             meanwhile = second_tab.get(path)
         finally:
             release.set()
-        assert first.result(timeout=60) == 200
+        status = first.result(timeout=60)
+        assert status == 200
     assert meanwhile.status_code == 429
     assert meanwhile.json()["code"] == "session_busy"
     assert meanwhile["Retry-After"] == "1"
-    assert second_tab.get(path).status_code == 200
+    after = second_tab.get(path)
+    assert after.status_code == 200
 
 
 def test_the_days_scope_admits_120_reads_an_hour() -> None:
@@ -1141,7 +1195,8 @@ def test_the_queries_do_not_grow_with_production_days_resolution_or_history(
     for offset in offsets:
         read.issue(offset)
     add_method_history(read, offsets, range(1))
-    assert all(day["issue"] is not None for day in read.read("days")["forecast"])
+    response = read.read("days")
+    assert all(day["issue"] is not None for day in response["forecast"])
     counts: dict[str, int] = {}
     for days, minutes in ((1, 60), (30, 60), (30, 30)):
         ProductionObservation.objects.all().delete()
@@ -1224,4 +1279,5 @@ def test_the_days_read_takes_at_most_25_single_day_forecast_reads(
     assert {day for day, forecast in forecasts.items() if forecast["issue"] is not None} == set(
         issues
     )
-    assert forecast_read(client, system, plant, TODAY)["issue"] is not None
+    today_forecast = forecast_read(client, system, plant, TODAY)
+    assert today_forecast["issue"] is not None

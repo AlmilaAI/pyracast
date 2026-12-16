@@ -1,4 +1,3 @@
-import re
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import cast
@@ -8,8 +7,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 from openpyxl.compat import safe_string
 
-_TURKISH = str.maketrans("ıİşŞğĞüÜöÖçÇ", "iIsSgGuUoOcC")
-_SEPARATORS = re.compile(r"[^A-Za-z0-9]+")
+from pyracast.plants.report_identity import ReportIdentity, export_stem
 
 
 def day_text(day: date) -> str:
@@ -65,8 +63,6 @@ def with_edition(subject: str, edition: str | None) -> str:
     return _("%(subject)s (%(clock)s edition)") % {"subject": subject, "clock": edition}
 
 
-def file_name(plant: str, day: date, edition: str | None) -> str:
-    slug = _SEPARATORS.sub("-", plant.translate(_TURKISH)).lower().strip("-")
-    slug = slug[:40].strip("-") or "plant"
+def file_name(plant: ReportIdentity, day: date, edition: str | None) -> str:
     clock = f"-{edition.replace(':', '')}" if edition else ""
-    return f"pyracast-{slug}-{day.isoformat()}{clock}.xlsx"
+    return f"{export_stem(plant)}-{day.isoformat()}{clock}.xlsx"

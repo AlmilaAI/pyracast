@@ -24,7 +24,7 @@ from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.method_forecasts.weather_history_delivery import deliver_weather_history
+from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.plants.publication import PUBLICATION
@@ -78,7 +78,7 @@ PRODUCTION_IMPORT = JobKind(
         mark_served=mark_background_served,
     ),
 )
-WEATHER_HISTORY = JobKind("load_weather_history", "retrospective", deliver_weather_history)
+WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed)
 OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection)
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
 MARKET_KINDS = (
@@ -97,7 +97,7 @@ KINDS = (
     REVALIDATION,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
-    WEATHER_HISTORY,
+    WEATHER_FEED,
     PRODUCTION_IMPORT,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,

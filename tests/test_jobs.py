@@ -27,8 +27,9 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.quota import QuotaExceededError, reserve_request
 from pyracast.forecasts.scheduler import enqueue_due
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.regions.models import AuditEvent, Region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.jobs import calculate, collect, publish
 from tests.support.providers import replace_key

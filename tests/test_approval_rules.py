@@ -13,7 +13,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.plants import approval
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Values, capacity_rows, current_capacity
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
@@ -23,6 +23,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.operations import configure_binding, request_location_change
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
 from tests.support.plant_operations import make_plant
 

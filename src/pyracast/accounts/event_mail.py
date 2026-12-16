@@ -1,4 +1,3 @@
-from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from allauth.account.models import EmailAddress
@@ -7,7 +6,7 @@ from django.contrib.auth.models import User
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.accounts.language import user_language
-from pyracast.accounts.mail_intents import enqueue_mail
+from pyracast.accounts.mail_intents import PlantNotice, enqueue_mail
 from pyracast.accounts.models import (
     Membership,
     OutboundMailKind,
@@ -40,35 +39,18 @@ def recipient_language(user: User) -> str:
     return user_language(user) or settings.LANGUAGE_CODE
 
 
-def _enqueue(
-    kind: OutboundMailKind,
-    users: Iterable[User],
-    subject_id: int,
-    *,
-    now: datetime,
-    expires_at: datetime,
+def enqueue_review_mail(
+    tenant_id: int, event_id: int, status: str, now: datetime, *, plant_id: int | None
 ) -> None:
-    for user in users:
+    for membership in reachable_members(tenant_id).filter(role=WorkspaceRole.ADMIN):
         enqueue_mail(
-            kind,
-            user.email,
-            language=recipient_language(user),
-            expires_at=expires_at,
+            REVIEW_MAIL[status],
+            membership.user.email,
+            language=recipient_language(membership.user),
+            expires_at=now + EVENT_MAIL_LIFETIME,
             now=now,
-            context={"subject_id": str(subject_id)},
+            notice=PlantNotice(tenant_id, event_id, plant_id, membership.user_id),
         )
-
-
-def enqueue_review_mail(tenant_id: int, event_id: int, status: str, now: datetime) -> None:
-    """Writes one intent per workspace administrator in the caller's transaction."""
-    administrators = reachable_members(tenant_id).filter(role=WorkspaceRole.ADMIN)
-    _enqueue(
-        REVIEW_MAIL[status],
-        (membership.user for membership in administrators),
-        event_id,
-        now=now,
-        expires_at=now + EVENT_MAIL_LIFETIME,
-    )
 
 
 def enqueue_role_mail(change: WorkspaceAdminChange, now: datetime) -> None:
@@ -85,10 +67,12 @@ def enqueue_role_mail(change: WorkspaceAdminChange, now: datetime) -> None:
         (change.previous_administrator_id, OutboundMailKind.WORKSPACE_ADMIN_RELEASED),
     ):
         if user_id in members:
-            _enqueue(
+            user = members[user_id]
+            enqueue_mail(
                 kind,
-                (members[user_id],),
-                change.pk,
+                user.email,
+                language=recipient_language(user),
+                context={"subject_id": str(change.pk)},
                 now=now,
                 expires_at=now + EVENT_MAIL_LIFETIME,
             )

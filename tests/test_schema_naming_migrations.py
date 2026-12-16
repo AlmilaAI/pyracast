@@ -669,13 +669,28 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         assert rows == [], table
     weather_history_settings = after.pop("hosted_weather_weatherhistorysettings")
     assert weather_history_settings == [
-        {"key": 1, "calls_per_load": 2500, "calls_per_month": 10000}
+        {
+            "key": 1,
+            "calls_per_point_entry": 2500,
+            "calls_per_point_repair_month": 500,
+            "calls_per_month": 10000,
+        }
     ]
     weather_history_hold = after.pop("hosted_weather_weatherhistoryhold")
-    assert weather_history_hold == [{"key": 1, "access_refused": False, "until": None}]
+    assert weather_history_hold == [
+        {
+            "key": 1,
+            "access_refused": False,
+            "until": None,
+            "access_refused_at": None,
+            "refusal_generation": 0,
+        }
+    ]
     for table in (
         "weatherhistoryallowance",
-        "weatherhistoryload",
+        "weatherfeed",
+        "weatherpointspend",
+        "weatherpointrepairallowance",
         "hostedrunrecheck",
         "weatherpurchaseattempt",
         "weatheracquisitionconflict",

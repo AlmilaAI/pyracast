@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -28,14 +28,14 @@ from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, sele
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.capacity import Row, capacity_rows, history_start
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
     MEASUREMENT_POLICIES,
     MEASUREMENT_POLICY,
 )
-from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
+from pyracast.plants.measurements import Measurement, MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import (
     MethodIssue,
     PlantCapacity,
@@ -88,6 +88,7 @@ class Prepared:
     target_runs: dict[str, dict[str, dict[str, object]]]
     elevations: dict[str, dict[str, float]]
     dropped_meter: int
+    meter_sources: tuple[Measurement, ...] = ()
 
 
 def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
@@ -195,9 +196,13 @@ class MeterWindow:
     cutoff: datetime
 
 
-def meter_window(site: WeatherSite, meter_known_by: datetime | None) -> MeterWindow:
+def meter_window(
+    site: WeatherSite, meter_known_by: datetime | None, *, rows: Sequence[Row] | None = None
+) -> MeterWindow:
     zone = site.plant.timezone
-    start, _ = local_day_bounds(history_start(site.facts.history_from, site.capacity), zone)
+    start, _ = local_day_bounds(
+        history_start(site.facts.history_from, site.capacity, rows=rows), zone
+    )
     slot_start, slot_end = local_day_bounds(slot_day(site.slot, zone), zone)
     if meter_known_by is None:
         return MeterWindow(start, slot_end, site.slot)
@@ -342,7 +347,7 @@ def prepare(
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
-    return Prepared(inputs, manifest, runs, elevations, dropped)
+    return Prepared(inputs, manifest, runs, elevations, dropped, tuple(rows))
 
 
 @dataclass(frozen=True)

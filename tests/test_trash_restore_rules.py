@@ -65,7 +65,8 @@ def test_the_bin_list_and_the_restore_action_name_the_same_blocker(
     client = Client()
     client.force_login(system.member)
     tenant = f"/api/tenants/{system.tenant.pk}/"
-    assert client.delete(f"{tenant}regions/{system.region.pk}/").status_code == 204
+    response = client.delete(f"{tenant}regions/{system.region.pk}/")
+    assert response.status_code == 204
     arrange, blocker = BLOCKERS[case]
     for step in arrange:
         step(system, monkeypatch)
@@ -108,7 +109,8 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
     trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
 
-    assert trash.purge_expired(NOW + trash.RETENTION) == {"regions": 1, "plants": 1}
+    purged = trash.purge_expired(NOW + trash.RETENTION)
+    assert purged == {"regions": 1, "plants": 1}
 
     records = [record for record in caplog.records if record.msg.startswith("trash_purged")]
     assert [record.getMessage() for record in records] == [
@@ -225,7 +227,8 @@ def test_a_delivery_trashed_before_its_transmission_marker_is_cancelled_not_unce
     monkeypatch.setattr(jobs, "_mark_transmit", trash_before_marker)
 
     with replying(lambda message: None) as sent:
-        assert not process_notification(delivery.pk, SLOT)
+        delivered = process_notification(delivery.pk, SLOT)
+        assert not delivered
 
     delivery.refresh_from_db()
     assert (delivery.status, delivery.last_error) == ("cancelled", "definition_trashed")
@@ -266,3 +269,18 @@ def test_a_delivery_trashed_while_transmitting_waits_for_its_late_outcome(
     delivery.refresh_from_db()
     assert (delivery.status, delivery.last_error) == (status, error)
     assert (delivery.lease_token, delivery.lease_expires_at) == (None, None)
+
+
+def test_restore_ignores_an_equal_location_in_another_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, _ = make_plant(monkeypatch, label="first")
+    b, _ = make_plant(monkeypatch, label="second")
+    access = Member(a.member)
+    trash.trash_region(access, a.tenant.pk, a.region.pk)
+    Region.objects.filter(pk=b.region.pk).update(
+        latitude=a.region.latitude, longitude=a.region.longitude
+    )
+    restored = trash.restore_region(access, a.tenant.pk, a.region.pk)
+    assert restored.deleted_at is None
+    assert Region.objects.active().filter(pk=b.region.pk).exists()

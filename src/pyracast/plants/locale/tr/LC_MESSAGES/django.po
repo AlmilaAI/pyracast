@@ -55,6 +55,9 @@ msgstr ""
 "Başka bir dengeden sorumlu grup dönemi bu tarihlerin bir kısmını zaten "
 "kapsıyor. Başlangıç veya bitiş tarihini değiştirin."
 
+msgid "Applies to"
+msgstr "Kapsam"
+
 msgid "Array direction not declared"
 msgstr "Dizi yönü beyan edilmedi"
 
@@ -374,11 +377,17 @@ msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 
+msgid "Forecast basis"
+msgstr "Tahmin temeli"
+
 msgid "Forecast publication time"
 msgstr "Tahmin yayın zamanı"
 
 msgid "Forecast time"
 msgstr "Tahmin saati"
+
+msgid "Forecast type"
+msgstr "Tahmin türü"
 
 msgid "Freestanding"
 msgstr "Açık raf"
@@ -401,6 +410,12 @@ msgstr "Arazi"
 
 msgid "High voltage"
 msgstr "Yüksek gerilim"
+
+msgid "History from"
+msgstr "Geçmiş başlangıcı"
+
+msgid "History through"
+msgstr "Geçmiş sonu"
 
 msgid "Hour starting"
 msgstr "Saat başlangıcı"
@@ -443,6 +458,9 @@ msgstr "Sanayi"
 msgid "Insulated"
 msgstr "Yalıtımlı"
 
+msgid "Inverter capacity"
+msgstr "İnverter gücü"
+
 msgid "Inverter capacity is not known for this inverter-output meter."
 msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
 
@@ -458,6 +476,9 @@ msgid ""
 msgstr ""
 "Sahada enerji depolama (batarya) ya da başka üretim (rüzgâr, kojenerasyon) "
 "var mı?"
+
+msgid "Issued"
+msgstr "Yayımlanan"
 
 msgid "Licence and connection evidence"
 msgstr "Lisans ve bağlantı belgeleri"
@@ -493,6 +514,9 @@ msgstr "Lisanslı"
 msgid "Lighting"
 msgstr "Aydınlatma"
 
+msgid "Limit basis"
+msgstr "Sınır kaynağı"
+
 msgid "Low voltage"
 msgstr "Alçak gerilim"
 
@@ -505,11 +529,20 @@ msgstr "Piyasa"
 msgid "Market (EIC) code"
 msgstr "Piyasa (EIC) kodu"
 
+msgid "Measured history days"
+msgstr "Ölçümlü geçmiş günü"
+
 msgid "Medium voltage"
 msgstr "Orta gerilim"
 
 msgid "Meter code"
 msgstr "Sayaç kodu"
+
+msgid "Model forecast"
+msgstr "Model tahmini"
+
+msgid "Model forecast (settings assumed)"
+msgstr "Model tahmini (ayarlar varsayıldı)"
 
 msgid "Mounting type not supported."
 msgstr "Montaj türü desteklenmiyor."
@@ -566,11 +599,18 @@ msgstr "Şebekeye veriş sayacını paylaşan başka üretim bulunuyor."
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
 
+#, python-format
+msgid "Panel capacity (%(unit)s)"
+msgstr "Panel gücü (%(unit)s)"
+
 msgid "Panel direction applies only to roof or fixed ground arrays."
 msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
 
 msgid "Panel power is over 1,000 MWp."
 msgstr "Panel gücü 1.000 MWp'nin üzerinde."
+
+msgid "Plan comparison"
+msgstr "Plan karşılaştırması"
 
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
@@ -613,6 +653,10 @@ msgstr "Platform"
 
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
+
+#, python-format
+msgid "Power limit (%(unit)s)"
+msgstr "Güç sınırı (%(unit)s)"
 
 msgid "Production changed"
 msgstr "Üretim değişti"

@@ -18,12 +18,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration
-from pyracast.plants.approval import (
-    approve_region,
-    decide_review,
-    fingerprint_of,
-    resubmit_region,
-)
+from pyracast.plants.approval import decide_review, fingerprint_of, resubmit_region
 from pyracast.plants.capacity import (
     Values,
     assumed_array_for_mounting,
@@ -47,6 +42,7 @@ from pyracast.plants.site_api import SiteInput
 from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import configure_binding
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
 from tests.support.plant_api import layout_codes

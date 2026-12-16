@@ -164,6 +164,9 @@ export function PlantWorkspace({
             <ExportPlant
                 value={{
                     id: currentId,
+                    tenantId,
+                    workspaceName: tenant.name,
+                    regionId,
                     name: currentName,
                     timezone,
                     displayUnits: currentPlant.display_units,

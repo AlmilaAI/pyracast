@@ -14,12 +14,13 @@ from pyracast.connections.models import Provider, ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import decide_review
 from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.admin_setup import admin_system, form_fields, setup_input, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, provider_key
 from tests.support.method_email import issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity

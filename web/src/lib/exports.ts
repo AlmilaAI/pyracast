@@ -1,4 +1,5 @@
 import {
+    csvFilename,
     plantFilename,
     type CsvCell,
     type CsvColumn,
@@ -8,6 +9,7 @@ import {
     type CsvWord,
 } from "./csv";
 import { scaleDecimal, type UnitScale } from "./format/number";
+import { exportStem, type ReportIdentity } from "./identity";
 import { plantTimestamp } from "./format/time";
 import { productionSource, qualityOf } from "./production";
 import type { components } from "./schema";
@@ -19,9 +21,8 @@ type DisplayUnits = Schemas["DisplayUnitsOutput"];
 type Column<Row> = readonly [name: CsvColumn, value: (row: Row) => CsvCell];
 
 // Times are written on the plant's wall clock with their offset.
-export type PlantRef = {
+export type PlantRef = ReportIdentity & {
     id: number;
-    name: string;
     timezone: string;
     displayUnits: DisplayUnits;
 };
@@ -60,7 +61,7 @@ function table<Row>(
 
 const word = (word: CsvWord): CsvText => ({ kind: "word", word });
 
-function plantColumn<Row>(plant: PlantRef): Column<Row> {
+function plantColumn<Row>(plant: Pick<PlantRef, "name">): Column<Row> {
     return ["plant", () => plant.name];
 }
 
@@ -227,9 +228,64 @@ function fileTime(value: string | undefined, timeZone: string): string {
     );
 }
 
+type Basis = Schemas["ForecastBasisOutput"];
+
+function workspacePlantFilename(
+    plant: PlantRef,
+    kind: string,
+    ...dates: string[]
+) {
+    return csvFilename(exportStem(plant), ...dates, kind);
+}
+
+function identityColumns(plant: PlantRef): Column<unknown>[] {
+    return [
+        [
+            "workspace",
+            () => ({
+                kind: "identity",
+                column: "workspace",
+                name: plant.workspaceName,
+                id: plant.tenantId,
+            }),
+        ],
+        [
+            "plant",
+            () => ({
+                kind: "identity",
+                column: "plant",
+                name: plant.name,
+                id: plant.regionId,
+            }),
+        ],
+    ];
+}
+
+function basisColumns(
+    plant: PlantRef,
+    basis?: Basis | null,
+): Column<unknown>[] {
+    const { scale } = plant.displayUnits;
+    return [
+        [
+            "panel_capacity_mwp",
+            () => scaleOpt(basis?.panel_capacity_mwp, scale),
+        ],
+        ["power_limit_mw", () => scaleOpt(basis?.limit_mw, scale)],
+        [
+            "limit_basis",
+            () => (basis?.limit_kind ? word(basis.limit_kind) : null),
+        ],
+        ["meter_point", () => (basis ? word(basis.measurement_basis) : null)],
+        ["history_from", () => basis?.history_from ?? null],
+        ["history_through", () => basis?.history_through ?? null],
+        ["measured_history_days", () => basis?.meter_days ?? null],
+    ];
+}
+
 export function forecastExport(
     plant: PlantRef,
-    forecast: { date?: string },
+    forecast: { date?: string; forecast_basis?: Basis | null },
     rows: readonly ForecastRow[],
     {
         scenario,
@@ -239,20 +295,21 @@ export function forecastExport(
 ): CsvExport {
     const { displayUnits } = plant;
     return table<ForecastRow>(
-        plantFilename(
-            plant.name,
+        workspacePlantFilename(
+            plant,
             file,
             forecast.date ?? "",
             fileTime(fetchedAt, plant.timezone),
         ),
         [
-            plantColumn(plant),
+            ...identityColumns(plant),
             ...timeColumns<ForecastRow>(
                 plant,
                 (row) => row.start,
                 (row) => row.end,
             ),
             ...forecastValues(scenario, displayUnits.scale),
+            ...basisColumns(plant, forecast.forecast_basis),
         ],
         rows,
         displayUnits,
@@ -264,12 +321,13 @@ export function retrospectiveExport(
     date: string,
     rows: readonly RetrospectiveRow[],
     file: string,
+    basis: Basis | null,
 ): CsvExport {
     const { displayUnits } = plant;
     return table<RetrospectiveRow>(
-        plantFilename(plant.name, file, date),
+        workspacePlantFilename(plant, file, date),
         [
-            plantColumn(plant),
+            ...identityColumns(plant),
             ...timeColumns<RetrospectiveRow>(
                 plant,
                 (row) => row.start,
@@ -282,6 +340,14 @@ export function retrospectiveExport(
             [
                 "power_mw",
                 (row) => scaleOpt(row.mean_power_mw, displayUnits.scale),
+            ],
+            ...basisColumns(plant, basis),
+            [
+                "settings_assumed",
+                () =>
+                    basis?.configuration_assumed == null
+                        ? null
+                        : word(basis.configuration_assumed ? "yes" : "no"),
             ],
         ],
         rows,
@@ -305,7 +371,7 @@ function mountingWord(
 }
 
 export function plantExport(
-    plant: PlantRef & {
+    plant: Pick<PlantRef, "id" | "name" | "timezone" | "displayUnits"> & {
         market_code?: Schemas["PlantOutput"]["market_code"];
     },
     location: Pick<Schemas["RegionOutput"], "latitude" | "longitude">,

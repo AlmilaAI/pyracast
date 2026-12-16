@@ -14,7 +14,6 @@ from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
@@ -33,6 +32,7 @@ from pyracast.plants.regime import plant_regime
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW
 from tests.support.hosted_weather import POINT
 from tests.support.method_issues import HISTORY_FROM, fake_version

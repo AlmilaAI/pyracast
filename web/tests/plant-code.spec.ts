@@ -1061,11 +1061,13 @@ test("background refresh from code A to code B closes remove confirmation and re
     }
 
     await removeButton.click();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
 
     await refresh();
     await expect(confirmText).toBeVisible();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
 
     mock.setState(connectedB);
     await refresh();
@@ -1144,7 +1146,8 @@ test("background refresh restores panel focus only when dismissed remove confirm
     }
 
     await removeButton.click();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
     await outsideButton.focus();
     await expect(outsideButton).toBeFocused();
 
@@ -1154,7 +1157,8 @@ test("background refresh restores panel focus only when dismissed remove confirm
     await expect(outsideButton).toBeFocused();
 
     await removeButton.click();
-    await expect(confirmText).toBeFocused();
+    await expect(confirmText).toBeVisible();
+    await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
     mock.setState(codeState("v3"));
     await refresh();
     await expect(confirmText).toHaveCount(0);
@@ -1568,4 +1572,44 @@ test("only Withdraw code gives up a confirmed match", async ({ page }) => {
             proposal_id: 37,
         },
     ]);
+});
+
+test("removal names the workspace plant and code before confirmation", async ({
+    page,
+}) => {
+    for (const language of ["en", "tr"] as const) {
+        const t = TEXT[language];
+        await setupAdminSettings(page, {
+            language,
+            initialState: codeState("v1", {
+                state: "connected",
+                code: CODE_A,
+                registered_name: NAME_A,
+                revision: 1,
+            }),
+        });
+        await page.goto(SETTINGS_URL);
+        const opener = page.getByRole("button", {
+            name: t.removeCode,
+            exact: true,
+        });
+        await opener.press("Enter");
+        const panel = page
+            .getByRole("region")
+            .filter({ has: page.getByText(t.removeConfirm, { exact: true }) })
+            .last();
+        await expect(panel).toContainText("Sunfield Energy (#1)");
+        await expect(panel).toContainText("East array (#11)");
+        await expect(panel.locator('[data-focus="confirm"]')).toContainText(
+            CODE_A,
+        );
+        await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
+        await expect(
+            panel.getByRole("button", { name: t.removeCode, exact: true }),
+        ).toHaveAccessibleDescription(/Sunfield Energy.*East array/);
+        await panel
+            .getByRole("button", { name: t.cancel, exact: true })
+            .press("Enter");
+        await expect(opener).toBeFocused();
+    }
 });

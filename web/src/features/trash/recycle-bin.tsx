@@ -1,11 +1,12 @@
 ﻿"use client";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { useTrash } from "./bin";
 import { api } from "@/lib/api/client";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import type { components } from "@/lib/schema";
-import { useApiList, useRefresh } from "@/lib/api/query";
+import { useRefresh } from "@/lib/api/query";
 import { routes } from "@/lib/routes";
 import { useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
@@ -23,8 +24,12 @@ type Restore =
 
 export function RecycleBin({ tenant }: { tenant: number }) {
     const t = useTranslations("RecycleBin");
+    const dashboard = useTranslations("Dashboard");
+    const { regions, workspace, plantLabel: label } = useTrash(tenant);
+    const place = useTranslations("PlantOnboarding");
+    const column = useTranslations("CsvFile.columns");
     const manage = useCanManageWorkspace();
-    usePageTitle(t("recycleBin"));
+    usePageTitle(dashboard("recycleBin"));
     const format = useFormat();
     const errorMessage = useErrorMessage();
     const navigate = useNavigate();
@@ -33,11 +38,11 @@ export function RecycleBin({ tenant }: { tenant: number }) {
     const [restore, setRestore] = useState<Restore>({ kind: "idle" });
     // A restored row leaves the list before the reload that drops it arrives.
     const [restored, setRestored] = useState<number[]>([]);
-    const regions = useApiList("/api/tenants/{tenant_id}/trash/regions/", {
-        path: { tenant_id: tenant },
-    });
     const rows =
         regions.data?.results.filter((row) => !restored.includes(row.id)) ?? [];
+    function plantLabel(row: DeletedRegion) {
+        return label(rows, row);
+    }
     async function restoreRow(row: DeletedRegion) {
         setRestore({ kind: "restoring", id: row.id });
         try {
@@ -61,8 +66,13 @@ export function RecycleBin({ tenant }: { tenant: number }) {
         <>
             <div className="page-heading">
                 <div>
-                    <h1>{t("recycleBin")}</h1>
-                    <p>{t("retentionHelp")}</p>
+                    <h1>{dashboard("recycleBin")}</h1>
+                    <p style={{ overflowWrap: "anywhere" }}>
+                        <bdi>{workspace}</bdi>
+                    </p>
+                    <p>
+                        {t("retentionHelp")} {t("restoreHelp")}
+                    </p>
                 </div>
             </div>
             {restore.kind === "failed" && (
@@ -72,7 +82,12 @@ export function RecycleBin({ tenant }: { tenant: number }) {
             )}
             {restore.kind === "restored" && (
                 <Notice focus>
-                    <p>{t("restored", { name: restore.row.plant_name })}</p>
+                    <p>
+                        {t("restored", {
+                            plant: plantLabel(restore.row),
+                            workspace,
+                        })}
+                    </p>
                     <button
                         className="button secondary"
                         type="button"
@@ -80,7 +95,7 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                             navigate(routes.plant(tenant, restore.row.id))
                         }
                     >
-                        {t("openPlant")}
+                        {dashboard("openPlant")}
                     </button>
                 </Notice>
             )}
@@ -99,8 +114,37 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                                 {rows.map((row) => (
                                     <li className="trash-item" key={row.id}>
                                         <div>
-                                            <h3>{row.plant_name}</h3>
-                                            <dl className="trash-meta">
+                                            <h3>
+                                                <bdi>{plantLabel(row)}</bdi>
+                                            </h3>
+                                            <dl
+                                                className="trash-meta"
+                                                id={`bin-${row.id}`}
+                                            >
+                                                <div className="sr-only">
+                                                    <dt>
+                                                        {column("workspace")}
+                                                    </dt>
+                                                    <dd>{workspace}</dd>
+                                                </div>
+                                                <div>
+                                                    <dt>{place("location")}</dt>
+                                                    <dd>
+                                                        {place(
+                                                            "coordinatePair",
+                                                            {
+                                                                latitude:
+                                                                    format.recorded(
+                                                                        row.latitude,
+                                                                    ),
+                                                                longitude:
+                                                                    format.recorded(
+                                                                        row.longitude,
+                                                                    ),
+                                                            },
+                                                        )}
+                                                    </dd>
+                                                </div>
                                                 <div>
                                                     <dt>{t("deleted")}</dt>
                                                     <dd>
@@ -137,6 +181,18 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                                             <div>
                                                 <button
                                                     className="button secondary"
+                                                    aria-describedby={`bin-${row.id}`}
+                                                    aria-label={
+                                                        restore.kind ===
+                                                            "restoring" &&
+                                                        restore.id === row.id
+                                                            ? undefined
+                                                            : t("restore", {
+                                                                  name: plantLabel(
+                                                                      row,
+                                                                  ),
+                                                              })
+                                                    }
                                                     disabled={
                                                         restore.kind ===
                                                             "restoring" ||
@@ -151,9 +207,7 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                                                         "restoring" &&
                                                     restore.id === row.id
                                                         ? t("restoring")
-                                                        : t("restore", {
-                                                              name: row.plant_name,
-                                                          })}
+                                                        : t("restoreAction")}
                                                 </button>
                                                 {row.restore_blocker && (
                                                     <p className="fine">

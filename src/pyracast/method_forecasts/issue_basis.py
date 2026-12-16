@@ -1,0 +1,136 @@
+from collections.abc import Collection, Sequence
+from dataclasses import asdict, dataclass
+from datetime import date, timedelta
+from typing import Literal
+
+from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
+from pyracast.method_forecasts.inputs import meter_window, recorded_call
+from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.forecasting import stored_figure
+from pyracast.plants.issue_choice import Chosen
+from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_issue, issues_by_id
+from pyracast.plants.models import MeasurementBasis, MethodIssue, MethodIssueOrigin
+
+type LimitKind = Literal["export_limit", "inverter_capacity"]
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastBasis:
+    panel_capacity_mwp: float
+    limit_mw: float | None
+    limit_kind: LimitKind | None
+    measurement_basis: MeasurementBasis
+    history_from: date | None
+    history_through: date | None
+    meter_days: int | None
+    simulated: bool
+    configuration_assumed: bool | None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            **asdict(self),
+            "history_from": self.history_from.isoformat() if self.history_from else None,
+            "history_through": self.history_through.isoformat() if self.history_through else None,
+        }
+
+
+def _window(issue: MethodIssue, rows: Sequence[Row]) -> tuple[date | None, date | None]:
+    if not isinstance(issue.inputs, dict) or not {
+        "site",
+        "as_of",
+        "weather_ids",
+        "meter_snapshot_ids",
+    }.issubset(issue.inputs):
+        return None, None
+    call = recorded_call(issue)
+    zone = call.site.plant.timezone
+    if issue.configuration is None or zone != issue.configuration.timezone:
+        raise ValueError("Inconsistent forecast time zone.")
+    window = meter_window(call.site, call.meter_known_by, rows=rows)
+    first = local_day(window.start, zone)
+    if first > issue.target_date:
+        raise ValueError("History starts after forecast day.")
+    last = min(
+        issue.target_date - timedelta(days=METER_LAG_DAYS),
+        local_day(window.end - timedelta(seconds=1), zone),
+    )
+    return first, last if last >= first else None
+
+
+def _limit_kind(row: Row, basis: MeasurementBasis, limit: float | None) -> LimitKind | None:
+    if limit is None:
+        return None
+    if limit <= 0:
+        raise ValueError("Invalid forecast limit.")
+    if basis == MeasurementBasis.AC_GENERATION or (
+        row.inverter_capacity_mw is not None
+        and row.export_limit_mw is not None
+        and row.inverter_capacity_mw < row.export_limit_mw
+        and abs(limit - row.inverter_capacity_mw) <= 1e-9
+    ):
+        return "inverter_capacity"
+    return "export_limit"
+
+
+def _basis(issue: MethodIssue) -> ForecastBasis:
+    configuration = issue.configuration
+    if configuration is None or any(
+        source.plant_id != issue.plant_id for source in (configuration, issue.capacity, issue.facts)
+    ):
+        raise ValueError("Inconsistent forecast plant.")
+    rows = capacity_rows_for_issue(issue)
+    row = covering(rows, issue.target_date)
+    basis = MeasurementBasis(configuration.measurement_basis)
+    if not issue.payloads or not isinstance(hour := issue.payloads["60"], dict):
+        raise ValueError("Invalid hourly forecast.")
+    recorded = hour["configuration"]
+    if (
+        not isinstance(recorded, dict)
+        or recorded.get("measurement_basis", basis) != basis
+        or stored_figure(recorded.get("dc_capacity_mw", row.dc_capacity_mw)) != row.dc_capacity_mw
+    ):
+        raise ValueError("Inconsistent forecast configuration.")
+    limit = stored_figure(hour.get("limit_mw"))
+    first, last = _window(issue, rows)
+    diagnostics = issue.diagnostics if isinstance(issue.diagnostics, dict) else {}
+    method = diagnostics.get("method")
+    days = method.get("meter_days") if isinstance(method, dict) else None
+    simulated = issue.origin == MethodIssueOrigin.RETROSPECTIVE
+    assumed = diagnostics.get("configuration_assumed")
+    return ForecastBasis(
+        row.dc_capacity_mw,
+        limit,
+        _limit_kind(row, basis, limit),
+        basis,
+        first,
+        last,
+        days if isinstance(days, int) and not isinstance(days, bool) and days >= 0 else None,
+        simulated,
+        assumed if simulated and isinstance(assumed, bool) else None,
+    )
+
+
+def safe_forecast_basis(issue: MethodIssue) -> ForecastBasis | None:
+    try:
+        with decoding("method_issue", issue.pk):
+            return _basis(issue)
+    except DamagedStoredDataError as damage:
+        log_fault("plant", issue.plant_id, issue.target_date, "forecast_basis", damage)
+        return None
+
+
+def forecast_basis_payload(
+    source: Chosen | Issued | MethodIssue | None,
+) -> dict[str, object] | None:
+    issue = source.issue if isinstance(source, (Chosen, Issued)) else source
+    basis = safe_forecast_basis(issue) if issue else None
+    return basis.as_dict() if basis else None
+
+
+def forecast_basis_by_id(plant_id: int, ids: Collection[int]) -> dict[int, dict[str, object]]:
+    return {
+        pk: basis.as_dict()
+        for pk, issue in issues_by_id(plant_id, ids).items()
+        if (basis := safe_forecast_basis(issue)) is not None
+    }

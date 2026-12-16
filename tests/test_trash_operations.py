@@ -601,7 +601,7 @@ def test_the_recycle_bin_disconnects_the_meter_in_the_name_of_the_person_who_tra
         raise RuntimeError("after the meter")
 
     with monkeypatch.context() as patch:
-        patch.setattr(trash, "cancel_region_weather_loads", fail_later)
+        patch.setattr(trash, "cancel_region_imports", fail_later)
         with pytest.raises(RuntimeError):
             trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert not PlantEvent.objects.filter(plant=plant, action="epias_disconnected").exists()

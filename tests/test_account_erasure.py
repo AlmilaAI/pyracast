@@ -77,7 +77,6 @@ from pyracast.notifications.outbox import send_outbound_mail
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher
-from pyracast.plants.approval import approve_region
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -93,6 +92,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocat
 from pyracast.regions.operations import configure_binding
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import submit
 from tests.support.change_request_boundaries import make_request_case, production_request
 from tests.support.company_registration import signup
@@ -139,6 +139,7 @@ ERASED = frozenset(
         "accounts.Membership.user",
         "accounts.UserLanguagePreference.user",
         "accounts.WorkspaceInvitation.accepted_by",
+        "notifications.OutboundMail.recipient_user",
     }
 )
 KEPT = {
@@ -2057,3 +2058,32 @@ def test_an_erased_platform_account_keeps_its_flags_grants_nothing_and_stays_sho
     viewer = signed_in(case.proposer)
     detail = viewer.get(f"/api/tenants/{case.system.tenant.pk}/change-requests/{decided.pk}/")
     assert detail.json()["reviewed_by"] == {"name": "Pyracast support"}
+
+
+@pytest.mark.parametrize("erase_original", [True, False])
+def test_erasure_removes_plant_notices_by_person_and_preserves_reused_address_notices(
+    erase_original: bool,
+) -> None:
+    from pyracast.plants.approval import decide_review
+
+    owners = []
+    notices = []
+    for label in ("first", "second"):
+        system = make_system(label=label)
+        user = system.member
+        user.email = PRIMARY
+        user.save(update_fields=["email"])
+        EmailAddress.objects.create(user=user, email=PRIMARY, verified=True, primary=True)
+        assert decide_review(system.admin, system.region.pk, "reject", reason="Correction needed")
+        notices.append(OutboundMail.objects.latest("pk").pk)
+        owners.append(user)
+        Membership.objects.filter(user=user).update(role=WorkspaceRole.VIEWER)
+        if label == "first":
+            EmailAddress.objects.filter(user=user).update(email=SECONDARY)
+            User.objects.filter(pk=user.pk).update(email=SECONDARY)
+    index = 0 if erase_original else 1
+    erase_account(owners[index].pk, execute=True)
+    assert list(
+        OutboundMail.objects.filter(kind="plant_rejected").values_list("pk", flat=True)
+    ) == [notices[1 - index]]
+    assert "notifications.OutboundMail.recipient_user" in relations_to_accounts()
