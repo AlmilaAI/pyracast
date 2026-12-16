@@ -1069,6 +1069,18 @@ def test_the_suite_distributes_by_work_stealing_with_a_per_test_bound() -> None:
     assert "--dist=worksteal" in shlex.split(shard_options)
 
 
+def collection_environment(project: Path) -> dict[str, str]:
+    environment = isolated_pytest_environment(project)
+    for key in (
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        "PYTEST_ADDOPTS",
+        "PYTEST_PLUGINS",
+        "PYTEST_TIMEOUT",
+    ):
+        environment.pop(key, None)
+    return environment
+
+
 VOCABULARY = "tests/test_vocabulary_migrations.py"
 
 
@@ -1079,14 +1091,7 @@ def collected_timeouts(
     **variables: str,
 ) -> dict[str, object]:
     project = Path(__file__).resolve().parents[1]
-    environment = isolated_pytest_environment(project)
-    for key in (
-        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
-        "PYTEST_ADDOPTS",
-        "PYTEST_PLUGINS",
-        "PYTEST_TIMEOUT",
-    ):
-        environment.pop(key, None)
+    environment = collection_environment(project)
     environment["PYTHONPATH"] = os.pathsep.join((str(tmp_path), str(project)))
     environment.update(variables)
     probe = tmp_path / "timeout_probe.py"
