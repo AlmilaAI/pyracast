@@ -270,6 +270,8 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
                 "background": classifications[job["id"]],
                 "dispatched_at": None,
                 "attempt_ended_at": None,
+                "requirement_id": None,
+                "subscription_id": None,
             }
             for job in old_jobs
         ]
