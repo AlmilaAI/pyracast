@@ -78,7 +78,7 @@ def test_migration_preserves_legacy_snapshots_issues_and_reconciles_interrupted_
     eligible = list(due_background_epias_jobs(morning.now).values_list("pk", flat=True))
     assert running.pk in eligible
     try:
-        apps = migrate_schema(("metering", "0018_plant_code_proposal"))
+        apps = migrate_schema(("metering", "0019_official_schedule_knowledge"))
         assert historical_rows(apps, EpiasSnapshot).count() == 3
         assert historical_rows(apps, EpiasCollectionJob).get(pk=running.pk).status == "running"
     finally:

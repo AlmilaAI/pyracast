@@ -8,8 +8,8 @@ The plants application owns entered values and file imports.
   edits and readings, including half-hour pairs spanning configurations. Other runs neither count nor
   block edits. Overlaps from other bases appear read-only by basis name and never enter calculations.
 - Current entries mask overlapping provider hours, including same-basis pre-meter entries
-  (`code_run == 0`) where the active run lacks a non-reverted entry. Corrections never
-  supersede revisions across runs or bases.
+  (`code_run == 0`) where the active run lacks a non-reverted entry. Corrections prevail without
+  superseding revisions across runs or bases.
 - Only `net_export` with EPİAŞ enabled uses provider readings for production, training, scores
   or eligibility. Settlement (UEVM) outranks real-time. Renumbering hides prior meter periods
   until backfill and preserves entries.

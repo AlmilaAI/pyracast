@@ -37,10 +37,10 @@
   preserve answers. Changes to configuration, connection revision or identity supersede the plant update.
 - Identical answers share an edition. Conflicting revisions and lost hours stay quarantined.
   Only a confirmed notice recorded with `withdraw_meter_edition` withdraws hours.
-- Collection, repair, reading selection and outages follow the **meter period**
-  (`src/pyracast/metering/meter_periods.py`). A revision gap, changed EIC or provider ID
-  (realtime or settlement), or another plant holding that EIC starts a new period, hides older
-  readings and triggers up to 90 realtime days and 12 settlement months of backfill.
+- Collection, repair, reading selection and outages follow the **meter period** — consecutive
+  revisions measuring one meter (`src/pyracast/metering/meter_periods.py`). A revision gap,
+  changed EIC, realtime ID or settlement ID, or another plant holding that EIC starts a new period,
+  hides older readings and triggers up to 90 realtime days and 12 settlement months of backfill.
 - Configurations, entries and calibration follow the **code run** (`src/pyracast/metering/code_runs.py`).
   Only revision gaps, EIC changes or another plant holding the EIC break it. First connection
   updates a run-zero configuration with blank or matching EIC in place
