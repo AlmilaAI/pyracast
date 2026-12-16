@@ -8,11 +8,11 @@ from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
-from pyracast.method_forecasts.weather_history_planning import quote_weather_history
 from pyracast.method_forecasts.weather_history_progress import (
     ACCESS_REFUSED,
     WeatherHistoryProgress,
     history_budget,
+    initial_requests,
     weather_history_progress,
 )
 from pyracast.plants.approval import Declarations
@@ -29,15 +29,21 @@ STOP_REASONS = {
     "processing_failed": gettext_lazy("Weather history could not be processed"),
 }
 STATES = {
-    "queued": gettext_lazy("Queued"),
-    "loading": gettext_lazy("Loading"),
+    "queued": gettext_lazy("Scheduled for weather collection"),
+    "loading": gettext_lazy("Collecting"),
     "waiting": gettext_lazy("Waiting for production data"),
-    "load_limit": gettext_lazy("Load limit reached"),
+    "entry_limit": gettext_lazy("Initial limit reached"),
+    "repair_limit": gettext_lazy("Monthly repair limit reached"),
     "ready": gettext_lazy("Ready"),
     "partial": gettext_lazy("Partial data"),
     "not_needed": gettext_lazy("Not needed"),
 }
-PREPARATION_TONES = {"stopped": "attention", "load_limit": "review", "month_limit": "review"}
+PREPARATION_TONES = {
+    "stopped": "attention",
+    "entry_limit": "review",
+    "repair_limit": "review",
+    "month_limit": "review",
+}
 
 
 def weather_history_notices(request: HttpRequest) -> dict[str, list[Message]]:
@@ -72,30 +78,41 @@ class ApprovalEstimate:
 
 
 def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | None:
-    if not shown:
+    estimate = initial_requests(shown, now)
+    if not estimate:
         return None
-    plant, record = shown[0]
-    if record is None:
-        return None
-    calls = quote_weather_history(plant, now, approval=record).planned
+    if estimate.active:
+        return ApprovalEstimate(
+            _(
+                "Weather collection is already active for this location "
+                "(0 additional initial calls)."
+            )
+        )
+    calls = estimate.calls
     if not calls:
-        return None
+        return ApprovalEstimate(
+            _(
+                "Approving opens ongoing weather collection for this location: "
+                "0 initial weather requests, then daily published runs."
+            )
+        )
     budget = history_budget(now)
     date = date_format(budget.resets_at, "j M Y")
-    notice = _("Approving loads weather history: about %(calls)s paid calls.") % {
-        "calls": number_format(calls, force_grouping=True),
-    }
+    notice = _(
+        "Approving opens ongoing weather collection for this location: "
+        "about %(calls)s initial weather requests, then daily published runs."
+    ) % {"calls": number_format(calls, force_grouping=True)}
     if not budget.remaining:
         return ApprovalEstimate(
             notice,
             _("This month\u2019s call limit has been reached. Loading can start from %(date)s.")
             % {"date": date},
         )
-    if calls > budget.calls_per_load:
+    if calls + estimate.spent > budget.calls_per_point_entry:
         return ApprovalEstimate(
             notice,
-            _("Loading stops at %(limit)s calls.")
-            % {"limit": number_format(budget.calls_per_load, force_grouping=True)},
+            _("Initial limit per point: %(limit)s calls.")
+            % {"limit": number_format(budget.calls_per_point_entry, force_grouping=True)},
         )
     if calls > budget.remaining:
         return ApprovalEstimate(
@@ -115,13 +132,6 @@ def preparation_detail(progress: WeatherHistoryProgress) -> str:
                 "ready": number_format(progress.ready, force_grouping=True),
                 "total": number_format(progress.total, force_grouping=True),
             }
-        )
-    if progress.calls is not None:
-        calls = {"calls": number_format(progress.calls, force_grouping=True)}
-        parts.append(
-            _("Calls in previous load: %(calls)s") % calls
-            if progress.load_id is None
-            else _("%(calls)s calls in this load") % calls
         )
     return " · ".join(parts)
 
@@ -148,5 +158,5 @@ def preparation_context(plant: Plant | None, now: datetime) -> dict[str, object]
         "weather_progress_label": preparation_label(progress),
         "weather_progress_tone": PREPARATION_TONES.get(progress.state, ""),
         "weather_progress_details": tuple(detail for detail in details if detail),
-        "weather_retry_reason": "access" if progress.stop_reason == ACCESS_REFUSED else "local",
+        "weather_attention": progress.state in PREPARATION_TONES or progress.tripped,
     }

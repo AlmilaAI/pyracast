@@ -149,6 +149,30 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
         assert [call["target_days"] for call in replay["calls"]] == target_days
         for call, expected in zip(replay["calls"], expected_digests, strict=True):
             assert call["digests_equal"] is expected
+            assert call["pins"]["target_days"] == call["target_days"]
+            assert call["revisions"]["facts"][1] > 0
+            assert call["units"]["energy_mwh"] == "MWh"
+            assert call["units"]["ghi_wm2"] == "W/m²"
+            assert call["weather_sources"]
+            for source in call["weather_sources"]:
+                assert {
+                    "version",
+                    "sha256",
+                    "availability__available_at",
+                    "evidence__ghi_mask",
+                    "evidence__dni_mask",
+                    "evidence__dhi_mask",
+                    "evidence__temperature_2m_mask",
+                    "evidence__wind_speed_10m_mask",
+                } <= source.keys()
+            for reading in call["meter_sources"]:
+                assert {
+                    "observation",
+                    "snapshot",
+                    "available_at",
+                    "recorded_at",
+                    "quality",
+                } <= reading.keys()
         assert all(call["inputs"]["slot_at"] == SLOT.isoformat() for call in replay["calls"])
         assert [call["inputs"] for call in replay["calls"]] == [
             method_inputs[tuple(days)] for days in target_days

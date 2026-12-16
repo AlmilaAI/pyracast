@@ -160,7 +160,13 @@ async function workspace(
                 (!openOnly ||
                     (incident.status === "active" &&
                         isPartialEffect(incident.effect)))
-                    ? [{ ...incident, pending_request_id: null }]
+                    ? [
+                          {
+                              ...incident,
+                              pending_request_id: null,
+                              pending_return_request_id: null,
+                          },
+                      ]
                     : [];
             data = answer("IncidentPage", {
                 morning_update: "08:40",
@@ -191,7 +197,11 @@ async function workspace(
                             "incident_revision_changed",
                             "The outage changed in the meantime. Check its current values and save again.",
                         ),
-                        current: { ...incident, pending_request_id: null },
+                        current: {
+                            ...incident,
+                            pending_request_id: null,
+                            pending_return_request_id: null,
+                        },
                     }),
                 });
             if (conflict) {
@@ -397,13 +407,21 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     ).data;
     expect(csv).toHaveLength(3);
     expect(csv[1]).toEqual({
-        Plant: "Outage plant",
+        Workspace: "Tenant (#1)",
+        Plant: "Outage plant (#11)",
         Start: "2026-11-12T12:00:00+03:00",
         End: "2026-11-12T13:00:00+03:00",
         "Without full outage (MWh)": "2",
         "With full outage (MWh)": "0",
         "Average power without full outage (MW)": "2",
         "Average power with full outage (MW)": "0",
+        "Panel capacity (MWp)": "",
+        "Power limit (MW)": "",
+        "Limit basis": "",
+        "Meter point": "",
+        "History from": "",
+        "History through": "",
+        "Measured history days": "",
     });
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(
@@ -766,8 +784,10 @@ test("a stale edit keeps what was typed, shows what changed and saves only when 
         title: "Changed meanwhile",
     });
     await page.getByRole("button", { name: "Save" }).click();
+    const savedTitle = { name: "Inverter disconnected", exact: true };
+    await expect(page.getByRole("group", savedTitle)).toBeVisible();
     await expect(
-        page.getByRole("heading", { name: "Inverter disconnected" }),
+        page.getByRole("article").getByRole("heading", savedTitle),
     ).toBeVisible();
     expect(writes).toHaveLength(2);
     expect(state.incident()).toMatchObject({
@@ -1183,6 +1203,7 @@ function listedOutage(
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: pending,
+        pending_return_request_id: null,
     };
 }
 
@@ -1394,7 +1415,7 @@ test("a resolution form whose outage comes to wait for the member's own request 
     held = 4;
     await readOnFocus(page);
     const pending = inverter.getByRole("link", {
-        name: "Waiting for approval: view the change request for Inverter offline",
+        name: "Waiting for approval · View (Inverter offline)",
     });
     await expect(pending).toBeVisible();
     await expect(
@@ -1488,7 +1509,7 @@ test("a conflict answer that already carries the member's own request holds the 
     reload.open();
     await expect(
         page.getByRole("link", {
-            name: "Waiting for approval: view the change request for Changed meanwhile",
+            name: "Waiting for approval · View (Changed meanwhile)",
         }),
     ).toBeVisible();
     await expect(
@@ -2078,7 +2099,8 @@ const stationWords = {
         backDayOptional: "Back in service on (optional)",
         save: "Save",
         card: (numbers: string) => `Stations out: ${numbers}`,
-        end: "End outage",
+        end: "Back in service",
+        saveReturn: "Save return",
         backDay: "Back in service on",
     },
     tr: {
@@ -2092,7 +2114,8 @@ const stationWords = {
         backDayOptional: "Yeniden devrede olduğu gün (isteğe bağlı)",
         save: "Kaydet",
         card: (numbers: string) => `Devre dışı istasyonlar: ${numbers}`,
-        end: "Kesintiyi sonlandır",
+        end: "Yeniden devrede",
+        saveReturn: "Dönüşü kaydet",
         backDay: "Yeniden devrede olduğu gün",
     },
 };
@@ -2191,7 +2214,9 @@ for (const language of ["en", "tr"] as const)
             await expect(back).toHaveAttribute("type", "date");
             await expect(back).toHaveAttribute("min", "2026-11-04");
             await back.fill("2026-11-08");
-            await page.getByRole("button", { name: words.end }).click();
+            await page
+                .getByRole("button", { name: words.saveReturn, exact: true })
+                .click();
             await expect
                 .poll(() => state.incident()?.ends_at)
                 .toBe("2026-11-07T21:00:00.000Z");

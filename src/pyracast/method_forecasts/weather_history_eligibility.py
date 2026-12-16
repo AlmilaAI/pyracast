@@ -119,7 +119,6 @@ def history_site(
     now: datetime,
     *,
     approval: PlantSubmission | PlantConfiguration | None = None,
-    through: datetime | None = None,
 ) -> HistorySite | None:
     region = plant.region
     if region.deleted_at is not None or not qualified_zone(region.timezone):
@@ -138,8 +137,8 @@ def history_site(
     if capacity is None:
         return None
     revision, rows = capacity
-    horizon_day = through.astimezone(zone).date() if through is not None else today
-    first = max(horizon_day - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
+    approved = max(region.approved_at or now, plant.created_at).astimezone(zone).date()
+    first = max(approved - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
     facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
     if facts is not None:
         first = max(first, facts.history_from)

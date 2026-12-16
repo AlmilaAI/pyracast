@@ -55,7 +55,8 @@ def delivery(language: str, times: tuple[str, ...] = ("10:00",)) -> Notification
 
 def sent(delivery: NotificationDelivery) -> EmailMultiAlternatives:
     with replying(lambda message: None) as messages:
-        assert jobs.process_notification(delivery.pk, SLOT)
+        delivered = jobs.process_notification(delivery.pk, SLOT)
+        assert delivered
     (message,) = messages
     assert isinstance(message, EmailMultiAlternatives)
     return message
@@ -93,8 +94,11 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
             "Santrali Pyracast'te aç:",
         ),
     }[language]
-    assert message.subject == subject
-    assert message.body.startswith(f"{sentence}\n\n{action}\n")
+    assert message.subject == f"{subject} · Footer workspace"
+    workspace = "Workspace" if language == "en" else "Çal\u0131şma alan\u0131"
+    assert message.body.startswith(
+        f"Kayseri solar park\n{workspace}: Footer workspace\n\n{sentence}\n\n{action}\n"
+    )
     assert f"\n{ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/\n" in message.body
     assert "Europe/Istanbul" not in message.body
     assert not message.alternatives
@@ -104,12 +108,16 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
 @pytest.mark.parametrize(
     ("kind", "language", "subject"),
     [
-        ("forecast", "en", "Kayseri solar park: no forecast for Wed 11 Nov (10:00 edition)"),
+        (
+            "forecast",
+            "en",
+            "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace (10:00 edition)",
+        ),
         (
             "unavailable",
             "tr",
             "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131 "
-            "(10:00 gönderimi)",
+            "· Footer workspace (10:00 gönderimi)",
         ),
     ],
 )
@@ -139,7 +147,10 @@ def test_the_edition_uses_configured_clocks_at_a_quota_of_one(
     message = sent(reminder)
 
     edition = " (10:00 edition)" if len(times) > 1 else ""
-    assert message.subject == f"Kayseri solar park: no forecast for Wed 11 Nov{edition}"
+    assert (
+        message.subject
+        == f"Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace{edition}"
+    )
 
 
 @pytest.mark.parametrize("kind", ["forecast", "unavailable"])

@@ -30,13 +30,13 @@ export function RetrospectiveSummary({
                 </div>
                 <div className="button-group">
                     <CsvDownload
-                        label={t("download_csv")}
                         build={() =>
                             retrospectiveExport(
                                 plant,
                                 date,
                                 rows,
                                 t("model_forecast_file"),
+                                value.forecast_basis,
                             )
                         }
                     />

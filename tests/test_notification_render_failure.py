@@ -51,7 +51,8 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
             raise NotSentError
 
     with replying(refuse_first):
-        assert not jobs.process_notification(delivery.pk, SLOT)
+        delivered = jobs.process_notification(delivery.pk, SLOT)
+        assert not delivered
         delivery.refresh_from_db()
         prepared = delivery.prepared_message
         assert prepared is not None
@@ -59,7 +60,8 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
         assert delivery.forecast_kind == "unavailable"
         assert prepared["format"] == "plain"
         assert delivery.snapshot_id is None
-        assert jobs.process_notification(delivery.pk, delivery.available_at)
+        delivered = jobs.process_notification(delivery.pk, delivery.available_at)
+        assert delivered
     delivery.refresh_from_db()
     assert delivery.prepared_message == prepared
     assert delivery.status == "sent"
@@ -77,6 +79,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     delivery = ready()
     region = delivery.schedule.region
     notice = (
+        "Site\nWorkspace: Tenant\n\n"
         "The forecast for Wednesday 11 November 2026 could not be prepared. This email contains "
         "no figures.\n\nOpen plant in Pyracast:\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/"
@@ -99,21 +102,23 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
             raise NotSentError
 
     with replying(refuse_first):
-        assert not jobs.process_notification(delivery.pk, SLOT)
+        delivered = jobs.process_notification(delivery.pk, SLOT)
+        assert not delivered
         delivery.refresh_from_db()
         prepared = delivery.prepared_message
         assert delivery.status == "retry"
         assert prepared == {
             "format": "plain",
-            "subject": "Site: no forecast for Wed 11 Nov",
+            "subject": "Site: no forecast for Wed 11 Nov · Tenant",
             "body": notice,
         }
-        assert jobs.process_notification(delivery.pk, delivery.available_at)
+        delivered = jobs.process_notification(delivery.pk, delivery.available_at)
+        assert delivered
     delivery.refresh_from_db()
     assert delivery.prepared_message == prepared
     assert delivery.status == "sent"
     assert [(message.subject, message.body) for message in messages] == [
-        ("Site: no forecast for Wed 11 Nov", notice)
+        ("Site: no forecast for Wed 11 Nov · Tenant", notice)
     ] * 2
     assert not any(getattr(message, "alternatives", None) for message in messages)
 
@@ -144,10 +149,12 @@ def test_database_failure_during_preparation_spends_one_attempt_and_retries_afte
         assert lease_end is not None
         assert jobs.pending_notification_ids(lease_end - timedelta(microseconds=1)) == []
         assert jobs.pending_notification_ids(lease_end) == [delivery.pk]
-        assert not jobs.process_notification(delivery.pk, lease_end)
+        delivered = jobs.process_notification(delivery.pk, lease_end)
+        assert not delivered
         delivery.refresh_from_db()
         assert (delivery.status, delivery.last_error) == ("retry", "interrupted_connection")
-        assert jobs.process_notification(delivery.pk, delivery.available_at)
+        delivered = jobs.process_notification(delivery.pk, delivery.available_at)
+        assert delivered
     delivery.refresh_from_db()
     assert (delivery.status, delivery.attempts) == ("sent", 2)
     assert len(sent) == 1
@@ -171,7 +178,8 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
         raise RuntimeError("Rendering became unavailable after the slot was prepared.")
 
     monkeypatch.setattr(jobs, "build_message", broken)
-    assert jobs.process_notification(delivery.pk, SLOT)
+    delivered = jobs.process_notification(delivery.pk, SLOT)
+    assert delivered
     stored = NotificationDelivery.objects.get(pk=delivery.pk)
     assert stored.status == "sent"
     assert stored.snapshot_id == delivery.snapshot_id
@@ -202,7 +210,8 @@ def test_a_plain_retry_drops_the_same_day_link_and_keeps_the_prepared_day_ahead_
         raise RuntimeError("The prepared figures could not be rendered.")
 
     monkeypatch.setattr(jobs, "build_message", broken)
-    assert jobs.process_notification(delivery.pk, SLOT)
+    delivered = jobs.process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.forecast_kind == "unavailable"
@@ -224,7 +233,8 @@ def test_render_failure_of_a_message_without_a_preparation_time_dates_it_at_its_
         raise RuntimeError("Rendering became unavailable after the slot was prepared.")
 
     monkeypatch.setattr(jobs, "build_message", broken)
-    assert jobs.process_notification(delivery.pk, SLOT)
+    delivered = jobs.process_notification(delivery.pk, SLOT)
+    assert delivered
     stored = NotificationDelivery.objects.get(pk=delivery.pk)
     assert (stored.status, stored.forecast_kind, stored.prepared_at) == (
         "sent",
@@ -251,6 +261,7 @@ def test_forecast_published_during_claim_lock_wait_is_available_to_preparation(
         return recipient_limit(lock=lock)
 
     monkeypatch.setattr(jobs, "recipient_limit", wait_for_lock)
-    assert jobs.process_notification(delivery_id, SLOT)
+    delivered = jobs.process_notification(delivery_id, SLOT)
+    assert delivered
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert delivery.method_issue_id == newer.pk != older.pk

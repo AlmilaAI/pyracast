@@ -3,6 +3,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 
 from pyracast.accounts.models import Tenant
+from tests.support.migrations import migrate
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -10,7 +11,7 @@ PREVIOUS = ("accounts", "0001_initial")
 
 
 def _migrate(*targets: tuple[str, str]) -> None:
-    MigrationExecutor(connection).migrate(list(targets))
+    migrate(*targets)
 
 
 def _forward() -> None:

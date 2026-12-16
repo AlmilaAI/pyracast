@@ -90,6 +90,14 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "workspace_name",
+    "forecast_basis",
+    "panel_capacity_mwp",
+    "limit_kind",
+    "history_from",
+    "history_through",
+    "simulated",
+    "configuration_assumed",
     "actor",
     "after_approval",
     "basis",
@@ -392,6 +400,7 @@ CUSTOMER_FIELDS = {
     "partial",
     "partial_energy_mwh",
     "pending_request_id",
+    "pending_return_request_id",
     "pending_review_count",
     "period_end",
     "period_start",
@@ -951,17 +960,20 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        daily, hourly, *plan = workbook.worksheets
+        daily, hourly, *plan, basis = workbook.worksheets
+        assert basis.title in ("Forecast basis", "Tahmin temeli")
+        strings.add(str(workbook.properties.title))
         assert daily.max_row > 1
         assert hourly.max_row > 1
         assert len(plan) == (0 if automatic else 1)
         if automatic:
-            assert all(
+            no_comments = all(
                 cell.comment is None
                 for sheet in workbook.worksheets
                 for row in sheet.iter_rows()
                 for cell in row
             )
+            assert no_comments
         else:
             assert plan[0].max_row > 1
         for sheet in workbook.worksheets:
@@ -1135,7 +1147,8 @@ def test_calculation_stages_and_issue_links_are_private_in_forecast_mail(
     today = issue(facts, TODAY, SLOT - timedelta(days=1), 40, stages=_private_stages())
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50, stages=_private_stages())
 
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.method_issue_id == tomorrow.pk

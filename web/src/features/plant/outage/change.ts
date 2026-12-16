@@ -16,6 +16,12 @@ export function contentOf(change: OutageChange) {
     };
 }
 
+export function hasPendingChange(row: OutageRow) {
+    return (
+        row.pending_request_id != null || row.pending_return_request_id != null
+    );
+}
+
 function isOutage(value: unknown): value is OutageRow {
     return (
         !!value &&

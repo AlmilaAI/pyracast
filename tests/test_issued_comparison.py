@@ -8,6 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.issue_basis import forecast_basis_by_id
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import performance
 from pyracast.plants.models import MethodIssue, ProductionObservation
@@ -225,6 +226,7 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
             result = production_comparison(
                 series_reads.plant,
                 verify_plan_replays=verified_plan_replays,
+                forecast_basis_by_id=forecast_basis_by_id,
                 start_date=local_day(-period),
                 end_date=local_day(-1),
             )
@@ -533,7 +535,8 @@ def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pic
     assert result["matched_hours"] == 11 + 11 + 10
     assert result["hourly_mae_mwh"] == 2.63
     for offset, day in zip((-3, -2, -1), (closest, single, incomplete), strict=True):
-        assert day["issue"] == read.forecast(offset)["issue"]
+        forecast = read.forecast(offset)
+        assert day["issue"] == forecast["issue"]
     assert [
         (datetime.fromisoformat(hour["start"]).astimezone(ZONE).hour, hour["predicted_energy_mwh"])
         for hour in closest["hours"]
@@ -556,9 +559,8 @@ def test_automatic_comparison_scores_the_newest_estimate_when_the_older_is_close
     assert "rule" not in day
     assert datetime.fromisoformat(day["forecast_slot_at"]) == newest.slot_at
     assert day["predicted_energy_mwh"] == 55
-    assert (
-        day["predicted_energy_mwh"] == read.forecast(-2)["retrospective"]["daylight"]["energy_mwh"]
-    )
+    forecast = read.forecast(-2)
+    assert day["predicted_energy_mwh"] == forecast["retrospective"]["daylight"]["energy_mwh"]
 
 
 def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_read(
@@ -569,7 +571,8 @@ def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_rea
     older = _issue(read, -1, _slot(-3, 9), 22)
     [compared] = read.compare(-1, -1)
     assert datetime.fromisoformat(compared["issue"]["slot_at"]) == older.slot_at
-    assert compared["issue"] == read.forecast(-1)["issue"]
+    forecast = read.forecast(-1)
+    assert compared["issue"] == forecast["issue"]
 
 
 def test_a_day_without_production_does_not_count_in_comparison(series_reads: SeriesReads) -> None:

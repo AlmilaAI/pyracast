@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -67,6 +68,8 @@ class ForecastDay:
     rows: tuple[ForecastRow, ...]
     issue: Issue | None = None
     rule: SelectionRule | None = None
+    forecast_basis: dict[str, object] | None = None
+    assumed_state: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,9 @@ class ProductionDay:
 
 @dataclass(frozen=True)
 class PlantDays:
+    tenant_id: int
+    workspace_name: str
+    region_id: int
     plant_id: int
     name: str
     today: date
@@ -100,10 +106,23 @@ class PlantDays:
     production: tuple[ProductionDay, ...]
 
 
-def plant_days(access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id: int) -> PlantDays:
+type Explanation = Callable[[Chosen], dict[str, object] | None]
+
+
+def plant_days(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    assumed_state: Explanation | None = None,
+    forecast_basis: Explanation | None = None,
+) -> PlantDays:
     with read_snapshot():
         authorize(access, tenant_id)
-        region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+        region = (
+            Region.objects.active().select_related("tenant").get(pk=region_id, tenant_id=tenant_id)
+        )
         plant = with_latest_regime(with_latest_capacity(Plant.objects.all())).get(
             pk=plant_id, region=region
         )
@@ -116,19 +135,30 @@ def plant_days(access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id
         totals = {day.date: day.total_mwh for day in production}
         selections = chosen_days(plant, first, last, now=now, production=totals.get)
         return PlantDays(
+            tenant_id=tenant_id,
+            workspace_name=region.tenant.name,
+            region_id=region_id,
             plant_id=plant.pk,
             name=plant.name,
             today=today,
             timezone=region.timezone,
             display_units=plant_display_units(plant, today=today).as_dict(),
             forecast=tuple(
-                _forecast_day(plant, day, now, chosen) for day, chosen in selections.items()
+                _forecast_day(plant, day, now, chosen, assumed_state, forecast_basis)
+                for day, chosen in selections.items()
             ),
             production=production,
         )
 
 
-def _forecast_day(plant: Plant, day: date, now: datetime, chosen: Chosen) -> ForecastDay:
+def _forecast_day(
+    plant: Plant,
+    day: date,
+    now: datetime,
+    chosen: Chosen,
+    assumed_state: Explanation | None,
+    forecast_basis: Explanation | None,
+) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
             outlook = day_outlook(plant, day, RESOLUTION_MINUTES, now, chosen=chosen)
@@ -136,10 +166,20 @@ def _forecast_day(plant: Plant, day: date, now: datetime, chosen: Chosen) -> For
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
             raise
         return _refused_day(plant, day)
-    return _projected(day, outlook)
+    return _projected(
+        day,
+        outlook,
+        assumed_state(chosen) if assumed_state else None,
+        forecast_basis(chosen) if forecast_basis else None,
+    )
 
 
-def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
+def _projected(
+    day: date,
+    outlook: dict[str, Any],
+    assumed_state: dict[str, object] | None,
+    forecast_basis: dict[str, object] | None,
+) -> ForecastDay:
     result: dict[str, Any] | None = outlook["result"]
     scenario: dict[str, Any] | None = outlook["outage_scenario"]
     issue: Issue | None = outlook.get("issue")
@@ -157,6 +197,8 @@ def _projected(day: date, outlook: dict[str, Any]) -> ForecastDay:
         affected=_affected(scenario),
         rows=_forecast_rows(result, scenario),
         issue=issue,
+        assumed_state=assumed_state,
+        forecast_basis=forecast_basis,
         rule=selection.rule if selection is not None else None,
     )
 

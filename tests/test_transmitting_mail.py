@@ -92,13 +92,13 @@ def services_to_stop() -> tuple[list[str], dict[str, str]]:
         )
 
 
-def sender_locks() -> int:
+def sender_locks(space: int = SENDER_LOCK_SPACE) -> int:
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 "
             "AND classid = %s::oid "
             "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
-            [SENDER_LOCK_SPACE],
+            [space],
         )
         row = cursor.fetchone()
     assert row is not None
@@ -655,6 +655,25 @@ def test_a_sender_lock_already_gone_at_release_closes_the_connection_and_raises_
     assert sender_locks() == 0
 
 
+def test_an_interrupted_lock_acquisition_leaves_no_sender_after_rollback() -> None:
+    def interrupt(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        result = execute(sql, *args)
+        if "pg_advisory_lock_shared" in sql:
+            raise TimeLimitExceeded
+        return result
+
+    with (
+        pytest.raises(TimeLimitExceeded),
+        connection.execute_wrapper(interrupt),
+        sender_at_work(delivery_id=2**40) as at_work,
+        transaction.atomic(),
+    ):
+        at_work.take()
+
+    assert transmitting_count() == 0
+    assert sender_locks(transmitting.DELIVERY_SENDER_LOCK_SPACE) == 0
+
+
 def test_a_time_limit_during_the_release_closes_the_connection_and_propagates() -> None:
     def interrupt(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
         if "pg_advisory_unlock_shared" in sql:
@@ -707,3 +726,101 @@ def test_the_sender_lock_is_taken_only_inside_the_transaction_of_the_marker() ->
         SenderLock().take()
 
     assert sender_locks() == 0
+
+
+def test_physical_purge_defers_a_transmitting_forecast_without_blocking_other_regions(
+    relay: Script,
+) -> None:
+    from pyracast.regions.models import Region
+    from tests.support.domain import make_system
+
+    delivery = ready([REMINDER_ADDRESS])
+    region = delivery.schedule.region
+    other = make_system(label="expired")
+    sender = HeldSender(lambda: process_notification(delivery.pk, SLOT))
+    relay.before_reply = sender.hold_at("RCPT")
+    due = timezone.now() + trash.RETENTION + timedelta(days=1)
+    with sender.running():
+        trash_the_region(delivery)
+        trash.trash_region(Member(other.member), other.tenant.pk, other.region.pk)
+        assert trash.purge_expired(due)["regions"] == 1
+        assert not Region.objects.filter(pk=other.region.pk).exists()
+        region.refresh_from_db()
+        assert region.purge_started_at == due
+        delivery.refresh_from_db()
+        assert delivery.status == "uncertain"
+        assert delivery.lease_token is not None
+        assert transmitting_count() == 1
+    assert sender.outcome.result(timeout=20)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert len(relay.transactions) == 1
+    assert trash.purge_expired(due)["regions"] == 1
+    assert not Region.objects.filter(pk=region.pk).exists()
+
+
+def test_physical_purge_scrubs_inflight_purge_warning_and_accepts_original_late_outcome(
+    relay: Script,
+) -> None:
+    from pyracast.purge_warning import warn_before_purge
+    from tests.support.domain import make_system
+
+    system = make_system()
+    user = system.member
+    user.email = ACCOUNT_ADDRESS
+    user.save(update_fields=["email"])
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    region = trash.trash_region(Member(user), system.tenant.pk, system.region.pk)
+    due = trash.purge_due_of(region)
+    warning_time = due - timedelta(days=1)
+    assert warn_before_purge(warning_time) == 1
+    notice = OutboundMail.objects.get()
+    sender = HeldSender(lambda: send_outbound_mail(notice.pk, warning_time))
+    relay.before_reply = sender.hold_at("RCPT")
+    with sender.running():
+        notice.refresh_from_db()
+        token = notice.lease_token
+        assert token is not None
+        assert trash.purge_expired(due)["regions"] == 1
+        notice.refresh_from_db()
+        assert (notice.status, notice.recipient, notice.context, notice.lease_token) == (
+            "uncertain",
+            "",
+            {},
+            token,
+        )
+        assert (
+            notice.recipient_user_id,
+            notice.tenant_id,
+            notice.plant_id,
+            notice.audit_event_id,
+        ) == (None,) * 4
+    assert sender.outcome.result(timeout=20)
+    notice.refresh_from_db()
+    assert (notice.status, notice.lease_token) == ("sent", None)
+    assert not send_outbound_mail(notice.pk, due)
+    assert len(relay.transactions) == 1
+
+
+def test_purge_settles_an_interrupted_forecast_after_its_sender_session_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delivery = reminder(lease("sending", NOW + SECOND, MARKED))
+    trash_the_region(delivery)
+    due = timezone.now() + trash.RETENTION + timedelta(days=1)
+    with sender_at_work(delivery_id=delivery.pk) as lock:
+        with transaction.atomic():
+            lock.take()
+        connection.close()
+    assert sender_locks() == 0
+    monkeypatch.setattr(trash, "PURGE_STATEMENT_BUDGET", 1)
+    assert trash.purge_expired(due)["regions"] == 0
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error, delivery.lease_token) == (
+        "uncertain",
+        "interrupted_send",
+        None,
+    )
+    monkeypatch.undo()
+    assert trash.purge_expired(due)["regions"] == 1
+    assert not NotificationDelivery.objects.filter(pk=delivery.pk).exists()

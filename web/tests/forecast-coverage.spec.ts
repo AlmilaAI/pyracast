@@ -45,7 +45,7 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await expect(page.getByRole("status")).toHaveText(
+    await expect(page.getByRole("main").getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
     await page
@@ -164,10 +164,10 @@ test("outage comparison CSV writes both scenarios per interval without provenanc
     const csv = await readFile(await download.path(), "utf8");
     const [header, row] = csv.replace(/^\uFEFF/, "").split("\r\n");
     expect(header).toBe(
-        '"Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)"',
+        '"Workspace","Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
     );
     expect(row).toContain(
-        '"East array","2026-11-11T07:00:00+03:00","2026-11-11T07:30:00+03:00",0.5,0.5,1,1',
+        '"Sunfield Energy (#1)","East array (#11)","2026-11-11T07:00:00+03:00","2026-11-11T07:30:00+03:00",0.5,0.5,1,1',
     );
 });
 

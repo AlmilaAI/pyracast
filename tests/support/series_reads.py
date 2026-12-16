@@ -308,7 +308,17 @@ class SeriesReads:
             payloads=payloads,
             outage_scenarios=scenarios,
             steps=steps,
-            inputs={"test_internal": "private"},
+            inputs={
+                "test_internal": "private",
+                "site": {
+                    "latitude": float(configuration.latitude),
+                    "longitude": float(configuration.longitude),
+                    "timezone": configuration.timezone,
+                },
+                "weather_ids": [],
+                "meter_snapshot_ids": [],
+                "as_of": declared_at.isoformat(),
+            },
             diagnostics={"members": MEMBERS, "test_internal": "private"},
             **({"stages": stages} if stages is not None else {}),
         )
@@ -360,7 +370,18 @@ class SeriesReads:
             outage_scenarios=scenarios,
             steps=steps,
             stages=stages,
-            inputs={"test_internal": "private"},
+            inputs={
+                "test_internal": "private",
+                "site": {
+                    "latitude": float(configuration.latitude),
+                    "longitude": float(configuration.longitude),
+                    "timezone": configuration.timezone,
+                },
+                "weather_ids": [],
+                "meter_snapshot_ids": [],
+                "as_of": issued_at.isoformat(),
+                "meter_known_by": slot.isoformat(),
+            },
             diagnostics={"members": MEMBERS, "test_internal": "private"},
         )
 
@@ -495,6 +516,7 @@ def retrospective_plan_issue(
                 "timezone": read.system.region.timezone,
             },
             "target_runs": runs,
+            "weather_ids": [run["id"] for run in runs.values()],
         },
         diagnostics={**issue.diagnostics, "configuration_assumed": assumed},
     )

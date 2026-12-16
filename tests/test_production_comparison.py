@@ -11,6 +11,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.method_forecasts.issue_basis import forecast_basis_by_id
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import Plant
@@ -39,11 +40,13 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
     client, path = Client(), _path(system, plant)
     day = (NOW.date() - timedelta(days=1)).isoformat()
 
-    assert client.get(path).status_code == 401
+    anonymous = client.get(path)
+    assert anonymous.status_code == 401
     outsider = User.objects.create_user("outsider")
     Membership.objects.create(user=outsider, tenant=Tenant.objects.create(name="Other"))
     client.force_login(outsider)
-    assert client.get(path).status_code == 403
+    denied = client.get(path)
+    assert denied.status_code == 403
     client.force_login(system.member)
     default = client.get(path).json()
     assert (default["start_date"], default["end_date"], default["requested_days"]) == (day, day, 1)
@@ -66,7 +69,8 @@ def test_the_comparison_keeps_its_access_rules_and_date_range(
         response = client.get(path, query)
         assert (response.status_code, response.json()["code"]) == (400, "invalid_request")
     Region.objects.filter(pk=plant.region_id).update(deleted_at=NOW)
-    assert client.get(path).status_code == 404
+    deleted = client.get(path)
+    assert deleted.status_code == 404
     for first, last in (
         (FIRST, FIRST - timedelta(days=1)),
         (NOW.date(), NOW.date()),
@@ -122,7 +126,8 @@ def test_undated_comparison_returns_the_latest_day_scored_at_the_requested_time(
     assert (answer["start_date"], answer["end_date"]) == (day, day)
     assert (answer["requested_days"], answer["matched_days"]) == (1, 1)
     assert answer["forecast_times"] == ["08:50" if expected == -3 else "09:50"]
-    assert answer == read.read("performance", start_date=day, end_date=day, **query)
+    dated = read.read("performance", start_date=day, end_date=day, **query)
+    assert answer == dated
     with CaptureQueriesContext(connection) as week_queries:
         read.read(
             "performance",
@@ -159,7 +164,8 @@ def test_undated_comparison_falls_back_to_yesterday_when_only_an_older_day_match
     read = series_reads
     read.issue(-8)
     read.meter(-8)
-    assert read.compare(-8, -8)[0]["status"] == "matched"
+    older = read.compare(-8, -8)
+    assert older[0]["status"] == "matched"
     answer = read.read("performance")
     yesterday = local_day(-1).isoformat()
     assert (answer["start_date"], answer["end_date"]) == (yesterday, yesterday)
@@ -231,6 +237,7 @@ def test_comparison_has_a_fixed_query_budget(
         answer = production_comparison(
             read.plant,
             verify_plan_replays=verified_plan_replays,
+            forecast_basis_by_id=forecast_basis_by_id,
             official_plan_read=OFFICIAL_PLAN_READ,
             start_date=local_day(-days),
             end_date=local_day(-1),
@@ -385,9 +392,11 @@ def test_plan_replay_requires_the_pinned_target_weather(series_reads: SeriesRead
 
     row = retrospective_plan_issue(series_reads, -1, time(8, 40))
     ids = {row.pk}
-    assert verified_plan_replays(row.plant_id, ids) == {row.pk: True}
+    replays = verified_plan_replays(row.plant_id, ids)
+    assert replays == {row.pk: True}
     stored_again(row, inputs={**row.inputs, "weather_ids": []})
-    assert verified_plan_replays(row.plant_id, ids) == {}
+    replays = verified_plan_replays(row.plant_id, ids)
+    assert replays == {}
 
 
 def test_plan_replay_refuses_an_unqualified_recorded_zone(series_reads: SeriesReads) -> None:
@@ -395,7 +404,9 @@ def test_plan_replay_refuses_an_unqualified_recorded_zone(series_reads: SeriesRe
     from tests.support.series_reads import retrospective_plan_issue
 
     row = retrospective_plan_issue(series_reads, -1, time(8, 40))
-    assert verified_plan_replays(row.plant_id, {row.pk}) == {row.pk: True}
+    replays = verified_plan_replays(row.plant_id, {row.pk})
+    assert replays == {row.pk: True}
     row.inputs["site"]["timezone"] = "UTC"
     stored_again(row)
-    assert verified_plan_replays(row.plant_id, {row.pk}) == {}
+    replays = verified_plan_replays(row.plant_id, {row.pk})
+    assert replays == {}

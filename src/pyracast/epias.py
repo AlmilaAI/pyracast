@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import time
+from abc import abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -112,9 +113,13 @@ def _answer(call: EpiasCall) -> Iterator[None]:
 
 
 class AnswerObserver(Protocol):
-    def signed_in(self) -> None: ...
+    @abstractmethod
+    def signed_in(self) -> None:
+        """Report a fresh ticket only after it passes validation."""
 
-    def answered(self, call: EpiasCall, payload: object) -> None: ...
+    @abstractmethod
+    def answered(self, call: EpiasCall, payload: object) -> None:
+        """Observe decoded data after the secret check and before schema validation."""
 
 
 PLAN_OTHER_SOURCES = (

@@ -57,12 +57,12 @@ def test_weather_history_uses_the_bounded_retrospective_worker() -> None:
     assert (timedelta(seconds=600), timedelta(seconds=660)) == (DRAIN, STOP_GRACE)
     assert actors["import_production_history"].queue_name == "retrospective"
     assert ACTORS["import_production_history"] == ActorBound(LEASE, TIME_LIMIT)
-    assert "load_weather_history" in actors
-    actor = actors["load_weather_history"]
+    assert "deliver_weather_feed" in actors
+    actor = actors["deliver_weather_feed"]
     assert actor.queue_name == "retrospective"
     assert actor.options["max_retries"] == 0
     assert actor.options["time_limit"] == 210_000
-    assert ACTORS["load_weather_history"] == ActorBound(LEASE, TIME_LIMIT)
+    assert ACTORS["deliver_weather_feed"] == ActorBound(LEASE, TIME_LIMIT)
 
 
 def test_the_dispatcher_routes_actors_through_their_stored_phases(
@@ -137,7 +137,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "reconcile": [],
         "dispatch_background": [
             "import_production_history",
-            "load_weather_history",
+            "deliver_weather_feed",
             "collect_epias",
             "compute_retrospective_unit",
         ],

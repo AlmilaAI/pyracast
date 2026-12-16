@@ -43,6 +43,8 @@ const TEXTS = {
             "Invalid readings are available in the interval table.",
         marks: "Short lines mark zero. Gaps mark unavailable values.",
         savedPlants: "Figures saved on this device",
+        plant: "Plant",
+        workspace: "Workspace",
         savedPlantsLink: "Saved plants",
         expired:
             "The saved figures were removed from this device because no one signed in here for 90 days or the device clock was changed.",
@@ -64,6 +66,23 @@ const TEXTS = {
         kinds: { forecast: "Forecast", production: "Production" },
         previous: "Previous saved day",
         next: "Next saved day",
+        capacity: "Panel capacity",
+        exportLimit: "Grid export limit",
+        inverter: "Inverter capacity",
+        meterPoint: "Meter point",
+        net: "Energy delivered to the grid",
+        generation: "Inverter output",
+        history: "History used",
+        from: "History from",
+        measured: (n) => `${n} measured ${n === 1 ? "day" : "days"}`,
+        assumed: "Assumes",
+        stopped: "Apart from the recorded full outage",
+        whole: (panels, count) =>
+            `whole plant in service (${count == null ? "" : `${count} inverter ${count === 1 ? "station" : "stations"}, `}${panels} of panel capacity)`,
+        working: (power) => `${power} of panel capacity in service`,
+        stations: (active, count) =>
+            `${active} of ${count} inverter ${count === 1 ? "station" : "stations"} in service`,
+        since: (detail, date) => `${detail} since ${date}`,
         forecastData: (time) => `Forecast data: ${time}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
@@ -134,6 +153,8 @@ const TEXTS = {
         invalidReadings: "Geçersiz ölçümler aralık tablosunda gösterilir.",
         marks: "Kısa çizgi sıfırı, boşluk kullanılabilir değer olmadığını gösterir.",
         savedPlants: "Bu cihazda kayıtlı rakamlar",
+        plant: "Santral",
+        workspace: "Çalışma alanı",
         savedPlantsLink: "Kayıtlı santraller",
         expired:
             "Bu cihazda 90 gündür oturum açılmadığı ya da cihaz saati değiştirildiği için kayıtlı rakamlar silindi.",
@@ -155,6 +176,23 @@ const TEXTS = {
         kinds: { forecast: "Tahmin", production: "Üretim" },
         previous: "Önceki kayıtlı gün",
         next: "Sonraki kayıtlı gün",
+        capacity: "Panel gücü",
+        exportLimit: "Şebekeye veriş sınırı",
+        inverter: "İnverter gücü",
+        meterPoint: "Ölçüm noktası",
+        net: "Şebekeye verilen enerji",
+        generation: "İnverter çıkışındaki üretim",
+        history: "Kullanılan geçmiş",
+        from: "Geçmiş başlangıcı",
+        measured: (n) => `${n} ölçümlü gün`,
+        assumed: "Varsayım",
+        stopped: "Kayıtlı tam kesinti dışında",
+        whole: (panels, count) =>
+            `santralin tamamı devrede (${count == null ? "" : `${count} inverter istasyonu, `}${panels} panel gücü)`,
+        working: (power) => `${power} panel gücü devrede`,
+        stations: (active, count) =>
+            `${count} inverter istasyonundan ${active} tanesi devrede`,
+        since: (detail, date) => `${date} tarihinden beri ${detail}`,
         forecastData: (time) => `Tahmin verisi: ${time}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
@@ -756,6 +794,8 @@ function displayUnitsOf(value) {
         return null;
     return {
         energy: value.energy,
+        power: value.scale === 1 ? "MW" : "kW",
+        dc_power: value.scale === 1 ? "MWp" : "kWp",
         scale: value.scale,
         summary_decimals: value.summary_decimals,
         hourly_decimals: value.hourly_decimals,
@@ -928,6 +968,19 @@ function dayOf(value, key, plant, kind) {
     return { ...value, daylight_windows: savedDaylightWindows(value) };
 }
 
+function cleanLabel(name, fallback) {
+    return (
+        name
+            .replace(/\p{White_Space}+/gu, " ")
+            // Python also treats the four information separators as whitespace.
+            .replace(/[\p{Cc}\p{Bidi_Control}\p{Cs}\ufffe\uffff]/gu, (ch) =>
+                ch >= "\u001c" && ch <= "\u001f" ? " " : "",
+            )
+            .replace(/ +/g, " ")
+            .trim() || fallback
+    );
+}
+
 function buildPage(copy, address, { now, zone, outcome }) {
     const holder = copy.holder;
     if (!holder) return NOTICE;
@@ -936,13 +989,18 @@ function buildPage(copy, address, { now, zone, outcome }) {
     if (outcome) return noticePage({ languages, body: sentence(outcome) });
     if (!holder.active || expired(holder, now) || refused(holder, copy.marks))
         return noticePage({ languages });
-    const plants = [...copy.plants].sort(
-        (first, second) =>
-            first.workspace.localeCompare(second.workspace) ||
-            first.name.localeCompare(second.name),
-    );
+    const text = TEXTS[holder.language];
+    const namedPlant = (plant) => ({
+        ...plant,
+        name: cleanLabel(plant.name, text.plant),
+        workspace: cleanLabel(plant.workspace, text.workspace),
+    });
     const format = formats(holder.language, zone, now);
-    if (address.removal && address.token === undefined && plants.length > 0)
+    if (
+        address.removal &&
+        address.token === undefined &&
+        copy.plants.length > 0
+    )
         return noticePage({
             languages,
             title: TEXTS[holder.language].confirmHeading,
@@ -951,10 +1009,17 @@ function buildPage(copy, address, { now, zone, outcome }) {
     if (copy.plant)
         return plantPage(
             holder.language,
-            copy.plant,
+            namedPlant(copy.plant),
             address,
             copy.days,
             format,
+        );
+    const plants = copy.plants
+        .map(namedPlant)
+        .sort(
+            (first, second) =>
+                first.workspace.localeCompare(second.workspace) ||
+                first.name.localeCompare(second.name),
         );
     const showingPlants = address.entry === true && plants.length > 0;
     return noticePage({
@@ -1004,12 +1069,16 @@ function readTime(text, plant, format) {
     return text.read(format.device(plant.refreshedAt), text.age(hours));
 }
 
+function workspaceLine(plant) {
+    return `<p class="workspace"><bdi>${escape(plant.workspace)}</bdi> (#${plant.tenant}) · #${plant.site}</p>`;
+}
+
 function savedList(text, plants, format, heading) {
     if (plants.length === 0) return "";
     const items = plants.map(
         (plant) =>
-            `<li>${link(plantLink(plant, "forecast"), plant.name)}
-<p class="workspace">${escape(plant.workspace)}</p>
+            `<li><bdi>${link(plantLink(plant, "forecast"), plant.name)}</bdi>
+${workspaceLine(plant)}
 <p class="saved-at">${escape(readTime(text, plant, format))}</p></li>`,
     );
     return `${heading ? `<h2>${escape(text.savedPlants)}</h2>` : ""}
@@ -1104,8 +1173,8 @@ ${STYLE}
 <main class="plant">
 <header class="plant-header">
 <div class="back">${link("/app/", text.savedPlantsLink)}</div>
-<p class="workspace">${escape(plant.workspace)}</p>
-<h1>${escape(plant.name)}</h1>
+<h1><bdi>${escape(plant.name)}</bdi></h1>
+${workspaceLine(plant)}
 </header>
 <div class="saved-state">
 <p class="saved-label"><strong>${escape(text.showingSaved)}</strong></p>
@@ -1207,6 +1276,78 @@ function forecastMark(message) {
     return `<p class="mark">${escape(message)}</p>`;
 }
 
+function forecastNotes(text, day, format, language, units) {
+    const number = new Intl.NumberFormat(language, {
+        maximumFractionDigits: Math.max(units.summary_decimals, 2),
+    });
+    const power = (value, unit) =>
+        `${number.format(scaleDecimal(value, units.scale))} ${unit}`;
+    const state = day.assumed_state;
+    const basis = day.forecast_basis;
+    const parts = [];
+    const showState =
+        Number.isFinite(state?.panels_mwp) &&
+        state.panels_mwp >= 0 &&
+        isFlag(state.whole_plant);
+    if (showState) {
+        const stopped = day.affected?.status === "estimated";
+        const panels = power(state.panels_mwp, units.dc_power);
+        const count =
+            Number.isInteger(state.station_count) &&
+            Number.isInteger(state.stations_in_service)
+                ? state.station_count
+                : null;
+        const detail =
+            state.whole_plant && !stopped
+                ? text.whole(panels, count)
+                : [
+                      text.working(panels),
+                      count == null
+                          ? null
+                          : text.stations(state.stations_in_service, count),
+                  ]
+                      .filter(Boolean)
+                      .join(", ");
+        parts.push(
+            `${stopped ? text.stopped : text.assumed}: ${isDate(state.since) ? text.since(detail, format.day(state.since)) : detail}`,
+        );
+    }
+    if (!basis) return parts;
+    if (
+        !(showState && state.whole_plant) &&
+        Number.isFinite(basis.panel_capacity_mwp) &&
+        basis.panel_capacity_mwp > 0
+    )
+        parts.push(
+            `${text.capacity}: ${power(basis.panel_capacity_mwp, units.dc_power)}`,
+        );
+    if (
+        Number.isFinite(basis.limit_mw) &&
+        basis.limit_mw > 0 &&
+        ["export_limit", "inverter_capacity"].includes(basis.limit_kind)
+    )
+        parts.push(
+            `${basis.limit_kind === "export_limit" ? text.exportLimit : text.inverter}: ${power(basis.limit_mw, units.power)}`,
+        );
+    if (["net_export", "ac_generation"].includes(basis.measurement_basis))
+        parts.push(
+            `${text.meterPoint}: ${basis.measurement_basis === "net_export" ? text.net : text.generation}`,
+        );
+    if (isDate(basis.history_from)) {
+        const first = format.day(basis.history_from);
+        if (isDate(basis.history_through)) {
+            const count =
+                Number.isSafeInteger(basis.meter_days) && basis.meter_days >= 0
+                    ? ` (${text.measured(basis.meter_days)})`
+                    : "";
+            parts.push(
+                `${text.history}: ${first} – ${format.day(basis.history_through)}${count}`,
+            );
+        } else parts.push(`${text.from}: ${first}`);
+    }
+    return parts;
+}
+
 function forecastDay(text, plant, day, format, language) {
     const zone = plant.timezone ?? day.timezone;
     const past = day.date < localDate(zone)(format.now);
@@ -1231,7 +1372,14 @@ function forecastDay(text, plant, day, format, language) {
             ? label(text.impacts, day.affected.status)
             : "",
     ].filter(Boolean);
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p></div>
+    const basis = forecastNotes(
+        text,
+        day,
+        format,
+        language,
+        plant.displayUnits,
+    ).join(" · ");
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${basis ? `<p>${escape(basis)}</p>` : ""}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const scenario = affected

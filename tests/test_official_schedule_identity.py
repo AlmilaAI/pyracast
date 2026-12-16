@@ -2506,7 +2506,8 @@ def test_withheld_plan_uses_company_only_for_wholly_unavailable_ranges_in_api_an
                 assert (official in workbook.sheetnames) == (mixed and mode != "automatic")
                 assert (submitted in workbook.sheetnames) == company
                 if mixed and mode == "automatic":
-                    daily, hourly = workbook.worksheets
+                    daily, hourly, basis = workbook.worksheets
+                    assert "ForecastBasis" in basis.tables
                     assert {workbook_date(row[0]): row[3] for row in list(daily.values)[1:]} == {
                         first: 23,
                         last: None,

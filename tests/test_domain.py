@@ -20,7 +20,7 @@ from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurpose
 from pyracast.forecasts.quota import QuotaExceededError, reserve_request
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import (
     approve_location_change,
@@ -31,6 +31,7 @@ from pyracast.regions.operations import (
     validate_location,
 )
 from pyracast.regions.review import SETUP_CHANGED
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, make_system, provider_key
 from tests.support.providers import replace_key
 
