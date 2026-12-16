@@ -10,8 +10,12 @@ _UNSAFE = re.compile(
 _TURKISH = str.maketrans("\u0131\u0130şŞğĞüÜöÖçÇ", "iIsSgGuUoOcC")
 
 
+def safe_text(value: str) -> str:
+    return _UNSAFE.sub(lambda m: " " if m[0].isspace() else "", value)
+
+
 def clean_label(value: str, *, fallback: str = "") -> str:
-    return " ".join(_UNSAFE.sub("", value).split()) or fallback
+    return " ".join(safe_text(value).split()) or fallback
 
 
 def truncate_label(value: str, limit: int) -> str:
@@ -65,7 +69,9 @@ def workbook_heading(identity: ReportIdentity, suffix: str = "") -> str:
 
 
 def slug_part(value: str, *, fallback: str) -> str:
-    label = unicodedata.normalize("NFC", clean_label(value)).translate(_TURKISH).lower()
+    # The shared filename format removes CRLF pairs before normalizing single-line labels.
+    label = clean_label(value.replace("\r\n", ""))
+    label = unicodedata.normalize("NFC", label).translate(_TURKISH).lower()
     letters = "".join(
         ch
         for ch in unicodedata.normalize("NFKD", label)

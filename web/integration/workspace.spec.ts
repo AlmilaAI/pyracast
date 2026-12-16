@@ -281,7 +281,11 @@ test("a customer manages one plant site through the real API", async ({
                 row["With full outage (MWh)"] === "0",
         ),
     ).toBe(true);
-    expect(outageCsv.data[0]).toMatchObject({ Plant: "Browser plant" });
+    expect(outageCsv.data[0]).toMatchObject({
+        Workspace: `${workspace} (#${tenantId})`,
+        Plant: `Browser plant (#${createdPlant.region_id})`,
+        "Panel capacity (MWp)": "130",
+    });
     expect(outageCsv.data[0]?.Start).toMatch(/\+03:00$/);
     await page.screenshot({
         path: testInfo.outputPath("plant-outage-comparison-desktop.png"),

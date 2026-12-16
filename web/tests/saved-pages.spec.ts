@@ -1488,7 +1488,7 @@ if (workerState === "figures")
                 expect(list).not.toContain(name);
                 expect(list).toContain(`>${escaped(name)}</a>`);
                 expect(list).toContain(
-                    `<p class="workspace">${escaped(workspace)}</p>`,
+                    `<p class="workspace">${escaped(workspace)} (#3) · #5</p>`,
                 );
             });
         });
@@ -2869,4 +2869,29 @@ test("a saved partial outage distinguishes working panels and omits unknown hist
     expect(body).toContain("Grid export limit: 600 kW");
     expect(body).toContain("History from: November 10, 2026");
     expect(body).not.toContain("measured days");
+});
+
+test("a saved whole plant names the stations once", async () => {
+    const date = "2026-11-11";
+    const day = forecastDay(date, {
+        assumed_state: {
+            whole_plant: true,
+            panels_mwp: 90,
+            station_count: 28,
+            stations_in_service: 28,
+            since: null,
+        },
+    });
+    for (const language of ["en", "tr"]) {
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({ holder: holder({ language }), days: [day] }),
+        );
+        expect(body).toContain(
+            language === "en"
+                ? "whole plant in service (28 inverter stations, 90 MWp"
+                : "santralin tamamı devrede (28 inverter istasyonu, 90 MWp",
+        );
+        expect(body).not.toContain("28 of 28");
+    }
 });

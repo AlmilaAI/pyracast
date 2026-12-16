@@ -2474,12 +2474,12 @@ class Applicant:
         restore_region(Member(self.member), self.tenant.pk, self.plant.region_id)
 
 
-def applicant(label: str, code: str, start: date) -> Applicant:
+def applicant(label: str, code: str, start: date, *, display_name: str | None = None) -> Applicant:
     user = User.objects.create(
         username=label, email=f"{label}@example.com", date_joined=timezone.now()
     )
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
-    tenant = Tenant.objects.create(name="Delta")
+    tenant = Tenant.objects.create(name=display_name or label)
     Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
     client = Client()
     sessions = count(1)
@@ -2492,7 +2492,7 @@ def applicant(label: str, code: str, start: date) -> Applicant:
     response = client.post(
         f"/api/tenants/{tenant.pk}/sites/",
         {
-            "name": "Ova",
+            "name": display_name or label,
             "latitude": POINT[0],
             "longitude": POINT[1],
             "mount_card": "tracker",
@@ -2654,16 +2654,22 @@ class Comparison:
             tenant, region = match.groups()
             return f"(#{self.rank(Tenant, int(tenant))}/#{self.rank(Region, int(region))})"
 
+        def stem(match: re.Match[str]) -> str:
+            tenant, workspace, region = match.groups()
+            owner = self.rank(Tenant, int(tenant))
+            return f"pyracast-w{owner}-{workspace}-p{self.rank(Region, int(region))}-"
+
+        def number(match: re.Match[str]) -> str:
+            key = int(match[1])
+            ranks = {
+                table[key] for table in (self.ranks[Tenant], self.ranks[Region]) if key in table
+            }
+            assert len(ranks) == 1, (key, ranks)
+            return f"(#{ranks.pop()})"
+
         text = re.sub(r"\(#(\d+)/#(\d+)\)", tag, text)
-        text = re.sub(
-            r"(?<=pyracast-w)(\d+)(?=-)", lambda match: str(self.rank(Tenant, int(match[0]))), text
-        )
-        text = re.sub(
-            r"(?<=-p)(\d+)(?=-[a-z])", lambda match: str(self.rank(Region, int(match[0]))), text
-        )
-        for table in (Tenant, Region):
-            for key, rank in self.ranks[table].items():
-                text = text.replace(f"(#{key})", f"(#{rank})")
+        text = re.sub(r"pyracast-w(\d+)-([a-z0-9-]+)-p(\d+)-(?=[a-z0-9])", stem, text)
+        text = re.sub(r"\(#(\d+)\)", number, text)
         paths = {"/app/w/": Tenant, "/plants/": Region, "/proposals/": PlantCodeProposal}
 
         def link(match: re.Match[str]) -> str:

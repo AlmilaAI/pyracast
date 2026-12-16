@@ -21,9 +21,9 @@ from pyracast.plants.models import MeasurementBasis
 from pyracast.plants.plan_comparison import PlanAvailability, PlanComparisonDay, PlanMode
 from pyracast.plants.report_identity import (
     ReportIdentity,
-    clean_label,
     export_stem,
     limit_label,
+    safe_text,
     workbook_heading,
 )
 
@@ -218,7 +218,7 @@ def _sheet(
                 cell_value = value.isoformat()
             else:
                 cell_value = value
-            cell.value = clean_label(cell_value) if isinstance(cell_value, str) else cell_value
+            cell.value = safe_text(cell_value) if isinstance(cell_value, str) else cell_value
             if isinstance(cell_value, str):
                 cell.data_type = "s"
                 cell.alignment = _WRAP

@@ -35,8 +35,8 @@
         "panelsInService": "{panels} panel gücü devrede",
         "basis": {
             "panelCapacity": "Panel gücü: {panels}",
-            "settingsAssumed": "Tahmin saatinden sonra onaylanan santral ayarlarını kullanır.",
-            "planForecast": "Plan karşılaştırma tahmini: {basis}",
+            "settingsAssumed": "Sonradan onaylanan santral ayarlarını kullanır.",
+            "planForecast": "Planla karşılaştırılan Pyracast tahmini: {basis}",
             "history": "Kullanılan geçmiş",
             "measured": "{count} ölçümlü gün"
         }

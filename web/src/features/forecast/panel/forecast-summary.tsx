@@ -5,7 +5,6 @@ import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { ForecastBasisLine } from "./forecast-basis";
 import { Notice } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
@@ -93,11 +92,6 @@ export function ForecastSummary({
                         })}
                     </p>
                 )}
-                <ForecastBasisLine
-                    basis={forecast.forecast_basis}
-                    state={forecast.assumed_state}
-                    stopped={scenario?.status === "estimated"}
-                />
             </ForecastHeading>
             {scenario?.status === "unknown_impact" && (
                 <Notice>

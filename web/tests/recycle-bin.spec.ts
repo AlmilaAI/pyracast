@@ -379,3 +379,45 @@ test("the recycle bin distinguishes equal names only within this workspace", asy
         ).toBe(width);
     }
 });
+
+test("undo still restores the deleted plant when the bin cannot load", async ({
+    page,
+}) => {
+    await mockApi(page);
+    const state = { deleted: false };
+    await bin(page, state);
+    await page.route("**/trash/regions/", (route) =>
+        route.fulfill({ status: 503, json: busy }),
+    );
+    await deleteFromSettings(page);
+    await expect(
+        page.getByRole("alert").filter({ hasText: busy.message }),
+    ).toBeVisible();
+    const undo = page.getByRole("button", { name: "Undo" });
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(
+        page.getByRole("status").filter({
+            hasText: "East array in Sunfield Energy (#1) restored.",
+        }),
+    ).toBeVisible();
+    expect(state.deleted).toBe(false);
+});
+
+test("equally named plants show their coordinates beside the deletion time", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                binRow,
+                { ...binRow, id: 12, latitude: 39.25, longitude: 32.75 },
+            ]),
+        }),
+    );
+    await page.goto("/app/w/1/trash/");
+    await expect(
+        page.getByRole("button", { name: "Restore East array (#12)" }),
+    ).toHaveAccessibleDescription(/39\.25.*32\.75/);
+});

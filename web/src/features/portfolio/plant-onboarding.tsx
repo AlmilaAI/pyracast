@@ -1198,7 +1198,7 @@ export function PlantOnboarding({
                         headingId={offerHeadingId}
                         deadlineId={deadlineId}
                     />
-                    <p>{bin("restoreHelp")}</p>
+                    {!offer.row.restore_blocker && <p>{bin("restoreHelp")}</p>}
                     {offer.others > 0 && (
                         <p>{t("inBinMore", { count: offer.others })}</p>
                     )}
@@ -1213,6 +1213,11 @@ export function PlantOnboarding({
                         {!offer.row.restore_blocker && (
                             <button
                                 ref={restoreButton}
+                                aria-label={
+                                    offer.kind === "restoring"
+                                        ? undefined
+                                        : bin("restore", { name: offer.label })
+                                }
                                 aria-describedby={deadlineId}
                                 type="button"
                                 className="button"
@@ -1221,19 +1226,20 @@ export function PlantOnboarding({
                             >
                                 {offer.kind === "restoring"
                                     ? bin("restoring")
-                                    : bin("restore", {
-                                          name: offer.label,
-                                      })}
+                                    : bin("restoreAction")}
                             </button>
                         )}
-                        <button
-                            type="button"
-                            className="button secondary"
-                            disabled={offer.kind === "restoring"}
-                            onClick={() => void checkWhere(true)}
-                        >
-                            {t("addNewPlant")}
-                        </button>
+                        {offer.row.restore_blocker !==
+                            "location_already_exists" && (
+                            <button
+                                type="button"
+                                className="button secondary"
+                                disabled={offer.kind === "restoring"}
+                                onClick={() => void checkWhere(true)}
+                            >
+                                {t("addNewPlant")}
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

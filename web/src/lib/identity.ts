@@ -8,6 +8,7 @@ export type ReportIdentity = {
 export function cleanLabel(name: string, fallback = "") {
     return (
         name
+            .replace(/\p{White_Space}+/gu, " ")
             .replace(
                 /[\p{Cc}\p{Bidi_Control}\p{Cs}\u2028\u2029\ufffe\uffff]/gu,
                 "",
@@ -42,7 +43,7 @@ export function binLabel(
 // Keep the browser fallback and the server's Content-Disposition identical.
 function slugPart(value: string, fallback: string) {
     return (
-        cleanLabel(value)
+        cleanLabel(value.replaceAll("\r\n", ""))
             .normalize("NFC")
             .replace(/[ıİ]/g, "i")
             .toLowerCase()

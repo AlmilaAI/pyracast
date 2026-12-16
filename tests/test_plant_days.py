@@ -53,7 +53,18 @@ pytestmark = pytest.mark.django_db(transaction=True)
 TODAY = date(2026, 11, 9)
 FAULTS = "pyracast.forecasts.faults"
 MISSING = object()
-ANSWER = {"plant_id", "name", "today", "timezone", "display_units", "forecast", "production"}
+ANSWER = {
+    "tenant_id",
+    "workspace_name",
+    "region_id",
+    "plant_id",
+    "name",
+    "today",
+    "timezone",
+    "display_units",
+    "forecast",
+    "production",
+}
 DISPLAY_UNITS = {
     "regime",
     "energy",
@@ -66,7 +77,20 @@ DISPLAY_UNITS = {
     "hourly_step",
     "hourly_decimals",
 }
+FORECAST_BASIS = {
+    "panel_capacity_mwp",
+    "limit_mw",
+    "limit_kind",
+    "measurement_basis",
+    "history_from",
+    "history_through",
+    "meter_days",
+    "configuration_assumed",
+    "simulated",
+}
 FORECAST_DAY = {
+    "forecast_basis",
+    "assumed_state",
     "date",
     "timezone",
     "daylight_windows",
@@ -163,6 +187,8 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "stale_reason": read["stale_reason"],
         "unavailable_reason": read["unavailable_reason"],
         "issue": issue,
+        "assumed_state": read["assumed_state"],
+        "forecast_basis": read["forecast_basis"],
         "rule": read["selection"]["rule"] if issue is not None else None,
         "total_mwh": total,
         "partial": partial,
@@ -280,6 +306,9 @@ def test_the_window_is_counted_in_plant_days_across_midnight(
     monkeypatch.setattr(timezone, "now", lambda: now)
     body = days_of(system, plant)
     assert set(body) == ANSWER
+    assert body["tenant_id"] == system.tenant.pk
+    assert body["workspace_name"] == system.tenant.name
+    assert body["region_id"] == system.region.pk
     assert body["plant_id"] == plant.pk
     assert body["name"] == "Plant"
     assert body["today"] == today.isoformat()
@@ -479,6 +508,8 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "unavailable_reason": "calculation_out_of_range",
         "daylight_windows": None,
         "issue": None,
+        "assumed_state": None,
+        "forecast_basis": None,
         "rule": None,
         "total_mwh": None,
         "partial": False,
@@ -908,15 +939,23 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
     assert admin.status_code == viewer.status_code == 200
     assert admin.json() == viewer.json()
     body = admin.json()
-    assert keys(
-        body
-    ) == ANSWER | DISPLAY_UNITS | FORECAST_DAY | FORECAST_ROW | PRODUCTION_DAY | PRODUCTION_ROW | {
-        "slot_at",
-        "issued_at",
-        "status",
-        "starts_at",
-        "ends_at",
-    }
+    assert (
+        keys(body)
+        == ANSWER
+        | FORECAST_BASIS
+        | DISPLAY_UNITS
+        | FORECAST_DAY
+        | FORECAST_ROW
+        | PRODUCTION_DAY
+        | PRODUCTION_ROW
+        | {
+            "slot_at",
+            "issued_at",
+            "status",
+            "starts_at",
+            "ends_at",
+        }
+    )
     assert all(len(day["rows"]) <= 52 for day in body["forecast"] + body["production"])
 
 
@@ -1033,13 +1072,13 @@ def test_an_exhausted_forecast_budget_leaves_the_days_read_answering(
 def held_read(monkeypatch: pytest.MonkeyPatch, outcome: Exception | None) -> tuple[Event, Event]:
     entered, release = Event(), Event()
 
-    def held(*scope: Any) -> object:
+    def held(*scope: Any, **explanations: Any) -> object:
         if not entered.is_set():
             entered.set()
             assert release.wait(30)
             if outcome is not None:
                 raise outcome
-        return plant_days(*scope)
+        return plant_days(*scope, **explanations)
 
     monkeypatch.setattr("pyracast.plants.api.plant_days", held)
     return entered, release

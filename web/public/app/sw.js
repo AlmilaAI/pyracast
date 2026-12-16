@@ -75,7 +75,8 @@ const TEXTS = {
         measured: (n) => `${n} measured ${n === 1 ? "day" : "days"}`,
         assumed: "Assumes",
         stopped: "Apart from the recorded full outage",
-        whole: "whole plant in service",
+        whole: (panels, count) =>
+            `whole plant in service (${count == null ? "" : `${count} inverter ${count === 1 ? "station" : "stations"}, `}${panels} of panel capacity)`,
         working: (power) => `${power} of panel capacity in service`,
         stations: (active, count) =>
             `${active} of ${count} inverter ${count === 1 ? "station" : "stations"} in service`,
@@ -182,7 +183,8 @@ const TEXTS = {
         measured: (n) => `${n} ölçümlü gün`,
         assumed: "Varsayım",
         stopped: "Kayıtlı tam kesinti dışında",
-        whole: "santralin tamamı devrede",
+        whole: (panels, count) =>
+            `santralin tamamı devrede (${count == null ? "" : `${count} inverter istasyonu, `}${panels} panel gücü)`,
         working: (power) => `${power} panel gücü devrede`,
         stations: (active, count) =>
             `${count} inverter istasyonundan ${active} tanesi devrede`,
@@ -1038,12 +1040,16 @@ function readTime(text, plant, format) {
     return text.read(format.device(plant.refreshedAt), text.age(hours));
 }
 
+function workspaceLine(plant) {
+    return `<p class="workspace">${escape(plant.workspace)} (#${plant.tenant}) · #${plant.site}</p>`;
+}
+
 function savedList(text, plants, format, heading) {
     if (plants.length === 0) return "";
     const items = plants.map(
         (plant) =>
             `<li>${link(plantLink(plant, "forecast"), plant.name)}
-<p class="workspace">${escape(plant.workspace)}</p>
+${workspaceLine(plant)}
 <p class="saved-at">${escape(readTime(text, plant, format))}</p></li>`,
     );
     return `${heading ? `<h2>${escape(text.savedPlants)}</h2>` : ""}
@@ -1139,7 +1145,7 @@ ${STYLE}
 <header class="plant-header">
 <div class="back">${link("/app/", text.savedPlantsLink)}</div>
 <h1>${escape(plant.name)}</h1>
-<p class="workspace">${escape(plant.workspace)} (#${plant.tenant}) · #${plant.site}</p>
+${workspaceLine(plant)}
 </header>
 <div class="saved-state">
 <p class="saved-label"><strong>${escape(text.showingSaved)}</strong></p>
@@ -1257,20 +1263,22 @@ function forecastNotes(text, day, format, language, units) {
     if (showState) {
         const stopped = day.affected?.status === "estimated";
         const panels = power(state.panels_mwp, units.dc_power);
-        const details = [
-            state.whole_plant && !stopped
-                ? `${text.whole} (${panels})`
-                : text.working(panels),
-        ];
-        if (
+        const count =
             Number.isInteger(state.station_count) &&
             Number.isInteger(state.stations_in_service)
-        ) {
-            details.push(
-                text.stations(state.stations_in_service, state.station_count),
-            );
-        }
-        const detail = details.join(", ");
+                ? state.station_count
+                : null;
+        const detail =
+            state.whole_plant && !stopped
+                ? text.whole(panels, count)
+                : [
+                      text.working(panels),
+                      count == null
+                          ? null
+                          : text.stations(state.stations_in_service, count),
+                  ]
+                      .filter(Boolean)
+                      .join(", ");
         parts.push(
             `${stopped ? text.stopped : text.assumed}: ${isDate(state.since) ? text.since(detail, format.day(state.since)) : detail}`,
         );

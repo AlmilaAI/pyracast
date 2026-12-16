@@ -586,7 +586,7 @@
         "confirmMove": "Delete {name}?",
         "restored": "{plant} in {workspace} restored.",
         "restore": "Restore {name}",
-        "deletionHelp": "The plant stays in the bin for 30 days with forecasts and forecast emails off. Settings, production history, outages, forecasts and email schedules are then deleted permanently. Registering the same location again restores none of them.",
+        "deletionHelp": "The plant stays in the bin for at least 30 days without forecasts or forecast emails. Settings, production history, outages, forecasts and email schedules are then deleted permanently. Registering the same location again restores none of them.",
         "retentionHelp": "Each plant stays until the deletion time shown.",
         "blockers": {
             "trash_retention_expired": "The restore period has ended.",
@@ -597,7 +597,7 @@
         "undo": "Undo",
         "dismiss": "Close",
         "restoreAction": "Restore",
-        "restoreHelp": "Restore it to keep its settings, production history and forecast history. A new plant starts fresh."
+        "restoreHelp": "Restore it to keep its settings, production history and forecast history. A new plant here cannot recover them."
     },
     "WorkspaceMembers": {
         "title": "Members",

@@ -6,6 +6,9 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   retiring any open code proposal. Enabled meters keep their codes reserved. Operator holds and voluntary
   removals retain their restrictions and never reconnect on restore.
   An email whose transmission may have begun stays uncertain and keeps its lease, so a late outcome lands.
+- The bin shows coordinates alongside the deletion time so operators can tell plants with the
+  same name apart. Registration withdraws the offer to start a new plant if another plant
+  now occupies that location.
 - Restore works until the recorded purge date while no other plant in the workspace holds the
   location. The initial period is 30 days. Lifting a database restore's hold moves a purge date due within a week to a
   week later and sends the warning again ([backups](host-supervision-and-alerting.md#backups)). It revives no stale work: email restarts from the restore, the Solcast site is validated again,

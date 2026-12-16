@@ -25,6 +25,7 @@ type Restore =
 export function RecycleBin({ tenant }: { tenant: number }) {
     const t = useTranslations("RecycleBin");
     const { regions, workspace, plantLabel: label } = useTrash(tenant);
+    const place = useTranslations("PlantOnboarding");
     const column = useTranslations("CsvFile.columns");
     const manage = useCanManageWorkspace();
     usePageTitle(t("recycleBin"));
@@ -124,6 +125,24 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                                                         {column("workspace")}
                                                     </dt>
                                                     <dd>{workspace}</dd>
+                                                </div>
+                                                <div>
+                                                    <dt>{place("location")}</dt>
+                                                    <dd>
+                                                        {place(
+                                                            "coordinatePair",
+                                                            {
+                                                                latitude:
+                                                                    format.recorded(
+                                                                        row.latitude,
+                                                                    ),
+                                                                longitude:
+                                                                    format.recorded(
+                                                                        row.longitude,
+                                                                    ),
+                                                            },
+                                                        )}
+                                                    </dd>
                                                 </div>
                                                 <div>
                                                     <dt>{t("deleted")}</dt>

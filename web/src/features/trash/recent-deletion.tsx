@@ -108,7 +108,7 @@ export function DeletedNotice({ tenant }: { tenant: number }) {
                 <AsyncButton
                     key={row?.restore_blocker ?? "undo"}
                     variant="secondary"
-                    disabled={!row || !!row.restore_blocker || !!trash.error}
+                    disabled={trash.denied || !!row?.restore_blocker}
                     onClick={async () => {
                         try {
                             await api.post(

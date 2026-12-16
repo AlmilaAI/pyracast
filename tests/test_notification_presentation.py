@@ -279,7 +279,7 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
 ) -> None:
     tomorrow = {"incomplete": payload(missing=True), "missing": empty()}.get(kind, payload())
     source = context(tomorrow)
-    source["plant_name"] = "Example  solar \nplant"
+    source["plant_name"] = "Example  solar\nplant"
     message = rendered(source, language)
     subject += " · Delta (#3/#9)"
     assert message["subject"] == subject

@@ -57,8 +57,17 @@ def test_every_turkish_catalog_translates_in_the_test_run() -> None:
     with translation.override("tr"):
         for source in sources:
             entry = polib.pofile(str(source))[0]
-            assert entry.msgstr != entry.msgid, source
-            assert translation.gettext(entry.msgid) == entry.msgstr, source
+            if entry.msgid_plural:
+                for count, original in ((1, entry.msgid), (2, entry.msgid_plural)):
+                    expected = entry.msgstr_plural[count - 1]
+                    assert expected, source
+                    assert expected != original, source
+                    assert (
+                        translation.ngettext(entry.msgid, entry.msgid_plural, count) == expected
+                    ), source
+            else:
+                assert entry.msgstr != entry.msgid, source
+                assert translation.gettext(entry.msgid) == entry.msgstr, source
 
 
 def dockerfile_stages(path: Path) -> list[list[str]]:

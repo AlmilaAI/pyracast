@@ -103,12 +103,10 @@ export function ComparisonDay({
                     </time>
                 )}
             </div>
-            <ForecastBasisLine basis={day.forecast_basis} />
-            {plan?.forecast_basis &&
-                JSON.stringify(plan.forecast_basis) !==
-                    JSON.stringify(day.forecast_basis) && (
-                    <ForecastBasisLine basis={plan.forecast_basis} plan />
-                )}
+            <ForecastBasisLine
+                basis={day.forecast_basis}
+                plan={plan?.forecast_basis}
+            />
             {productionNotice && <p className="fine">{productionNotice}</p>}
             {showScores &&
                 plan?.measurement_basis_matches &&

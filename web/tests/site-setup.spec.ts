@@ -1955,3 +1955,37 @@ test("registration names the workspace and refreshes a failed restore offer", as
     await expect(offer).toContainText(/another plant|another location/i);
     await expect(offer.getByRole("button", { name: /Restore/ })).toHaveCount(0);
 });
+
+test("registration offers no new plant at an occupied location after a restore refusal", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const row = binned(15, "Old plant", "2026-11-10T12:00:00Z");
+    let occupied = false;
+    await page.route("**/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...row,
+                    restore_blocker: occupied
+                        ? "location_already_exists"
+                        : null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/regions/15/restore/", (route) => {
+        occupied = true;
+        return route.fulfill({
+            status: 409,
+            json: errorBody("location_already_exists", "Occupied."),
+        });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page.getByRole("group", { name: /Old plant/ });
+    await offer.getByRole("button", { name: "Restore Old plant" }).click();
+    await expect(offer.getByRole("alert")).toContainText(/another plant/i);
+    await expect(offer.getByRole("button")).toHaveCount(0);
+    await expect(offer).not.toContainText("Restore it");
+});

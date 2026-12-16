@@ -993,6 +993,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
                 MORNING.date() - timedelta(days=4),
+                display_name="North" if history == "connected" else None,
             )
         if index == 1 and history == "former":
             b.approve(operator)
@@ -1022,6 +1023,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
         if index == 5:
             if history == "connected":
                 assert b.plant.pk < a.plant.pk
+                assert b.tenant.name == a.tenant.name
+                assert b.plant.name == a.plant.name
                 b.approve(operator)
             a.approve(operator)
             a.schedule()
@@ -1601,3 +1604,14 @@ def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
     ):
         assert response.status_code == 403
         assert response.json()["code"] == "support_ended"
+
+
+def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> None:
+    from pyracast.accounts.models import Tenant
+    from pyracast.regions.models import Region
+
+    report = Comparison(User(), {Tenant: [{"id": 2}], Region: [{"id": 1}]})
+    assert report.text("pyracast-w2-west-p1-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
+    report = Comparison(User(), {Tenant: [{"id": 1}], Region: [{"id": 27}]})
+    assert report.text("pyracast-w1-west-p27-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
+    assert report.text("West (#1) · Plant (#27)") == "West (#1) · Plant (#1)"

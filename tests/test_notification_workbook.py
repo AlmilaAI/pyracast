@@ -12,7 +12,7 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
-from pyracast.notifications.workbook import _title_height, build_workbook
+from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import display_units_for
 
 ZONE = ZoneInfo("Europe/Berlin")
@@ -379,23 +379,29 @@ def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_ex
     assert [sheet.cell(row, 1).number_format for row in (17, 18)] == [f'hh:mm"\n{offset}"'] * 2
 
 
+def _title_height(name: str, workspace: str = "Delta") -> float:
+    sheet = _sheet(replace(_report(), plant_name=name, workspace_name=workspace))
+    height = sheet.row_dimensions[1].height
+    assert isinstance(height, (int, float))
+    return height
+
+
 @pytest.mark.parametrize(
     ("name", "lines"),
     [
-        ("A" * 100, 5),
-        ("AAAA\n" * 19 + "AAAAA", 20),
-        ("North plant\n\nEast", 3),
-        ("\n" * 99 + "A", 100),
+        ("A" * 100, 7),
+        ("AAAA\n" * 19 + "AAAAA", 7),
+        ("North plant\n\nEast", 2),
+        ("\n" * 99 + "A", 1),
     ],
-    ids=["one long line", "twenty short lines", "an empty line", "more lines than a row holds"],
+    ids=["one long line", "twenty short lines", "an empty line", "leading newlines"],
 )
 def test_a_long_plant_name_wraps_in_a_row_tall_enough_to_show_it(name: str, lines: int) -> None:
     sheet = _sheet(replace(_report(), plant_name=name))
-    assert min(409, lines * 18) <= _title_height(name) <= 409
-    assert sheet["A1"].value == name.replace("\n", "") + " (#9) · Delta (#3)"
+    assert sheet["A1"].value == " ".join(name.split()) + " (#9) · Delta (#3)"
     assert sheet["A1"].alignment.wrap_text
     assert "A1:C1" in _merged(sheet)
-    assert sheet.row_dimensions[1].height == _title_height(sheet["A1"].value)
+    assert sheet.row_dimensions[1].height == lines * 19 + 4
 
 
 def test_a_name_of_wide_letters_gets_a_taller_title_row_than_one_of_narrow_letters() -> None:
@@ -406,8 +412,8 @@ def test_a_name_of_wide_letters_gets_a_taller_title_row_than_one_of_narrow_lette
 @pytest.mark.parametrize(
     ("name", "lines"),
     [
-        ("KARAMAN GÜNEŞ ENERJİSİ ÜRETİM SANTRALİ MERKEZ", 2),
-        ("WESTMOOR MEADOW WIND AND SOLAR POWER PARK", 2),
+        ("KARAMAN GÜNEŞ ENERJİSİ ÜRETİM SANTRALİ MERKEZ", 3),
+        ("WESTMOOR MEADOW WIND AND SOLAR POWER PARK", 3),
     ],
     ids=["turkish capitals", "english capitals"],
 )
@@ -430,7 +436,7 @@ def test_an_overlong_word_after_a_short_word_starts_on_a_new_line(name: str, lin
 
 @pytest.mark.parametrize(
     ("name", "lines"),
-    [("a" * 24 + " ", 1), (" " + "a" * 24, 1), ("a" * 12 + "  " + "a" * 11, 2)],
+    [("a" * 24 + " ", 2), (" " + "a" * 24, 2), ("a" * 12 + "  " + "a" * 11, 2)],
     ids=["a trailing space", "a leading space", "two inner spaces"],
 )
 def test_spaces_at_the_ends_of_a_line_add_no_line(name: str, lines: int) -> None:
@@ -469,12 +475,15 @@ def test_turkish_subtitle_and_missing_data_note_rows_stay_one_line_high() -> Non
 
 
 def test_a_short_name_keeps_a_one_line_title_row() -> None:
-    assert _title_height("North plant") == 23
-    assert _title_height("NORTH PLANT") == 23
+    assert _title_height("Ova") == 23
+    assert _title_height("OVA") == 23
+    assert _title_height("North plant") == 42
+    assert _title_height("NORTH PLANT") == 42
 
 
 def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
     assert _title_height("W" * 2000) == 409
+    assert _title_height("Ova", "W" * 2000) == 409
 
 
 def test_values_keep_full_precision_and_a_missing_value_is_never_zero() -> None:

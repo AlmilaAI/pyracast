@@ -35,8 +35,8 @@
         "panelsInService": "{panels} of panel capacity in service",
         "basis": {
             "panelCapacity": "Panel capacity: {panels}",
-            "settingsAssumed": "Uses plant settings approved after the forecast time.",
-            "planForecast": "Plan comparison forecast: {basis}",
+            "settingsAssumed": "Uses plant settings approved later.",
+            "planForecast": "Pyracast forecast compared with the plan: {basis}",
             "history": "History used",
             "measured": "{count, plural, one {# measured day} other {# measured days}}"
         }

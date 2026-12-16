@@ -411,14 +411,16 @@ def expected_text(system: System, shape: str) -> str:
     title = site if shape == "notice" else f"{site}: generation forecast"
     heading = [title, f"Workspace: Tenant (#{system.tenant.pk})", ""]
     if shape == "file":
+        history = (
+            "Panel capacity: 92 MWp · Grid export limit: 100 MW · Meter point: "
+            "Energy delivered to the grid · History used: 1 Nov 2025 \u2013"
+        )
         lines = [
             *heading,
             "Tomorrow (Wed 11 Nov 2026): 150.00 MWh",
-            "Panel capacity: 92 MWp · Grid export limit: 100 MW · Meter point: "
-            "Energy delivered to the grid · History used: 1 Nov 2025 \u2013 9 Nov 2026",
+            f"{history} 9 Nov 2026",
             "Today (Tue 10 Nov 2026): 100.00 MWh",
-            "Panel capacity: 92 MWp · Grid export limit: 100 MW · Meter point: "
-            "Energy delivered to the grid · History used: 1 Nov 2025 \u2013 8 Nov 2026",
+            f"{history} 8 Nov 2026",
             "",
             "Forecast data: 10 Nov 2026, 08:40 (UTC+3)",
             "Hourly values are in the attached Excel file.",

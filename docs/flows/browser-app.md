@@ -25,11 +25,13 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
   is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
   together.
-- Forecast pages retain the assumed state and issue basis delivered with each saved day. The plant
-  heading includes a workspace and location reference. Forecast CSVs and comparison downloads name
+- Forecast pages retain the assumed state and issue basis delivered with each saved day. The saved list
+  and plant heading identify the workspace and location. Forecast CSVs and comparison downloads name
   the workspace and plant with both local identifiers.
 - Code removal and plant deletion show the target and consequences before confirmation. The bin,
   Undo and registration use the current purge deadline. A restore refusal refreshes the entry.
+  Undo stays available during a temporary failure to load the bin. The server checks the location
+  and deadline on every attempt.
 - In-progress plant registration drafts (`web/src/features/portfolio/registration-draft.ts`) follow the same
   device-storage boundary: scoped by `(user_id, tenant_id, target)` and `session_tag` in `localStorage`,
   never written for platform accounts, during support visits or when device storage is turned off, and cleared

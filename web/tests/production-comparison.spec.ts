@@ -1480,7 +1480,9 @@ test("a stopped whole plant shows capacity once and the earlier plan has its own
         `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
     );
     await expect(
-        page.getByText(/Plan comparison forecast:.*Inverter capacity: 65\s*MW/),
+        page.getByText(
+            /Pyracast forecast compared with the plan: Inverter capacity: 65\s*MW$/,
+        ),
     ).toBeVisible();
     const forecast = publishedForecast(60);
     await routeHourlyForecast(page, () => ({

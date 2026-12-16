@@ -7,7 +7,8 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 - Each forecast reports the capacity, effective limit, meter point and available history window
   from its recorded inputs. A retrospective estimate flags settings approved later. The comparison
   workbook identifies the workspace and plant and ends with the basis for each day, including a
-  separate entry when the plan used a different issue.
+  separate entry when the plan used a different issue. The comparison screen calls out only
+  the settings that differed for that forecast.
 - A read takes only paid live issues known at read time whose measurement basis matches the plant's current
   measurement basis: for a past day made before its first daylight, for today and later made at the plant's
   current location. After a measurement-basis switch, earlier-basis live issues no longer qualify, and without

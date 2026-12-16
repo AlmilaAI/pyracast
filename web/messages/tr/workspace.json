@@ -586,14 +586,14 @@
         "confirmMove": "{name} silinsin mi?",
         "restored": "{workspace} çalışma alanındaki {plant} geri yüklendi.",
         "restore": "Geri yükle: {name}",
-        "deletionHelp": "Santral 30 gün geri dönüşüm kutusunda kalır, tahminler ve tahmin e-postaları durur. Ayarlar, üretim geçmişi, kesintiler, tahminler ve e-posta takvimleri kalıcı olarak silinir. Aynı konumu yeniden kaydetmek bunları geri getirmez.",
+        "deletionHelp": "Santral en az 30 gün kutuda kalır, tahminler ve tahmin e-postaları durur. Süre dolunca ayarlar, üretim geçmişi, kesintiler, tahminler ve e-posta takvimleri kalıcı olarak silinir. Aynı konumu yeniden kaydetmek bunları geri getirmez.",
         "retentionHelp": "Santral, gösterilen kalıcı silinme zamanına kadar burada kalır.",
         "blockers": {
             "trash_retention_expired": "Geri yükleme süresi doldu.",
             "location_already_exists": "Bu konumu artık başka bir santral kullanıyor. Önce o santrali taşıyın veya silin."
         },
         "openPlant": "Santrali aç",
-        "movedToBin": "{workspace} çalışma alanındaki {plant} geri dönüşüm kutusunda.",
+        "movedToBin": "{plant}, {workspace} çalışma alanının geri dönüşüm kutusunda.",
         "undo": "Geri al",
         "dismiss": "Kapat",
         "restoreAction": "Geri yükle",

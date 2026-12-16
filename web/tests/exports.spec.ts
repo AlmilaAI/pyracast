@@ -951,3 +951,15 @@ test("a small forecast uses local fallback names and scales its limit and panels
         "",
     ]);
 });
+
+test("forecast CSV labels keep words separate across whitespace controls", () => {
+    const file = forecastExport(
+        { ...plant, workspaceName: "West\tPark", name: "North\nplant" },
+        { date: methodDate },
+        [forecastRow],
+        { file: "generation", scenario: null },
+    );
+    expect(file.filename).toContain("w1-west-park-p11-north-plant");
+    const [, row] = Papa.parse<string[]>(written(file, "en")).data;
+    expect(row?.slice(0, 2)).toEqual(["West Park (#1)", "North plant (#11)"]);
+});
