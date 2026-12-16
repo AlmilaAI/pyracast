@@ -1083,6 +1083,41 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
+def test_twin_weather_deadlines_follow_the_script_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.background.deadlines import HTTP_BODY_SECONDS
+    from pyracast.openmeteo.access import access_for
+    from pyracast.openmeteo.client import OpenMeteoError
+    from pyracast.openmeteo.fetch import fetch_run
+    from pyracast.openmeteo.series import HourWindow, Model, ModelSeries
+    from tests.support.hosted_weather import POINT
+    from tests.support.weather_loads import weather_answer
+
+    clock = Clock(MORNING - timedelta(minutes=10))
+    control_run(monkeypatch, clock)
+    run = MORNING.replace(hour=0, minute=0)
+
+    def fetch(delay: int) -> ModelSeries:
+        def respond(request: httpx.Request) -> httpx.Response:
+            clock.advance(timedelta(seconds=delay))
+            return weather_answer(request)
+
+        return fetch_run(
+            access_for("", production=False),
+            Model.ICON_GLOBAL,
+            POINT,
+            run,
+            HourWindow(run, run + timedelta(days=3)),
+            now=timezone.now,
+            transport=httpx.MockTransport(respond),
+        )
+
+    with pytest.raises(OpenMeteoError, match="provider_request_failed"):
+        fetch(HTTP_BODY_SECONDS + 1)
+    clock.advance(MORNING - clock.now)
+    answer = fetch(0)
+    assert answer.requests[0].received_at == MORNING
+
+
 def _twin(history: str) -> dict[str, Any]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()

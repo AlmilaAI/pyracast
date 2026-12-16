@@ -2293,7 +2293,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         patch.setattr(f"pyracast.{module}.datetime", RunTime)
     for module in ("background.clock", "epias", "outbound"):
         patch.setattr(f"pyracast.{module}.time", SimpleNamespace(monotonic=clock.monotonic))
-    for module in ("notifications.transmitting", "metering.official_schedules"):
+    for module in ("notifications.transmitting", "metering.official_schedules", "openmeteo.client"):
         patch.setattr(f"pyracast.{module}.monotonic", clock.monotonic)
     patch.setattr("secrets.randbelow", lambda n: 0)
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
