@@ -81,16 +81,15 @@ def _basis(issue: MethodIssue) -> ForecastBasis:
         raise ValueError("Inconsistent forecast plant.")
     rows = capacity_rows_for_issue(issue)
     row = covering(rows, issue.target_date)
-    basis = MeasurementBasis(configuration.measurement_basis)
     if not issue.payloads or not isinstance(hour := issue.payloads["60"], dict):
         raise ValueError("Invalid hourly forecast.")
     recorded = hour["configuration"]
-    if (
-        not isinstance(recorded, dict)
-        or recorded.get("measurement_basis", basis) != basis
-        or stored_figure(recorded.get("dc_capacity_mw", row.dc_capacity_mw)) != row.dc_capacity_mw
-    ):
-        raise ValueError("Inconsistent forecast configuration.")
+    if not isinstance(recorded, dict):
+        raise ValueError("Invalid forecast configuration.")
+    basis = MeasurementBasis(recorded.get("measurement_basis", configuration.measurement_basis))
+    capacity = stored_figure(recorded.get("dc_capacity_mw", row.dc_capacity_mw))
+    if capacity is None or capacity <= 0:
+        raise ValueError("Invalid forecast panel capacity.")
     limit = stored_figure(hour.get("limit_mw"))
     first, last = _window(issue, rows)
     diagnostics = issue.diagnostics if isinstance(issue.diagnostics, dict) else {}
@@ -99,7 +98,7 @@ def _basis(issue: MethodIssue) -> ForecastBasis:
     simulated = issue.origin == MethodIssueOrigin.RETROSPECTIVE
     assumed = diagnostics.get("configuration_assumed")
     return ForecastBasis(
-        row.dc_capacity_mw,
+        capacity,
         limit,
         _limit_kind(row, basis, limit),
         basis,

@@ -5,7 +5,9 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 
 ## Which issue a day shows
 - Each forecast reports the capacity, effective limit, meter point and available history window
-  from its recorded inputs. A retrospective estimate flags settings approved later. The comparison
+  from its recorded inputs. Panel capacity and meter point come from the hourly forecast even when
+  they differ from the linked records. Only a missing field falls back to the issue's dated capacity
+  or configuration. A retrospective estimate flags settings approved later. The comparison
   workbook identifies the workspace and plant. Its final sheet gives capacity and limit in the
   plant's display units without rounding to the energy precision. It includes a
   separate entry when the plan used a different issue. The comparison screen calls out only
