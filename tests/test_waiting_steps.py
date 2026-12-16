@@ -17,7 +17,12 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.metering import official_schedules
-from pyracast.metering.code_state import batched_workspace_code_readiness, plant_code_state
+from pyracast.metering.code_state import (
+    NeedsReviewProposal,
+    batched_workspace_code_readiness,
+    plant_code_state,
+    workspace_code_state,
+)
 from pyracast.metering.models import (
     EicVerification,
     EpiasConnection,
@@ -822,11 +827,25 @@ def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
         )
         _p15_make_revision(link)
         if case == "settlement":
-            proposal.settlement_plant_id = 43
-    elif case in ("empty", "spaces", "tabs", "controls"):
-        proposal.epias_name = {"empty": "", "spaces": "   ", "tabs": "\t\n", "controls": "\r\v\f"}[
-            case
-        ]
+            proposal.offer_settlement_id = proposal.settlement_plant_id = 43
+    elif case in ("empty", "spaces", "tabs", "controls", "no_offer"):
+        if case != "no_offer":
+            proposal.epias_name = {
+                "empty": "",
+                "spaces": "   ",
+                "tabs": "\t\n",
+                "controls": "\r\v\f",
+            }[case]
+        proposal.offer_realtime_id = None
+        proposal.offer_registered_name = ""
+    elif case == "offer_id":
+        proposal.offer_realtime_id = 72
+    elif case == "offer_name":
+        proposal.offer_registered_name = "Other"
+    elif case == "offer_settlement":
+        proposal.offer_settlement_id = 43
+    elif case == "missing_pin":
+        proposal.settlement_plant_id = 43
     elif case in ("not_found", "manual_missing", "ambiguous", "failed", "pending"):
         proposal.outcome = "not_found" if case == "manual_missing" else case
         proposal.manual_only = case == "manual_missing"
@@ -867,6 +886,11 @@ def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
         ("controls", "needs_review"),
         ("identity", "needs_review"),
         ("settlement", "needs_review"),
+        ("no_offer", "needs_review"),
+        ("offer_id", "needs_review"),
+        ("offer_name", "needs_review"),
+        ("offer_settlement", "needs_review"),
+        ("missing_pin", "needs_review"),
         ("stopped", "needs_review"),
         ("verified", "needs_review"),
         ("manual", "needs_review"),
@@ -888,6 +912,11 @@ def test_unresolved_code_consumers_follow_the_same_decision(
     assert target.region.status == RegionStatus.APPROVED
     assert target.region.deleted_at is None
     assert plant_code_state(target).proposal.state == state
+    visible = workspace_code_state(target).proposal
+    assert visible.state == state
+    if case in ("empty", "spaces", "tabs", "controls", "settlement"):
+        assert isinstance(visible, NeedsReviewProposal)
+        assert visible.review_reason == ("identity_differs" if case == "settlement" else "unnamed")
     ready = batched_workspace_code_readiness([target], [target.pk])
     assert ready[target.pk].proposal_state == state
     alarm = state in ("needs_review", "not_found")
@@ -907,6 +936,38 @@ def test_unresolved_code_consumers_follow_the_same_decision(
     assert [(link.label, link.url) for link in links] == (
         [("Check the plant code", expected)] if alarm else []
     )
+
+
+@pytest.mark.parametrize("drift", ["id", "name", "settlement", "lost_settlement"])
+def test_only_contradictory_acceptance_evidence_requires_review(
+    plant: tuple[System, Plant], drift: str
+) -> None:
+    system, target = plant
+    row = _matched_code(target)
+    row.accepted_by = system.member
+    row.accepted_at = NOW
+    row.accepted_origin = "workspace"
+    row.accepted_version = "a" * 64
+    row.accepted_eic = row.eic
+    row.accepted_realtime_id = 71
+    row.accepted_registered_name = "Alpha Solar"
+    row.offer_settlement_id = row.settlement_plant_id = 42
+    row.save()
+    assert workspace_code_state(target).proposal.state == "accepted"
+    assert waiting_count() == 0
+
+    if drift == "id":
+        row.accepted_realtime_id = 72
+    elif drift == "name":
+        row.accepted_registered_name = "Other"
+    else:
+        row.accepted_settlement_id = 43
+        if drift == "lost_settlement":
+            row.offer_settlement_id = row.settlement_plant_id = None
+    row.save()
+    assert workspace_code_state(target).proposal.state == "needs_review"
+    assert waiting_steps(NOW) == {target.region_id: (WaitingStep.PLANT_CODE_UNRESOLVED,)}
+    assert waiting_count() == 1
 
 
 @pytest.mark.parametrize(

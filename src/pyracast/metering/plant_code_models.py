@@ -95,8 +95,22 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
                 disconnect_cause=DisconnectCause.OPERATOR,
             )
         )
+        offer_matches = Q(
+            offer_realtime_id=F("provider_plant_id"),
+            offer_registered_name=F("epias_name"),
+        ) & (
+            Q(offer_settlement_id=F("settlement_plant_id"))
+            | Q(offer_settlement_id=None, settlement_plant_id=None)
+        )
+        acceptance_matches = Q(
+            accepted_eic=F("eic"),
+            accepted_realtime_id=F("provider_plant_id"),
+            accepted_registered_name=F("epias_name"),
+        ) & (Q(accepted_settlement_id=None) | Q(accepted_settlement_id=F("settlement_plant_id")))
         matched_review = Q(outcome=LookupOutcome.MATCHED) & (
             Q(epias_name__regex=r"^\s*$")
+            | ~offer_matches
+            | (Q(accepted_at__isnull=False) & ~acceptance_matches)
             | Q(operator_verified=True)
             | Q(_rt_differs=True)
             | (Q(settlement_plant_id__isnull=False) & Q(_st_differs=True))
