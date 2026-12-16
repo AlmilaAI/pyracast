@@ -1266,12 +1266,12 @@ def test_unlicensed_purchase_phase_requires_scheme_and_console_formats_date_and_
     assert len(grid_ids) == len(set(grid_ids)), grid_ids
 
 
-def test_regime_entries_never_recycle_deleted_numbers_and_approve_locks_metering_codes(
+def test_regime_entries_never_recycle_deleted_numbers_and_approval_uses_no_code_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.db import connection
 
-    from pyracast.metering.plant_code_models import EIC_LOCK_SPACE, LookupOutcome, PlantCodeProposal
+    from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
     from pyracast.plants import approval as plants_approval
     from pyracast.plants.regime import CorrectRegime
     from tests.support.admin_setup import form_fields
@@ -1332,7 +1332,6 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approve_locks_metering
             CorrectRegime(_row(entry=2, first_day=day3, seller=SellerKind.AGGREGATOR)),
         )
 
-    # Console approve holds the EIC advisory lock before evaluating verified_market_code.
     admin_sys = admin_system("lock-codes")
     locked_plant = submitted_plant(admin_sys)
     from django.utils import timezone
@@ -1358,7 +1357,7 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approve_locks_metering
             cursor.execute(
                 "SELECT count(*) FROM pg_locks "
                 "WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = %s",
-                [EIC_LOCK_SPACE],
+                [0x50594549],
             )
             seen_advisory_locks.append(cursor.fetchone()[0])
         return real_approve(*args, **kwargs)
@@ -1375,7 +1374,7 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approve_locks_metering
     fields = form_fields(page.content, "approve")
     response = admin_client.post(url, {**fields, "action": "approve"})
     assert response.status_code == 302, response.content
-    assert seen_advisory_locks == [1]
+    assert seen_advisory_locks == [0]
 
 
 def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> None:

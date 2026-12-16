@@ -1503,8 +1503,10 @@ def test_a_workspace_can_confirm_a_released_feed_without_losing_history(
     assert market_admission.reserve(moment, LOOKUP_ACTOR) == (LOOKUP_ACTOR, restored.pk)
     meter_lookup.run_eic_lookup(restored.pk)
     reconcile(restored.pk)
-    assert EpiasConnection.objects.get(eic=EIC, enabled=True).plant_id == first.pk
-    assert plant_code_state(second).proposal.state == "accepted"
+    assert set(
+        EpiasConnection.objects.filter(eic=EIC, enabled=True).values_list("plant_id", flat=True)
+    ) == {first.pk, second.pk}
+    assert plant_code_state(second).connection.state == "connected"
     remove_workspace(original, first)
     reconcile(second_lookup.pk)
     winner = EpiasConnection.objects.get(eic=EIC, enabled=True)
@@ -1514,7 +1516,7 @@ def test_a_workspace_can_confirm_a_released_feed_without_losing_history(
         EpiasConnectionRevision.objects.filter(eic=EIC)
         .order_by("connected_at", "pk")
         .values_list("connection__plant_id", flat=True)
-    ) == [first.pk, first.pk, second.pk]
+    ) == [first.pk, second.pk, first.pk]
     assert not EpiasCollectionJob.objects.filter(
         connection=old, status__in=("pending", "running")
     ).exists()
@@ -1551,7 +1553,7 @@ def test_a_released_feed_can_connect_to_a_new_plant_in_the_same_workspace(
     assert directories.calls == ["realtime", "settlement"] * 2
 
 
-def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
+def test_manual_verification_is_independent_of_another_workspace(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1574,7 +1576,9 @@ def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
     assert manual.args == (second_lookup.pk,)
     approve(first, admin)
 
-    behind_open_transaction(lambda: reconcile(first_lookup.pk), lambda: cycle.deliver(manual))
+    behind_open_transaction(
+        lambda: reconcile(first_lookup.pk), lambda: cycle.deliver(manual), expect_waiter="returns"
+    )
 
     assert directories.calls == ["realtime", "settlement"] * 2
     owner = EpiasConnection.objects.get(eic=EIC, enabled=True)
@@ -1582,9 +1586,13 @@ def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
     assert not EpiasConnectionRevision.objects.filter(connection__plant=second).exists()
     assert not PlantEvent.objects.filter(plant=second, action="epias_connected").exists()
     assert set(EpiasCollectionJob.objects.values_list("connection_id", flat=True)) == {owner.pk}
+    confirm_console_connect(admin, second, second_lookup.pk)
+    assert set(
+        EpiasConnection.objects.filter(eic=EIC, enabled=True).values_list("plant_id", flat=True)
+    ) == {first.pk, second.pk}
 
 
-def test_eic_ownership_lock_is_disjoint_from_bigint_and_other_integer_namespaces(
+def test_activation_takes_no_market_code_lock(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1596,38 +1604,15 @@ def test_eic_ownership_lock_is_disjoint_from_bigint_and_other_integer_namespaces
     admin, _ = verified_admin()
     approve(plant, admin)
 
-    def try_keys(namespace: int, key: int) -> tuple[bool, bool, bool]:
-        other_namespace = namespace ^ 1
-        bigint_key = namespace << 32 | (key & 0xFFFFFFFF)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT pg_try_advisory_xact_lock(%s::integer, %s::integer),
-                       pg_try_advisory_xact_lock(%s::bigint),
-                       pg_try_advisory_xact_lock(%s::integer, %s::integer)
-                """,
-                [namespace, key, bigint_key, other_namespace, key],
-            )
-            row = cursor.fetchone()
-        assert row is not None
-        return bool(row[0]), bool(row[1]), bool(row[2])
-
-    with transaction.atomic():
+    with transaction.atomic(), connection.cursor() as cursor:
         reconcile(lookup.pk)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT classid::integer, hashtext(%s)
-                FROM pg_locks
-                WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND objsubid = 2
-                  AND objid::bigint = (hashtext(%s)::bigint & 4294967295)
-                """,
-                [EIC, EIC],
-            )
-            [(namespace, key)] = cursor.fetchall()
-        assert committed_elsewhere(lambda: try_keys(namespace, key)) == (False, True, True)
-
-    assert committed_elsewhere(lambda: try_keys(namespace, key)) == (True, True, True)
+        assert EpiasConnection.objects.get(plant=plant).enabled
+        cursor.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+            "AND pid = pg_backend_pid() AND classid = %s AND objsubid = 2",
+            [0x50594549],
+        )
+        assert cursor.fetchone() == (0,)
 
 
 def legacy_connection(

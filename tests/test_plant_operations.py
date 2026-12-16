@@ -1144,18 +1144,14 @@ def test_approval_keeps_a_proposed_plant_code_without_checking_it(
     assert matching_open_proposals.exists()
 
 
-def refuse_any_code_lock(*codes: str) -> None:
-    raise AssertionError(f"the plant codes {codes} were locked")
-
-
-def test_the_writer_refuses_a_mistyped_new_code_before_it_locks_any_code(
+def test_the_writer_refuses_a_mistyped_new_code_before_locking_the_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     version = plant_code_state(plant).version
-    monkeypatch.setattr("pyracast.metering.plant_codes.lock_metering_codes", refuse_any_code_lock)
+    from django.test.utils import CaptureQueriesContext
 
-    with pytest.raises(DomainError) as refused:
+    with CaptureQueriesContext(connection) as queries, pytest.raises(DomainError) as refused:
         propose_code(
             Member(system.member),
             system.tenant.pk,
@@ -1166,6 +1162,9 @@ def test_the_writer_refuses_a_mistyped_new_code_before_it_locks_any_code(
         )
 
     assert (refused.value.field, refused.value.messages) == ("code", [MISTYPED])
+    assert not any(
+        'FROM "metering_epiasconnection"' in q["sql"] and "FOR UPDATE" in q["sql"] for q in queries
+    )
     assert not PlantCodeProposal.objects.exists()
 
 

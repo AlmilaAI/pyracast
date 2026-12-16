@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -988,7 +988,13 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
         clock.advance(start + timedelta(minutes=index) - clock.now)
         if index in (0, 2, 3, 6):
             _creation_step(index)
-        if index == 0 and history in ("earlier", "connected", "former"):
+        if index == 0 and history in (
+            "earlier",
+            "connected",
+            "former",
+            "north-first",
+            "south-first",
+        ):
             b = applicant(
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
@@ -1017,17 +1023,19 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
         if index == 4:
             a.confirm()
-            if history == "connected":
+            if history in ("connected", "north-first", "south-first"):
                 b.confirm()
         if index == 5:
-            if history == "connected":
+            if history in ("connected", "south-first"):
                 assert b.plant.pk < a.plant.pk
                 b.approve(operator)
             a.approve(operator)
+            if history == "north-first":
+                b.approve(operator)
             a.schedule()
         if index == 6 and history == "owner":
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
-        if index >= 7 and history in ("owner", "connected"):
+        if index >= 7 and history in ("owner", "connected", "north-first", "south-first"):
             _neighbor_action(index, b, operator)
         drain(clock)
         if index >= 2:
@@ -1047,7 +1055,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                     )
         if index == 3 and history in ("earlier", "later"):
             assert b.code()["proposal"]["state"] == "found"
-        if index == 6 and history in ("owner", "connected"):
+        if index == 6 and history in ("owner", "connected", "north-first", "south-first"):
             neighbor = b.code()
             if history == "owner":
                 assert neighbor["proposal"]["state"] == "found"
@@ -1132,6 +1140,15 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Atte
         and item.at == RETRY_TIME
         for item in calls
     )
+    if history in ("north-first", "south-first"):
+        readers = {
+            plant
+            for plant, item in market.calls
+            if item.period == failure.period and item.status == 200
+        }
+        assert len(readers) == 2
+        assert a.plant.pk in readers
+        assert all(item.identity == 71 for _, item in market.calls if item.period)
     if history == "connected":
         admissions = [
             item
@@ -1211,7 +1228,9 @@ def solo_run() -> Callable[[], dict[str, Any]]:
     return alone
 
 
-@pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
+@pytest.mark.parametrize(
+    "history", ["connected", "owner", "earlier", "later", "former", "north-first", "south-first"]
+)
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -1316,8 +1335,6 @@ def _switch_twin(together: bool) -> dict[str, Any]:
                 elif step == "purged":
                     b.bin()
                     assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
-                if step not in ("released", "purged"):
-                    assert reconcile_production() == []
             assert a.code() == accepted
             assert (
                 a.code(
@@ -1339,6 +1356,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
         assert _comparison_workbook(a) == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
+        assert reconcile_production() == [proposal_id]
+        assert a.code()["connection"]["code"] == OTHER_CODE
         return {
             "records": snapshots,
             "code": a.responses,
@@ -1449,3 +1468,173 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+@pytest.mark.parametrize("purge", ["before", "after", "never"])
+def test_meter_history_and_training_stay_local_through_a_handover(
+    monkeypatch: pytest.MonkeyPatch, purge: str
+) -> None:
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
+    from pyracast.plants.measurements import (
+        production_identity_current,
+        select_production_measurements,
+    )
+    from pyracast.plants.models import CalibrationRun, ProductionObservation
+    from pyracast.plants.preparation import prepare_calibration
+    from pyracast.plants.production import production_history
+    from pyracast.plants.production_changes import ObservationInput
+    from pyracast.plants.training import run_calibration
+    from tests.support.meter_periods import Meter, collected
+    from tests.support.plant_operations import make_plant
+    from tests.support.plant_training import actual_snapshot_for
+    from tests.support.production_files import enter_observations, import_file
+    from tests.support.settlement_calibration import settlement
+
+    north, a = make_plant(monkeypatch, label="North")
+    south, b = make_plant(monkeypatch, label="South")
+    Membership.objects.create(user=north.member, tenant=south.tenant, role=WorkspaceRole.VIEWER)
+    meter = Meter(settlement=77)
+    linked = attach(monkeypatch, a, north.admin, NOW - timedelta(days=80), meter)
+    done = EpiasCollectionJob.objects.filter(
+        connection=linked, source_kind="realtime_generation"
+    ).latest("target_date")
+    collected([done], NOW - timedelta(days=79))
+    a.refresh_from_db()
+    configuration = a.current_configuration
+    days = [date(2026, 10, 1) + timedelta(days=i) for i in range(7)]
+    for day in days:
+        actual_snapshot_for(north, day)
+        settlement(linked, configuration, day)
+    settlement(linked, configuration, date(2026, 11, 8))
+    start, end = local_day_bounds(days[0], configuration.timezone)
+    values = [
+        ObservationInput(start + timedelta(hours=i), start + timedelta(hours=i + 1), float(i - 11))
+        for i in (12, 13)
+    ]
+    enter_observations(
+        Member(north.member),
+        north.tenant.pk,
+        a.region_id,
+        a.pk,
+        configuration_id=configuration.pk,
+        unit="MWh",
+        observations=values,
+    )
+
+    def readings() -> dict[str, Any]:
+        return production_history(a, start_date=days[0], end_date=days[0])
+
+    def selection() -> Any:
+        return select_production_measurements(a, a.current_configuration, start, end, NOW).selection
+
+    original = readings()
+    mask = selection()
+    assert [row["effective"]["energy_mwh"] for row in original["intervals"][11:15]] == [
+        26,
+        1,
+        2,
+        26,
+    ]
+    assert len(mask.providers) == 24
+    run = CalibrationRun.objects.filter(plant=a).first() or prepare_calibration(a.pk)
+    assert run is not None
+    assert run_calibration(run.pk, NOW)
+    run.refresh_from_db()
+    assert run.status == "ready"
+    assert run.dataset_sha256
+    trained = run.dataset_sha256, run.result
+    release(monkeypatch, a, north.admin, NOW)
+    foreign = attach(monkeypatch, b, south.admin, NOW, meter)
+    assert not ProductionObservation.objects.filter(plant=b).exists()
+    assert not foreign.epiassnapshot_set.exists()
+    exported = [
+        ObservationInput(value.starts_at, value.ends_at, value.energy_mwh)
+        for value in mask.effective
+        if value.pk is not None
+    ]
+    assert exported == values
+    import_file(south, b, exported)
+    assert list(
+        ProductionObservation.objects.filter(plant=b)
+        .order_by("starts_at")
+        .values_list("energy_mwh", flat=True)
+    ) == [1, 2]
+
+    def remove_south() -> None:
+        trash_region(Member(south.member), south.tenant.pk, b.region_id)
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+
+    if purge == "before":
+        remove_south()
+    attach(monkeypatch, a, north.admin, NOW, meter)
+    if purge == "after":
+        remove_south()
+    a.refresh_from_db()
+    assert (
+        EpiasConnectionRevision.objects.filter(
+            connection=linked, meter_period_start=1, code_run_start=1
+        ).count()
+        == 2
+    )
+    assert selection() == mask
+    assert readings() == original
+    assert production_identity_current(run)
+    run.refresh_from_db()
+    assert (run.dataset_sha256, run.result) == trained
+    assert prepare_calibration(a.pk) is None
+    assert not EpiasCollectionJob.objects.filter(
+        connection=linked,
+        connection_revision=2,
+        source_kind=done.source_kind,
+        target_date=done.target_date,
+        status="pending",
+    ).exists()
+
+
+@pytest.mark.parametrize("hour", [0, 12])
+def test_reconnecting_during_another_plants_service_keeps_the_detector(
+    monkeypatch: pytest.MonkeyPatch, hour: int
+) -> None:
+    from pyracast.incidents.detection_state import OutageDetectionScan
+    from pyracast.method_forecasts.outage_runtime import _claim
+    from tests.support.outage_scan import (
+        STOP_AT_END,
+        STOP_AT_START,
+        history_limit,
+        local_midnight,
+        new_scan,
+        outcome,
+        scan_days,
+        scan_through,
+    )
+    from tests.support.plant_capacity import FIRST, SECOND, make_capacity_site
+    from tests.support.plant_capacity import MORNING as SCAN_TIME
+    from tests.support.plant_operations import make_plant
+
+    south, b = make_plant(monkeypatch, label="south")
+    site = make_capacity_site(monkeypatch, [FIRST, SECOND], label="north")
+    plant, admin = site.plant, site.system.admin
+    day = timedelta(days=1)
+    attach(monkeypatch, plant, admin, SCAN_TIME - 20 * day)
+    stop = SCAN_TIME.date() - 6 * day
+    scan_days(monkeypatch, {stop: STOP_AT_END, stop + day: STOP_AT_START})
+    scan = new_scan(site)
+    scan_through(scan, stop)
+    kept = outcome(site)
+    assert kept.candidates
+    floor = history_limit(site)
+    steps = waiting_steps(SCAN_TIME).get(plant.region_id, ())
+    release(monkeypatch, plant, admin, SCAN_TIME - 5 * day)
+    attach(monkeypatch, b, south.admin, SCAN_TIME - 5 * day)
+    at = local_midnight(plant, stop + 2 * day) + timedelta(hours=hour)
+    attach(monkeypatch, plant, admin, at)
+    assert history_limit(site) == floor
+    assert outcome(site) == kept
+    assert waiting_steps(SCAN_TIME).get(plant.region_id, ()) == steps
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=SCAN_TIME)
+    claim = _claim(scan.pk, SCAN_TIME)
+    assert claim
+    assert claim.start_day == stop + day
+    assert claim.state == kept.detector

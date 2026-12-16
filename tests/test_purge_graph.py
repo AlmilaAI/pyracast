@@ -682,7 +682,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("keep_neighbor", [False, True])
 @pytest.mark.parametrize("interrupted", [False, True])
-def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
+def test_purge_preserves_a_live_reader_of_the_same_market_code(
     monkeypatch: pytest.MonkeyPatch, keep_neighbor: bool, interrupted: bool
 ) -> None:
     from pyracast.accounts.authorization import Platform
@@ -692,7 +692,9 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     from tests.support.meter_periods import attach
 
     if keep_neighbor:
-        make_plant(monkeypatch, label="neighbor")
+        neighbor, retained = make_plant(monkeypatch, label="neighbor")
+        attach(monkeypatch, retained, neighbor.admin, NOW)
+    preserved = database_fingerprint()
     system, plant = make_plant(monkeypatch, label="outgoing")
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
     run = HostedRun.objects.get()
@@ -717,8 +719,8 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     connected = PlantCodeProposal.objects.get(plant=plant, resolution="connected")
     assert connected.accepted_at is not None
     assert connected.accepted_by_id == system.admin.pk
-    markers = (CODE, connected.accepted_version, "removed-meter-name-2389")
-    EpiasConnection.objects.filter(pk=meter.pk).update(name=markers[2])
+    markers = (connected.accepted_version, "removed-meter-name-2389")
+    EpiasConnection.objects.filter(pk=meter.pk).update(name=markers[1])
     assert reconnect_epias(
         plant.pk, access=Platform(system.admin), expected_version=plant_code_state(plant).version
     )
@@ -732,17 +734,25 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     before = _retained_data()
     assert all(marker in before for marker in markers)
     due = NOW + RETENTION
+    protected.update(preserved)
     if interrupted:
         with monkeypatch.context() as limit:
             limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
             assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
-        assert protected.items() <= database_fingerprint().items()
-    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+            while Region.objects.filter(pk=plant.region_id).exists():
+                before_rows = database_fingerprint()
+                assert protected.items() <= before_rows.items()
+                trash.purge_expired(due)
+                assert database_fingerprint() != before_rows
+    else:
+        assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
     assert protected.items() <= database_fingerprint().items()
     assert Plant.objects.count() == int(keep_neighbor)
-    assert not EpiasConnection.objects.exists()
-    assert not PlantCodeProposal.objects.exists()
+    assert EpiasConnection.objects.filter(enabled=True, eic=CODE).count() == int(keep_neighbor)
+    assert EpiasConnection.objects.count() == int(keep_neighbor)
+    assert PlantCodeProposal.objects.count() == int(keep_neighbor)
     after = _retained_data()
+    assert (CODE in after) == keep_neighbor
     assert all(marker not in after for marker in markers)
 
 

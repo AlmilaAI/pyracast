@@ -1232,3 +1232,48 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+def test_bin_restore_withdrawal_and_purge_lock_only_local_meter_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.metering.plant_codes import withdraw_proposal
+    from pyracast.trash import purge_expired, restore_region, trash_region
+
+    system, plant, meter = connected(monkeypatch)
+    owner = Member(system.member)
+    tenant = system.tenant.pk
+
+    def no_code_lock() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND "
+                "pid = pg_backend_pid() AND classid = %s AND objsubid = 2",
+                [0x50594549],
+            )
+            assert cursor.fetchone() == (0,)
+
+    with transaction.atomic():
+        trash_region(owner, tenant, plant.region_id)
+        no_code_lock()
+    with transaction.atomic():
+        restore_region(owner, tenant, plant.region_id)
+        no_code_lock()
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    with transaction.atomic():
+        withdraw_proposal(
+            owner, tenant, plant.region_id, plant.pk, proposal.pk, plant_code_state(plant).version
+        )
+        no_code_lock()
+    trash_region(owner, tenant, plant.region_id)
+    with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+        no_code_lock()
+    locks = [row["sql"] for row in queries if "FOR UPDATE" in row["sql"]]
+    region, target, parent = (
+        next(index for index, sql in enumerate(locks) if f'FROM "{table}"' in sql)
+        for table in ("regions_region", "plants_plant", meter._meta.db_table)
+    )
+    assert region < target < parent

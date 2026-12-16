@@ -919,7 +919,6 @@ def test_metering_operations_boundaries() -> None:
     auto_same.refresh_from_db()
     assert auto_same.resolution == ProposalResolution.REPLACED
 
-    # Another plant owning CODE_B blocks connect_epias for a proposal targeting CODE_B.
     other_identity = EpiasPlant(8, CODE_B, "Other plant", "Solar")
     connect(
         other_plant,
@@ -941,15 +940,15 @@ def test_metering_operations_boundaries() -> None:
         outcome=LookupOutcome.NOT_FOUND,
         available_at=timezone.now(),
     )
-    with pytest.raises(DomainError) as owned_conn:
-        connect_epias(
-            plant.pk,
-            access=Platform(op),
-            provider_plant_id=99,
-            proposal_id=competing_prop.pk,
-            expected_version=plant_code_state(plant).version,
-        )
-    assert owned_conn.value.code == ErrorCode.EIC_CONNECTED_ELSEWHERE
+    assert connect_epias(
+        plant.pk,
+        access=Platform(op),
+        provider_plant_id=99,
+        proposal_id=competing_prop.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert EicVerification.objects.get(lookup=competing_prop).provider_plant_id == 99
+    assert EpiasConnection.objects.get(plant=other_plant).enabled
 
     # Trashed region makes locked_metering_plant return None.
     trash_region(Member(member), plant.region.tenant_id, plant.region.pk)

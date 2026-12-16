@@ -653,7 +653,7 @@ def _p15_make_revision(connection: EpiasConnection) -> EpiasConnectionRevision:
     )
 
 
-def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
+def test_review_steps_follow_local_identity_even_with_another_reader(
     plant: tuple[System, Plant],
 ) -> None:
     system, waiting = plant
@@ -771,6 +771,7 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     )
     assert listed_regions() == []
     assert waiting_count() == 0
+    assert not read_models.waiting_step_actions(NOW).get(waiting.region_id)
     PlantCodeProposal.objects.filter(pk=acc_prop.pk).update(retired_at=NOW, resolution="withdrawn")
     assert waiting_count() == 0
 

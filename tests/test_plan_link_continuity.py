@@ -450,12 +450,16 @@ def test_a_manual_plan_whose_plant_code_was_never_recorded_is_not_compared(
         _assert_plan_kept_without_difference(world, member, FIRST_DAY)
 
 
+@pytest.mark.parametrize("purge", ["before", "between", "after", "never"])
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])
-def test_a_code_held_by_another_workspace_in_between_asks_again(
-    plan_link_world: PlanLinkWorld, discovered: bool
+def test_another_workspace_cannot_break_or_heal_a_plan_link(
+    plan_link_world: PlanLinkWorld, discovered: bool, purge: str
 ) -> None:
+    from pyracast.trash import purge_expired, trash_region
+
     world = plan_link_world
     first = world.confirmed_link()
+    basis = _basis_rows(first)
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.remove_code()
     other = world.other_workspace_plant(PLANT_CODE)
@@ -464,24 +468,54 @@ def test_a_code_held_by_another_workspace_in_between_asks_again(
     if discovered:
         world.discover()
         assert OfficialScheduleMapping.objects.filter(plant=other).exists()
+
+    def purge_other() -> None:
+        tenant = other.region.tenant_id
+        owner = Membership.objects.get(tenant_id=tenant, role=WorkspaceRole.ADMIN).user
+        trash_region(Member(owner), tenant, other.region_id)
+        assert purge_expired(world.clock.now + timedelta(days=31))["plants"] == 1
+        assert not OfficialScheduleMapping.objects.filter(plant=other).exists()
+
     world.clock.at(market_time(RECONNECT_DAY, 14))
     world.remove_code(other)
+    if purge == "before":
+        purge_other()
     world.save_code(PLANT_CODE)
     world.look_up()
     assert world.connection().enabled
-    world.discover()
+    if purge == "between":
+        purge_other()
+    _collect_rest_and_read(world)
+    if purge == "after":
+        purge_other()
+    _assert_link_kept(world, first, basis)
+    assert world.plan_differences(world.viewer) == expected_differences()
+    assert not OfficialScheduleMapping.objects.filter(plant=other, pk=first.pk).exists()
 
-    own = list(OfficialScheduleMapping.objects.filter(plant=world.plant).order_by("pk"))
-    assert len(own) == 2
-    assert own[0] == first
-    assert own[1].starts_on == RECONNECT_DAY
-    assert not OfficialScheduleBasis.objects.filter(mapping=own[1]).exists()
-    assert not OfficialScheduleMapping.objects.filter(
-        plant=other, pk__in=[mapping.pk for mapping in own]
-    ).exists()
-    assert set(
-        OfficialScheduleMapping.objects.filter(plant=other).values_list("plant_id", flat=True)
-    ) <= {other.pk}
+
+@pytest.mark.parametrize("interruption", ["backward", "tied", "gap"])
+def test_rediscovery_requires_an_unbroken_local_revision_range(
+    plan_link_world: PlanLinkWorld, interruption: str
+) -> None:
+    from pyracast.metering.models import EpiasConnection
+
+    world = plan_link_world
+    first = world.confirmed_link()
+    if interruption == "gap":
+        world.remove_code()
+        EpiasConnection.objects.filter(plant=world.plant).update(revision=2)
+    else:
+        world.clock.at(market_time(RECONNECT_DAY, 15 if interruption == "backward" else 11))
+        world.save_code(OTHER_CODE)
+        world.look_up()
+    world.clock.at(market_time(RECONNECT_DAY, 11))
+    world.save_code(PLANT_CODE)
+    world.look_up()
+    world.discover()
+    new = OfficialScheduleMapping.objects.get(plant=world.plant, ends_before=None)
+    assert new.pk != first.pk
+    assert new.connection_revision.revision == 3
+    assert not OfficialScheduleBasis.objects.filter(mapping=new).exists()
 
 
 def test_a_removed_plan_link_stays_removed_across_a_reconnect(
