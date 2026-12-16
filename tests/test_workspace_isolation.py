@@ -40,7 +40,7 @@ from pyracast.accounts.models import (
     UserLanguagePreference,
     WorkspaceInvitation,
 )
-from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
+from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.lookup import run_eic_lookup
@@ -645,6 +645,18 @@ def test_every_workspace_route_and_input_has_an_isolation_case() -> None:
 @pytest.fixture
 def pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     return build_pair(monkeypatch)
+
+
+def test_market_organization_numbers_exceed_workspace_record_ids(pair: WorkspacePair) -> None:
+    (form,) = CASES[TENANT + "market-participant/", "PUT"].forms
+    update = form.build(pair, _values(pair, form))
+    for number in (
+        pair.a.participant.organization_id,
+        pair.b.participant.organization_id,
+        int(update.body["organization_id"]),
+    ):
+        assert number is not None
+        assert number > pair.absent
 
 
 def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -> dict[str, Sent]:
