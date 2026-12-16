@@ -714,6 +714,30 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         rows = after.pop(table)
         assert rows == [], table
     revisions = after.pop("metering_epiasconnectionrevision")
+    evidence = after.pop("metering_epiasmeterevidence")
+    assert [
+        (
+            row["connection_revision_id"],
+            row["connection_id"],
+            row["entry_kind"],
+            row["source"],
+            row["outcome"],
+            row["settlement_plant_id"],
+            row["effective_at"],
+        )
+        for row in evidence
+    ] == [
+        (
+            row["id"],
+            row["connection_id"],
+            "opening",
+            "migration_seed",
+            "unknown",
+            None,
+            row["connected_at"],
+        )
+        for row in revisions
+    ]
     assert [
         (row["connection_id"], row["revision"], row["provider_plant_id"], row["eic"])
         for row in revisions

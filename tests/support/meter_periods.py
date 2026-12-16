@@ -32,6 +32,20 @@ CODE = PROVIDER_PLANT.eic or ""
 OTHER_CODE = "40W000000000123R"
 
 
+def seed_activation(connection: EpiasConnection) -> None:
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=connection.revision,
+            meter_period_start=connection.revision,
+            code_run_start=1,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=connection.updated_at,
+        )
+    )
+
+
 def seed_meter_evidence(revision: EpiasConnectionRevision) -> EpiasMeterEvidence:
     identifier = revision.connection.settlement_plant_id
     return EpiasMeterEvidence.objects.create(

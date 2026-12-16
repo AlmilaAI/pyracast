@@ -1642,15 +1642,9 @@ def legacy_connection(
         name="Retained meter",
         connected_by=operator,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=link,
-        revision=link.revision,
-        meter_period_start=link.revision,
-        code_run_start=link.revision,
-        provider_plant_id=link.provider_plant_id,
-        eic=link.eic,
-        connected_at=link.updated_at,
-    )
+    from tests.support.meter_periods import seed_activation
+
+    seed_activation(link)
     return link
 
 
@@ -1788,7 +1782,11 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
     )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
-    initial = dict(jobs.values_list("pk", "status"))
+    expected = dict(jobs.values_list("pk", "status"))
+    if stored_settlement and new_settlement is None:
+        [month] = jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)
+        assert expected[month.pk] == EpiasJobStatus.PENDING
+        expected[month.pk] = EpiasJobStatus.SUPERSEDED
     directories.realtime = (EpiasPlant(realtime_id, EIC, "New listing", "New"),)
     directories.settlement = (
         (EpiasPlant(new_settlement, EIC, "New settlement listing", "New"),)
@@ -1811,8 +1809,8 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
         plant=plant, action__in=("epias_connected", "epias_disconnected")
     ).exists()
     assert EpiasConnectionRevision.objects.filter(connection=linked).count() == 1
-    assert dict(jobs.filter(pk__in=initial).values_list("pk", "status")) == initial
-    assert list(jobs.exclude(pk__in=initial).values_list("source_kind", "target_date")) == (
+    assert dict(jobs.filter(pk__in=expected).values_list("pk", "status")) == expected
+    assert list(jobs.exclude(pk__in=expected).values_list("source_kind", "target_date")) == (
         [(EpiasSourceKind.SETTLEMENT_INJECTION, date(2026, 11, 1))]
         if stored_settlement is None
         else []
