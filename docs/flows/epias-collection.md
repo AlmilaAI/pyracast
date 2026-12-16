@@ -56,7 +56,9 @@
   days until revocation, including shadowed automatic links.
 - First-version production plan (KGÜP) totals require a single response or proof of one edition across all units and pages.
   Without proof, complete days count as received and allow rechecks but supply no total. Empty
-  responses remain unpublished. On partial failure the job retains validated siblings separately.
+  responses remain unpublished. On partial failure the job retains validated siblings separately
+  while the link remains eligible. A read containing any page older than the last complete
+  receipt cannot replace it.
 - Invalid responses raise `market_response_changed` across retries and rechecks until a complete day
   arrives, the link changes or a day passes.
 - `src/pyracast/metering/official_schedule_knowledge.py` orders decisions per plant. The dispatcher

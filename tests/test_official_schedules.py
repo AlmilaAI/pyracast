@@ -660,3 +660,50 @@ def test_partial_sibling_failure_retains_validated_unit_and_preserves_valid_edit
         assert refused["uevcb_id"] == 842
         assert refused["status"] == str(error.value)
         assert official_schedule_hours(plant, START, END) == before
+
+
+@pytest.mark.parametrize("previous_pages", [1, 2])
+def test_an_overlapping_page_cannot_displace_a_later_complete_publication(
+    site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, previous_pages: int
+) -> None:
+    from pyracast.epias import OfficialKgupPage, kgup_page_digest
+
+    _, plant = site
+    provider = ScheduleProvider()
+    mapping = configure(site, provider)
+    original = provider.first_kgup
+    minute = timedelta(minutes=1)
+    stamps: tuple[datetime, ...] = (NOW,) if previous_pages == 1 else (NOW - 2 * minute, NOW)
+    provider.proof = PublicationProof(
+        "dpp_first_version", DAY, "original", ((31, 841, previous_pages),)
+    )
+
+    def response(
+        org: int, unit: int, day: date, *, deadline: float | None = None
+    ) -> OfficialKgupDay:
+        answer = original(org, unit, day, deadline=deadline)
+        size = 24 // len(stamps)
+        pages = []
+        for i, stamp in enumerate(stamps):
+            hours = answer.hours[i * size : (i + 1) * size]
+            pages.append(OfficialKgupPage(i + 1, size, 24, stamp, hours, kgup_page_digest(hours)))
+        return replace(answer, retrieved_at=max(stamps), pages=tuple(pages))
+
+    monkeypatch.setattr(provider, "first_kgup", response)
+    first = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert first is not None
+    assert first.outcome == "coherent"
+    before = official_schedule_hours(plant, START, END)
+    assert len(before) == 24
+    provider.proof = None
+    stamps = (NOW - minute, NOW + minute)
+    if previous_pages == 1:
+        stamps = tuple(reversed(stamps))
+    assert collect_official_schedule(mapping.pk, DAY, client=provider) == first
+    assert mapping.receipts.count() == 1
+    assert official_schedule_hours(plant, START, END) == before
+    stamps = (NOW + minute, NOW + 2 * minute)
+    fresh = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert fresh is not None
+    assert fresh.outcome == "withheld"
+    assert official_schedule_hours(plant, START, END) == []

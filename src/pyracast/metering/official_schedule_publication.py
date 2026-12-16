@@ -219,7 +219,7 @@ def evidence(read: ScheduleRead, index: int) -> dict[str, object]:
 def regressed(latest: ScheduleReceipt, read: ScheduleRead) -> bool:
     prior = {row["uevcb_eic"]: row.get("pages", []) for row in latest.unit_evidence}
     for unit, day in zip(read.dated_units, read.days, strict=True):
-        if day.retrieved_at < latest.retrieved_at:
+        if any(page.retrieved_at < latest.retrieved_at for page in day.pages):
             return True
         for page, previous in zip(day.pages, prior.get(unit.uevcb_eic, []), strict=False):
             at = datetime.fromisoformat(previous["retrieved_at"])
