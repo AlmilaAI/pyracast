@@ -17,9 +17,10 @@ from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
+from django.urls import reverse
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
@@ -60,6 +61,7 @@ from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
@@ -69,9 +71,14 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterSend,
     MeterWithdrawal,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
+    ScheduleReceipt,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
 from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -81,8 +88,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -107,10 +114,11 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.meter_periods import CODE, OTHER_CODE
+from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
-from tests.support.production_changes import edit
+from tests.support.plan_link import MarketServer
+from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.weather_acquisitions import platform_observations
@@ -2230,12 +2238,20 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
 @dataclass(frozen=True)
 class Attempt:
     endpoint: str
-    identity: int | None
+    identity: int | tuple[int, int] | None
     period: tuple[str, str] | None
     retry: bool
     at: datetime
     status: int
     page: int | None = None
+    kind: str = ""
+    attempt: int = 1
+    opportunity: datetime | None = None
+    outcome: str = ""
+
+
+# Offsets from the first requested market hour, or an HTTP failure status.
+type MarketReply = Mapping[int, float | None] | int
 
 
 @dataclass
@@ -2243,6 +2259,10 @@ class Market:
     clock: Clock
     calls: list[tuple[int, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
+    plan_market: PlanMarket | None = None
+    settlement_directory: Mapping[int, str] = field(default_factory=lambda: DIRECTORY.copy())
+    replies: dict[tuple[str, int, date], MarketReply] = field(default_factory=dict)
+    production_responses: list[bytes] = field(default_factory=list)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         now = self.clock.now
@@ -2251,42 +2271,51 @@ class Market:
             return httpx.Response(201, text=TICKET)
         endpoint = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
-        identity = body.get("powerPlantId", body.get("powerplantId"))
+        if self.plan_market is not None and endpoint not in (
+            "powerplant-list",
+            "injection-quantity-powerplant-list",
+        ):
+            return self.plan_market.respond(request, endpoint, body, now)
+        identity = body.get("powerplantId" if endpoint == "injection-quantity" else "powerPlantId")
         period = (body["startDate"], body["endDate"]) if identity is not None else None
-        answer = _market_answer(endpoint, identity, body, now)
+        answer, outcome = _market_answer(self, endpoint, identity, body)
         account = MarketAccount.objects.get(pk=1)
         assert account.work_id is not None
         assert account.lease_token is not None
-        retry = False
+        attempt = 1
+        opportunity = None
         if account.kind == "look_up_eic":
             proposal = PlantCodeProposal.objects.get(pk=account.work_id)
             plant_id = proposal.plant_id
-            retry = proposal.attempts > 1
+            attempt = proposal.attempts
         elif account.kind == "discover_first_kgup":
             discovery = ScheduleDiscoveryJob.objects.select_related(
                 "connection_revision__connection"
             ).get(pk=account.work_id)
             plant_id = discovery.connection_revision.connection.plant_id
-            retry = discovery.attempts > 1
+            attempt = discovery.attempts
+        elif account.kind == "refresh_settlement_directory":
+            plant_id = EpiasConnection.objects.get(pk=account.work_id).plant_id
         else:
             assert account.kind == "collect_epias"
             job = EpiasCollectionJob.objects.get(pk=account.work_id)
             plant_id = job.plant_id
-            retry = job.attempts > 1
-        self.calls.append(
-            (
-                plant_id,
-                Attempt(
-                    endpoint,
-                    identity,
-                    period,
-                    retry,
-                    now,
-                    answer.status_code,
-                    body.get("page", {}).get("number"),
-                ),
-            )
+            attempt = job.attempts
+            opportunity = job.scheduled_for
+        call = Attempt(
+            endpoint,
+            identity,
+            period,
+            attempt > 1,
+            now,
+            answer.status_code,
+            page=body.get("page", {}).get("number"),
+            kind=account.kind,
+            attempt=attempt,
+            opportunity=opportunity,
+            outcome=outcome,
         )
+        self.calls.append((plant_id, call))
         return answer
 
 
@@ -2311,57 +2340,84 @@ def _settlement_page(identity: int, body: dict[str, Any]) -> httpx.Response:
 
 
 def _market_answer(
-    endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
-) -> httpx.Response:
-    if endpoint in ("powerplant-list", "injection-quantity-powerplant-list"):
-        return httpx.Response(
-            200,
-            json={
-                "items": [
-                    {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
-                    for i, code in DIRECTORY.items()
-                ]
-            },
-        )
-    if endpoint == "injection-quantity":
-        assert identity in DIRECTORY
-        return _settlement_page(identity, body)
-    if endpoint == "power-plant-list-by-organization-id":
-        return httpx.Response(200, json={"items": []})
-    assert endpoint == "realtime-generation"
-    assert identity in DIRECTORY
+    market: Market, endpoint: str, identity: int | None, body: dict[str, Any]
+) -> tuple[httpx.Response, str]:
+    directories = {
+        "powerplant-list": DIRECTORY,
+        "injection-quantity-powerplant-list": market.settlement_directory,
+        "power-plant-list-by-organization-id": {},
+    }
+    if endpoint in directories:
+        items = [
+            {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
+            for i, code in directories[endpoint].items()
+        ]
+        return httpx.Response(200, json={"items": items}), "directory"
+    assert endpoint in ("realtime-generation", "injection-quantity")
+    settlement = endpoint == "injection-quantity"
+    assert identity is not None
+    assert identity in (market.settlement_directory if settlement else DIRECTORY)
     first = datetime.fromisoformat(body["startDate"])
-    assert datetime.fromisoformat(body["endDate"]) == first + timedelta(hours=23)
+    last = datetime.fromisoformat(body["endDate"])
+    hours = (last - first) // timedelta(hours=1) + 1
+    if not settlement:
+        assert last == first + timedelta(hours=23)
+    reply = market.replies.get((endpoint, identity, first.date()))
+    if reply is None:
+        if settlement:
+            return _settlement_page(identity, body), "complete"
+        reply = _realtime_reply(identity, first, market.clock.now)
+    if isinstance(reply, int):
+        return httpx.Response(reply), f"http_{reply}"
+    page = body["page"]
+    size = page["size"]
+    offset = (page["number"] - 1) * size
+    readings = []
+    for hour, value in sorted(reply.items())[offset : offset + size]:
+        at = first + timedelta(hours=hour)
+        readings.append(
+            {
+                "date": at.isoformat(),
+                "hour": at.hour if settlement else at.strftime("%H:%M"),
+                "powerplantId" if settlement else "powerPlantId": identity,
+                "total": value,
+                "sun": value,
+            }
+        )
+    total = None if settlement and not reply else len(reply)
+    result = {"items": readings, "page": {**page, "total": total}}
+    complete = len(reply) == hours and None not in reply.values()
+    outcome = "complete" if complete else "partial" if reply else "empty"
+    return httpx.Response(200, json=result), outcome
+
+
+def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketReply:
     if (
         identity == 71
         and first.date() == MORNING.date() - timedelta(days=1)
         and now == CONNECTION_TIME
     ):
-        return httpx.Response(503)
-    items = []
-    for hour in range(24):
-        at = first + timedelta(hours=hour)
-        if identity == 82 and hour == 11:
-            continue
-        value = round(_sun(at) * (60 if identity == 71 else 20), 3)
-        items.append(
-            {
-                "date": at.isoformat(),
-                "hour": at.strftime("%H:%M"),
-                "powerPlantId": identity,
-                "total": value,
-                "sun": value,
-            }
-        )
-    return httpx.Response(200, json={"items": items, "page": {**body["page"], "total": len(items)}})
+        return 503
+    return {
+        hour: round(_sun(first + timedelta(hours=hour)) * (60 if identity == 71 else 20), 3)
+        for hour in range(24)
+        if identity != 82 or hour != 11
+    }
 
 
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
+    background = dict(phases(actors, clock.now))["background"]
+    work: list[str] = []
     for _ in range(150):
-        assert not dispatch_cycle(actors, clock.now)
-        work = 0
+        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
+        outcome = background() if work == [METERING.actor] else None
+        if outcome is not None:
+            assert not outcome.error
+        if outcome is None or not outcome.published:
+            assert not dispatch_cycle(actors, clock.now)
+        work.clear()
         for queue in broker.queues.values():
             while not queue.empty():
                 message = Message.decode(queue.get_nowait())
@@ -2370,7 +2426,7 @@ def drain(clock: Clock) -> None:
                 else:
                     actors[message.actor_name](*message.args)
                 queue.task_done()
-                work += 1
+                work.append(message.actor_name)
         if not work:
             assert reserve(clock.now) is None
             account = MarketAccount.objects.get(pk=1)
@@ -2506,6 +2562,100 @@ class Applicant:
 
     def restore(self) -> None:
         restore_region(Member(self.member), self.tenant.pk, self.plant.region_id)
+
+
+def _revert_neighbor_correction(space: Applicant) -> None:
+    row = ProductionObservation.objects.filter(plant=space.plant).latest("pk")
+    assert row.measurement_basis == "ac_generation"
+    change_production(
+        Member(space.member),
+        space.tenant.pk,
+        space.plant.region_id,
+        space.plant.pk,
+        configuration_id=row.configuration_id,
+        unit="MWh",
+        changes=[
+            edit(
+                row.starts_at,
+                0,
+                action="revert",
+                revision_id=row.pk,
+                expected_revert_token=revert_token(space.plant, row.starts_at),
+            )
+        ],
+    )
+    assert ProductionObservation.objects.filter(plant=space.plant, is_reverted=True).exists()
+
+
+def _meter_replies(market: Market, link: EpiasConnection, index: int, day: date) -> None:
+    first = day.replace(day=1)
+    offset = (day.day - 1) * 24
+    settled: dict[int, float | None] = {}
+    realtime: dict[int, float | None] = {}
+    if index in (6, 54):
+        start = datetime.combine(first, time.min, TIMEZONE)
+        settled = {h: round(_sun(start + timedelta(hours=h)) * 20, 3) for h in range(day.day * 24)}
+        value = 1.5 if index == 6 else 2.25
+        settled.update(dict.fromkeys(range(offset, offset + 24), value))
+        realtime = dict.fromkeys(range(24), value - 0.3)
+    elif index == 8:
+        settled = {offset: 0, offset + 1: None}
+        realtime = {0: 0, 1: None}
+    assert link.settlement_plant_id is not None
+    market.replies["injection-quantity", link.settlement_plant_id, first] = settled
+    market.replies["realtime-generation", link.provider_plant_id, day] = realtime
+
+
+def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applicant | None) -> None:
+    from pyracast.metering.settlement_directory import refresh_settlement_directory
+
+    now = market.clock.now
+    day = now.date().replace(day=1) - timedelta(days=1)
+    if index == 6:
+        market.settlement_directory = {701: CODE, 802: OTHER_CODE}
+        if b is not None:
+            assert b.plant.current_configuration_id is not None
+            PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id).update(
+                measurement_basis="ac_generation"
+            )
+    if b is not None and index == 8:
+        _revert_neighbor_correction(b)
+    for space in [a, b] if b is not None else [a]:
+        link = EpiasConnection.objects.select_related("plant__current_configuration").get(
+            plant=space.plant
+        )
+        config = link.plant.current_configuration
+        assert config is not None
+        if index == 6:
+            # Make each directory check due separately, so both workspaces use real permits.
+            EpiasConnection.objects.filter(pk=link.pk).update(
+                settlement_checked_at=None, updated_at=now - timedelta(days=1)
+            )
+            assert refresh_settlement_directory(link.pk, now=now)
+            link.refresh_from_db()
+        _meter_replies(market, link, index, day)
+        deadline = now + timedelta(hours=1)
+        if index != 6:
+            job_for(
+                link,
+                config,
+                "settlement_injection",
+                day.replace(day=1),
+                now,
+                period_end_day=day,
+                retry_until=deadline,
+            )
+        job_for(link, config, "realtime_generation", day, now, retry_until=deadline)
+        if space is b and index == 8:
+            failure_day = day - timedelta(days=1)
+            market.replies["realtime-generation", link.provider_plant_id, failure_day] = 503
+            job_for(link, config, "realtime_generation", failure_day, now, retry_until=deadline)
+        drain(market.clock)
+        editions = EpiasSnapshot.objects.filter(connection=link, target_date=day, available_at=now)
+        assert set(editions.values_list("source_kind", "complete")) == {
+            (kind, index in (6, 54)) for kind in ("settlement_injection", "realtime_generation")
+        }
+    market.production_responses.append(a.responses_for_day(day)["production/"])
 
 
 def applicant(label: str, code: str, start: date) -> Applicant:
@@ -2665,7 +2815,6 @@ class Comparison:
             b'"configuration_id":': PlantConfiguration,
             b'"configuration":{"id":': PlantConfiguration,
             b'"forecast_id":': MethodIssue,
-            b'"snapshot_id":': EpiasSnapshot,
         }
 
         def identifier(match: re.Match[bytes]) -> bytes:
@@ -2728,6 +2877,7 @@ class Comparison:
             for key, target in (
                 ("configuration_id", PlantConfiguration),
                 ("proposal_id", PlantCodeProposal),
+                ("mapping_id", OfficialScheduleMapping),
                 ("accepted_by", User),
                 ("restored_from", PlantCodeProposal),
             ):
@@ -2759,3 +2909,224 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+@transaction.atomic
+def record_plan_receipt(snapshot: OfficialScheduleSnapshot) -> None:
+    knowledge = record_knowledge(snapshot.mapping.plant_id)
+    record_mapping_state(knowledge, snapshot.mapping)
+    ScheduleReceipt.objects.create(
+        knowledge=knowledge,
+        mapping=snapshot.mapping,
+        snapshot=snapshot,
+        target_date=snapshot.target_date,
+        retrieved_at=snapshot.retrieved_at,
+        content_sha256=snapshot.content_sha256,
+        completeness="complete",
+        outcome="coherent",
+        proof_kind="single_response",
+    )
+
+
+@dataclass
+class PlanMarket:
+    catalogue: MarketServer
+    owner: int
+    calls: list[tuple[int, str, str, datetime, bool, int]] = field(default_factory=list)
+
+    def respond(
+        self, request: httpx.Request, endpoint: str, body: dict[str, Any], now: datetime
+    ) -> httpx.Response:
+        account = MarketAccount.objects.get(pk=1)
+        retry = False
+        if account.kind == "collect_first_kgup" and account.work_id is not None:
+            job = OfficialScheduleJob.objects.get(pk=account.work_id)
+            assert job.mapping.plant_id == self.owner
+            assert account.lease_token is not None
+            retry = job.attempts > 1
+        if endpoint == "dpp-first-version":
+            day = body["startDate"][:10]
+            noon = {841: 28, 851: 14}[body["uevcbId"]]
+            items = [
+                {
+                    "date": f"{day}T{hour:02d}:00:00+03:00",
+                    "time": f"{hour:02d}:00",
+                    "gunes": noon if hour == 12 else 0,
+                    "toplam": noon if hour == 12 else 0,
+                }
+                for hour in range(24)
+            ]
+            response = httpx.Response(
+                200, json={"items": items, "page": {**body["page"], "total": 24}}
+            )
+        else:
+            response = self.catalogue.respond(request)
+        self.calls.append(
+            (
+                self.owner,
+                endpoint,
+                json.dumps(body, sort_keys=True),
+                now,
+                retry,
+                response.status_code,
+            )
+        )
+        return response
+
+
+def purge_plan_owner(plant: Plant) -> None:
+    from pyracast import trash
+
+    tenant = plant.region.tenant_id
+    member = Membership.objects.get(tenant_id=tenant, role=WorkspaceRole.ADMIN).user
+    trash_region(Member(member), tenant, plant.region_id)
+    expired = timezone.now() + timedelta(days=31)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trash, "PURGE_CHUNK_SIZE", 1)
+        patch.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+        assert trash.purge_expired(expired)["plants"] == 0
+    assert trash.purge_expired(expired)["plants"] == 1
+    assert not Plant.objects.filter(pk=plant.pk).exists()
+
+
+def _plan_history(
+    plant: Plant, operator: User, market: Market, code: str, unit: tuple[int, str]
+) -> None:
+    from pyracast.epias import EpiasError, kgup_day_bounds
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import (
+        OfficialScheduleUnitInput,
+        collect_official_schedule,
+        configure_official_schedule,
+        confirm_official_schedule_basis,
+        discover_official_schedule_mapping,
+        official_schedule_hours,
+        revoke_official_schedule,
+    )
+    from pyracast.plants.models import MeasurementBasis
+
+    transport = market.plan_market
+    assert transport is not None
+    transport.owner = plant.pk
+    conn = EpiasConnection.objects.get(plant=plant)
+    now = market.clock.now
+    day = MORNING.date() + timedelta(days=1)
+    bounds = kgup_day_bounds(day)
+    auto = discover_official_schedule_mapping(conn.pk, conn.revision, now=now)
+    assert auto is not None
+    confirm_official_schedule_basis(
+        auto.pk, actor=operator, starts_on=None, measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    job = OfficialScheduleJob.objects.create(
+        mapping=auto,
+        target_date=day,
+        available_at=now,
+        retry_until=datetime.combine(day + timedelta(days=1), time(9), TIMEZONE),
+    )
+    assert run_official_schedule_job(job.pk, now=now)
+    original = official_schedule_hours(plant, *bounds, known_by=now)
+    assert len(original) == 24
+    market.clock.advance(timedelta(minutes=1))
+    assert revoke_official_schedule(auto.pk, actor=operator)
+    assert discover_official_schedule_mapping(conn.pk, conn.revision, now=market.clock.now) is None
+    assert official_schedule_hours(plant, *bounds) == []
+    entry = transport.catalogue.catalogue[code]
+
+    def manual() -> OfficialScheduleMapping:
+        return configure_official_schedule(
+            plant.pk,
+            actor=operator,
+            starts_on=day,
+            ends_before=None,
+            units=[OfficialScheduleUnitInput(entry.units[0][0], *unit)],
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+
+    override = manual()
+    assert collect_official_schedule(override.pk, day)
+    transport.catalogue.plant_units(
+        code, (entry.units[0][0], 842, "40W000000000842Z"), pms_id=entry.pms_id
+    )
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        collect_official_schedule(override.pk, day)
+    assert official_schedule_hours(plant, *bounds) == []
+    assert revoke_official_schedule(override.pk, actor=operator)
+    transport.catalogue.catalogue[code] = entry
+    assert collect_official_schedule(manual().pk, day)
+    assert len(official_schedule_hours(plant, *bounds)) == 24
+    assert official_schedule_hours(plant, *bounds, known_by=now) == original
+
+
+def exercise_plan_decisions(
+    a: Applicant, operator: User, market: Market, order: str, *, purge: bool
+) -> dict[str, Any]:
+    from pyracast.metering.lookup import run_eic_lookup
+    from pyracast.orchestration.delivery_health import (
+        CHECKS,
+        DISPATCH_LAG,
+        Window,
+        delivery_health,
+        listed,
+    )
+    from pyracast.orchestration.onboarding import reconcile_production
+    from tests.support.plan_link import OTHER_UNIT, UNIT
+
+    catalogue = MarketServer(catalogue={})
+    catalogue.plant_units(CODE, (502, *UNIT), pms_id=71)
+    catalogue.plant_units(OTHER_CODE, (503, *OTHER_UNIT), pms_id=82)
+    transport = PlanMarket(catalogue, a.plant.pk)
+    market.plan_market = transport
+    clock = market.clock
+
+    def denied(caller: Applicant, target: Plant | None) -> None:
+        plant_id = target.pk if target else caller.plant.pk + 1
+        region_id = target.region_id if target else caller.plant.region_id + 1
+        url = caller.url.rsplit("plants/", 1)[0] + f"plants/{plant_id}/performance/"
+        assert caller.client.get(url).status_code == 404
+        denied_page = caller.client.get(
+            reverse("admin:workspace_official_schedules", args=(region_id,))
+        )
+        assert denied_page.status_code == 302
+        assert denied_page["Location"].startswith("/admin/login/")
+
+    def neighbor(position: str) -> None:
+        if order != position:
+            clock.advance(timedelta(minutes=1))
+            denied(a, None)
+            return
+        b = applicant("South", OTHER_CODE, FIRST_DAY)
+        proposal = PlantCodeProposal.objects.open().get(plant=b.plant)
+        assert reserve(clock.now, "look_up_eic") == ("look_up_eic", proposal.pk)
+        run_eic_lookup(proposal.pk)
+        b.confirm()
+        b.approve(operator)
+        assert reconcile_production() == [proposal.pk]
+        b.plant.refresh_from_db()
+        _plan_history(b.plant, operator, market, OTHER_CODE, OTHER_UNIT)
+        denied(a, b.plant)
+        denied(b, a.plant)
+        b.bin()
+        b.restore()
+        if purge:
+            purge_plan_owner(b.plant)
+            assert not ScheduleReceipt.objects.filter(mapping__plant_id=b.plant.pk).exists()
+            assert OTHER_UNIT[1] not in json.dumps(
+                list(ScheduleReceipt.objects.values_list("unit_evidence", flat=True))
+            )
+
+    neighbor("first")
+    _plan_history(a.plant, operator, market, CODE, UNIT)
+    neighbor("last")
+    health = delivery_health(clock.now)
+    calls = [call[1:] for call in transport.calls if call[0] == a.plant.pk]
+    assert sum(call[0] == "dpp-first-version" for call in calls) == 3
+    return {
+        "calls": calls,
+        "alarms": tuple(
+            item.key
+            for item in CHECKS
+            if item.scope == "plants"
+            and item.key in health.alarms
+            and listed(item, Window(clock.now, DISPATCH_LAG)).filter(pk=a.plant.region_id).exists()
+        ),
+    }

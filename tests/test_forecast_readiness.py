@@ -783,3 +783,42 @@ def test_joint_progress_needs_enough_members_and_respects_zero_gates() -> None:
     assert select_joint_member_progress(
         [(4, 34)], required_days=0, required_hours=0, min_members=1
     ) == (4, 34)
+
+
+@pytest.mark.parametrize(
+    "invalid", ["available_at", "collected_at", "empty", "normalization", "source"]
+)
+def test_only_published_admissible_days_supply_history(
+    monkeypatch: pytest.MonkeyPatch, invalid: str
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.method_forecasts.weather_history_eligibility import (
+        MeterEvidenceWindow,
+        batched_meter_evidence,
+    )
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import DAY, acquisition
+
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    link = provider(system, plant)
+    options: dict[str, Any] = {}
+    if invalid in ("available_at", "collected_at"):
+        options[invalid] = NOW + timedelta(seconds=1)
+    elif invalid == "empty":
+        options["readings"] = []
+    elif invalid == "normalization":
+        options["normalization_policy"] = "unknown"
+    snapshot = acquisition((configuration, link), complete=True, **options)
+    if invalid == "source":
+        EpiasCollectionJob.objects.filter(pk=snapshot.job_id).update(
+            source_kind="settlement_injection"
+        )
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    window = MeterEvidenceWindow(
+        configuration.pk, configuration.measurement_basis, 0, DAY, DAY, start, end
+    )
+    evidence = batched_meter_evidence({plant.pk: window}, NOW, {plant.pk: plant})
+    assert evidence[plant.pk].expected == frozenset()

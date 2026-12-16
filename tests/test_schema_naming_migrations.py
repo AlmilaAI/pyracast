@@ -717,6 +717,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "metering_officialschedulemapping",
         "metering_officialschedulesnapshot",
         "metering_officialscheduleunit",
+        "metering_schedulereceipt",
+        "metering_schedulestate",
         *RECIPIENT_TABLES,
     ):
         rows = after.pop(table)
@@ -728,6 +730,27 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ] == [
         (row["id"], 1, row["provider_plant_id"], row["eic"])
         for row in before["metering_epiasconnection"]
+    ]
+    [revision] = revisions
+    [configuration] = before["plants_plantconfiguration"]
+    pending_id = before["plants_plantsubmission"][0]["plant_id"]
+    knowledge = after.pop("metering_scheduleknowledge")
+    assert all(row["available_at"] == row["recorded_at"] == NOW.isoformat() for row in knowledge)
+    assert all(row["history_uncertain_before"] is row["basis_id"] is None for row in knowledge)
+    assert sorted(
+        (
+            row["plant_id"],
+            row["sequence"],
+            row["configuration_id"],
+            row["enabled_connection_revision_id"],
+            row["comparison_eic"],
+        )
+        for row in knowledge
+    ) == [
+        (plant_id, 1, configuration["id"], None, ""),
+        (plant_id, 2, configuration["id"], revision["id"], revision["eic"]),
+        (plant_id, 3, configuration["id"], revision["id"], revision["eic"]),
+        (pending_id, 1, None, None, None),
     ]
     for row in before["forecasts_forecastsnapshot"]:
         del row["weather_payload"], row["weather_error"]

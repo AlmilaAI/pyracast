@@ -38,9 +38,16 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
   basis and matching plant code, against a forecast issued by the cutoff in
-  `src/pyracast/plants/plan_source.py`. A manual link contradicted by the plant catalogue supplies no
-  official plan hours and keeps shadowed automatic links masked on its covered days until revoked (default
-  Comparison falls back to any company plan only when no official hours remain in the requested range; an
-  uncontradicted plant-code mismatch still shows the plan without comparing it).
+  `src/pyracast/plants/plan_source.py`. Replay uses the link, units, meter code, confirmed basis and
+  latest complete edition available at the requested time. Later corrections, including backdated
+  changes, leave earlier decisions intact. A recorded code change that created a new configuration
+  preserves earlier runs. Uncertain history supplies no official total.
+- A contradicted manual link masks automatic links on its dates until revoked. A newer complete
+  publication without common evidence blocks earlier totals. A code mismatch allows display without
+  comparison. Live and historical comparisons use a submitted plan only when the whole range lacks
+  official hours. Automatic and explicit official comparisons leave those gaps empty. Excel follows
+  the same selection.
+- Comparison and its Excel export keep the market decision cutoff, company submission time and
+  forecast times distinct. Market retrieval times and internal plan versions stay private.
 - A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
   conflicts.

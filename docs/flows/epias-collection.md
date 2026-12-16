@@ -1,6 +1,6 @@
 # EPİAŞ meter and plan data
 
-Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyracast/metering/` owns them, and
+`src/pyracast/metering/` owns market collection.
 [production-values.md](production-values.md) says which reading counts.
 
 ## Connecting a plant
@@ -16,56 +16,63 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   live connection keep collecting and stay hidden from the workspace.
 
 ## The shared market account
-- One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429
-  pauses it for Retry-After or one dispatcher cycle, whichever is longer.
+- One account serializes requests across workspaces. Missing or invalid credentials pause it.
+  A 429 pauses it for Retry-After or one dispatcher cycle, whichever is longer, with a default
+  pause if the header is absent. A 503 with Retry-After also pauses it. Revoking a link during
+  a request preserves the pause.
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings
-- Market hours follow Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)). Settlement arrives next month.
-  An empty answer means unpublished.
-- Nightly jobs retry half-hourly until 09:00 region-local. The final attempt starts at 08:55 or later
-  after a pause or lost lease. Losing a lease before sending keeps the scheduled retry.
-  In-flight answers still store.
-- Ordinary collection records sends before transmission and commits the validated whole day or month
-  with permit settlement. A separate commit marks availability. Reconciliation recovers missing marks
-  and unfinished plant updates without another request. Binning, erasure or changed authority cannot
-  erase the answer. Projection requires the original configuration, connection revision and identity.
-- Identical answers share an edition. Conflicting revisions and losses of previously reported hours
-  stay quarantined. Only a confirmed notice recorded with `withdraw_meter_edition` withdraws hours.
-- A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
-  meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
-  gap, another EIC or realtime ID, a changed settlement ID or another plant holding that EIC starts a new period
-  whose initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period
-  readings.
-- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
-  plant holding that EIC: configurations, entered values and calibration follow it. First connection updates the
-  run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);
-  subsequent new code runs append a configuration, while a renumbered ID starts a new meter period and keeps
-  the configuration, entered values and calibration.
+- Market days and hours follow Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)). Settlement arrives next month.
+  An empty answer means unpublished, never zero. A partial or empty reread leaves the previous
+  complete day available.
+- Nightly jobs retry half-hourly until 09:00 region-local, including after lost claims.
+  Retries reaching 09:00 move to 08:55 or the later end of a provider pause or lease. Leases ending within
+  one cycle of 09:00 preclude that final attempt. Dispatch sends one job per cycle in due order
+  (about ten in the final five minutes). Losing a lease before sending preserves the retry. At 09:00 open
+  jobs fail but in-flight answers still store.
+- Ordinary collection logs sends before transmission and commits validated whole days or months
+  with permit settlement. Availability commits separately. Reconciliation recovers missing stamps
+  and unfinished plant updates without another request. Binning, erasure and authority changes
+  preserve answers. Changes to configuration, connection revision or identity supersede the plant update.
+- Identical answers share an edition. Conflicting revisions and lost hours stay quarantined.
+  Only a confirmed notice recorded with `withdraw_meter_edition` withdraws hours.
+- Collection, repair, reading selection and outages follow the **meter period**
+  (`src/pyracast/metering/meter_periods.py`). A revision gap, changed EIC or provider ID
+  (realtime or settlement), or another plant holding that EIC starts a new period, hides older
+  readings and triggers up to 90 realtime days and 12 settlement months of backfill.
+- Configurations, entries and calibration follow the **code run** (`src/pyracast/metering/code_runs.py`).
+  Only revision gaps, EIC changes or another plant holding the EIC break it. First connection
+  updates a run-zero configuration with blank or matching EIC in place
+  (`src/pyracast/metering/plant_codes.py`). Later runs append configurations. Renumbering
+  preserves configuration, entries and calibration.
 - Initial collection skips complete periods under matching IDs and EIC within this meter period.
 - Schema failures create no edition. Values above ten times the dated ceiling block the plant update.
   Both raise `market_response_changed` until success or a day after failure. Transport errors,
   unreadable JSON and unpublished periods keep their own retry rules.
   Only a matching verified proposal attests the code on a request. Directory retries cannot date a match.
+  Directory lookups never clear a resolved settlement ID.
 
 ## Production plans
-- A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
-  a reconnect keeps the link only while that identity holds. A manual mapping wins on its dates.
-- A manual link is checked against the dated plant catalogue at save and on each read: missing evidence
-  allows it, an ambiguous or failed check refuses it, and a contradiction refuses the save or marks the
-  link contradicted so covered days keep failing, supply no official plan hours, and keep masking
-  shadowed automatic links until revoked.
-- A saved hour sums the verified units' solar plan; a partial or non-solar reply is refused, an empty one
-  ignored.
-- A changed market response (including a wrong-typed plant-list EIC) stores nothing; the job records it,
-  keeps its automatic returns and stays counted in `market_response_changed` — even while a retry, backfill
-  or recheck runs — until that day stores, another link takes over, or a day passes.
+- Plant and unit EICs identify a link across renumbering and reconnection. Manual links take precedence
+  on their dates. Saving or reading one checks the dated catalogue. Missing entries are allowed,
+  ambiguity or failure blocks the operation, and a contradiction blocks saving or masks all covered
+  days until revocation, including shadowed automatic links.
+- First-version production plan (KGÜP) totals require a single response or proof of one edition across all units and pages.
+  Without proof, complete days count as received and allow rechecks but supply no total. Empty
+  responses remain unpublished. On partial failure the job retains validated siblings separately
+  while the link remains eligible. A read containing any page older than the last complete
+  receipt cannot replace it.
+- Invalid responses raise `market_response_changed` across retries and rechecks until a complete day
+  arrives, the link changes or a day passes.
+- `src/pyracast/metering/official_schedule_knowledge.py` orders decisions per plant. The dispatcher
+  publishes any availability stamps missed after commit.
 
 ## Checks
 - Platform administrators run read-only checks through collection, one logical call per console permit.
   Checks yield to due work and print only counts and fixed outcomes.
 - `check_market_responses` compares the given realtime day, plan day and settlement month against what
-  the current meter period and plan link stored (newest copy, or newest before `--stored-before DAY`, so
-  a change the nightly re-read already stored is still seen). `check_settlement_corrections` bounds
+  the current meter period and plan link stored (latest eligible copy before any `--stored-before DAY`
+  cutoff). A withheld receipt blocks older totals. `check_settlement_corrections` bounds
   changes in stored settlement hours between reads and re-reads the three months nightly collection no
   longer revisits; a month without stored hours is not re-read and leaves the run incomplete.

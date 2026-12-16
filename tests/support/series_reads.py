@@ -20,7 +20,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleUnit,
 )
 from pyracast.metering.official_schedules import production_plant_code
@@ -45,6 +44,7 @@ from pyracast.solar import daylight_window
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_issues import HISTORY_FROM, capacity_of, enroll, neutral_plant
+from tests.support.official_schedule import record_link, stored_snapshot
 from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.retrospective import held_run
@@ -107,6 +107,7 @@ def official_mapping(read: SeriesReads, basis: MeasurementBasis | None) -> Offic
         uevcb_id=29,
         uevcb_eic="40W0123456789ABC",
     )
+    record_link(mapping)
     return mapping
 
 
@@ -118,12 +119,7 @@ def official_day(
     energy: Mapping[int, int | Decimal] | None = None,
 ) -> datetime:
     retrieved = NOW - HOUR
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping,
-        target_date=local_day(offset),
-        retrieved_at=retrieved,
-        content_sha256="a" * 64,
-    )
+    snapshot = stored_snapshot(mapping, local_day(offset), retrieved, digest="a" * 64)
     start = plan_day_start(read, offset)
     amounts = {12: 12} if energy is None else energy
     OfficialScheduleHour.objects.bulk_create(

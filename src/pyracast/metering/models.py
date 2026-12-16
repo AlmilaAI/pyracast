@@ -30,6 +30,18 @@ from pyracast.metering.official_schedule_models import (
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleUnit as OfficialScheduleUnit,
 )
+from pyracast.metering.official_schedule_models import (
+    ScheduleKnowledge as ScheduleKnowledge,
+)
+from pyracast.metering.official_schedule_models import (
+    ScheduleReceipt as ScheduleReceipt,
+)
+from pyracast.metering.official_schedule_models import (
+    ScheduleReceiptCompleteness as ScheduleReceiptCompleteness,
+)
+from pyracast.metering.official_schedule_models import (
+    ScheduleState as ScheduleState,
+)
 from pyracast.metering.plant_code_models import (
     EicVerification as EicVerification,
 )

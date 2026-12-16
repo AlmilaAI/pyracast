@@ -1081,7 +1081,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("receipt_id", "edition_id"),
         "metering_meterreceipt",
         ("id", "edition_id"),
-        ("metering", "0019_meter_editions"),
+        ("metering", "0020_meter_editions"),
     ),
     RowTrigger(
         "meterwithdrawal_period_guard",
@@ -1101,7 +1101,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("metering", "0019_meter_editions"),
+        ("metering", "0020_meter_editions"),
     ),
     *(
         RowTrigger(
@@ -1114,7 +1114,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RAISE EXCEPTION 'Meter evidence is immutable' USING ERRCODE = '23514';
             END;
             """,
-            ("metering", "0019_meter_editions"),
+            ("metering", "0020_meter_editions"),
         )
         for table in (
             "meterrequest",
@@ -1165,6 +1165,43 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "metering_epiasconnectionrevision",
         "Recorded EPIAS meter revisions",
         ("metering", "0015_meter_periods"),
+    ),
+    RowTrigger(
+        "scheduleknowledge_immutable",
+        "metering_scheduleknowledge",
+        "BEFORE INSERT OR UPDATE",
+        "guard_scheduleknowledge_immutable",
+        """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.basis_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM metering_officialschedulebasis b
+                        JOIN metering_officialschedulemapping m ON m.id = b.mapping_id
+                        WHERE b.id = NEW.basis_id AND m.plant_id = NEW.plant_id
+                    ) THEN
+                        RAISE EXCEPTION 'The basis must belong to this plant'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF OLD.available_at IS NOT NULL OR NEW.available_at IS NULL
+                    OR NEW.available_at < OLD.recorded_at
+                    OR to_jsonb(NEW) - 'available_at' <> to_jsonb(OLD) - 'available_at' THEN
+                    RAISE EXCEPTION 'Schedule knowledge is immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("metering", "0019_official_schedule_knowledge"),
+    ),
+    _immutable(
+        "metering_schedulestate",
+        "Schedule states",
+        ("metering", "0019_official_schedule_knowledge"),
+    ),
+    _immutable(
+        "metering_schedulereceipt",
+        "Schedule receipts",
+        ("metering", "0019_official_schedule_knowledge"),
     ),
     _immutable(
         "metering_officialschedulebasis",

@@ -1574,3 +1574,38 @@ def test_replay_keeps_recorded_earlier_basis_issue_with_empty_meters_after_basis
     assert "meter" in day["a"]["score"]["variants"]["settlement_all_hours"]["missing"]
     assert day["a"]["score"]["variants"]["provisional_all_hours"]["meter_mwh"] is None
     assert "meter" in day["a"]["score"]["variants"]["provisional_all_hours"]["missing"]
+
+
+def test_an_issued_partial_meter_selection_replays_after_the_full_day_arrives(
+    replay: ReplayPlant,
+) -> None:
+    from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
+    from pyracast.plants.measurements import select_plant_meter
+    from tests.support.provisional_measurements import acquisition
+
+    replay.register()
+    day = HISTORY_DAYS[0]
+    source = (replay.configuration, replay.connection)
+    partial = acquisition(source, day=day, values=["0", "5"])
+    replay.morning()
+    issue = replay.issue_on(FIRST)
+    assert (
+        issue.inputs["measurement_selection_policy"]
+        == "manual-over-settlement-over-provisional-hour-v4"
+    )
+    assert issue.inputs["meter_snapshot_ids"] == [partial.pk]
+    full = acquisition(source, day=day, minute=1, complete=True)
+    replay.at(READ_AT)
+    prepared = recorded_call(issue).prepare()
+    assert prepared.manifest["meter_sha256"] == issue.inputs["meter_sha256"]
+    assert prepared.manifest["meter_snapshot_ids"] == [partial.pk]
+    assert recorded_inputs_match(issue, prepared)
+    assert replay.replay_json(FIRST, FIRST, "--candidate", CANDIDATE)["replay_check"] == {
+        "recorded": 1,
+        "equal": 1,
+        "mismatches": [],
+    }
+    start = local_hour(day, 0)
+    rows, _ = select_plant_meter(replay.plant, start, start + DAY, LIVE_SLOT)
+    assert len(rows) == 24
+    assert all(r.snapshot == full for r in rows)

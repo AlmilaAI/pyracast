@@ -63,6 +63,8 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis,
     OfficialScheduleMapping,
+    ScheduleKnowledge,
+    ScheduleReceipt,
 )
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -435,6 +437,19 @@ def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialSched
     system, plant = make_plant(monkeypatch)
     return OfficialScheduleMapping.objects.create(
         plant=plant, starts_on=NOW.date(), configured_by=system.admin
+    )
+
+
+def _schedule_receipt(monkeypatch: pytest.MonkeyPatch) -> ScheduleReceipt:
+    mapping = _official_schedule_mapping(monkeypatch)
+    return ScheduleReceipt.objects.create(
+        knowledge=ScheduleKnowledge.objects.filter(plant=mapping.plant).latest("pk"),
+        mapping=mapping,
+        target_date=NOW.date(),
+        completeness="incomplete",
+        outcome="partial",
+        proof_kind="unproven",
+        retrieved_at=NOW,
     )
 
 
@@ -828,6 +843,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         OfficialScheduleMapping, "source", _official_schedule_mapping, published=False
     ),
+    StoredVocabulary(ScheduleReceipt, "completeness", _schedule_receipt, published=False),
+    StoredVocabulary(ScheduleReceipt, "outcome", _schedule_receipt, published=False),
+    StoredVocabulary(ScheduleReceipt, "proof_kind", _schedule_receipt, published=False),
     StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
@@ -1308,6 +1326,9 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
         ("metering.OfficialScheduleJob", "last_call_status"),
+        ("metering.ScheduleKnowledge", "comparison_eic"),
+        ("metering.ScheduleReceipt", "proof_edition"),
+        ("metering.ScheduleReceipt", "content_sha256"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),

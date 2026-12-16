@@ -259,7 +259,7 @@
           1
         ],
         "layout_sha256": "9226d964f20adec2698ec4876ec628d7ae52e1492d4869ceecc015118d4afde0",
-        "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v3",
+        "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v4",
         "meter_policy": "complete_utc_hours_v3",
         "meter_sha256": "c80c1d714ed56bdb77bbf8e9f5c9780279836bec3efd15f12d6b95688562ee3c",
         "meter_snapshot_ids": [],
@@ -1272,7 +1272,7 @@
           1
         ],
         "layout_sha256": "9226d964f20adec2698ec4876ec628d7ae52e1492d4869ceecc015118d4afde0",
-        "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v3",
+        "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v4",
         "meter_policy": "complete_utc_hours_v3",
         "meter_sha256": "c80c1d714ed56bdb77bbf8e9f5c9780279836bec3efd15f12d6b95688562ee3c",
         "meter_snapshot_ids": [],
@@ -2286,7 +2286,7 @@
           1
         ],
         "layout_sha256": "9226d964f20adec2698ec4876ec628d7ae52e1492d4869ceecc015118d4afde0",
-        "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v3",
+        "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v4",
         "meter_policy": "complete_utc_hours_v3",
         "meter_sha256": "c80c1d714ed56bdb77bbf8e9f5c9780279836bec3efd15f12d6b95688562ee3c",
         "meter_snapshot_ids": [],

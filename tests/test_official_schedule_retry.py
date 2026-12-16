@@ -19,7 +19,6 @@ from pyracast.metering.models import (
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
@@ -39,7 +38,7 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import connect
-from tests.support.official_schedule import automatic_mapping
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -155,12 +154,7 @@ def test_collection_cooldown_survives_mapping_or_archive_changes(
         second = _discovery(sibling, system.admin)
         assert not run_official_schedule_discovery(second.pk, now=NOW)
         if archived:
-            OfficialScheduleSnapshot.objects.create(
-                mapping=first.mapping,
-                target_date=first.target_date,
-                retrieved_at=NOW,
-                content_sha256="0" * 64,
-            )
+            stored_snapshot(first.mapping, first.target_date, NOW, digest="0" * 64)
         else:
             assert official_schedules.revoke_official_schedule(first.mapping_id, actor=system.admin)
         raise error

@@ -32,6 +32,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     PlantCodeProposal,
+    ScheduleKnowledge,
 )
 from pyracast.metering.operations import (
     connect_epias,
@@ -623,6 +624,7 @@ def test_collection_tolerates_purge_after_reading_work_identifiers(
                 assert purge_expired(NOW)["regions"] == 1
             else:
                 EpiasCollectionJob.objects.filter(connection=linked).delete()
+                ScheduleKnowledge.objects.filter(plant=linked.plant).delete()
                 EpiasConnectionRevision.objects.filter(connection=linked).delete()
                 linked.delete()
         return execute(sql, params, many, context)

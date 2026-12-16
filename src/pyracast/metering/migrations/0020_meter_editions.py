@@ -11,7 +11,7 @@ from pyracast import schema_objects
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("metering", "0018_plant_code_proposal"),
+        ("metering", "0019_official_schedule_knowledge"),
         ("plants", "0034_production_import_job"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -672,5 +672,5 @@ class Migration(migrations.Migration):
                 name="meterwithdrawal_idempotent_uniq",
             ),
         ),
-        *schema_objects.operations("metering", "0019_meter_editions"),
+        *schema_objects.operations("metering", "0020_meter_editions"),
     ]

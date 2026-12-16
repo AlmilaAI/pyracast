@@ -34,9 +34,10 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
+from pyracast.plants.measurements import effective_connection_snapshots
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
-from pyracast.provider_readings import decode_provider_reading
+from pyracast.provider_readings import decode_provider_hour, decode_provider_reading
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,33 +219,13 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
     configuration = connection.plant.current_configuration
     if configuration is None:
         return set()
-    snapshots = EpiasSnapshot.objects.filter(
-        _source_identity(connection),
-        connection=connection,
-        configuration=configuration,
-        collected_at__lte=now,
-        available_at__lte=now,
-    ).exclude(Q(job__status=EpiasJobStatus.SUPERSEDED) | Q(readings=[]))
-    notices = MeterWithdrawal.by_publication(
-        snapshots.values_list("meter_publication_id", flat=True), now
-    )
+    snapshots = effective_connection_snapshots(connection, configuration, now)
     zone = ZoneInfo(configuration.timezone)
     days: set[date] = set()
-    for readings, publication in snapshots.values_list("readings", "meter_publication_id").iterator(
-        chunk_size=100
-    ):
-        for row in readings:
-            reading = decode_provider_reading(row)
-            if (
-                reading is not None
-                and reading.start.tzinfo is not None
-                and reading.end.tzinfo is not None
-                and reading.start < reading.end <= now
-                and not any(
-                    w.overlaps(reading.start, reading.end)
-                    for w in notices.get(publication or 0, [])
-                )
-            ):
+    for snapshot in snapshots:
+        for row in snapshot.readings:
+            reading = decode_provider_hour(row, snapshot.target_date, TIMEZONE)
+            if reading is not None and reading.end <= now:
                 day = reading.start.astimezone(zone).date()
                 if day >= configuration.production_start:
                     days.add(day)
