@@ -32,7 +32,9 @@ from pyracast.metering.official_schedules import (
     configure_official_schedule,
     official_schedule_configured,
     official_schedule_hours,
+    read_official_schedule,
     revoke_official_schedule,
+    validated_plan_hours,
 )
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
@@ -536,3 +538,22 @@ def test_absurd_unit_metadata_and_aggregate_energy_do_not_publish(
         collect_official_schedule(mapping.pk, DAY, client=provider)
     assert OfficialScheduleSnapshot.objects.count() == 0
     assert OfficialScheduleHour.objects.count() == 0
+
+
+def test_direct_plan_validation_rejects_mismatched_identity_and_partial_hours(
+    site: tuple[System, Plant],
+) -> None:
+    _, plant = site
+    provider = ScheduleProvider()
+    mapping = configure(site, provider)
+    provider.response_unit = 999
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        validated_plan_hours(
+            read_official_schedule(mapping, DAY, provider, None), plant.current_configuration
+        )
+    provider.response_unit = None
+    provider.partial = FIRST.uevcb_id
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        validated_plan_hours(
+            read_official_schedule(mapping, DAY, provider, None), plant.current_configuration
+        )

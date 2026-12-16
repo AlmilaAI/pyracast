@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -7,21 +8,24 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
+from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import claim_epias_job, run_epias_job
 from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import DISCOVERY, PLAN
+from pyracast.metering.market_admission import grant, may_claim, next_unit_turn, reserve
+from pyracast.metering.market_priority import DISCOVERY, PLAN, PUBLICATION
 from pyracast.metering.models import (
     EpiasCollectionJob,
     MarketAccount,
+    OfficialRequest,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_runtime import run_official_publication
 from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
     run_official_schedule_discovery,
@@ -212,3 +216,42 @@ def test_repeated_throttling_bounds_all_market_requests(
         assert MarketAccount.objects.get().provider_pause_until == current + timedelta(
             seconds=seconds
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_missing_publication_request_has_lowest_priority_and_cannot_claim_ahead_of_work() -> None:
+    due = OfficialRequest.objects.create(
+        product="plant_list",
+        purpose="catalogue",
+        scope_key="b" * 64,
+        target_date=TODAY,
+        available_at=NOW,
+    )
+    missing_id = due.pk + 10_000
+    with transaction.atomic():
+        assert not may_claim(PUBLICATION, missing_id, NOW)
+    assert not run_official_publication(missing_id, now=NOW)
+    assert MarketAccount.objects.get(pk=1).lease_token is None
+    due.delete()
+    assert not run_official_publication(missing_id, now=NOW)
+    assert MarketAccount.objects.get(pk=1).lease_token is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_next_unit_turn_refuses_expired_or_replaced_permit_without_touching_successor() -> None:
+    first, successor = uuid4(), uuid4()
+    expiry = NOW + DISPATCH_RESERVATION
+    with transaction.atomic():
+        assert may_claim(PLAN, 1, NOW)
+        grant(PLAN, 1, first, expiry)
+    with pytest.raises(EpiasError, match="market_request_cancelled") as expired:
+        next_unit_turn(first, expiry)
+    assert not expired.value.retryable
+    with transaction.atomic():
+        assert may_claim(PLAN, 2, expiry)
+        grant(PLAN, 2, successor, expiry + DISPATCH_RESERVATION)
+    with pytest.raises(EpiasError, match="market_request_cancelled") as replaced:
+        next_unit_turn(first, expiry)
+    assert not replaced.value.retryable
+    account = MarketAccount.objects.get(pk=1)
+    assert (account.work_id, account.lease_token) == (2, successor)

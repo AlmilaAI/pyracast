@@ -14,6 +14,7 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
 from pyracast.epias import EpiasError
 from pyracast.metering import official_schedules
+from pyracast.metering.client import get_epias_client
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
@@ -27,10 +28,13 @@ from pyracast.metering.models import (
     PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_acquisition import Acquisition
+from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_schedules import (
     SchedulePublication,
     collect_official_schedule,
     discover_official_schedule_mapping,
+    read_official_schedule,
     revoke_official_schedule,
 )
 from pyracast.metering.operations import reconnect_epias
@@ -39,7 +43,9 @@ from pyracast.plants.models import PlantEvent
 from tests.support.plan_link import (
     DISCOVERY,
     LOOKUP,
+    MARKET_ZONE,
     PLAN,
+    PLANT_CODE,
     RECONNECT_DAY,
     PlanLinkWorld,
     market_time,
@@ -358,4 +364,44 @@ def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan(
 
     with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
         collect_official_schedule(mapping.pk, RECONNECT_DAY, publication=publication)
+    assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()
+
+
+def test_a_discovery_whose_permit_is_no_longer_current_writes_no_link_from_cached_catalogues(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    day = world.clock.now.astimezone(MARKET_ZONE).date()
+    publications = OfficialPublications(get_epias_client(), Acquisition(Clock(world.clock.now)))
+    pms_id = publications.pms_plant_id(PLANT_CODE, day)
+    publications.pms_schedule_units(pms_id, day)
+    organizations = publications.schedule_organizations(day)
+    publications.bulk_schedule_units(organizations, day)
+    world.connect()
+    world.server.calls.clear()
+    stale = SchedulePublication(uuid4(), Clock(world.clock.now), lambda _: True)
+    assert (
+        discover_official_schedule_mapping(
+            world.connection().pk, 1, now=world.clock.now, publication=stale
+        )
+        is None
+    )
+    assert world.server.calls == []
+    assert not OfficialScheduleMapping.objects.filter(plant=world.plant).exists()
+
+
+def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan_from_cached_editions(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = world.confirmed_link()
+    world.clock.at(market_time(RECONNECT_DAY))
+    publications = OfficialPublications(get_epias_client(), Acquisition(Clock(world.clock.now)))
+    read_official_schedule(mapping, RECONNECT_DAY, publications, None)
+    world.server.calls.clear()
+    stale = SchedulePublication(uuid4(), Clock(world.clock.now), lambda _: True)
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable") as refusal:
+        collect_official_schedule(mapping.pk, RECONNECT_DAY, publication=stale)
+    assert not refusal.value.retryable
+    assert world.server.calls == []
     assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()

@@ -1844,6 +1844,35 @@ def test_catalogue_contradiction_recording_respects_fences_and_preserves_first_d
     assert mapping.catalogue_contradicted_on == d2
 
 
+def test_stale_permit_cannot_record_contradiction_from_cached_catalogues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    d1, d2 = local_day(-3), local_day(-2)
+    system, plant = _plant_with_code(monkeypatch, PLANT_CODE)
+    provider = PlantCatalogueStub()
+    provider.units = {d1: {OWNER: (UNIT,)}, d2: {OWNER: (UNIT,)}}
+    provider.physical = {d1: (UNIT,), d2: (OTHER_UNIT,)}
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=d1,
+        ends_before=None,
+        units=(UNIT_INPUT,),
+        client=provider,
+    )
+    with pytest.raises(official_schedules.CatalogueContradictionError):
+        official_schedules.read_official_schedule(
+            mapping, d2, OfficialPublications(provider, Acquisition(Clock(NOW))), None
+        )
+    stale = SchedulePublication(uuid4(), Clock(NOW), lambda _at: True)
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable") as refusal:
+        collect_official_schedule(mapping.pk, d2, client=provider, publication=stale)
+    assert not refusal.value.retryable
+    assert provider.plan_reads == []
+    mapping.refresh_from_db()
+    assert mapping.catalogue_contradicted_on is None
+
+
 @pytest.mark.parametrize("role", ["admin", "viewer"])
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_contradicted_manual_link_hides_official_plan_and_keeps_whole_range_company_fallback(

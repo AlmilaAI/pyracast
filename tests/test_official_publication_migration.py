@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.db import connection
 
 from pyracast.epias import kgup_day_bounds
 from pyracast.errors import ConflictError
@@ -132,3 +133,70 @@ def test_a_suspended_manual_mapping_keeps_its_veto_and_unknown_history_private(
             stop_official_resource(
                 resource.pk, actor=system.admin, expected_revision=1, reason="No"
             )
+
+
+def test_enrollment_keeps_the_latest_identity_hint_when_an_earlier_mapping_sorts_later_and_reverses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    migrate(("metering", "0018_plant_code_proposal"))
+    later = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=TODAY - DAY,
+        ends_before=None,
+        configured_by=system.admin,
+    )
+    later.units.create(
+        organization_id=UNIT.organization_id,
+        uevcb_id=UNIT.uevcb_id,
+        uevcb_eic=UNIT.uevcb_eic,
+    )
+    earlier = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=TODAY - 30 * DAY,
+        ends_before=TODAY - DAY,
+        configured_by=system.admin,
+    )
+    earlier.units.create(
+        organization_id=29,
+        uevcb_id=700,
+        uevcb_eic=UNIT.uevcb_eic,
+    )
+    assert earlier.pk > later.pk
+
+    forward()
+    resource = OfficialResource.objects.get()
+    assert resource.uevcb_eic == UNIT.uevcb_eic
+    assert (resource.last_identity_date, resource.last_org_id, resource.last_uevcb_id) == (
+        TODAY - DAY,
+        UNIT.organization_id,
+        UNIT.uevcb_id,
+    )
+    assert set(
+        OfficialSubscription.objects.filter(resource=resource, active=True).values_list(
+            "mapping_id", flat=True
+        )
+    ) == {later.pk, earlier.pk}
+
+    migrate(("metering", "0018_plant_code_proposal"))
+    with connection.cursor() as cursor:
+        tables = set(connection.introspection.table_names(cursor))
+    assert "metering_officialresource" not in tables
+    assert "metering_officialsubscription" not in tables
+    assert set(OfficialScheduleMapping.objects.values_list("pk", flat=True)) == {
+        later.pk,
+        earlier.pk,
+    }
+
+    forward()
+    reapplied = OfficialResource.objects.get()
+    assert (reapplied.last_identity_date, reapplied.last_org_id, reapplied.last_uevcb_id) == (
+        TODAY - DAY,
+        UNIT.organization_id,
+        UNIT.uevcb_id,
+    )
+    assert set(
+        OfficialSubscription.objects.filter(resource=reapplied, active=True).values_list(
+            "mapping_id", flat=True
+        )
+    ) == {later.pk, earlier.pk}

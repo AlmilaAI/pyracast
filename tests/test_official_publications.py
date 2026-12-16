@@ -11,6 +11,7 @@ from django.contrib.admin.models import LogEntry
 from django.db import IntegrityError, connection, transaction
 
 from pyracast.epias import (
+    SCHEDULE_ORG_BATCH,
     EpiasCall,
     EpiasClient,
     EpiasError,
@@ -1080,3 +1081,310 @@ def test_only_due_public_work_blocks_retrospective_computation() -> None:
     assert live_work_open(NOW + HOUR)
     row.refresh_from_db()
     assert row.attempts == 0
+
+
+def test_multi_unit_collection_yields_the_account_between_units_for_higher_priority_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import PLAN
+    from tests.support.trash_operations import sibling_plant
+
+    system, _, provider, job = _job(monkeypatch, 0, 1)
+    assert job.retry_until is not None
+    other = sibling_plant(system)
+    other_mapping = configure_official_schedule(
+        other.pk,
+        actor=system.admin,
+        starts_on=TODAY - DAY,
+        ends_before=TODAY,
+        units=(UNIT,),
+        client=provider,
+    )
+    urgent = OfficialScheduleJob.objects.create(
+        mapping=other_mapping,
+        target_date=TODAY - DAY,
+        available_at=NOW + HOUR,
+        retry_until=NOW + timedelta(minutes=15),
+    )
+    assert urgent.retry_until is not None
+    assert urgent.retry_until < job.retry_until
+    send = provider._data
+
+    def preempt(*args: Any, **kwargs: Any) -> dict[str, object]:
+        result = send(*args, **kwargs)
+        OfficialScheduleJob.objects.filter(pk=urgent.pk).update(available_at=NOW)
+        return result
+
+    monkeypatch.setattr(provider, "_data", preempt)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    assert provider.sent == [UNIT.uevcb_id]
+    assert OfficialEdition.objects.filter(product="plan", uevcb_eic=UNIT.uevcb_eic).count() == 1
+    assert not OfficialEdition.objects.filter(
+        product="plan", uevcb_eic=MOVED_UNIT.uevcb_eic
+    ).exists()
+    assert not OfficialScheduleSnapshot.objects.exists()
+    assert not OfficialIncident.objects.exists()
+    assert reserve(NOW) == (PLAN, urgent.pk)
+
+
+def test_abandon_ignores_a_request_whose_lease_has_already_moved_on() -> None:
+    from uuid import uuid4
+
+    from pyracast.metering.official_acquisition import Scope, abandon, demand
+
+    scope = Scope("plant_list", TODAY, {})
+    request = demand(scope, NOW, "catalogue")
+    first_lease, second_lease = uuid4(), uuid4()
+    OfficialRequest.objects.filter(pk=request.pk).update(
+        status="running", lease_token=first_lease, lease_expires_at=NOW + HOUR
+    )
+    stale = OfficialRequest.objects.get(pk=request.pk)
+    OfficialRequest.objects.filter(pk=request.pk).update(
+        lease_token=second_lease, lease_expires_at=NOW + 2 * HOUR
+    )
+    active_attempt = OfficialAttempt.objects.create(
+        request=request, permit_token=second_lease, status="started", started_at=NOW
+    )
+    abandon(stale, NOW)
+    request.refresh_from_db()
+    active_attempt.refresh_from_db()
+    assert (request.status, request.lease_token) == ("running", second_lease)
+    assert (active_attempt.status, active_attempt.finished_at) == ("started", None)
+
+
+def test_standalone_acquisition_refuses_when_the_market_account_is_busy() -> None:
+    from uuid import uuid4
+
+    from pyracast.background.clock import Clock
+    from pyracast.metering.market_admission import grant, may_claim
+    from pyracast.metering.market_priority import CONSOLE
+    from pyracast.metering.official_acquisition import Acquisition, Scope
+    from pyracast.metering.official_publications import OfficialPublications
+
+    active_token = uuid4()
+    with transaction.atomic():
+        assert may_claim(CONSOLE, 1, NOW)
+        grant(CONSOLE, 1, active_token, NOW + HOUR)
+    provider = JobProvider()
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError, match="market_account_unavailable") as refusal:
+        publications.catalogue(Scope("plant_list", TODAY, {}), None)
+    assert not refusal.value.retryable
+    assert provider.calls == []
+    assert not OfficialAttempt.objects.exists()
+    assert OfficialRequest.objects.get().status == "pending"
+    assert MarketAccount.objects.get(pk=1).lease_token == active_token
+
+
+def test_begin_cancels_when_another_transaction_claims_the_pending_request_first() -> None:
+    from uuid import uuid4
+
+    from pyracast.background.clock import Clock
+    from pyracast.metering.official_acquisition import Acquisition, Scope, demand
+    from pyracast.metering.official_publications import OfficialPublications
+
+    scope = Scope("units_by_org", TODAY, {"organization_id": UNIT.organization_id})
+    request = demand(scope, NOW, "catalogue")
+    other_lease = uuid4()
+    provider = JobProvider()
+
+    def claim_first() -> None:
+        locked = OfficialRequest.objects.select_for_update().get(pk=request.pk)
+        locked.status = "running"
+        locked.lease_token = other_lease
+        locked.lease_expires_at = NOW + HOUR
+        locked.save()
+
+    def lose_race() -> None:
+        publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+        with pytest.raises(EpiasError, match="market_request_cancelled") as refusal:
+            publications.catalogue(scope, None)
+        assert not refusal.value.retryable
+
+    behind_open_transaction(claim_first, lose_race, expect_waiter="blocks")
+    assert provider.calls == []
+    assert not OfficialAttempt.objects.exists()
+    request.refresh_from_db()
+    assert (request.status, request.lease_token) == ("running", other_lease)
+
+
+def test_historical_outage_stops_returning_past_the_history_horizon() -> None:
+    from pyracast.background.retry_policy import PROVIDER_JOB
+    from pyracast.metering.official_acquisition import Scope, demand
+    from pyracast.metering.official_schedule_policy import HISTORY_DAYS
+
+    resource = OfficialResource.objects.create(
+        uevcb_eic=UNIT.uevcb_eic,
+        opened_at=NOW,
+        last_org_id=UNIT.organization_id,
+        last_uevcb_id=UNIT.uevcb_id,
+        last_identity_date=TODAY,
+    )
+    old_day = TODAY - HISTORY_DAYS * DAY
+    request = demand(Scope.plan(resource, old_day), NOW, "history")
+    provider = JobProvider()
+    provider.error = refused("plan", 503)
+    at = NOW
+    for _ in range(PROVIDER_JOB.max_attempts + 1):
+        assert not run_official_publication(request.pk, client=provider, now=at)
+        request.refresh_from_db()
+        if request.status != "pending":
+            break
+        at = request.available_at
+    assert (request.status, request.automatic_returns, request.attempts) == (
+        "failed",
+        0,
+        PROVIDER_JOB.max_attempts,
+    )
+    assert OfficialIncident.objects.get(resource=resource, target_date=old_day).kind == (
+        "collection_failed"
+    )
+
+
+def test_deadline_exceeded_refunds_the_attempt_without_opening_an_incident() -> None:
+    from pyracast.metering.official_acquisition import Scope, demand
+
+    resource = OfficialResource.objects.create(
+        uevcb_eic=UNIT.uevcb_eic,
+        opened_at=NOW,
+        last_org_id=UNIT.organization_id,
+        last_uevcb_id=UNIT.uevcb_id,
+        last_identity_date=TODAY,
+    )
+    request = demand(Scope.plan(resource, TODAY), NOW, "daily")
+    provider = JobProvider()
+    provider.error = EpiasError("epias_deadline_exceeded", call=EpiasCall.PLAN)
+    assert not run_official_publication(request.pk, client=provider, now=NOW)
+    request.refresh_from_db()
+    assert (request.status, request.attempts, request.last_error) == (
+        "pending",
+        0,
+        "epias_deadline_exceeded",
+    )
+    assert NOW <= request.available_at < NOW + timedelta(minutes=1)
+    assert OfficialAttempt.objects.get(request=request).status == "failed"
+    assert not OfficialIncident.objects.exists()
+
+
+def test_unit_evidence_conversion_rejects_catalogue_editions() -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.metering.official_acquisition import Acquisition, Scope
+    from pyracast.metering.official_evidence import as_day
+    from pyracast.metering.official_publications import OfficialPublications
+
+    publications = OfficialPublications(JobProvider(), Acquisition(Clock(NOW)))
+    assert publications.catalogue(Scope("plant_list", TODAY, {}), None)
+    catalogue_edition = OfficialEdition.objects.get(product="plant_list")
+    with pytest.raises(ValueError, match="Expected a unit edition"):
+        as_day(catalogue_edition)
+
+
+@pytest.mark.parametrize(
+    "batch",
+    [(), tuple(range(1, SCHEDULE_ORG_BATCH + 2))],
+    ids=["empty", "oversized"],
+)
+def test_bulk_unit_lookup_rejects_empty_and_oversized_organization_batches(
+    batch: tuple[int, ...],
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.metering.official_acquisition import Acquisition
+    from pyracast.metering.official_publications import OfficialPublications
+
+    provider = JobProvider()
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError, match="invalid_epias_schedule_identity") as refusal:
+        publications.bulk_schedule_units(batch, TODAY)
+    assert not refusal.value.retryable
+    assert provider.calls == []
+    assert not OfficialRequest.objects.exists()
+
+
+def test_unsubscribed_resolution_discovers_a_hintless_unit_and_rejects_duplicate_org_eic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hintless = OfficialResource.objects.create(uevcb_eic=UNIT.uevcb_eic, opened_at=NOW - DAY)
+    seed_official_requests(NOW)
+    request = OfficialRequest.objects.get(resource=hintless)
+    provider = Publications()
+    assert run_official_publication(request.pk, client=provider, now=NOW)
+    assert ("units_by_org", TODAY) not in provider.calls
+    assert ("organization_list", TODAY) in provider.calls
+    assert ("unit_check", TODAY) in provider.calls
+    assert provider.sent == [UNIT.uevcb_id]
+    hintless.refresh_from_db()
+    assert (hintless.last_org_id, hintless.last_uevcb_id, hintless.last_identity_date) == (
+        UNIT.organization_id,
+        UNIT.uevcb_id,
+        TODAY,
+    )
+
+    ambiguous = OfficialResource.objects.create(
+        uevcb_eic=MOVED_UNIT.uevcb_eic,
+        opened_at=NOW - DAY,
+        last_org_id=MOVED_UNIT.organization_id,
+        last_uevcb_id=MOVED_UNIT.uevcb_id,
+        last_identity_date=TODAY - DAY,
+    )
+    seed_official_requests(NOW)
+    ambiguous_request = OfficialRequest.objects.get(resource=ambiguous)
+    duplicate_provider = Publications()
+    monkeypatch.setattr(
+        duplicate_provider,
+        "schedule_units",
+        lambda *_a, **_kw: (
+            EpiasScheduleUnit(MOVED_UNIT.uevcb_id, MOVED_UNIT.uevcb_eic, "First"),
+            EpiasScheduleUnit(MOVED_UNIT.uevcb_id + 1, MOVED_UNIT.uevcb_eic, "Second"),
+        ),
+    )
+    assert not run_official_publication(ambiguous_request.pk, client=duplicate_provider, now=NOW)
+    assert ("organization_list", TODAY) not in duplicate_provider.calls
+    assert duplicate_provider.sent == []
+    assert OfficialIncident.objects.get(resource=ambiguous).kind == "identity_broken"
+    assert not OfficialEdition.objects.filter(resource=ambiguous, product="plan").exists()
+
+
+def test_shared_plan_edition_rejects_a_caller_with_conflicting_unit_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.metering.official_acquisition import Acquisition
+    from pyracast.metering.official_evidence import UnitIdentity
+    from pyracast.metering.official_publications import OfficialPublications
+
+    _, _, provider, job = _job(monkeypatch, 0)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    provider.sent.clear()
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch") as refusal:
+        publications.plan(UnitIdentity(99, 999, UNIT.uevcb_eic), TODAY, None)
+    assert not refusal.value.retryable
+    assert provider.sent == []
+
+
+def test_reconciling_a_concurrently_revoked_mapping_enrolls_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.official_subscriptions import reconcile_subscriptions
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY,
+        ends_before=None,
+        units=(UNIT,),
+        client=provider,
+    )
+    OfficialSubscription.objects.all().delete()
+    OfficialResource.objects.all().delete()
+
+    behind_open_transaction(
+        lambda: revoke_official_schedule(mapping.pk, actor=system.admin),
+        lambda: reconcile_subscriptions(NOW, mapping_id=mapping.pk),
+        expect_waiter="blocks",
+    )
+    assert not OfficialResource.objects.exists()
+    assert not OfficialSubscription.objects.exists()
