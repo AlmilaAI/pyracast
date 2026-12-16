@@ -32,9 +32,10 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
+from pyracast.plants.measurements import effective_connection_snapshots
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
-from pyracast.provider_readings import decode_provider_reading
+from pyracast.provider_readings import decode_provider_hour
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,29 +198,15 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
     configuration = connection.plant.current_configuration
     if configuration is None:
         return set()
-    snapshots = (
-        EpiasSnapshot.objects.filter(
-            _source_identity(connection),
-            connection=connection,
-            configuration=configuration,
-            collected_at__lte=now,
-            available_at__lte=now,
-        )
-        .exclude(Q(job__status=EpiasJobStatus.SUPERSEDED) | Q(readings=[]))
-        .values_list("readings", flat=True)
-        .iterator(chunk_size=100)
-    )
+    snapshots = effective_connection_snapshots(connection, configuration, now)
     zone = ZoneInfo(configuration.timezone)
     days: set[date] = set()
-    for readings in snapshots:
+    for target, readings in snapshots.values_list("target_date", "readings").iterator(
+        chunk_size=100
+    ):
         for row in readings:
-            reading = decode_provider_reading(row)
-            if (
-                reading is not None
-                and reading.start.tzinfo is not None
-                and reading.end.tzinfo is not None
-                and reading.start < reading.end <= now
-            ):
+            reading = decode_provider_hour(row, target, TIMEZONE)
+            if reading is not None and reading.end <= now:
                 day = reading.start.astimezone(zone).date()
                 if day >= configuration.production_start:
                     days.add(day)

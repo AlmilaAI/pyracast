@@ -3,6 +3,8 @@ import inspect
 import json
 from collections.abc import Callable
 from datetime import timedelta
+from decimal import Decimal
+from io import BytesIO
 from typing import Any
 from uuid import uuid4
 
@@ -12,8 +14,10 @@ from django.apps import apps
 from django.conf import LazySettings
 from django.db import connection, models
 from django.db.models import QuerySet
+from django.test import Client
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
+from openpyxl import load_workbook
 
 from pyracast import trash
 from pyracast.accounts.authorization import Member
@@ -32,28 +36,49 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import (
+    EpiasConnection,
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+    PlantCodeProposal,
+)
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
 from pyracast.orchestration.kinds import REMINDER, register_actors
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
+from pyracast.plants.models import (
+    MethodIssue,
+    Plant,
+    PlantMethodFacts,
+    PlantProductionPlan,
+    PlantProductionPlanHour,
+    ProductionObservation,
+)
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
-from tests.support.domain import NOW, provider_key
-from tests.support.meter_periods import CODE
+from tests.support.domain import NOW, System, provider_key
+from tests.support.meter_periods import CODE, OTHER_CODE
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.production_files import import_file
+from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
 from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import WeatherKey, midnight, seed_held
-from tests.support.workspace_isolation import database_fingerprint, rows_as_json
+from tests.support.workspace_isolation import (
+    database_fingerprint,
+    record_plan_receipt,
+    rows_as_json,
+)
+from tests.support.workspace_screens import client_for
 
 ROOTS = frozenset(
     {
@@ -539,6 +564,67 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
             assert not field.name.endswith("_id")
 
 
+def _market_records(system: System, plant: Plant, label: str, code: str) -> None:
+    config = plant.current_configuration
+    assert config is not None
+    meter = EpiasConnection.objects.create(
+        plant=plant, provider_plant_id=2, eic=code, name=label, connected_by=system.member
+    )
+    acquisition((config, meter), raw_payload={"reference": f"{label}-meter-payload"})
+    start, _ = local_day_bounds(DAY, config.timezone)
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=DAY,
+        ends_before=DAY + timedelta(days=1),
+        measurement_basis=config.measurement_basis,
+        plant_eic=meter.eic,
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping,
+        organization_id=17,
+        uevcb_id=29,
+        uevcb_eic="40W0123456789ABC",
+        name=f"{label}-market-unit",
+    )
+    snapshot = OfficialScheduleSnapshot.objects.create(
+        mapping=mapping,
+        target_date=DAY,
+        retrieved_at=NOW - timedelta(minutes=47),
+        content_sha256="c" * 64,
+        unit_series=[{"name": f"{label}-plan-series"}],
+    )
+    OfficialScheduleHour.objects.bulk_create(
+        OfficialScheduleHour(
+            snapshot=snapshot, interval_start=start + timedelta(hours=index), planned_mwh=Decimal(8)
+        )
+        for index in range(24)
+    )
+    record_plan_receipt(snapshot)
+    plan = PlantProductionPlan.objects.create(
+        plant=plant,
+        target_date=DAY,
+        decision_at=start - timedelta(hours=12),
+        measurement_basis=config.measurement_basis,
+        source="company",
+        source_version=f"{label}-company-version",
+        recorded_by=system.member,
+    )
+    PlantProductionPlanHour.objects.create(plan=plan, starts_at=start, energy_mwh=Decimal(14))
+
+
+def _market_answers(client: Client, system: System, plant: Plant) -> tuple[bytes, bytes, bytes]:
+    url = f"/api/tenants/{system.tenant.pk}/regions/{plant.region_id}/plants/{plant.pk}/"
+    dates = {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()}
+    query = dates | {"plan_mode": "live", "plan_source": "first_kgup"}
+    history = client.get(url + "production/", dates)
+    comparison = client.get(url + "performance/", query)
+    export = client.get(url + "performance/export/", query)
+    assert history.status_code == comparison.status_code == export.status_code == 200
+    assert history.json()["intervals"][0]["provider_originals"]
+    assert comparison.json()["days"][0]["plan_comparison"]["planned_hours"] == 24
+    return history.content, comparison.content, export.content
+
+
 def _retained_data() -> str:
     # Django's administration log is operational audit metadata with independent retention.
     keys = frozenset(key for key in database_fingerprint() if key[0] != "django_admin_log")
@@ -549,7 +635,11 @@ def _retained_data() -> str:
 @pytest.mark.parametrize("keep_neighbor", [False, True])
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_purge_erases_plant_details_and_preserves_shared_weather(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, keep_neighbor: bool, interrupted: bool
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    keep_neighbor: bool,
+    interrupted: bool,
+    stable_workbook: None,
 ) -> None:
     settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
     if keep_neighbor:
@@ -558,6 +648,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
             status=CollectionJobStatus.SUCCEEDED
         )
         revised_observation(neighbor, remaining, 2)
+        _market_records(neighbor, remaining, "remaining", OTHER_CODE)
+        client = client_for(neighbor.member)
+        answers = _market_answers(client, neighbor, remaining)
     preserved = database_fingerprint()
     system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE, mounting_type="tracking")
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
@@ -603,8 +696,14 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         "removed-note-489",
         "removed-message-123",
         "removed-meter-729.csv",
+        "removed-meter-payload",
+        "removed-market-unit",
+        "removed-plan-series",
+        "removed-company-version",
         "39.001347",
     )
+    _market_records(system, plant, "removed", CODE)
+    outgoing_answers = _market_answers(client_for(system.member), system, plant)
     Region.objects.filter(pk=plant.region_id).update(name=markers[0])
     Plant.objects.filter(pk=plant.pk).update(name=markers[1])
     PlantCodeProposal.objects.filter(plant=plant).update(
@@ -687,6 +786,16 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         for outgoing in mail.outbox:
             assert marker.encode() not in outgoing.message().as_bytes()
             assert marker not in str(outgoing.attachments)
+    if keep_neighbor:
+        assert _market_answers(client, neighbor, remaining) == answers
+    for history, comparison, export in [outgoing_answers] + ([answers] if keep_neighbor else []):
+        assert all(
+            key not in history
+            for key in (b'"snapshot_id"', b'"collected_at"', b'"available_at"', b'"content_sha256"')
+        )
+        assert b'"retrieved_at"' not in comparison
+        assert b'"source_version"' not in comparison
+        assert load_workbook(BytesIO(export)).worksheets[2].max_column == 7
 
 
 @pytest.mark.django_db(transaction=True)
@@ -781,3 +890,76 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     assert trash.purge_expired(PLANNED + RETENTION) == {"regions": 1, "plants": 1}
     assert not RetrospectiveUnit.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_purge_removes_every_meter_edition_and_reversal_without_changing_a_neighbor(
+    monkeypatch: pytest.MonkeyPatch, interrupted: bool
+) -> None:
+    from pyracast.metering.models import EpiasConnection, EpiasSnapshot
+    from pyracast.plants.measurements import select_measurements
+    from tests.support.meter_periods import OTHER_CODE
+    from tests.support.production_changes import edit, provider, revert_token, write
+    from tests.support.provisional_measurements import DAY, acquisition
+
+    neighbor, kept = make_plant(monkeypatch, label="neighbor")
+    kept_link = provider(neighbor, kept)
+    kept_source = kept.current_configuration, kept_link
+    complete = acquisition(kept_source, complete=True)
+    acquisition(kept_source, minute=1, values=["0"])
+    protected = database_fingerprint()
+    system, plant = make_plant(monkeypatch, label="outgoing")
+    link = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic=OTHER_CODE,
+        name="removed-meter-name-2389",
+        connected_by=system.member,
+    )
+    pair = (plant.current_configuration, link)
+    marker = "private-publication-4586"
+    for kind in ("realtime_generation", "settlement_injection"):
+        for minute, values in enumerate((["12"] * 24, ["0"], [])):
+            acquisition(
+                pair,
+                kind,
+                minute=minute,
+                values=list(values),
+                complete=minute == 0,
+                raw_payload={"marker": marker},
+            )
+    chain = revised_observation(system, plant, 1)
+    last = ProductionObservation.objects.get(pk=chain[-1])
+    write(
+        system,
+        plant,
+        [
+            edit(
+                last.starts_at,
+                0,
+                action="revert",
+                revision_id=last.pk,
+                expected_revert_token=revert_token(plant, last.starts_at),
+            )
+        ],
+    )
+    assert ProductionObservation.objects.filter(plant=plant, is_reverted=True).exists()
+    assert EpiasSnapshot.objects.filter(connection=link).count() == 6
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    assert marker in _retained_data()
+    due = NOW + RETENTION
+    if interrupted:
+        with monkeypatch.context() as limit:
+            limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+        assert protected.items() <= database_fingerprint().items()
+    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    assert not EpiasSnapshot.objects.filter(connection=link).exists()
+    assert not ProductionObservation.objects.filter(plant=plant).exists()
+    assert marker not in _retained_data()
+    assert protected.items() <= database_fingerprint().items()
+    start, end = local_day_bounds(DAY, kept.current_configuration.timezone)
+    rows, ids = select_measurements(kept.current_configuration, start, end, NOW)
+    assert (ids, [r.energy_mwh for r in rows]) == ([complete.pk], [26] * 24)

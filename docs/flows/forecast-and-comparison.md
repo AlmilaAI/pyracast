@@ -47,5 +47,7 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   comparison. Live and historical comparisons use a submitted plan only when the whole range lacks
   official hours. Automatic and explicit official comparisons leave those gaps empty. Excel follows
   the same selection.
+- Comparison and its Excel export keep the market decision cutoff, company submission time and
+  forecast times distinct. Market retrieval times and internal plan versions stay private.
 - A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
   conflicts.

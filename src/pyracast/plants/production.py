@@ -130,10 +130,6 @@ def _provider(row: Measurement) -> dict[str, Any]:
         "energy_mwh": row.energy_mwh,
         "quality": row.quality,
         "source_kind": snapshot.source_kind,
-        "snapshot_id": snapshot.pk,
-        "collected_at": snapshot.collected_at,
-        "available_at": snapshot.available_at,
-        "content_sha256": snapshot.content_sha256,
         "provisional": snapshot.source_kind == "realtime_generation",
     }
 

@@ -152,7 +152,7 @@ def test_a_throttled_settlement_page_pauses_the_account_before_another_request(
 
 
 @pytest.mark.parametrize("empty", [True, False])
-def test_unpublished_settlement_reread_keeps_the_published_day_and_a_partial_one_replaces_it(
+def test_empty_and_partial_settlement_rereads_keep_the_published_day(
     monkeypatch: pytest.MonkeyPatch,
     empty: bool,
 ) -> None:
@@ -203,14 +203,10 @@ def test_unpublished_settlement_reread_keeps_the_published_day_and_a_partial_one
     start, end = local_day_bounds(original.target_date, configuration.timezone)
     selected, ids = select_measurements(configuration, start, end, latest.available_at)
     shown = [(row.starts_at, row.energy_mwh, row.source) for row in selected]
-    if empty:
-        assert shown == [
-            (start + timedelta(hours=hour), 1.5, "settlement_injection") for hour in range(24)
-        ]
-        assert ids == [original.pk]
-    else:
-        assert shown == [(start, 0.0, "settlement_injection")]
-        assert ids == [latest.pk]
+    assert shown == [
+        (start + timedelta(hours=hour), 1.5, "settlement_injection") for hour in range(24)
+    ]
+    assert ids == [original.pk]
     next_ids = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(days=1))
     assert len(next_ids) == 9
     monday_ids = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(days=6))
@@ -479,3 +475,147 @@ def test_a_resolved_settlement_plant_is_never_looked_up_again(
     assert (linked.settlement_plant_id, linked.settlement_candidates) == (7001, candidates)
     assert linked.settlement_checked_at is None
     assert requests == []
+
+
+def _assert_published_day(
+    link: EpiasConnection,
+    day: date,
+    cutoff: datetime,
+    expected: EpiasSnapshot | None,
+    energy: float,
+) -> None:
+    from pyracast.plants.production import native_production_days
+
+    configuration = link.plant.current_configuration
+    assert configuration is not None
+    start, end = local_day_bounds(day, configuration.timezone)
+    rows, ids = select_measurements(configuration, start, end, cutoff)
+    (native,) = native_production_days(link.plant, day, day, cutoff).days
+    if expected is None:
+        assert (rows, ids) == ([], [])
+        assert not native.complete
+        assert native.total_mwh is None
+        return
+    kind = expected.source_kind
+    assert ids == [expected.pk]
+    assert [(row.starts_at, row.ends_at, row.energy_mwh, row.source) for row in rows] == [
+        (start + timedelta(hours=h), start + timedelta(hours=h + 1), energy, kind)
+        for h in range(24)
+    ]
+    assert native.complete
+    assert native.total_mwh == pytest.approx(24 * energy)
+    assert [slot.effective and slot.effective["provisional"] for slot in native.slots] == [
+        kind == "realtime_generation"
+    ] * 24
+
+
+@pytest.mark.parametrize("product", ["settlement", "with-realtime", "realtime", "mixed"])
+def test_meter_publications_change_only_at_complete_replacements(
+    monkeypatch: pytest.MonkeyPatch, product: str
+) -> None:
+    from tests.support.meter_periods import job_for
+    from tests.support.metering import PROVIDER_PLANT, day_data
+
+    link = link_settlement(monkeypatch)
+    configuration = link.plant.current_configuration
+    assert configuration is not None
+    day = date(2026, 9, 1)
+    realtime = day_data(PROVIDER_PLANT, day)
+    month = month_data(SETTLEMENT, day, date(2026, 9, 30))
+    template = realtime if product == "realtime" else month
+
+    def collect(at: datetime, data: EpiasDay, error: str = "") -> EpiasSnapshot:
+        job = job_for(
+            link,
+            configuration,
+            data.source_kind,
+            day,
+            at,
+            period_end_day=data.end_day,
+            retry_until=at + timedelta(hours=3),
+        )
+        raw = {
+            "items": [
+                {
+                    "date": r.timestamp.isoformat(),
+                    "hour": r.timestamp.hour,
+                    "total": str(r.total) if r.total is not None else None,
+                }
+                for r in data.readings
+            ]
+        }
+        reply = replace(data, collected_at=at - timedelta(seconds=1), raw_payload=json.dumps(raw))
+        assert run_admitted_epias_job(job.pk, fetch=lambda *_: reply, now=at) == (not error)
+        job.refresh_from_db()
+        pending = "pending" if data.end_day is None else "awaiting_publication"
+        assert (job.status, job.last_error, job.attempts) == (
+            pending if error else "succeeded",
+            error,
+            1,
+        )
+        return EpiasSnapshot.objects.get(job=job, target_date=day)
+
+    fallback = None
+    if product == "with-realtime":
+        fallback = collect(
+            NOW + timedelta(minutes=1),
+            replace(
+                realtime,
+                readings=tuple(replace(r, total=Decimal("1.2")) for r in realtime.readings),
+            ),
+        )
+    mixed = product == "mixed"
+    initial = replace(month, readings=month.readings[:25]) if mixed else template
+    first = collect(NOW + timedelta(hours=1), initial, "partial_data" if mixed else "")
+    partial = collect(
+        NOW + timedelta(hours=2),
+        replace(
+            template,
+            readings=(
+                replace(template.readings[0], total=Decimal(0)),
+                replace(template.readings[1], total=None),
+            ),
+        ),
+        "partial_data",
+    )
+    empty = collect(
+        NOW + timedelta(hours=3),
+        replace(template, readings=()),
+        "partial_data" if product == "realtime" else "unpublished_data",
+    )
+    corrected = collect(
+        NOW + timedelta(hours=4),
+        replace(
+            template, readings=tuple(replace(r, total=Decimal("2.25")) for r in template.readings)
+        ),
+    )
+    editions = [first, partial, empty, corrected]
+    assert list(
+        EpiasSnapshot.objects.filter(
+            connection=link, target_date=day, source_kind=template.source_kind
+        )
+        .order_by("pk")
+        .values_list("pk", "complete")
+    ) == [(first.pk, True), (partial.pk, False), (empty.pk, False), (corrected.pk, True)]
+    if mixed:
+        for offset, expected in [(1, [1.5]), (2, [])]:
+            other = day + timedelta(days=offset)
+            start, end = local_day_bounds(other, configuration.timezone)
+            rows, _ = select_measurements(configuration, start, end, empty.available_at)
+            assert [r.energy_mwh for r in rows] == expected
+            rows, _ = select_measurements(configuration, start, end, corrected.available_at)
+            assert [r.energy_mwh for r in rows] == [2.25] * 24
+    previous = fallback
+    for edition in editions:
+        for instant in (edition.collected_at, edition.available_at):
+            for cutoff in (instant - timedelta(microseconds=1), instant):
+                selected = (
+                    edition
+                    if edition.complete
+                    and cutoff >= max(edition.collected_at, edition.available_at)
+                    else previous
+                )
+                energy = 2.25 if selected == corrected else 1.5 if selected == first else 1.2
+                _assert_published_day(link, day, cutoff, selected, energy)
+        if edition.complete:
+            previous = edition

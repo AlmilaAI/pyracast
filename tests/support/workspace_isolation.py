@@ -17,7 +17,7 @@ from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
@@ -67,10 +67,12 @@ from pyracast.metering.models import (
     MarketAccount,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
     ScheduleReceipt,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
 from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -80,8 +82,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -106,11 +108,11 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.meter_periods import CODE, OTHER_CODE
+from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
 from tests.support.plan_link import MarketServer
-from tests.support.production_changes import edit
+from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.weather_acquisitions import platform_observations
@@ -2230,11 +2232,20 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
 @dataclass(frozen=True)
 class Attempt:
     endpoint: str
-    identity: int | None
+    identity: int | tuple[int, int] | None
     period: tuple[str, str] | None
     retry: bool
     at: datetime
     status: int
+    page: int | None = None
+    kind: str = ""
+    attempt: int = 1
+    opportunity: datetime | None = None
+    outcome: str = ""
+
+
+# Offsets from the first requested market hour, or an HTTP failure status.
+type MarketReply = Mapping[int, float | None] | int
 
 
 @dataclass
@@ -2243,6 +2254,9 @@ class Market:
     calls: list[tuple[int, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
     plan_market: PlanMarket | None = None
+    settlement_directory: Mapping[int, str] = field(default_factory=dict)
+    replies: dict[tuple[str, int, date], MarketReply] = field(default_factory=dict)
+    production_responses: list[bytes] = field(default_factory=list)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         now = self.clock.now
@@ -2256,83 +2270,127 @@ class Market:
             "injection-quantity-powerplant-list",
         ):
             return self.plan_market.respond(request, endpoint, body, now)
-        identity = body.get("powerPlantId")
+        identity = body.get("powerplantId" if endpoint == "injection-quantity" else "powerPlantId")
         period = (body["startDate"], body["endDate"]) if identity is not None else None
-        answer = _market_answer(endpoint, identity, body, now)
+        answer, outcome = _market_answer(self, endpoint, identity, body)
         account = MarketAccount.objects.get(pk=1)
         assert account.work_id is not None
         assert account.lease_token is not None
-        retry = False
+        attempt = 1
+        opportunity = None
         if account.kind == "look_up_eic":
             proposal = PlantCodeProposal.objects.get(pk=account.work_id)
             plant_id = proposal.plant_id
-            retry = proposal.attempts > 1
+            attempt = proposal.attempts
         elif account.kind == "discover_first_kgup":
             discovery = ScheduleDiscoveryJob.objects.select_related(
                 "connection_revision__connection"
             ).get(pk=account.work_id)
             plant_id = discovery.connection_revision.connection.plant_id
-            retry = discovery.attempts > 1
+            attempt = discovery.attempts
+        elif account.kind == "refresh_settlement_directory":
+            plant_id = EpiasConnection.objects.get(pk=account.work_id).plant_id
         else:
             assert account.kind == "collect_epias"
             job = EpiasCollectionJob.objects.get(pk=account.work_id)
             plant_id = job.plant_id
-            retry = job.attempts > 1
-        self.calls.append(
-            (plant_id, Attempt(endpoint, identity, period, retry, now, answer.status_code))
+            attempt = job.attempts
+            opportunity = job.scheduled_for
+        call = Attempt(
+            endpoint,
+            identity,
+            period,
+            attempt > 1,
+            now,
+            answer.status_code,
+            page=body.get("page", {}).get("number"),
+            kind=account.kind,
+            attempt=attempt,
+            opportunity=opportunity,
+            outcome=outcome,
         )
+        self.calls.append((plant_id, call))
         return answer
 
 
 def _market_answer(
-    endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
-) -> httpx.Response:
-    if endpoint == "powerplant-list":
-        return httpx.Response(
-            200,
-            json={
-                "items": [
-                    {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
-                    for i, code in DIRECTORY.items()
-                ]
-            },
-        )
-    if endpoint in ("injection-quantity-powerplant-list", "power-plant-list-by-organization-id"):
-        return httpx.Response(200, json={"items": []})
-    assert endpoint == "realtime-generation"
-    assert identity in DIRECTORY
+    market: Market, endpoint: str, identity: int | None, body: dict[str, Any]
+) -> tuple[httpx.Response, str]:
+    directories = {
+        "powerplant-list": DIRECTORY,
+        "injection-quantity-powerplant-list": market.settlement_directory,
+        "power-plant-list-by-organization-id": {},
+    }
+    if endpoint in directories:
+        items = [
+            {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
+            for i, code in directories[endpoint].items()
+        ]
+        return httpx.Response(200, json={"items": items}), "directory"
+    assert endpoint in ("realtime-generation", "injection-quantity")
+    settlement = endpoint == "injection-quantity"
+    assert identity is not None
+    assert identity in (market.settlement_directory if settlement else DIRECTORY)
     first = datetime.fromisoformat(body["startDate"])
-    assert datetime.fromisoformat(body["endDate"]) == first + timedelta(hours=23)
+    last = datetime.fromisoformat(body["endDate"])
+    hours = (last - first) // timedelta(hours=1) + 1
+    if not settlement:
+        assert last == first + timedelta(hours=23)
+    reply = market.replies.get((endpoint, identity, first.date()))
+    if reply is None:
+        assert not settlement
+        reply = _realtime_reply(identity, first, market.clock.now)
+    if isinstance(reply, int):
+        return httpx.Response(reply), f"http_{reply}"
+    page = body["page"]
+    size = page["size"]
+    offset = (page["number"] - 1) * size
+    readings = []
+    for hour, value in sorted(reply.items())[offset : offset + size]:
+        at = first + timedelta(hours=hour)
+        readings.append(
+            {
+                "date": at.isoformat(),
+                "hour": at.hour if settlement else at.strftime("%H:%M"),
+                "powerplantId" if settlement else "powerPlantId": identity,
+                "total": value,
+                "sun": value,
+            }
+        )
+    total = None if settlement and not reply else len(reply)
+    result = {"items": readings, "page": {**page, "total": total}}
+    complete = len(reply) == hours and None not in reply.values()
+    outcome = "complete" if complete else "partial" if reply else "empty"
+    return httpx.Response(200, json=result), outcome
+
+
+def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketReply:
     if (
         identity == 71
         and first.date() == MORNING.date() - timedelta(days=1)
         and now == CONNECTION_TIME
     ):
-        return httpx.Response(503)
-    items = []
-    for hour in range(24):
-        at = first + timedelta(hours=hour)
-        if identity == 82 and hour == 11:
-            continue
-        value = round(_sun(at) * (60 if identity == 71 else 20), 3)
-        items.append(
-            {
-                "date": at.isoformat(),
-                "hour": at.strftime("%H:%M"),
-                "powerPlantId": identity,
-                "total": value,
-                "sun": value,
-            }
-        )
-    return httpx.Response(200, json={"items": items, "page": {**body["page"], "total": len(items)}})
+        return 503
+    return {
+        hour: round(_sun(first + timedelta(hours=hour)) * (60 if identity == 71 else 20), 3)
+        for hour in range(24)
+        if identity != 82 or hour != 11
+    }
 
 
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
+    background = dict(phases(actors, clock.now))["background"]
+    work: list[str] = []
     for _ in range(150):
-        assert not dispatch_cycle(actors, clock.now)
-        work = 0
+        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
+        outcome = background() if work == [METERING.actor] else None
+        if outcome is not None:
+            assert not outcome.error
+        if outcome is None or not outcome.published:
+            assert not dispatch_cycle(actors, clock.now)
+        work.clear()
         for queue in broker.queues.values():
             while not queue.empty():
                 message = Message.decode(queue.get_nowait())
@@ -2341,7 +2399,7 @@ def drain(clock: Clock) -> None:
                 else:
                     actors[message.actor_name](*message.args)
                 queue.task_done()
-                work += 1
+                work.append(message.actor_name)
         if not work:
             assert reserve(clock.now) is None
             account = MarketAccount.objects.get(pk=1)
@@ -2477,6 +2535,100 @@ class Applicant:
 
     def restore(self) -> None:
         restore_region(Member(self.member), self.tenant.pk, self.plant.region_id)
+
+
+def _revert_neighbor_correction(space: Applicant) -> None:
+    row = ProductionObservation.objects.filter(plant=space.plant).latest("pk")
+    assert row.measurement_basis == "ac_generation"
+    change_production(
+        Member(space.member),
+        space.tenant.pk,
+        space.plant.region_id,
+        space.plant.pk,
+        configuration_id=row.configuration_id,
+        unit="MWh",
+        changes=[
+            edit(
+                row.starts_at,
+                0,
+                action="revert",
+                revision_id=row.pk,
+                expected_revert_token=revert_token(space.plant, row.starts_at),
+            )
+        ],
+    )
+    assert ProductionObservation.objects.filter(plant=space.plant, is_reverted=True).exists()
+
+
+def _meter_replies(market: Market, link: EpiasConnection, index: int, day: date) -> None:
+    first = day.replace(day=1)
+    offset = (day.day - 1) * 24
+    settled: dict[int, float | None] = {}
+    realtime: dict[int, float | None] = {}
+    if index in (6, 55):
+        start = datetime.combine(first, time.min, TIMEZONE)
+        settled = {h: round(_sun(start + timedelta(hours=h)) * 20, 3) for h in range(day.day * 24)}
+        value = 1.5 if index == 6 else 2.25
+        settled.update(dict.fromkeys(range(offset, offset + 24), value))
+        realtime = dict.fromkeys(range(24), value - 0.3)
+    elif index == 8:
+        settled = {offset: 0, offset + 1: None}
+        realtime = {0: 0, 1: None}
+    assert link.settlement_plant_id is not None
+    market.replies["injection-quantity", link.settlement_plant_id, first] = settled
+    market.replies["realtime-generation", link.provider_plant_id, day] = realtime
+
+
+def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applicant | None) -> None:
+    from pyracast.metering.settlement_directory import refresh_settlement_directory
+
+    now = market.clock.now
+    day = now.date().replace(day=1) - timedelta(days=1)
+    if index == 6:
+        market.settlement_directory = {701: CODE, 802: OTHER_CODE}
+        if b is not None:
+            assert b.plant.current_configuration_id is not None
+            PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id).update(
+                measurement_basis="ac_generation"
+            )
+    if b is not None and index == 8:
+        _revert_neighbor_correction(b)
+    for space in [a, b] if b is not None else [a]:
+        link = EpiasConnection.objects.select_related("plant__current_configuration").get(
+            plant=space.plant
+        )
+        config = link.plant.current_configuration
+        assert config is not None
+        if index == 6:
+            # Make each directory check due separately, so both workspaces use real permits.
+            EpiasConnection.objects.filter(pk=link.pk).update(
+                settlement_checked_at=None, updated_at=now - timedelta(days=1)
+            )
+            assert refresh_settlement_directory(link.pk, now=now)
+            link.refresh_from_db()
+        _meter_replies(market, link, index, day)
+        deadline = now + timedelta(hours=1)
+        if index != 6:
+            job_for(
+                link,
+                config,
+                "settlement_injection",
+                day.replace(day=1),
+                now,
+                period_end_day=day,
+                retry_until=deadline,
+            )
+        job_for(link, config, "realtime_generation", day, now, retry_until=deadline)
+        if space is b and index == 8:
+            failure_day = day - timedelta(days=1)
+            market.replies["realtime-generation", link.provider_plant_id, failure_day] = 503
+            job_for(link, config, "realtime_generation", failure_day, now, retry_until=deadline)
+        drain(market.clock)
+        editions = EpiasSnapshot.objects.filter(connection=link, target_date=day, available_at=now)
+        assert set(editions.values_list("source_kind", "complete")) == {
+            (kind, index in (6, 55)) for kind in ("settlement_injection", "realtime_generation")
+        }
+    market.production_responses.append(a.responses_for_day(day)["production/"])
 
 
 def applicant(label: str, code: str, start: date) -> Applicant:
@@ -2619,7 +2771,6 @@ class Comparison:
             b'"configuration_id":': PlantConfiguration,
             b'"configuration":{"id":': PlantConfiguration,
             b'"forecast_id":': MethodIssue,
-            b'"snapshot_id":': EpiasSnapshot,
         }
 
         def identifier(match: re.Match[bytes]) -> bytes:
@@ -2713,6 +2864,23 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+@transaction.atomic
+def record_plan_receipt(snapshot: OfficialScheduleSnapshot) -> None:
+    knowledge = record_knowledge(snapshot.mapping.plant_id)
+    record_mapping_state(knowledge, snapshot.mapping)
+    ScheduleReceipt.objects.create(
+        knowledge=knowledge,
+        mapping=snapshot.mapping,
+        snapshot=snapshot,
+        target_date=snapshot.target_date,
+        retrieved_at=snapshot.retrieved_at,
+        content_sha256=snapshot.content_sha256,
+        completeness="complete",
+        outcome="coherent",
+        proof_kind="single_response",
+    )
 
 
 @dataclass

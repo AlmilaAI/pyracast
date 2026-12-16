@@ -374,10 +374,6 @@ test("a member's staged revert shows the post-undo value and source in the edito
                 energy_mwh: energy,
                 quality: "valid",
                 source_kind: "settlement_injection",
-                snapshot_id: 1,
-                collected_at: `${date}T00:00:00Z`,
-                available_at: `${date}T00:00:00Z`,
-                content_sha256: "",
                 provisional: false,
             })),
         });

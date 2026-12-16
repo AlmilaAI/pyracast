@@ -3,7 +3,8 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -30,13 +31,30 @@ from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
+from pyracast.accounts import support
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import UserLanguagePreference, WorkspaceInvitation
+from pyracast.accounts.models import (
+    Membership,
+    SupportClosing,
+    SupportRead,
+    UserLanguagePreference,
+    WorkspaceInvitation,
+)
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import (
+    EpiasConnection,
+    OfficialScheduleHour,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
+    OfficialScheduleUnit,
+    PlantCodeProposal,
+)
+from pyracast.metering.official_schedules import production_plant_code
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import (
@@ -51,7 +69,13 @@ from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
 from pyracast.plants.comparison_workbook import XLSX_MIME
-from pyracast.plants.models import MethodIssue, Plant, PlantRegimeEvidence
+from pyracast.plants.models import (
+    MeasurementBasis,
+    MethodIssue,
+    Plant,
+    PlantRegimeEvidence,
+    ProductionObservation,
+)
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
@@ -65,7 +89,18 @@ from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
 from tests.support.openapi import components, document
+from tests.support.plant_operations import make_plant
+from tests.support.production_changes import provider
+from tests.support.provisional_measurements import acquisition
 from tests.support.route_requests import concrete, walk_routes
+from tests.support.series_reads import HOUR, SeriesReads, company_plan, local_day, plan_day_start
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.support_visits import (
+    editing_on,
+    operator_in_visit,
+    support_headers,
+    switch_editing,
+)
 from tests.support.weather_loads import Clock, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import (
@@ -98,11 +133,13 @@ from tests.support.workspace_isolation import (
     enroll_at_covered_point,
     held_weather,
     observation_digests,
+    record_plan_receipt,
     row_changes,
     rows_as_json,
     session_rows,
     weather_attempts,
 )
+from tests.support.workspace_screens import client_for
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse
@@ -870,6 +907,190 @@ def test_pending_code_responses_are_independent_of_another_workspace(
     assert [status for status, _ in alone[-2:]] == [409, 200]
 
 
+def _archive_plan(plant: Plant, day: date, retrieved: datetime, amount: int) -> None:
+    start, _ = local_day_bounds(day, TIMEZONE.key)
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=plant,
+        starts_on=day,
+        ends_before=day + timedelta(days=1),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        plant_eic=production_plant_code(plant.pk),
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"
+    )
+    snapshot = OfficialScheduleSnapshot.objects.create(
+        mapping=mapping, target_date=day, retrieved_at=retrieved, content_sha256=f"{amount:064x}"
+    )
+    OfficialScheduleHour.objects.bulk_create(
+        OfficialScheduleHour(
+            snapshot=snapshot,
+            interval_start=start + index * HOUR,
+            planned_mwh=Decimal(amount if index == 12 else 0),
+        )
+        for index in range(24)
+    )
+    record_plan_receipt(snapshot)
+
+
+def _assert_market_readings(body: bytes) -> None:
+    originals = [
+        original
+        for interval in json.loads(body)["intervals"]
+        for original in interval["provider_originals"]
+    ]
+    assert originals
+    for original in originals:
+        assert set(original) == {
+            "starts_at",
+            "ends_at",
+            "source_kind",
+            "energy_mwh",
+            "quality",
+            "provisional",
+        }
+
+
+def _assert_plan_day(body: bytes, amount: int) -> None:
+    [day] = json.loads(body)["days"]
+    plan = day["plan_comparison"]
+    assert plan["source"] == "first_kgup"
+    assert plan["planned_energy_mwh"] == amount
+    assert {"retrieved_at", "source_version"}.isdisjoint(plan)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "production",
+        "performance",
+        "performance/export",
+        "production/changes/preview",
+        "production/changes",
+    ],
+)
+def test_market_results_require_current_workspace_authority(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    config = plant.current_configuration
+    assert config is not None
+    acquisition((config, provider(system, plant)), day=local_day(-1))
+    _archive_plan(plant, local_day(-1), NOW - HOUR, 12)
+    company_plan(read, -1, {12: 14}, priced=True)
+    start = plan_day_start(read, -1)
+    read.issue(-1, issued_at=start - 13 * HOUR, power_mw=9)
+    other, foreign = make_plant(monkeypatch, label="second")
+    other_meter = EpiasConnection.objects.create(
+        plant=foreign, provider_plant_id=2, eic=OTHER_CODE, name="Second", connected_by=other.member
+    )
+    acquisition((foreign.current_configuration, other_meter), day=local_day(-1), values=["7"] * 24)
+    _archive_plan(foreign, local_day(-1), NOW - timedelta(minutes=11), 22)
+    viewer = User.objects.create_user("viewer")
+    membership = Membership.objects.create(tenant=system.tenant, user=viewer)
+    Membership.objects.create(tenant=other.tenant, user=system.member)
+    member = client_for(viewer)
+    operator, visit = operator_in_visit(system.tenant)
+    headers = support_headers(operator, visit)
+    editing_on(operator, visit)
+    assert switch_editing(operator, visit, False).status_code == 200
+    day = local_day(-1).isoformat()
+    url = read.path(route)
+    write = route.startswith("production/changes")
+    preview = route.endswith("preview")
+
+    def request(
+        client: Client,
+        path: str = url,
+        *,
+        configuration: int = config.pk,
+        source: str = "first_kgup",
+    ) -> _MonkeyPatchedWSGIResponse:
+        auth = headers if client == operator else {}
+        if write:
+            body = {
+                "configuration_id": configuration,
+                "unit": "MWh",
+                "changes": [
+                    {
+                        "action": "set",
+                        "starts_at": start.isoformat(),
+                        "ends_at": (start + HOUR).isoformat(),
+                        "energy": 2,
+                        "expected_revision_id": None,
+                    }
+                ],
+            }
+            return client.post(path, body, content_type="application/json", headers=auth)
+        query = {"start_date": day, "end_date": day}
+        if route.startswith("performance"):
+            query.update(plan_source=source, plan_mode="live")
+        return client.get(path, query, headers=auth)
+
+    def refused(client: Client, code: str) -> None:
+        response = request(client)
+        assert (response.status_code, response.json()["code"]) == (403, code)
+
+    mixed = url.replace(f"/plants/{plant.pk}/", f"/plants/{foreign.pk}/")
+    absent = url.replace(f"/plants/{plant.pk}/", "/plants/999999999/")
+    for client in (read.client, member):
+        foreign_answer = request(client, mixed)
+        assert foreign_answer.status_code == (
+            403 if write and not preview and client == member else 404
+        )
+        assert _answer(foreign_answer) == _answer(request(client, absent))
+    if write:
+        invalid = request(read.client, configuration=foreign.current_configuration.pk)
+        assert invalid.status_code == 404
+        assert _answer(invalid) == _answer(request(read.client, configuration=999999999))
+        refused(operator, "support_read_only")
+        if preview:
+            assert request(member).status_code == 200
+        else:
+            refused(member, "workspace_admin_required")
+    else:
+        for client in (read.client, member, operator):
+            response = request(client)
+            assert response.status_code == 200
+            if route == "production":
+                _assert_market_readings(response.content)
+            else:
+                company = request(client, source="company")
+                assert company.status_code == 200
+                if route == "performance":
+                    _assert_plan_day(response.content, 12)
+                    assert (company.json()["plan_comparison"]["financial_scenario"] is None) == (
+                        client == member
+                    )
+                else:
+                    assert load_workbook(BytesIO(response.content)).worksheets[2].max_column == 7
+                    assert load_workbook(BytesIO(company.content)).worksheets[2].max_column == (
+                        7 if client == member else 9
+                    )
+        assert SupportRead.objects.filter(visit=visit, site_id=plant.region_id).exists()
+        second = (
+            f"/api/tenants/{other.tenant.pk}/regions/{other.region.pk}/plants/{foreign.pk}/{route}/"
+        )
+        authorized = request(read.client, second)
+        assert authorized.status_code == 200
+        if route == "production":
+            assert authorized.json()["intervals"][0]["provider_originals"][0]["energy_mwh"] == 7
+        elif route == "performance":
+            _assert_plan_day(authorized.content, 22)
+        else:
+            assert load_workbook(BytesIO(authorized.content)).worksheets[2]["B14"].value == 22
+    membership.delete()
+    refused(member, "membership_required")
+    refused(client_for(other.member), "membership_required")
+    support.close(visit, SupportClosing.LEFT)
+    refused(operator, "support_ended")
+    assert not ProductionObservation.objects.filter(plant__in=[plant, foreign]).exists()
+    if write:
+        assert request(read.client).status_code == 200
+        assert ProductionObservation.objects.filter(plant=plant).count() == int(not preview)
+
+
 def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     if index == 7:
         PlantRegimeEvidence.objects.create(
@@ -881,6 +1102,9 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
         )
         b.approve(operator)
     elif index == 8:
+        _archive_plan(
+            b.plant, MORNING.date() - timedelta(days=1), timezone.now() - timedelta(minutes=13), 22
+        )
         b.correct()
         b.report_outage()
         b.schedule()
@@ -977,7 +1201,9 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
         assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
 
 
-def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
+def _run_history(
+    history: str, clock: Clock, publications: Market | None = None, *, archive_plan: bool = True
+) -> tuple[Applicant, User, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
@@ -992,7 +1218,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant(
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
-                MORNING.date() - timedelta(days=4),
+                MORNING.date() - timedelta(days=25 if publications else 4),
             )
         if index == 1 and history == "former":
             b.approve(operator)
@@ -1007,6 +1233,9 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             state = b.code()
             assert state["connection"]["state"] == "connected"
             b.code(operation="remove", code=CODE, expected_version=state["version"])
+            _archive_plan(
+                b.plant, MORNING.date() - timedelta(days=1), clock.now - timedelta(minutes=23), 22
+            )
             b.bin()
         if index == 2:
             a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
@@ -1029,7 +1258,17 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
         if index >= 7 and history in ("owner", "connected"):
             _neighbor_action(index, b, operator)
+        if index == 2880 and archive_plan:
+            age = timedelta(hours=1, minutes=17)
+            _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
+        if publications is not None and index in (6, 8, 35, 55):
+            from tests.support.workspace_isolation import collect_meter_editions
+
+            collect_meter_editions(publications, index, a, b if history == "connected" else None)
         drain(clock)
+        assert not OfficialScheduleJob.objects.exists()
+        if publications is not None and index == 55:
+            assert _issued_manifest(a.plant, clock)["meter_snapshot_ids"]
         if index >= 2:
             current = a.code()
             if index in (2, 3, 6, 77):
@@ -1070,11 +1309,11 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
-def _twin(history: str) -> dict[str, Any]:
+def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
-    market = Market(clock)
+    market = Market(clock, settlement_directory={}) if publications else Market(clock)
     with (
         pytest.MonkeyPatch.context() as patch,
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
@@ -1088,7 +1327,7 @@ def _twin(history: str) -> dict[str, Any]:
         else:
             held_weather()
         observations = observation_digests()
-        a, operator, reviews = _run_history(history, clock)
+        a, operator, reviews = _run_history(history, clock, market if publications else None)
         assert {table for table, _ in observations} >= {
             "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
@@ -1097,6 +1336,35 @@ def _twin(history: str) -> dict[str, Any]:
         assert observations
         assert observation_digests() == observations
         assert not weather_calls
+        calls = list(market.calls)
+        day = MORNING.date() + timedelta(days=1)
+        responses = a.responses_for_day(day)
+        query = {
+            "start_date": day.isoformat(),
+            "end_date": day.isoformat(),
+            "plan_source": "first_kgup",
+            "plan_mode": "live",
+        }
+        live = a.client.get(a.url + "performance/", query)
+        assert live.status_code == 200
+        responses["live"] = live.content
+        automatic = a.client.get(a.url + "performance/", query | {"plan_mode": "automatic"})
+        assert automatic.status_code == 200
+        responses["automatic"] = automatic.content
+        exported = a.client.get(a.url + "performance/export/", query)
+        assert exported.status_code == 200
+        workbook = _comparison_workbook(a)
+        assert market.calls == calls
+        _assert_market_readings(responses["production/"])
+        for key in ("performance/", "live", "automatic"):
+            _assert_plan_day(responses[key], 12)
+        report = load_workbook(BytesIO(exported.content))
+        sheet = report.worksheets[2]
+        assert sheet.max_column == 7
+        stamp = OfficialScheduleSnapshot.objects.get(mapping__plant=a.plant).retrieved_at
+        assert all(
+            stamp.astimezone(TIMEZONE).replace(tzinfo=None) not in row for row in sheet.values
+        )
         canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
         for page in reviews:
@@ -1105,12 +1373,16 @@ def _twin(history: str) -> dict[str, Any]:
         return {
             "code": a.responses,
             "calls": _attempts(a, market, history),
+            "editions": [canonical.response(body) for body in market.production_responses]
+            if publications
+            else [],
             "weather": weather_calls,
             "responses": {
                 path: body if path == "code/" else canonical.response(body)
-                for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
+                for path, body in responses.items()
             },
-            "xlsx": _comparison_workbook(a),
+            "xlsx": workbook,
+            "official": exported.content,
             "observations": observations,
             "mail": _forecast_message(a, canonical),
             "reviews": reviews,
@@ -1226,6 +1498,53 @@ def test_private_results_survive_neighboring_plant_histories(
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
+
+
+def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(
+    monkeypatch: pytest.MonkeyPatch, stable_workbook: None
+) -> None:
+    day = local_day(-1)
+    answers = []
+    for history in ("empty", "retained", "purged"):
+        call_command("flush", verbosity=0, interactive=False)
+        if history != "empty":
+            neighbor, other = make_plant(monkeypatch, label="neighbor")
+            _archive_plan(other, day, NOW - timedelta(minutes=33), 22)
+            trash_region(Member(neighbor.member), neighbor.tenant.pk, other.region_id)
+            if history == "purged":
+                assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+        assert OfficialScheduleSnapshot.objects.count() == int(history == "retained")
+        system, plant = make_plant(monkeypatch, label="control")
+        acquisition((plant.current_configuration, provider(system, plant)), day=day)
+        age = timedelta(hours=19 if history == "retained" else 1, minutes=13)
+        _archive_plan(plant, day, NOW - age, 12)
+        a = Applicant(system.member, system.tenant, client_for(system.member), plant)
+        query = {
+            "start_date": day.isoformat(),
+            "end_date": day.isoformat(),
+            "plan_mode": "live",
+            "plan_source": "first_kgup",
+        }
+        plan = a.client.get(a.url + "performance/", query)
+        assert plan.status_code == 200
+        _assert_plan_day(plan.content, 12)
+        export = a.client.get(a.url + "performance/export/", query)
+        assert export.status_code == 200
+        production = a.client.get(
+            a.url + "production/", {"start_date": day.isoformat(), "end_date": day.isoformat()}
+        )
+        assert production.status_code == 200
+        _assert_market_readings(production.content)
+        assert production.json()["intervals"][0]["can_edit"]
+        canonical = comparison_for(a, system.admin)
+        answers.append(
+            (
+                canonical.response(plan.content),
+                canonical.response(production.content),
+                export.content,
+            )
+        )
+    assert answers[0] == answers[1] == answers[2]
 
 
 def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
@@ -1451,6 +1770,30 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     assert alone == together
 
 
+def test_meter_replacements_and_neighbor_corrections_leave_private_results_unchanged(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _twin("alone", publications=True)
+    together = _twin("connected", publications=True)
+    assert alone.keys() == together.keys()
+    for key, expected in alone.items():
+        assert together[key] == expected, key
+    calls = alone["calls"]["market"]
+    settlement = [c for c in calls if c.endpoint == "injection-quantity"]
+    assert {c.identity for c in settlement} == {701}
+    assert {c.outcome for c in settlement} >= {"complete", "partial", "empty"}
+    assert max(c.page for c in settlement) > 1
+    assert any(c.kind == "refresh_settlement_directory" for c in alone["calls"]["directory"])
+    assert any(c.endpoint == "realtime-generation" and c.identity == 71 for c in calls)
+    assert len(alone["editions"]) == 4
+    for response, expected_total in zip(alone["editions"], (36, 36, 36, 54), strict=True):
+        (day,) = json.loads(response)["days"]
+        assert day["complete"]
+        assert day["total_mwh"] == expected_total
+
+
 def _plan_twin(order: str, *, purge: bool = False) -> dict[str, Any]:
     from tests.support.workspace_isolation import exercise_plan_decisions
 
@@ -1467,7 +1810,7 @@ def _plan_twin(order: str, *, purge: bool = False) -> dict[str, Any]:
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
         weather = observation_digests()
-        a, operator, _ = _run_history("alone", clock)
+        a, operator, _ = _run_history("alone", clock, archive_plan=False)
         decisions = exercise_plan_decisions(a, operator, market, order, purge=purge)
         assert observation_digests() == weather
         canonical = comparison_for(a, operator)
