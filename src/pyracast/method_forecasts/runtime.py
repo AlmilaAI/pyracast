@@ -59,6 +59,7 @@ from .checking import (
 from .fetching import (
     COMPUTE_START_LIMIT,
     KEY_REFUSED,
+    LAST_REQUEST_START,
     LeaseLostError,
     RunCheck,
     RunOutcome,
@@ -868,7 +869,9 @@ def deliver_method_issue(
     def elapsed() -> float:
         return monotonic() - started
 
-    for _ in range(2):
+    for attempt in range(2):
+        if attempt and elapsed() >= LAST_REQUEST_START:
+            return
         job = MethodSlotJob.objects.select_related("plant__region").filter(pk=job_id).first()
         now = timezone.now()
         if (

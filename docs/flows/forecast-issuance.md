@@ -28,7 +28,8 @@ per plant for today and the following two days.
   collapse into one due check until local midnight.
 - Each admitted point collects all three days even without plants. A `MorningOpportunity` spends once.
   Reclaim seals held weather. Private jobs share its committed IDs and cutoff, including for history
-  checks. A saved attempt retains its view through retries.
+  checks. A saved attempt retains its view through retries. If a private job exhausts its request
+  budget across a boundary, it leaves the next check available to another delivery.
 - Attempts count per phase: a spent window hands over to catch-up if the key was not refused and a catch-up
   check is unstarted; otherwise the job ends, as when catch-up is spent.
 - An opportunity started at or after its label deadline stamps the time weather was in hand; retries reuse a saved

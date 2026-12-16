@@ -38,8 +38,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   item. History skips busy items. Morning joins last within budget. Transport rechecks authority,
   need, time and claim before sending without locks.
 - Each point open by reference gets live gates independently of plants, history stops and caps.
-  `MorningOpportunity` seals committed evidence before the next boundary. Later answers enter later
-  views. Terminal rows resist deletion for two days. Quiet reconciliation prunes batches after seven.
+  `MorningOpportunity` seals committed evidence before the next boundary. Late answers wait.
+  Terminal rows resist deletion for two days. Quiet reconciliation prunes batches after seven.
 - Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
   Unarmed expiry refunds each debit once. Armed crashes retain the charge.
   Expiry permits replacement. The monthly cap reserves a fifth for live work.
@@ -58,7 +58,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
-- Twenty first misses trigger hourly trials until usable daylight returns. Access refusal
+- Twenty first misses trigger hourly trials until usable daylight inputs arrive. Access refusal
   holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
   service delays follow the item. Live forecasts keep their own budget. A hold allows completion
   from stored data. Only a platform administrator can retry a displayed stop in Settings.

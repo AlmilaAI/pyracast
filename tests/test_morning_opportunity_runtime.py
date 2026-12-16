@@ -548,3 +548,110 @@ def test_a_lost_private_claim_preserves_the_paid_point_check(morning: Morning, s
     assert morning.job().status == "succeeded"
     assert MorningOpportunity.objects.values().get(pk=paid["id"]) == paid
     assert len(morning.received) == 4
+
+
+def test_a_slow_private_delivery_leaves_the_next_point_budget_intact(morning: Morning) -> None:
+    from tests.support.late_morning import Provider
+
+    morning_version(morning)
+    start = WINDOW[1] - 40 * SECOND
+    morning.cycle(start, deliver=False)
+    provider = Provider(morning, answer_takes=41 * SECOND)
+    runtime.deliver_method_issue(
+        morning.job().pk, monotonic=lambda: (morning.now - start).total_seconds()
+    )
+    following = MorningOpportunity.objects.get(check_at=WINDOW[1])
+    assert (following.status, following.paid_budget_spent, following.attempts) == (
+        "pending",
+        False,
+        0,
+    )
+    assert morning.job().attempts == 0
+    assert len(provider.requests) == 1
+    provider.answer_takes = timedelta()
+    collection.deliver_morning_opportunity(following.pk)
+    following.refresh_from_db()
+    assert following.all_gates_settled
+    assert len({request.url.params["models"] for request in provider.requests}) == 4
+    runtime.deliver_method_issue(morning.job().pk)
+    assert morning.checks().get().check_at == WINDOW[1]
+    assert len(provider.requests) == 4
+
+
+def test_joined_morning_delay_reaches_the_view_and_the_private_job(morning: Morning) -> None:
+    from threading import Event
+
+    from tests.support.morning import is_gate, weather
+
+    morning_version(morning)
+    morning.cycle(WINDOW[1] - TICK, deliver=False)
+    first = MorningOpportunity.objects.get()
+    entered, release = Event(), Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if is_gate(request, ICON):
+            entered.set()
+            assert release.wait(10)
+            return httpx.Response(503, headers={"Retry-After": "600"})
+        return weather(request)
+
+    def buy() -> None:
+        try:
+            collection.deliver_morning_opportunity(first.pk)
+        finally:
+            connections.close_all()
+
+    morning.transport(answer)
+    with ThreadPoolExecutor(1) as worker:
+        purchase = worker.submit(buy)
+        try:
+            assert entered.wait(10)
+            morning.now = WINDOW[1]
+            schedule_morning_opportunities(morning.now)
+            following = MorningOpportunity.objects.get(check_at=WINDOW[1])
+
+            def join(delay: float) -> None:
+                assert not connection.in_atomic_block
+                release.set()
+                purchase.result(timeout=10)
+
+            collection.deliver_morning_opportunity(following.pk, wait=join)
+        finally:
+            release.set()
+        purchase.result(timeout=10)
+
+    following.refresh_from_db()
+    assert len(morning.received) == 4
+    assert following.blocked_until == WINDOW[1] + 10 * MINUTE
+    runtime.deliver_method_issue(morning.job().pk)
+    assert morning.job().requests_blocked_until == following.blocked_until
+
+
+def test_clamping_keeps_model_failures_before_access_was_refused(morning: Morning) -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts import fetching
+    from pyracast.method_forecasts.gate import gate_run
+    from tests.support.morning import is_gate
+
+    morning.now = WINDOW[1] - TICK
+    schedule_morning_opportunities(morning.now)
+    row = MorningOpportunity.objects.get()
+    run = fetching.Fetches.run
+
+    def cross(buyer: fetching.Fetches) -> tuple[fetching.RunCheck, ...]:
+        checks = run(buyer)
+        morning.now = WINDOW[1]
+        return checks
+
+    morning.monkeypatch.setattr(fetching.Fetches, "run", cross)
+    morning.transport(lambda req: httpx.Response(503 if is_gate(req, ICON) else 403))
+    collection.deliver_morning_opportunity(row.pk)
+    row.refresh_from_db()
+    assert row.snapshot_at == WINDOW[1] - timedelta.resolution
+    assert row.key_refused
+    ifs = gate_run(Member.IFS025, REFERENCE)
+    assert row.outcomes == {
+        f"{ICON.value}/{GATE_ICON.isoformat()}": "provider_request_failed",
+        f"{Member.IFS025.value}/{ifs.isoformat()}": "provider_access_denied",
+        "access": "provider_access_denied",
+    }

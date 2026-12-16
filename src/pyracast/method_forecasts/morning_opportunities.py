@@ -185,7 +185,7 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
     if until:
         row.blocked_until = max(row.blocked_until or until, until)
     if row.key_refused:
-        row.outcomes = {"access": KEY_REFUSED}
+        row.outcomes = {**(row.outcomes or {}), "access": KEY_REFUSED}
 
 
 def _snapshot(row: MorningOpportunity, point: Point, checks: tuple[RunCheck, ...]) -> None:

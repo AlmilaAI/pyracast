@@ -356,11 +356,10 @@ class Fetches:
         until = result.retry_after_until
         if not sent and until and until > self.clock():
             fault = RunOutcome.BLOCKED
-        return Observation(
-            fault,
-            until if sent or result.outcome == AttemptOutcome.RATE_LIMITED else None,
-            requested=sent,
-        )
+        same_morning = result.buyer == AttemptBuyer.MORNING and result.slot_at == self.slot
+        if not sent and not same_morning and result.outcome != AttemptOutcome.RATE_LIMITED:
+            until = None
+        return Observation(fault, until, requested=sent)
 
     def _request(
         self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
