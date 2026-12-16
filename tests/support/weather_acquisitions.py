@@ -6,15 +6,17 @@ from django.db import transaction
 from pyracast.hosted_weather.coordination import (
     arm_attempt,
     expire_weather_claim,
-    lock_allowance,
     lock_item,
     reserve_attempt,
 )
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     AttemptPurpose,
-    WeatherLiveFeedback,
+    Usage,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPurchaseAttempt,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
@@ -33,18 +35,38 @@ LATER = AT + timedelta(minutes=2)
 
 @transaction.atomic
 def purchase(
-    item: HistoryItem, at: datetime, *, point: Point = POINT, arm: bool = True, version: int = 1
+    item: HistoryItem,
+    at: datetime,
+    *,
+    point: Point = POINT,
+    arm: bool = True,
+    version: int = 1,
+    bucket: str = "",
 ) -> WeatherPurchaseAttempt:
     month = at.date().replace(day=1)
-    allowance = lock_allowance(month)
-    allowance.calls += 1
-    allowance.save()
+    from decimal import Decimal
+
+    from pyracast.hosted_weather.accounting import reserve_receipt
+    from pyracast.hosted_weather.capacity import Admission, active_period, item_spec, lock_service
+
+    service = lock_service("paid")
+    terms = service.active_terms
+    assert terms
     record = lock_item(point, "paid", item)
     attempt = reserve_attempt(
         record, version, at, purpose=AttemptPurpose.INITIAL, opportunity=at, month=month
     )
+    receipt = reserve_receipt(
+        service,
+        Admission(terms, active_period(service, at), Decimal(1)),
+        item_spec(item.kind),
+        Usage("history_" + bucket) if bucket else Usage.ENTRY,
+        at,
+        attempt=attempt,
+        bucket=bucket,
+    )
     if arm:
-        assert arm_attempt(attempt, at, allowed=True)
+        assert arm_attempt(attempt, at, receipt=receipt, allowed=True)
     return attempt
 
 
@@ -92,4 +114,19 @@ def platform_observations(point: Point) -> None:
         arm=False,
     )
     assert expire_weather_claim(lost.pk, clock=lambda: LATER)
-    WeatherLiveFeedback.objects.create(slot_at=AT, mode="paid", blocked_until=LATER)
+    WeatherService.objects.filter(mode="paid").update(rate_limited_until=LATER)
+    service = WeatherService.objects.get(mode="free")
+    WeatherPeriod.objects.create(service=service, starts_at=AT, ends_at=AT + DAY)
+    WeatherIncident.objects.create(
+        service=service,
+        generation=1,
+        kind="unknown_denial",
+        scope="account",
+        scope_key="account",
+        site_scoped_origin=True,
+        opened_at=AT,
+        last_observed_at=AT,
+        credential_generation=1,
+    )
+    service.incident_sequence = 1
+    service.save()

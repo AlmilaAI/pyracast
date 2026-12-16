@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from heapq import merge
 
 from django.db.models import Case, F, OuterRef, Q, QuerySet, When
 from django.utils import timezone
@@ -10,8 +11,6 @@ from pyracast.background.lease import claimable
 from pyracast.hosted_weather.models import (
     WeatherFeed,
     WeatherFeedStatus,
-    WeatherHistorySettings,
-    monthly_history_limit,
 )
 from pyracast.metering.jobs import due_background_epias_jobs
 from pyracast.metering.market_admission import reserve
@@ -30,8 +29,9 @@ from pyracast.update_clock import in_update_window
 from .background_admission import BackgroundKind, quiet
 from .models import RetrospectiveUnit, UnitStatus
 from .retrospective import due_units
+from .weather_feed_planning import delivery_items
 from .weather_feeds import active_feeds
-from .weather_history_spending import allowance_used, history_hold, hold_blocks
+from .weather_history_spending import BackgroundAllowance, background_allowance
 
 
 def _current_issue() -> Case:
@@ -69,20 +69,29 @@ def _ready_weather(now: datetime) -> QuerySet[WeatherFeed]:
     )
 
 
-def _weather_candidate(now: datetime) -> Candidate | None:
-    row = (
-        _ready_weather(now)
-        .order_by("next_work_tier", F("last_served_at").asc(nulls_first=True), "pk")
-        .first()
+def _affordable(allowance: BackgroundAllowance, feed: WeatherFeed, now: datetime) -> bool:
+    if not allowance.endpoints:
+        return False
+    # A feed's cached tier does not identify its next endpoint.
+    return allowance.unrestricted(feed) or bool(allowance.eligible(feed, delivery_items(feed, now)))
+
+
+def _weather_candidates(now: datetime) -> Iterator[Candidate]:
+    rows = _ready_weather(now).order_by(
+        "next_work_tier", F("last_served_at").asc(nulls_first=True), "pk"
     )
-    if row is None or row.next_work_tier is None or hold_blocks(history_hold(), now):
-        return None
-    settings = WeatherHistorySettings.objects.get(pk=1)
-    if allowance_used(now) >= monthly_history_limit(settings.calls_per_month):
-        return None
-    return Candidate(
-        BackgroundKind.WEATHER, row.pk, row.pk, row.next_work_tier, False, row.last_served_at
-    )
+    if not rows.exists() or not (allowance := background_allowance(now)).endpoints:
+        return
+    for row in rows.iterator(chunk_size=20):
+        if row.next_work_tier is not None and _affordable(allowance, row, now):
+            yield Candidate(
+                BackgroundKind.WEATHER,
+                row.pk,
+                row.pk,
+                row.next_work_tier,
+                False,
+                row.last_served_at,
+            )
 
 
 def _production_candidate(now: datetime) -> Candidate | None:
@@ -152,8 +161,10 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
     if selected:
         job_id, plant_id, served_at = selected
         yield Candidate(BackgroundKind.PRODUCTION_IMPORT, job_id, plant_id, -1, False, served_at)
-    preparation = (_weather_candidate(now), _production_candidate(now))
-    yield from sorted((job for job in preparation if job is not None), key=Candidate.rank)
+    production = _production_candidate(now)
+    yield from merge(
+        _weather_candidates(now), [production] if production else [], key=Candidate.rank
+    )
     if past_day := _past_day_candidate(now):
         yield past_day
 
@@ -177,8 +188,13 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
         BackgroundKind.PAST_DAY: due_units,
     }
     rows = due[candidate.kind](now).filter(pk=candidate.job_id)
-    row = rows.select_for_update(of=("self",)).first()
+    weather = candidate.kind == BackgroundKind.WEATHER
+    row = rows.select_for_update(of=("self",), skip_locked=weather).first()
     if row is None:
+        return False
+    if isinstance(row, WeatherFeed) and not _affordable(
+        background_allowance(now, locked=True), row, timezone.now()
+    ):
         return False
     if not quiet(timezone.now()):
         return False
@@ -191,7 +207,9 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
 
 
 def has_background_candidates() -> bool:
-    weather = _ready_weather(timezone.now())
+    now = timezone.now()
+    if next(_weather_candidates(now), None) is not None:
+        return True
     production = EpiasCollectionJob.objects.filter(
         background=True, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
     )
@@ -205,10 +223,9 @@ def has_background_candidates() -> bool:
     )
     units = RetrospectiveUnit.objects.exclude(status=UnitStatus.DONE)
     return (
-        weather.order_by()
+        imports.order_by()
         .values("pk")
         .union(
-            imports.order_by().values("pk"),
             production.order_by().values("pk"),
             units.order_by().values("pk"),
             all=True,

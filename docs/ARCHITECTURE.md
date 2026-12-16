@@ -63,7 +63,9 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 - No transaction stays open across a provider or mail call, so no row lock waits on the network.
 - Provider calls use the limits of `src/pyracast/outbound.py`, follow no redirect and make one attempt; a
   retry is a later job attempt.
-- Solcast and weather-history calls are booked in their allowance before sending, whatever the outcome.
+- Solcast and every weather exchange reserve capacity before sending. The HTTP adapter carries
+  the exchange shape and reported cost. [Weather accounting](flows/hosted-weather.md) owns the
+  durable receipts, shared operational reserve and evidence for resolving refusals.
 - A runtime secret key needs a prefix `deploy/host_contract.py` allows; the host silently drops other keys.
 - A new data source's names join the leak guard in `tests/test_customer_confidentiality.py`.
 

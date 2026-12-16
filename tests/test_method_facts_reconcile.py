@@ -101,6 +101,7 @@ from tests.support.domain import FakeAdapter, System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run, seed_hosted_runs
 from tests.support.method_issues import capacity_of
 from tests.support.production_files import import_file
+from tests.support.weather_accounts import seed_services
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1216,6 +1217,7 @@ def test_midnight_arrivals_keep_the_same_training_hours_and_first_past_day(
     for minute in (50, 70):
         if boundaries:
             call_command("flush", verbosity=0, interactive=False)
+            seed_services()
         now = APPROVAL
         _, _, _, _, plant = _make_site(
             first_day=PRODUCTION, capacity_start=date(2025, 1, 1), approved_at=now

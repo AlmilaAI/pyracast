@@ -1,15 +1,13 @@
 # Hosted weather
 
-Open-Meteo is the only weather source: `src/pyracast/openmeteo/` calls it and `src/pyracast/hosted_weather/`
-stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
+[Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- Outside debug mode a valid `PYRACAST_OPENMETEO_API_KEY` is required; a system check refuses to start
-  without it. Only debug without a key uses the free hosts, and paid readers never use runs stored that way.
-- Requests follow [ARCHITECTURE.md](../ARCHITECTURE.md#external-providers). The key travels only in the query
-  string and is scrubbed from client logs; an answer that echoes it is refused.
-- Open-Meteo bills one call per 10 variables and two weeks of hours
-  ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
+- Production requires `PYRACAST_OPENMETEO_API_KEY`. Only debug without a key uses free hosts.
+  Paid readers exclude free runs. Scrub keys from logs and reject echoes.
+- Each exchange reserves weight using [pricing](https://open-meteo.com/en/pricing) and account terms.
+  Paid operations (morning and satellite) retain a fifth. History and diagnostics share the rest.
+  Free usage has rolling minute, hour and day limits.
 
 ## Which weather is held
 - Validate the site and derive its zone at six decimal places. Round that location to hundredths for
@@ -34,13 +32,16 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   keeping any additional gaps. Fixed leads retain their partial hours in private history.
 
 ## Shared purchases
-- History and morning buyers lock the consumer, then shared limits or feedback, then the item and attempt.
-  Each item permits one active claim. A second morning buyer waits within its request budget.
-  History skips busy items. The HTTP request hook rechecks authority, need, time and claim before
-  sending. No database lock spans transport.
-- Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
-  Unarmed expiry refunds each debit once. Armed crashes retain the charge.
-  Expiry permits replacement. The monthly cap reserves a fifth for live work.
+- Lock consumer and point spend, service, then shared item and attempt. One claim per item.
+  Buyers joining it pay nothing. Recheck authority, time and need before sending, then release
+  all locks for transport. Unsent expiry refunds every debit once. Armed expiry remains charged
+  until a late answer resolves uncertainty. Higher reported weight increases the bill and blocks
+  similar background purchases pending verified pricing. Lower reports remain visible.
+- Account terms and opening balances set billing periods. Until verified, count the trailing
+  31 days plus today's usage and a prior exposure buffer (initially 100,000 of 5,000,000).
+  Clearing the buffer pauses discretionary spending. History also obeys a UTC monthly guard,
+  lifetime point entry and monthly point repair limits. Settings preserves lower limits.
+
 - Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
   or changing past availability. A late named reply competing with a newer acquisition must preserve
   all known values and grid provenance and add usable daylight hours. Other conflicts stay outside
@@ -57,12 +58,15 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
-- Twenty first misses trigger hourly trials until usable daylight inputs arrive. Access refusal
-  holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
-  service delays follow the item. Live forecasts keep their own budget. A hold allows completion
-  from stored data. Only a platform administrator can retry a displayed stop in Settings.
-- Drain workers and sweep expired claims before cutover. After refunding unsent requests,
-  cutover takes the larger of each point's load charges and unrefunded history attempts.
-  The month stays unchanged. Run `rehearse_weather_feeds --username USER` on the migrated copy.
-  Resolve any entry, repair or combined monthly shortfall before release. Recovery requires a
-  forward fix or restoring the prerelease backup.
+- Twenty first misses trigger hourly trials. Account refusals persist across mornings until
+  a platform administrator records matching dated evidence in Settings. Rate limits apply
+  across buyers. Service delays follow the item. Stored data remains usable.
+
+## Release and recovery
+- Drain workers and sweep claims. Run `rehearse_weather_feeds --username USER` on the migrated
+  copy. Resolve spending shortfalls and incidents before release. Restore the backup before
+  traffic or repair forward afterwards.
+- Rotate outside morning checks. Run `attest_weather_credential --username USER` with `--pause`,
+  then `--status` until drained. Deploy the changed credential to every worker. Use
+  `--attest --deployment-ref ID` once, then verify status everywhere. Use `--resume` only
+  to cancel with the original credential. Resolve authentication incidents separately.

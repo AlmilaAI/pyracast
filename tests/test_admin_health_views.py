@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRunRecheck
+from pyracast.hosted_weather.models import HostedRunRecheck, WeatherIncident, WeatherService
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.method_forecasts.models import MethodSlotJob
@@ -32,6 +32,7 @@ from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
 from tests.support.restore_hold import hold
+from tests.support.weather_accounts import deny_access, seed_calls
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -352,8 +353,8 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     overview = weather.client.get("/admin/")
     assert "Weather collection stopped" in overview.content.decode()
     assert (
-        "Open Settings to inspect the stopped point or access hold and choose Retry."
-        in overview.content.decode()
+        "Open Settings to review the stopped point, credential status or open "
+        "weather incident and record recovery evidence." in overview.content.decode()
     )
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()
@@ -365,14 +366,12 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     assert "Stopped: The weather service is not responding" in filtered.content.decode()
     assert 'value="retry_weather_feed"' in filtered.content.decode()
 
-    from pyracast.hosted_weather.settlement import refuse_history_access
-
-    refuse_history_access(history_rows("WeatherHistoryHold").get(), AS_OF)
+    deny_access(AS_OF)
     held = weather.client.get(issue, headers={"Accept-Language": "tr"})
     assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 2
     assert {plant.id for plant in held.context["weather_points"]} == {stopped.pk}
-    assert held.content.decode().count("Hava servisi erişimi reddetti") == 1
-    assert "Hava servisi erişimini yeniden dene" in held.content.decode()
+    assert held.content.decode().count("Hava verisi erişimi reddedildi") == 1
+    assert "Olay\u0131 kapat" in held.content.decode()
     assert weather.feeds(idle).get() not in held.context["weather_points"]
     assert "retry_weather_feed" not in held.content.decode()
     assert 'id="weather-history"' in weather.page(new, "tr")
@@ -397,9 +396,7 @@ def test_limit_count_and_filtered_points_include_suspended_locations(
     seed_held(complete, keys, fetched_at=AS_OF - HOUR)
     decide_review(weather.admin, inactive.region_id, ReviewDecision.SUSPEND, reason="Paused")
     weather.limits(2, 3)
-    history_rows("WeatherHistoryAllowance").update_or_create(
-        month=TODAY.replace(day=1), defaults={"calls": 3}
-    )
+    seed_calls(TODAY.replace(day=1), 3)
     weather.reconcile()
     key = "weather_history_load_limit"
     url = f"/admin/settings/?issue={key}#weather-history"
@@ -438,8 +435,7 @@ def test_preparation_without_a_load_does_not_require_a_weather_hold(
     weather: WeatherScenario,
 ) -> None:
     plant = weather.plant(mounting="fixed")
-    holds = history_rows("WeatherHistoryHold")
-    holds.all().delete()
+    holds = WeatherIncident.objects.filter(status="open")
 
     assert "Not needed" in weather.page(plant)
     assert not holds.exists()
@@ -672,10 +668,10 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
         assert count in panel
         assert 'value="retry_weather_feed"' not in panel
 
-    holds = history_rows("WeatherHistoryHold")
-    assert holds.update(until=AS_OF + timedelta(days=30, hours=1)) == 1
+    holds = WeatherService.objects.filter(mode="paid")
+    assert holds.update(rate_limited_until=AS_OF + timedelta(days=30, hours=1)) == 1
     assert "Next attempt: 9 Jan 2027, 11:00 UTC" in weather.page(plant)
-    assert holds.update(until=None) == 1
+    assert holds.update(rate_limited_until=None) == 1
 
     neighbor = weather.plant("Nearby plant", first=first)
     weather.connect(neighbor)

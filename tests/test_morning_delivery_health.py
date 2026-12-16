@@ -34,7 +34,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
-from tests.support.weather_loads import complete_horizon, seed_held
+from tests.support.weather_loads import complete_horizon, seed_held, verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -100,7 +100,7 @@ def production_cycles(start: datetime, end: datetime) -> Iterator[datetime]:
 def late_icon_gate(morning: Morning) -> Callable[[httpx.Request], httpx.Response]:
     def answer(request: httpx.Request) -> httpx.Response:
         if morning.now < ICON_GATE_PUBLISHED and is_gate(request, ICON):
-            return httpx.Response(400)
+            return verified_absence(request)
         return weather(request)
 
     return answer

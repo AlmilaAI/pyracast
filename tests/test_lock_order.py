@@ -25,6 +25,7 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.retention import reclaim_signup
 from pyracast.epias import EpiasClient
 from pyracast.erasure import erase_account
+from pyracast.hosted_weather.models import WeatherIncident
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
@@ -1101,10 +1102,12 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
         ),
         **dict.fromkeys(
             (
-                "hosted_weather_weatherhistoryhold",
+                "hosted_weather_weatherservice",
                 "hosted_weather_weatherhistorysettings",
-                "hosted_weather_weatherhistoryallowance",
-                "hosted_weather_weatherlivefeedback",
+                "hosted_weather_weatherperiod",
+                "hosted_weather_weatherusage",
+                "hosted_weather_weatherreceipt",
+                "hosted_weather_weatherincident",
             ),
             2,
         ),
@@ -1141,7 +1144,6 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
 ) -> None:
     from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.method_forecasts.weather_history_operations import (
-        retry_weather_access,
         retry_weather_feed,
     )
     from tests.support.weather_acquisitions import NAMED, purchase
@@ -1160,8 +1162,17 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
         weather.reconcile()
         load = WeatherFeed.objects.get()
         weather.slice(load.pk)
-        assert retry_weather_access(
-            Platform(weather.admin), expected_generation=1, now=weather.clock.now
+        from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
+
+        assert resolve_weather_incident(
+            Platform(weather.admin),
+            WeatherIncident.objects.get().pk,
+            expected_generation=1,
+            evidence_kind="provider_clarification",
+            evidence_at=weather.clock.now,
+            evidence_reference="ticket",
+            remedy_note="Restored",
+            now=weather.clock.now,
         )
         from tests.support.weather_loads import weather_feed
 
@@ -1179,7 +1190,7 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
         (1, 2, 3),
         (2, 3),
         (1, 2),
-        (3,),
+        (2,),
     }
 
 
@@ -1197,7 +1208,7 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
     with weather_lock_order() as transactions:
         morning.cycle(REFERENCE)
     assert morning.received
-    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3,)}
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (2, 3)}
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")

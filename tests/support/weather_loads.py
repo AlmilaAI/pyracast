@@ -422,7 +422,7 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
     broker = StubBroker()
     scenario = WeatherScenario(clock, admin, client, broker, register_actors(broker), monkeypatch)
     for model in apps.get_app_config("hosted_weather").get_models():
-        if model.__name__ in {"WeatherHistorySettings", "WeatherHistoryHold"}:
+        if model.__name__ == "WeatherHistorySettings":
             model._default_manager.get_or_create()
     monkeypatch.setattr(secrets, "randbelow", lambda _: 0)
     monkeypatch.setattr(

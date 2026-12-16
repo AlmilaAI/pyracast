@@ -2185,30 +2185,58 @@ erDiagram
         timestamp_with_time_zone lease_expires_at "nullable"
         integer attempts
     }
-    hosted_weather_weatherhistoryallowance {
-        bigint id PK
-        date month UK
-        integer calls
-    }
-    hosted_weather_weatherhistoryhold {
-        smallint key PK
-        timestamp_with_time_zone until "nullable"
-        boolean access_refused
-        timestamp_with_time_zone access_refused_at "nullable"
-        bigint refusal_generation
-    }
     hosted_weather_weatherhistorysettings {
         smallint key PK
         integer calls_per_month
         integer calls_per_point_entry
         integer calls_per_point_repair_month
+        varchar_20 monthly_guard_review
     }
-    hosted_weather_weatherlivefeedback {
+    hosted_weather_weatherincident {
         bigint id PK
-        varchar_4 mode
-        timestamp_with_time_zone slot_at
-        boolean access_refused
-        timestamp_with_time_zone blocked_until "nullable"
+        varchar_32 kind
+        varchar_32 scope
+        varchar_160 scope_key
+        integer credential_generation "nullable"
+        varchar_16 endpoint
+        varchar_16 exchange_kind
+        varchar_64 contract_sha256
+        numeric_5_2 point_latitude "nullable"
+        numeric_5_2 point_longitude "nullable"
+        varchar_48 model
+        numeric_16_4 observed_weight "nullable"
+        boolean site_scoped_origin
+        bigint generation
+        varchar_12 status
+        timestamp_with_time_zone opened_at
+        timestamp_with_time_zone last_observed_at
+        timestamp_with_time_zone resolved_at "nullable"
+        varchar_40 resolution_evidence_kind
+        varchar_200 resolution_reference
+        timestamp_with_time_zone resolution_evidence_at "nullable"
+        varchar_300 remedy_note
+        bigint trigger_receipt_id FK "nullable; references hosted_weather_weatherreceipt.id"
+        bigint service_id FK "references hosted_weather_weatherservice.id"
+    }
+    hosted_weather_weatherperiod {
+        bigint id PK
+        timestamp_with_time_zone starts_at
+        timestamp_with_time_zone ends_at
+        integer opening_calls
+        numeric_16_4 opening_weight
+        numeric_16_4 opening_lag_buffer
+        boolean opening_verified
+        timestamp_with_time_zone opening_evidence_at "nullable"
+        varchar_200 opening_reference
+        integer ops_calls
+        numeric_16_4 ops_weight
+        numeric_16_4 ops_reported_weight
+        integer non_ops_calls
+        numeric_16_4 non_ops_weight
+        numeric_16_4 non_ops_reported_weight
+        integer ambiguous_calls
+        numeric_16_4 ambiguous_weight
+        bigint service_id FK "references hosted_weather_weatherservice.id"
     }
     hosted_weather_weatherpointrepairallowance {
         bigint id PK
@@ -2250,11 +2278,105 @@ erDiagram
         bigint item_id FK "references hosted_weather_hostedrunrecheck.id"
         bigint stored_run_id FK "nullable; references hosted_weather_hostedrun.id"
     }
+    hosted_weather_weatherreceipt {
+        bigint id PK
+        uuid token UK
+        integer credential_generation
+        date utc_date
+        varchar_20 usage_class
+        varchar_24 purpose
+        varchar_16 endpoint
+        varchar_16 exchange_kind
+        boolean site_scoped
+        numeric_5_2 point_latitude "nullable"
+        numeric_5_2 point_longitude "nullable"
+        varchar_4 point_mode
+        varchar_12 charge_bucket
+        date debit_month "nullable"
+        numeric_16_4 estimated_weight
+        numeric_16_4 reported_weight "nullable"
+        numeric_16_4 billed_weight
+        varchar_20 reported_cost_status
+        varchar_20 status
+        boolean possible_transmission
+        varchar_64 outcome
+        smallint http_status "nullable"
+        boolean processing_released
+        boolean charge_refunded
+        boolean weight_reconciled
+        timestamp_with_time_zone reserved_at "nullable"
+        timestamp_with_time_zone expires_at "nullable"
+        timestamp_with_time_zone armed_at "nullable"
+        timestamp_with_time_zone processing_released_at "nullable"
+        timestamp_with_time_zone settled_at "nullable"
+        timestamp_with_time_zone refunded_at "nullable"
+        timestamp_with_time_zone weight_reconciled_at "nullable"
+        bigint attempt_id FK, UK "nullable; references hosted_weather_weatherpurchaseattempt.id"
+        bigint period_id FK "nullable; references hosted_weather_weatherperiod.id"
+        bigint service_id FK "references hosted_weather_weatherservice.id"
+        bigint terms_id FK "references hosted_weather_weatherterms.id"
+    }
+    hosted_weather_weatherservice {
+        bigint id PK
+        varchar_4 mode UK
+        integer credential_generation
+        varchar_64 credential_fingerprint
+        varchar_120 credential_deployment_ref
+        timestamp_with_time_zone credential_attested_at "nullable"
+        boolean admission_paused
+        timestamp_with_time_zone rate_limited_until "nullable"
+        numeric_16_4 unverified_opening_weight "nullable"
+        bigint incident_sequence
+        bigint revision
+        bigint active_terms_id FK "nullable; references hosted_weather_weatherterms.id"
+    }
+    hosted_weather_weatherterms {
+        bigint id PK
+        integer version
+        numeric_16_4 monthly_allowance "nullable"
+        numeric_5_4 operations_reserve_fraction
+        varchar_20 reset_kind
+        smallint reset_day "nullable"
+        smallint reset_hour_utc "nullable"
+        varchar_64 reset_timezone
+        smallint max_processing_slots
+        integer max_pending_queue
+        integer free_per_minute "nullable"
+        integer free_per_hour "nullable"
+        integer free_per_day "nullable"
+        jsonb weight_rules
+        boolean verified
+        varchar_200 evidence_reference
+        timestamp_with_time_zone effective_from
+        timestamp_with_time_zone recorded_at
+        bigint service_id FK "references hosted_weather_weatherservice.id"
+    }
+    hosted_weather_weatherusage {
+        bigint id PK
+        date utc_date
+        varchar_20 usage_class
+        integer calls
+        numeric_16_4 billed_weight
+        numeric_16_4 reported_weight
+        integer ambiguous_calls
+        numeric_16_4 ambiguous_weight
+        bigint service_id FK "references hosted_weather_weatherservice.id"
+    }
     hosted_weather_hostedrun ||--o| hosted_weather_hostedrunavailability : "run_id"
     hosted_weather_hostedrun ||--o| hosted_weather_hostedrunevidence : "run_id"
     hosted_weather_weatherpurchaseattempt ||--o| hosted_weather_weatheracquisitionconflict : "attempt_id"
+    hosted_weather_weatherreceipt |o--o{ hosted_weather_weatherincident : "trigger_receipt_id"
+    hosted_weather_weatherservice ||--o{ hosted_weather_weatherincident : "service_id"
+    hosted_weather_weatherservice ||--o{ hosted_weather_weatherperiod : "service_id"
     hosted_weather_hostedrunrecheck ||--o{ hosted_weather_weatherpurchaseattempt : "item_id"
     hosted_weather_hostedrun |o--o{ hosted_weather_weatherpurchaseattempt : "stored_run_id"
+    hosted_weather_weatherpurchaseattempt |o--o| hosted_weather_weatherreceipt : "attempt_id"
+    hosted_weather_weatherperiod |o--o{ hosted_weather_weatherreceipt : "period_id"
+    hosted_weather_weatherservice ||--o{ hosted_weather_weatherreceipt : "service_id"
+    hosted_weather_weatherterms ||--o{ hosted_weather_weatherreceipt : "terms_id"
+    hosted_weather_weatherterms |o--o{ hosted_weather_weatherservice : "active_terms_id"
+    hosted_weather_weatherservice ||--o{ hosted_weather_weatherterms : "service_id"
+    hosted_weather_weatherservice ||--o{ hosted_weather_weatherusage : "service_id"
 ```
 
 ### Constraints and indexes
@@ -2312,7 +2434,7 @@ erDiagram
 - `hostedrunrecheck_generation_chk`: `CHECK (("last_attempted_version" >= 1 AND "next_generation" >= 1))`
 - `hostedrunrecheck_key_uniq`: `UNIQUE ("latitude", "longitude", "mode", "model", "kind", "first_hour", "contract_sha256")`
 - `hostedrunrecheck_kind_chk`: `CHECK ("kind" IN ('single_run', 'fixed_24h', 'fixed_48h'))`
-- `hostedrunrecheck_last_validated_outcome_chk`: `CHECK ("last_validated_outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
+- `hostedrunrecheck_last_validated_outcome_chk`: `CHECK ("last_validated_outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'authentication_failed', 'quota_exceeded', 'unknown_denial', 'rate_limited', 'transient_failure'))`
 - `hostedrunrecheck_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
 - `hostedrunrecheck_model_chk`: `CHECK ("model" IN ('icon_global', 'ecmwf_ifs025', 'ecmwf_aifs025_single', 'gfs_global'))`
 - `hostedrunrecheck_point_chk`: `CHECK (("latitude" BETWEEN  -90 AND 90 AND "longitude" BETWEEN  -180 AND 180))`
@@ -2362,18 +2484,6 @@ erDiagram
 - column check (name generated by PostgreSQL): `CHECK ("no_data_count" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("stop_generation" >= 0)`
 
-#### `hosted_weather_weatherhistoryallowance`
-
-- `weatherhistoryallowance_month_chk`: `CHECK (EXTRACT(DAY FROM "month") = 1)`
-- column check (name generated by PostgreSQL): `CHECK ("calls" >= 0)`
-
-#### `hosted_weather_weatherhistoryhold`
-
-- `weatherhistoryhold_key_chk`: `CHECK ("key" = 1)`
-- `weatherhistoryhold_refusal_chk`: `CHECK (((NOT "access_refused" AND "access_refused_at" IS NULL) OR ("access_refused" AND "access_refused_at" IS NOT NULL AND "refusal_generation" >= 1)))`
-- column check (name generated by PostgreSQL): `CHECK ("key" >= 0)`
-- column check (name generated by PostgreSQL): `CHECK ("refusal_generation" >= 0)`
-
 #### `hosted_weather_weatherhistorysettings`
 
 - `weatherhistorysettings_entry_calls_chk`: `CHECK (("calls_per_point_entry" >= 1 AND "calls_per_point_entry" <= ("calls_per_month")))`
@@ -2385,10 +2495,26 @@ erDiagram
 - column check (name generated by PostgreSQL): `CHECK ("calls_per_point_repair_month" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("key" >= 0)`
 
-#### `hosted_weather_weatherlivefeedback`
+#### `hosted_weather_weatherincident`
 
-- `weatherlivefeedback_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
-- `weatherlivefeedback_mode_slot_uniq`: `UNIQUE ("mode", "slot_at")`
+- `weatherincident_kind_chk`: `CHECK ("kind" IN ('quota_exceeded', 'authentication_failed', 'unknown_denial', 'pricing_underestimated', 'endpoint_refused', 'contract_refused', 'point_model_refused'))`
+- `weatherincident_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_weatherincident()`
+- `weatherincident_one_open_uniq`: `UNIQUE INDEX ("service_id", "kind", "scope_key") WHERE "status" = 'open'`
+- `weatherincident_resolution_chk`: `CHECK ((("resolved_at" IS NULL AND "status" = 'open') OR ("resolution_evidence_at" IS NOT NULL AND "resolved_at" IS NOT NULL AND "status" = 'resolved' AND NOT ("resolution_reference" = ''))))`
+- `weatherincident_service_gen_uniq`: `UNIQUE ("service_id", "generation")`
+- `weatherincident_site_scoped_chk`: `CHECK (((NOT "site_scoped_origin" AND NOT ("endpoint" = 'satellite')) OR ("contract_sha256" = '' AND "model" = '' AND "point_latitude" IS NULL AND "point_longitude" IS NULL AND "trigger_receipt_id" IS NULL AND MOD(EXTRACT(EPOCH FROM "opened_at"), 86400) = 0 AND MOD(EXTRACT(EPOCH FROM "last_observed_at"), 86400) = 0)))`
+- column check (name generated by PostgreSQL): `CHECK ("credential_generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("generation" >= 0)`
+
+#### `hosted_weather_weatherperiod`
+
+- `weatherperiod_dates_chk`: `CHECK ("ends_at" > ("starts_at"))`
+- `weatherperiod_span_excl`: `EXCLUDE USING GIST ("service_id" WITH =, (tstzrange("starts_at", "ends_at")) WITH &&)`
+- `weatherperiod_weights_chk`: `CHECK (("ambiguous_weight" >= 0 AND "non_ops_reported_weight" >= 0 AND "non_ops_weight" >= 0 AND "opening_lag_buffer" >= 0 AND "opening_weight" >= 0 AND "ops_reported_weight" >= 0 AND "ops_weight" >= 0))`
+- column check (name generated by PostgreSQL): `CHECK ("ambiguous_calls" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("non_ops_calls" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("opening_calls" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("ops_calls" >= 0)`
 
 #### `hosted_weather_weatherpointrepairallowance`
 
@@ -2414,7 +2540,7 @@ erDiagram
 - `weatherpurchaseattempt_item_gen_uniq`: `UNIQUE ("item_id", "generation")`
 - `weatherpurchaseattempt_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_weather_acquisition()`
 - `weatherpurchaseattempt_one_active_uniq`: `UNIQUE INDEX ("item_id") WHERE "status" IN ('reserved', 'armed')`
-- `weatherpurchaseattempt_outcome_chk`: `CHECK ("outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
+- `weatherpurchaseattempt_outcome_chk`: `CHECK ("outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'authentication_failed', 'quota_exceeded', 'unknown_denial', 'rate_limited', 'transient_failure'))`
 - `weatherpurchaseattempt_purpose_chk`: `CHECK ("purpose" IN ('initial', 'repair', 'recheck', 'fallback'))`
 - `weatherpurchaseattempt_quality_decision_chk`: `CHECK ("quality_decision" IN ('', 'admitted', 'reused_equal', 'strict_coverage_gain', 'withheld_conflict', 'fixed_conflict_retained', 'slot_blocked'))`
 - `weatherpurchaseattempt_refund_chk`: `CHECK ((("charge_refunded_at" IS NOT NULL AND "debit_month" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) OR (NOT ("debit_month" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) AND "charge_refunded_at" IS NULL)))`
@@ -2425,6 +2551,53 @@ erDiagram
 - `weatherpurchaseattempt_status_chk`: `CHECK ("status" IN ('reserved', 'armed', 'expired_in_flight', 'settled', 'cancelled_unsent', 'abandoned_unsent'))`
 - column check (name generated by PostgreSQL): `CHECK ("generation" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("target_version" >= 0)`
+
+#### `hosted_weather_weatherreceipt`
+
+- `weatherreceipt_charge_bucket_chk`: `CHECK ("charge_bucket" IN ('', 'entry', 'forward', 'repair'))`
+- `weatherreceipt_due_idx`: `INDEX ("expires_at", "id") WHERE "status" IN ('reserved', 'armed')`
+- `weatherreceipt_free_idx`: `INDEX ("service_id", "armed_at") WHERE "billed_weight" > 0`
+- `weatherreceipt_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_weatherreceipt()`
+- `weatherreceipt_processing_chk`: `CHECK ((("expires_at" IS NOT NULL AND NOT "processing_released" AND "reserved_at" IS NOT NULL AND "status" IN ('reserved', 'armed') AND (("armed_at" IS NULL AND NOT "possible_transmission" AND "status" = 'reserved') OR ("armed_at" IS NOT NULL AND "possible_transmission" AND "status" = 'armed'))) OR (NOT ("status" IN ('reserved', 'armed')) AND "processing_released")))`
+- `weatherreceipt_refund_chk`: `CHECK ((("billed_weight" = 0 AND "charge_refunded" AND NOT "possible_transmission" AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) OR (NOT ("status" IN ('cancelled_unsent', 'abandoned_unsent')) AND "billed_weight" >= ("estimated_weight") AND NOT "charge_refunded")))`
+- `weatherreceipt_site_scoped_chk`: `CHECK (((NOT "site_scoped" AND NOT ("usage_class" = 'satellite') AND NOT ("endpoint" = 'satellite')) OR ("attempt_id" IS NULL AND "charge_bucket" = '' AND "debit_month" IS NULL AND "endpoint" = 'satellite' AND "exchange_kind" = 'satellite' AND "point_latitude" IS NULL AND "point_longitude" IS NULL AND "point_mode" = '' AND "purpose" = 'outage_scan' AND "site_scoped" AND "usage_class" = 'satellite' AND ("status" IN ('reserved', 'armed') OR ("armed_at" IS NULL AND "expires_at" IS NULL AND "processing_released_at" IS NULL AND "refunded_at" IS NULL AND "reserved_at" IS NULL AND "settled_at" IS NULL AND "weight_reconciled_at" IS NULL)))))`
+- `weatherreceipt_status_chk`: `CHECK ("status" IN ('reserved', 'armed', 'expired_in_flight', 'settled', 'cancelled_unsent', 'abandoned_unsent'))`
+- `weatherreceipt_usage_class_chk`: `CHECK ("usage_class" IN ('history_entry', 'history_repair', 'history_forward', 'morning', 'satellite', 'diagnostic'))`
+- `weatherreceipt_weights_chk`: `CHECK (("billed_weight" >= 0 AND "estimated_weight" >= 0 AND "reported_weight" >= 0))`
+- column check (name generated by PostgreSQL): `CHECK ("credential_generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("http_status" >= 0)`
+
+#### `hosted_weather_weatherservice`
+
+- `weatherservice_mode_chk`: `CHECK (("credential_generation" >= 1 AND "mode" IN ('paid', 'free')))`
+- `weatherservice_weights_chk`: `CHECK ("unverified_opening_weight" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("credential_generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("incident_sequence" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `hosted_weather_weatherterms`
+
+- `weatherterms_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_weatherterms()`
+- `weatherterms_limits_chk`: `CHECK (("max_pending_queue" >= 1 AND "max_processing_slots" >= 1 AND "operations_reserve_fraction" = 0.2 AND "reset_day" BETWEEN 1 AND 31 AND "reset_hour_utc" <= 23))`
+- `weatherterms_reset_kind_chk`: `CHECK ("reset_kind" IN ('unverified', 'subscription_day', 'utc_month', 'rolling_free'))`
+- `weatherterms_version_uniq`: `UNIQUE ("service_id", "version")`
+- `weatherterms_weights_chk`: `CHECK ("monthly_allowance" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("free_per_day" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("free_per_hour" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("free_per_minute" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("max_pending_queue" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("max_processing_slots" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("reset_day" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("reset_hour_utc" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("version" >= 0)`
+
+#### `hosted_weather_weatherusage`
+
+- `weatherusage_day_class_uniq`: `UNIQUE ("service_id", "utc_date", "usage_class")`
+- `weatherusage_usage_class_chk`: `CHECK ("usage_class" IN ('history_entry', 'history_repair', 'history_forward', 'morning', 'satellite', 'diagnostic'))`
+- `weatherusage_weights_chk`: `CHECK (("ambiguous_weight" >= 0 AND "billed_weight" >= 0 AND "reported_weight" >= 0))`
+- column check (name generated by PostgreSQL): `CHECK ("ambiguous_calls" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("calls" >= 0)`
 
 ## method_forecasts (`pyracast.method_forecasts`)
 

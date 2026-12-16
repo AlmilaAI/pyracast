@@ -1,0 +1,97 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+import httpx
+from django.db import transaction
+
+from pyracast.hosted_weather.accounting import (
+    arm_receipt,
+    lock_receipt,
+    refund_unsent,
+    reserve_receipt,
+    settle_receipt,
+)
+from pyracast.hosted_weather.capacity import admission, lock_service, reservation_current
+from pyracast.hosted_weather.models import AttemptStatus, Usage
+from pyracast.openmeteo.access import Access
+from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
+from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries, fetch_satellite
+
+from .retrospective_throttle import live_priority
+
+
+@dataclass(frozen=True)
+class DatabaseExchangeMeter:
+    access: Access
+    usage: Usage
+    clock: Callable[[], datetime]
+
+    @transaction.atomic(durable=True)
+    def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
+        service = lock_service(self.access.mode, self.access)
+        now = self.clock()
+        if self.usage == Usage.DIAGNOSTIC and live_priority(now):
+            raise OpenMeteoError("live_priority", retryable=True)
+        decision = admission(service, self.access, spec, self.usage, now)
+        if isinstance(decision, str):
+            raise OpenMeteoError(decision, retryable=True)
+        receipt = reserve_receipt(service, decision, spec, self.usage, now)
+        return PendingExchange(self, spec, receipt.token)
+
+
+@dataclass(frozen=True)
+class PendingExchange:
+    meter: DatabaseExchangeMeter
+    spec: ExchangeSpec
+    token: UUID
+
+    def before_send(self) -> None:
+        with transaction.atomic(durable=True):
+            receipt = lock_receipt(self.token)
+            now = self.meter.clock()
+            if receipt.status != AttemptStatus.RESERVED:
+                raise OpenMeteoError("reservation_expired", retryable=True)
+            result = admission(
+                receipt.service, self.meter.access, self.spec, receipt.usage_class, now, own=receipt
+            )
+            if receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now):
+                result = "live_priority"
+            final = self.meter.clock()
+            if (
+                not receipt.expires_at
+                or final >= receipt.expires_at
+                or not reservation_current(receipt, final)
+            ):
+                result = "reservation_expired"
+            if not isinstance(result, str):
+                arm_receipt(receipt, final)
+                return
+            refund_unsent(receipt, final, AttemptStatus.CANCELLED_UNSENT)
+        raise OpenMeteoError(result, retryable=True)
+
+    @transaction.atomic(durable=True)
+    def finish(self, outcome: ExchangeOutcome, received_at: datetime) -> None:
+        receipt = lock_receipt(self.token)
+        settle_receipt(receipt, outcome, max(received_at, self.meter.clock()))
+
+
+def fetch_outage_satellite(
+    request: SatelliteRequest,
+    access: Access,
+    *,
+    now: Callable[[], datetime],
+    transport: httpx.BaseTransport | None = None,
+) -> SatelliteSeries:
+    return fetch_satellite(
+        request,
+        access,
+        now=now,
+        transport=transport,
+        meter=DatabaseExchangeMeter(access, Usage.SATELLITE, now),
+    )
+
+
+def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:
+    return DatabaseExchangeMeter(access, Usage.DIAGNOSTIC, clock)

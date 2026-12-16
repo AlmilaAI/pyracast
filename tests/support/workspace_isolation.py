@@ -51,10 +51,15 @@ from pyracast.hosted_weather.models import (
     HostedRunRecheck,
     WeatherAcquisitionConflict,
     WeatherFeed,
-    WeatherLiveFeedback,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
@@ -2082,10 +2087,9 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
 
 
 def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+    from pyracast.hosted_weather.models import WeatherHistorySettings
 
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.get_or_create(pk=1)
     first = min(first, CONNECTION_TIME.date() - timedelta(days=367))
     rows = []
     for key in sorted(
@@ -2533,7 +2537,12 @@ def observation_digests() -> dict[tuple[str, str], str]:
             HostedRunAvailability,
             WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
-            WeatherLiveFeedback,
+            WeatherReceipt,
+            WeatherUsage,
+            WeatherService,
+            WeatherTerms,
+            WeatherIncident,
+            WeatherPeriod,
             WeatherFeed,
             WeatherPointSpend,
             WeatherPointRepairAllowance,

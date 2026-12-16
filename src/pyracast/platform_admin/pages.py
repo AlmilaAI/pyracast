@@ -13,7 +13,6 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from pyracast.accounts.authorization import Platform
 from pyracast.method_forecasts.weather_history_operations import (
-    retry_weather_access,
     retry_weather_feed,
     set_weather_history_limits,
 )
@@ -21,10 +20,10 @@ from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
     attention_context,
     history_budget,
+    weather_counts,
 )
 from pyracast.notifications.operations import set_recipient_limit
 from pyracast.platform_admin.forms import (
-    WeatherAccessRetryForm,
     WeatherFeedRetryForm,
     WeatherHistorySettingsForm,
     add_refusal,
@@ -42,6 +41,8 @@ from pyracast.platform_admin.weather_history import (
     stopped_reason,
     weather_history_notices,
 )
+
+from .weather_account import ACTIONS, panel, save_account
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -144,17 +145,13 @@ def _save_weather_limits(
     return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
 
 
-def _retry_weather(request: HttpRequest, *, point: bool) -> HttpResponse:
-    form = WeatherFeedRetryForm(request.POST) if point else WeatherAccessRetryForm(request.POST)
+def _retry_weather(request: HttpRequest) -> HttpResponse:
+    form = WeatherFeedRetryForm(request.POST)
     if not form.is_valid():
         return HttpResponseBadRequest()
     access = Platform(cast(User, request.user))
-    if point:
-        changed = retry_weather_feed(access, now=timezone.now(), **form.cleaned_data)
-        notice = _("Weather collection for this point will try again.")
-    else:
-        changed = retry_weather_access(access, now=timezone.now(), **form.cleaned_data)
-        notice = _("The weather service can be tried again.")
+    changed = retry_weather_feed(access, now=timezone.now(), **form.cleaned_data)
+    notice = _("Weather collection for this point will try again.")
     if changed:
         messages.success(request, notice, extra_tags=HISTORY_ANCHOR)
     else:
@@ -165,8 +162,10 @@ def _retry_weather(request: HttpRequest, *, point: bool) -> HttpResponse:
 @require_http_methods(["GET", "POST"])
 def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     data = form_data(request)
-    if data is not None and data.get("action") in {"retry_weather_access", "retry_weather_feed"}:
-        return _retry_weather(request, point=data.get("action") == "retry_weather_feed")
+    if data is not None and (action := data.get("action", "")) in ACTIONS:
+        return save_account(request, action)
+    if data is not None and data.get("action") == "retry_weather_feed":
+        return _retry_weather(request)
     saves_weather = data is not None and data.get("action") == "save_weather_history"
     form = WeatherHistorySettingsForm(data) if saves_weather else None
     if form is not None and (saved := _save_weather_limits(request, form)) is not None:
@@ -184,13 +183,16 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     issue = request.GET.get("issue", "")
     attention = attention_context(now, issue)
     context.update(attention)
+    context["account"] = panel(now)
     points = list(context["weather_points"])
     for feed in points:
         if feed.stop_reason:
             feed.reason_label = stopped_reason(feed.stop_reason)
     if issue in attention_conditions(now):
-        count = len(points) + int(
-            bool(context["weather_hold"]) and issue == "weather_history_stopped"
+        count = len(points) + (
+            weather_counts({})["weather_history_stopped"]
+            if issue == "weather_history_stopped"
+            else 0
         )
         context["health_filter"] = presented(issue, count)
     if form is None:

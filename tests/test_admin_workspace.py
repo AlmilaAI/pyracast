@@ -53,6 +53,7 @@ from tests.support.delivery_health import recent_forecast
 from tests.support.domain import declared_start, make_system, plant_today
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
+from tests.support.weather_accounts import seed_calls
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -331,12 +332,12 @@ def weather_settings(monkeypatch: pytest.MonkeyPatch) -> None:
             "calls_per_month": WEATHER_DEFAULTS[1],
         },
     )
-    models["weatherhistoryallowance"]._default_manager.create(month=date(2026, 12, 1), calls=9_600)
+    seed_calls(month=date(2026, 12, 1), calls=9_600)
 
 
 def december_calls() -> int:
-    model = apps.get_model("hosted_weather", "WeatherHistoryAllowance")
-    return model.objects.values_list("calls", flat=True).get(month=date(2026, 12, 1))
+    model = apps.get_model("hosted_weather", "WeatherUsage")
+    return model.objects.values_list("calls", flat=True).get(utc_date=date(2026, 12, 1))
 
 
 def test_weather_limits_have_their_own_form_and_stale_guard(weather_settings: None) -> None:

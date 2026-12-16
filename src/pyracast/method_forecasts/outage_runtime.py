@@ -70,7 +70,6 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import (
     SATELLITE_SOURCE,
     SatelliteSeries,
-    fetch_satellite,
 )
 from pyracast.plants.capacity import (
     Row,
@@ -101,6 +100,8 @@ from pyracast.plants.outage_signals import (
 )
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import update_windows
+
+from .weather_requests import fetch_outage_satellite as fetch_satellite
 
 logger = logging.getLogger(__name__)
 DAY = timedelta(days=1)
@@ -733,7 +734,6 @@ def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSer
             logger,
             "outage_satellite_source_unavailable",
             error,
-            plant=claim.configuration.plant_id,
             code=error.code,
         )
         if error.retryable:

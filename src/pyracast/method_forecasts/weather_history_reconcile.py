@@ -149,7 +149,7 @@ def _close(pk: int, now: datetime) -> int | None:
     if previous := pending_attempt(feed):
         if previous.status in ACTIVE_CLAIMS:
             return previous.pk if previous.claim_expires_at <= now else None
-        reconcile_pending_feed_attempt(feed, previous, nowait=True)
+        reconcile_pending_feed_attempt(feed, previous)
     if feed.status == WeatherFeedStatus.COLLECTING:
         release(feed)
         feed.status = WeatherFeedStatus.ACTIVE

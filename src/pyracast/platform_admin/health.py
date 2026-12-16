@@ -122,7 +122,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "weather_history_stopped": Presentation(
         gettext_lazy("Weather collection stopped"),
-        gettext_lazy("Open Settings to inspect the stopped point or access hold and choose Retry."),
+        gettext_lazy(
+            "Open Settings to review the stopped point, credential status or open "
+            "weather incident and record recovery evidence."
+        ),
         gettext_lazy("Review weather collection"),
         "action",
     ),
