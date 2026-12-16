@@ -4,7 +4,9 @@ import json
 import math
 import re
 from base64 import b64decode
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from io import BytesIO
@@ -19,8 +21,9 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, models
+from django.db import connection, connections, models
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
@@ -32,6 +35,7 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import RESEND
 from pyracast.accounts.models import (
+    PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
     OutboundMailKind,
@@ -46,6 +50,7 @@ from pyracast.accounts.models import (
 from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
+from pyracast.connections.models import SiteBinding
 from pyracast.epias import AUTH_URL, TIMEZONE
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.contracts import contract_sha256
@@ -2374,6 +2379,40 @@ def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketRepl
     }
 
 
+@contextmanager
+def copied_history(market: Market) -> Iterator[None]:
+    # Both mornings need real commits and fresh worker connections. A savepoint cannot
+    # isolate them. PostgreSQL requires an idle source database while copying it.
+    source = connection.settings_dict["NAME"]
+    assert source.startswith("test_")
+    name = f"{source.removeprefix('test_')[:24]}_history_{uuid4().hex[:16]}"
+    target = sql.Identifier(name)
+    connections.close_all()
+    with connection._nodb_cursor() as cursor:
+        cursor.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(target, sql.Identifier(source))
+        )
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                for database in connections.all():
+                    if database.settings_dict["NAME"] == source:
+                        patch.setitem(database.settings_dict, "NAME", name)
+                patch.setattr(market.clock, "now", market.clock.now)
+                patch.setattr(market.clock, "seconds", market.clock.seconds)
+                patch.setattr(market, "calls", market.calls.copy())
+                patch.setattr(market, "sign_ins", market.sign_ins.copy())
+                patch.setattr(mail, "outbox", mail.outbox.copy())
+                patch.setattr(
+                    weather_history_reconcile,
+                    "_planner",
+                    deepcopy(weather_history_reconcile._planner),
+                )
+                yield
+        finally:
+            connections.close_all()
+            cursor.execute(sql.SQL("DROP DATABASE {}").format(target))
+
+
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
@@ -2706,11 +2745,22 @@ def _references(model: Table) -> dict[str, Table]:
 _SUBJECTS: dict[str, Table] = {
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED: WorkspaceAdminChange,
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: WorkspaceAdminChange,
-    OutboundMailKind.PLANT_APPROVED: AuditEvent,
-    OutboundMailKind.PLANT_REJECTED: AuditEvent,
-    OutboundMailKind.PLANT_SUSPENDED: AuditEvent,
-    OutboundMailKind.PURGE_WARNING: Region,
 }
+
+
+def _workspace_mail(a: Applicant, row: Record, selected: dict[Table, set[int]]) -> bool:
+    kind = row["kind"]
+    if kind in PLANT_NOTICE_MAIL:
+        return (
+            row["tenant_id"] == a.tenant.pk
+            or row["audit_event_id"] in selected.get(AuditEvent, ())
+            or row["plant_id"] in selected.get(Plant, ())
+        )
+    if subject := _SUBJECTS.get(kind):
+        return int(row["context"]["subject_id"]) in selected.get(subject, ())
+    if kind == OutboundMailKind.WORKSPACE_INVITATION:
+        return row["invitation_id"] in selected.get(WorkspaceInvitation, ())
+    return False
 
 
 def _workspace_rows(a: Applicant) -> Rows:
@@ -2744,16 +2794,18 @@ def _workspace_rows(a: Applicant) -> Rows:
                 key = record[_primary_key(model)]
                 if key in selected.get(model, ()):
                     continue
-                subject = _SUBJECTS.get(record["kind"]) if model is OutboundMail else None
-                if (
-                    subject and int(record["context"]["subject_id"]) in selected.get(subject, ())
-                ) or any(
-                    record[column] in selected.get(target, ())
-                    for column, target in references.items()
-                ):
+                if model is OutboundMail:
+                    owned = _workspace_mail(a, record, selected)
+                else:
+                    owned = any(
+                        record[column] in selected.get(target, ())
+                        for column, target in references.items()
+                    )
+                if owned:
                     selected.setdefault(model, set()).add(key)
                     pending = True
-    selected[User] = {a.member.pk}
+    # Members are endpoints. Following a person back to memberships crosses workspaces.
+    selected[User] = {row["user_id"] for row in rows[Membership] if row["tenant_id"] == a.tenant.pk}
     return {
         model: [row for row in rows[model] if row[_primary_key(model)] in keys]
         for model, keys in selected.items()
@@ -2886,10 +2938,23 @@ class Comparison:
             ):
                 if details.get(key) is not None:
                     details[key] = self.rank(target, details[key])
-        if model is OutboundMail and "subject_id" in row["context"]:
-            row["context"]["subject_id"] = str(
-                self.rank(_SUBJECTS[row["kind"]], int(row["context"]["subject_id"]))
-            )
+        if model is AuditEvent:
+            details = row["details"]
+            for key, target in (
+                ("interrupted_proposal_id", PlantCodeProposal),
+                ("acceptance_source_id", PlantCodeProposal),
+                ("binding_id", SiteBinding),
+                ("request_id", RegionLocationChangeRequest),
+            ):
+                if details.get(key) is not None:
+                    details[key] = self.rank(target, details[key])
+        if model is OutboundMail:
+            if row["tenant_id"] is not None:
+                row["tenant_id"] = self.rank(Tenant, row["tenant_id"])
+            if subject := _SUBJECTS.get(row["kind"]):
+                row["context"]["subject_id"] = str(
+                    self.rank(subject, int(row["context"]["subject_id"]))
+                )
 
     def snapshot(self) -> dict[str, list[Record]]:
         result = {}

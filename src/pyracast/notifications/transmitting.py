@@ -19,6 +19,7 @@ from pyracast.notifications.models import NotificationDelivery, NotificationDeli
 # the transaction that commits a transmit marker and held until the outcome is committed.
 # PostgreSQL drops it with the session, so a dead sender never counts.
 MAIL_SENDER_LOCK_SPACE = 0x50594D53
+DELIVERY_SENDER_LOCK_SPACE = 0x50594E44
 _SENDERS_AT_WORK = """
 SELECT count(DISTINCT pid), min(objid::bigint)
 FROM pg_locks
@@ -38,7 +39,8 @@ class TransmittingMail:
 
 
 class SenderLock:
-    def __init__(self) -> None:
+    def __init__(self, delivery_id: int | None = None) -> None:
+        self._delivery_id = delivery_id
         self._key: tuple[int, int] | None = None
         self._session: object = None
 
@@ -53,8 +55,17 @@ class SenderLock:
             )
         key = (MAIL_SENDER_LOCK_SPACE, int(monotonic()))
         with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_lock_shared(%s, %s)", key)
-        self._key, self._session = key, connection.connection
+            # Session locks survive rollback even if interrupted before execute returns.
+            self._key, self._session = key, connection.connection
+            if self._delivery_id is None:
+                cursor.execute("SELECT pg_advisory_lock_shared(%s, %s)", key)
+            else:
+                # The second key is int4. A collision only defers an unrelated purge.
+                cursor.execute(
+                    "SELECT pg_advisory_lock_shared(%s, %s), "
+                    "pg_advisory_lock_shared(%s, hashtext(%s))",
+                    (*key, DELIVERY_SENDER_LOCK_SPACE, str(self._delivery_id)),
+                )
 
     def release(self) -> None:
         """Never raises an `Exception` over the sender's outcome: a lock it cannot release goes
@@ -64,7 +75,9 @@ class SenderLock:
             return
         try:
             released = (
-                connection.connection is self._session and connection.is_usable() and _unlocked(key)
+                connection.connection is self._session
+                and connection.is_usable()
+                and _unlocked(key, self._delivery_id)
             )
         except BaseException:
             connection.close()
@@ -73,11 +86,18 @@ class SenderLock:
             connection.close()
 
 
-def _unlocked(key: tuple[int, int]) -> bool:
+def _unlocked(key: tuple[int, int], delivery_id: int | None) -> bool:
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
-            refusal = "" if cursor.fetchone() == (True,) else "not_held"
+            if delivery_id is None:
+                cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
+            else:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock_shared(%s, hashtext(%s)), "
+                    "pg_advisory_unlock_shared(%s, %s)",
+                    (DELIVERY_SENDER_LOCK_SPACE, str(delivery_id), *key),
+                )
+            refusal = "" if all(cursor.fetchone()) else "not_held"
     except Exception as error:
         refusal = type(error).__name__
     if refusal:
@@ -85,11 +105,20 @@ def _unlocked(key: tuple[int, int]) -> bool:
     return not refusal
 
 
+def try_lock_delivery_sender(delivery_id: int) -> bool:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))",
+            [DELIVERY_SENDER_LOCK_SPACE, str(delivery_id)],
+        )
+        return cursor.fetchone()[0] is True
+
+
 @contextmanager
-def sender_at_work() -> Iterator[SenderLock]:
+def sender_at_work(delivery_id: int | None = None) -> Iterator[SenderLock]:
     """Wraps a sender's transmission and its outcome write; once its `take` has run, the sender
     counts as at work until the block ends."""
-    lock = SenderLock()
+    lock = SenderLock(delivery_id)
     try:
         yield lock
     finally:

@@ -170,6 +170,7 @@ def require_acceptable_new_code(
     value: str,
     *,
     own_connection_code: str = "",
+    admitted_code: str = "",
     confirmed_as_registered: bool = False,
     allow_confirmation: bool = False,
     field: str = "code",
@@ -182,7 +183,7 @@ def require_acceptable_new_code(
             return code, False
         case refused:
             if refused.reason == EicRefusal.MISTYPED:
-                if own_connection_code and normalized == own_connection_code:
+                if normalized in (own_connection_code, admitted_code):
                     return normalized, False
                 if confirmed_as_registered and allow_confirmation:
                     return normalized, True
@@ -302,25 +303,7 @@ def propose_code(
             return _state_for(access, plant)
         if open_proposal is not None:
             _retire_proposal(open_proposal, ProposalResolution.REPLACED, now)
-        created = PlantCodeProposal.objects.create(
-            plant=plant,
-            eic=canonical,
-            proposed_by=by.person,
-            proposed_at=now,
-            origin=by.role,
-            available_at=now,
-        )
-        record_plant_event(
-            plant_id=plant.pk,
-            actor=by.person,
-            action=PlantEventAction.PLANT_CODE_PROPOSED,
-            details={
-                "proposal_id": created.pk,
-                "code": canonical,
-                "origin": by.role.value,
-                "eic_confirmed_as_registered": used_confirmation,
-            },
-        )
+        _record_proposal(plant, canonical, by, now, confirmed_as_registered=used_confirmation)
         record_support_change(access)
         return _state_for(access, plant)
 
@@ -331,18 +314,33 @@ def propose_restored_code(
     *,
     by: ActedBy,
     restored_from: PlantCodeProposal | None,
+    admitted_code: str = "",
 ) -> PlantCodeProposal:
     lock_metering_codes(plant, code)
     connection = locked_connection(plant)
     own_code = connection.eic if connection is not None else ""
-    canonical, _ = require_acceptable_new_code(code, own_connection_code=own_code, field="code")
+    canonical, _ = require_acceptable_new_code(
+        code, own_connection_code=own_code, admitted_code=admitted_code
+    )
     open_proposal = locked_open_proposal(plant)
     now = timezone.now()
     if open_proposal is not None:
         _retire_proposal(open_proposal, ProposalResolution.REPLACED, now)
+    return _record_proposal(plant, canonical, by, now, restored_from=restored_from)
+
+
+def _record_proposal(
+    plant: Plant,
+    code: str,
+    by: ActedBy,
+    now: datetime,
+    *,
+    restored_from: PlantCodeProposal | None = None,
+    confirmed_as_registered: bool = False,
+) -> PlantCodeProposal:
     created = PlantCodeProposal.objects.create(
         plant=plant,
-        eic=canonical,
+        eic=code,
         proposed_by=by.person,
         proposed_at=now,
         origin=by.role,
@@ -355,9 +353,9 @@ def propose_restored_code(
         action=PlantEventAction.PLANT_CODE_PROPOSED,
         details={
             "proposal_id": created.pk,
-            "code": canonical,
+            "code": code,
             "origin": by.role.value,
-            "eic_confirmed_as_registered": False,
+            "eic_confirmed_as_registered": confirmed_as_registered,
         },
     )
     return created

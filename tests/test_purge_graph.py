@@ -154,6 +154,8 @@ FOREIGN_KEYS = {
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("hosted_weather.WeatherHistoryLoad", "plant"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
+    ("notifications.OutboundMail", "plant"): CLEARED,
+    ("notifications.OutboundMail", "audit_event"): CLEARED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,
     ("notifications.NotificationDelivery", "today_issue"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,
@@ -718,10 +720,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         user=system.member, email=system.member.email, primary=True, verified=True
     )
     event = AuditEvent.objects.filter(region=system.region).latest("pk")
-    enqueue_review_mail(system.tenant.pk, event.pk, "approved", NOW)
-    assert OutboundMail.objects.get(recipient=system.member.email).context == {
-        "subject_id": str(event.pk)
-    }
+    enqueue_review_mail(system.tenant.pk, event.pk, "approved", NOW, plant_id=plant.pk)
+    notice = OutboundMail.objects.get(recipient=system.member.email)
+    assert (notice.context, notice.audit_event_id, notice.plant_id) == ({}, event.pk, plant.pk)
     group(system, [markers[3]])
     (delivery_id,) = enqueue_due(SLOT)
     NotificationDelivery.objects.filter(pk=delivery_id).update(

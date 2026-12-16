@@ -4,6 +4,7 @@ from django.apps import apps
 from django.db.models import Q
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.irradiance import local_day_bounds
@@ -86,8 +87,8 @@ PURGED = frozenset(
         "regions.RegionLocationChangeRequest",
     }
 )
-# Kept for quota accounting; the purge clears their references to purged rows.
-DETACHED = frozenset({"forecasts.RequestAttempt"})
+# Retain quota and delivery outcomes after clearing private references.
+DETACHED = frozenset({"forecasts.RequestAttempt", "notifications.OutboundMail"})
 
 
 def sibling(system: System) -> tuple[Region, SiteBinding]:
@@ -149,6 +150,7 @@ def remaining_purge_work() -> int:
     rows: int = sum(apps.get_model(label)._default_manager.count() for label in PURGED)
     links = (
         RequestAttempt.objects.filter(Q(binding__isnull=False) | Q(job__isnull=False)).count()
+        + OutboundMail.objects.filter(Q(audit_event__isnull=False) | Q(plant__isnull=False)).count()
         + Plant.objects.filter(current_configuration__isnull=False).count()
         + Region.objects.filter(approved_binding__isnull=False).count()
         + CalibrationRun.objects.filter(comparison_activation__isnull=False).count()

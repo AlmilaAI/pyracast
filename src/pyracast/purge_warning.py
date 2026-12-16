@@ -7,10 +7,11 @@ from django.db import transaction
 from django.db.models import Q
 
 from pyracast.accounts.event_mail import reachable_members, recipient_language
-from pyracast.accounts.mail_intents import enqueue_mail
+from pyracast.accounts.mail_intents import PlantNotice, enqueue_mail
 from pyracast.accounts.models import OutboundMailKind, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
-from pyracast.regions.models import Region
+from pyracast.plants.approval import locked_plant_id
+from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.trash import PURGE_WARNING_LEAD, purge_due_of, trashed_within_retention
 
 WARNING_BATCH_SIZE = 100
@@ -55,6 +56,14 @@ def _warn(region_id: int, now: datetime) -> bool:
         region = Region.objects.select_for_update().filter(_warnable(now), pk=region_id).first()
         if region is None:
             return False
+        plant_id = locked_plant_id(region)
+        event = (
+            AuditEvent.objects.filter(region=region, action=AuditAction.REGION_TRASHED)
+            .order_by("-pk")
+            .first()
+        )
+        if event is None:
+            return False
         region.purge_warning_sent_at = now
         region.save(update_fields=("purge_warning_sent_at",))
         for membership in reachable_members(region.tenant_id).filter(role=WorkspaceRole.ADMIN):
@@ -65,6 +74,6 @@ def _warn(region_id: int, now: datetime) -> bool:
                 # The warning ends when the purge is due; the mail states this time.
                 expires_at=purge_due_of(region),
                 now=now,
-                context={"subject_id": str(region.pk)},
+                notice=PlantNotice(region.tenant_id, event.pk, plant_id, membership.user_id),
             )
         return True

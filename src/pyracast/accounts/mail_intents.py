@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.db import connections, transaction
@@ -21,6 +22,14 @@ def seal_code(code: str) -> str:
     return secret_cipher(CODE_CONTEXT, primary_only=True).encrypt(code.encode()).decode("ascii")
 
 
+@dataclass(frozen=True)
+class PlantNotice:
+    tenant_id: int
+    audit_event_id: int
+    plant_id: int | None
+    recipient_user_id: int
+
+
 @sensitive_variables("code")
 def enqueue_mail(
     kind: OutboundMailKind,
@@ -33,12 +42,17 @@ def enqueue_mail(
     invitation: WorkspaceInvitation | None = None,
     context: dict[str, str] | None = None,
     code: str = "",
+    notice: PlantNotice | None = None,
 ) -> None:
     """Store the intent in the caller's transaction; the mailer sends it after the commit."""
     OutboundMail.objects.create(
         kind=kind,
         recipient=recipient,
         invitation=invitation,
+        recipient_user_id=notice.recipient_user_id if notice else None,
+        tenant_id=notice.tenant_id if notice else None,
+        audit_event_id=notice.audit_event_id if notice else None,
+        plant_id=notice.plant_id if notice else None,
         language=language,
         owner_language=owner_language,
         context=context or {},

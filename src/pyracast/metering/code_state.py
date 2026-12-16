@@ -1,6 +1,7 @@
 import hashlib
 import json
 from collections.abc import Collection, Sequence
+from copy import copy
 from dataclasses import dataclass
 from typing import Literal
 
@@ -503,6 +504,17 @@ def _code_state(
     conn_state = _connection_state(connection)
     prop_state = _proposal_state(plant, connection, proposal, as_unaccepted=as_unaccepted)
     return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
+
+
+def acceptance_matches(
+    plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
+) -> bool:
+    # A retry keeps the last match and its decision until another lookup completes.
+    if proposal.outcome == LookupOutcome.PENDING:
+        proposal = copy(proposal)
+        proposal.outcome = LookupOutcome.MATCHED
+    state = _code_state(plant, connection, proposal, as_unaccepted=True)
+    return state.proposal.state == "found" and state.version == proposal.accepted_version
 
 
 def code_review(plant: Plant) -> CodeReview:
