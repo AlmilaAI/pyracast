@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import Any, overload
 from uuid import UUID
 
 from django.db import transaction
@@ -458,8 +458,8 @@ def _finish(
     row.dispatched_at = None
     row.finished_at = None if row.status == "pending" else now
     row.save()
-    if standalone and not finish_permit(permit, now, error):
-        raise _cancelled()
+    if standalone:
+        finish_permit(permit, now, error)
     return row.result_edition
 
 
@@ -471,6 +471,24 @@ class Acquisition:
     repair: bool = False
     retry_at: datetime | None = None
     catalogue_since: datetime | None = None
+
+    @overload
+    def acquire(
+        self,
+        scope: Scope,
+        purpose: str,
+        read: Callable[[], Evidence],
+        unit: None = None,
+    ) -> OfficialEdition: ...
+
+    @overload
+    def acquire(
+        self,
+        scope: Scope,
+        purpose: str,
+        read: Callable[[], Evidence | None],
+        unit: UnitIdentity | None = None,
+    ) -> OfficialEdition | None: ...
 
     def acquire(
         self,
