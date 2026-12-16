@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime
 from io import StringIO
 from pathlib import Path
 
@@ -7,6 +7,8 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
@@ -1632,3 +1634,126 @@ def test_an_unexplained_prospective_mail_difference_holds_release_without_sendin
     assert json.loads(report.getvalue())["reason"] == "unexplained_delta"
     assert not mail.outbox
     assert not weather.requests
+
+
+def test_discovery_failure_is_deferred_without_stalling_other_plants_or_feeds(
+    weather: WeatherScenario, caplog: pytest.LogCaptureFixture
+) -> None:
+    from pyracast.background.failures import ItemsFailedError
+    from pyracast.hosted_weather.models import WeatherDiscoveryCursor
+    from pyracast.method_forecasts import weather_extension_discovery as discovery
+    from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_feeds
+    from pyracast.plants.approval import approve_region
+
+    broken = weather.plant("Broken")
+    healthy = weather.plant("Healthy", longitude=36)
+    for plant in broken, healthy:
+        _ready(plant)
+        _facts(weather, plant)
+    old = weather.plant("Successor", longitude=37)
+    weather.feeds(old).update(contract_sha256="f" * 64)
+    new = weather.plant("New", longitude=38, approved=False)
+    approve_region(
+        weather.admin,
+        new.region_id,
+        None,
+        AS_OF,
+        verified_market_code=False,
+        on_approved=lambda *_: None,
+    )
+    original = discovery.admit_plant
+    failures = []
+
+    def admit(plant: Plant, now: datetime, *, nowait: bool) -> None:
+        original(plant, now, nowait=nowait)
+        if plant.pk == broken.pk:
+            failures.append(plant.pk)
+            raise ValueError("private diagnostic")
+
+    weather.monkeypatch.setattr(discovery, "admit_plant", admit)
+    with pytest.raises(ItemsFailedError) as raised:
+        reconcile_weather_feeds(AS_OF)
+    assert raised.value.count == 1
+    assert "weather_extension_discovery_failed" in caplog.text
+    assert "private diagnostic" not in caplog.text
+    assert WeatherDiscoveryCursor.objects.get().last_key == healthy.pk
+    assert history_rows("WeatherExtensionSpan").get().longitude == 36
+    for plant in old, new:
+        feed = weather.feeds(plant).get()
+        assert feed.entry_remaining_items
+        _ready(plant)
+    reconcile_weather_feeds(AS_OF)
+    assert failures == [broken.pk]
+    assert not weather.requests
+
+
+def test_unverified_only_point_waits_without_feed_writes_or_attention(
+    weather: WeatherScenario,
+) -> None:
+    from django.urls import reverse
+
+    from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_feeds
+
+    plant = weather.plant()
+    _ready(plant)
+    _facts(weather, plant)
+    reconcile_weather_feeds(AS_OF)
+    spend = WeatherPointSpend.objects.get()
+    assert spend.extension_complete_at is None
+    assert spend.extension_next_work_at is None
+    with CaptureQueriesContext(connection) as queries:
+        reconcile_weather_feeds(AS_OF)
+    assert not [
+        q["sql"]
+        for q in queries
+        if q["sql"].startswith(
+            ('UPDATE "hosted_weather_weatherfeed"', 'UPDATE "hosted_weather_weatherpointspend"')
+        )
+    ]
+    page = weather.client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "2 days waiting for archive verification" in page
+    assert "No weather collection point needs attention." in page
+    assert not weather.publish()
+
+
+def _weather_locks(queries: CaptureQueriesContext) -> list[list[str]]:
+    import re
+
+    groups: list[list[str]] = []
+    current: list[str] = []
+    for query in queries:
+        sql = query["sql"]
+        if sql == "BEGIN":
+            current = []
+        if "FOR UPDATE" in sql and (match := re.search(r'FROM "hosted_weather_(\w+)"', sql)):
+            if not current:
+                groups.append(current)
+            current.append(match[1])
+    return groups
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_signed_approval_takes_point_locks_before_shared_weather_locks(
+    weather: WeatherScenario, active: bool
+) -> None:
+    from django.urls import reverse
+
+    from tests.support.ob4 import site_free_approval
+
+    if active:
+        _ready(weather.plant("Existing"))
+    plant = weather.plant("Pending", approved=False)
+    _facts(weather, plant)
+    payload = site_free_approval(plant.region)
+    with CaptureQueriesContext(connection) as queries:
+        response = weather.client.post(
+            reverse("admin:workspace_plant", args=(plant.region_id,)), payload
+        )
+    assert response.status_code == 302
+    [locks] = _weather_locks(queries)
+    assert locks[:2] == ["weatherfeed", "weatherpointspend"]
+    assert "weatherextensionspan" in locks
+    assert not {"weatherhistorysettings", "weatherarchivefloor"}.intersection(
+        locks[: locks.index("weatherextensionspan")]
+    )
+    assert history_rows("WeatherExtensionSpan").get().first_day == FIRST
