@@ -392,6 +392,7 @@ CUSTOMER_FIELDS = {
     "partial",
     "partial_energy_mwh",
     "pending_request_id",
+    "pending_return_request_id",
     "pending_review_count",
     "period_end",
     "period_start",

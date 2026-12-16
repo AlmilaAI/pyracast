@@ -2112,6 +2112,7 @@ export interface components {
             /** Format: date-time */
             readonly updated_at: string;
             readonly pending_request_id: number | null;
+            readonly pending_return_request_id: number | null;
         };
         IncidentOutput: {
             readonly id: number;

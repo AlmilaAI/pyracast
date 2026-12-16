@@ -1038,9 +1038,17 @@ for (const { language, width, height } of MATRIX) {
         await page
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
-        await expect(page.getByText("String trip")).toBeVisible();
+        const saved = page.getByRole("article").filter({
+            has: page.getByRole("heading", {
+                name: "String trip",
+                exact: true,
+            }),
+        });
         await expect(
-            page.getByText("350\u00a0kWp", { exact: true }),
+            saved.getByText("String trip", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            saved.getByText("350\u00a0kWp", { exact: true }),
         ).toBeVisible();
         expect(outagePayloads).toEqual([
             expect.objectContaining({ available_dc_mw: 0.35 }),

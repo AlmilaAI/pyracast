@@ -1,3 +1,7 @@
+import {
+    classifyReturnChange,
+    openLossPlacement,
+} from "../src/features/plant/outage/loss-placement";
 import { expect, test } from "@playwright/test";
 import { ApiError, UnconfirmedError } from "../src/lib/api/errors";
 import {
@@ -31,6 +35,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
+        pending_return_request_id: null,
         ...fields,
     };
 }
@@ -1339,4 +1344,98 @@ test("an outage request is named by the configuration the server checks it again
         attemptPayload(create("\u0085Meter checked\u001f　"), false, 31),
     ).toBe(named);
     expect(attemptPayload(create("Meter checked﻿"), false, 31)).not.toBe(named);
+});
+
+test("a newer edit keeps the pending return beside its loss", () => {
+    const row = outage(4, {
+        effect: "stations_out",
+        stations_out: [4],
+        pending_request_id: 10,
+        pending_return_request_id: 9,
+    });
+    const forRole = (propose: boolean, hasCard = true) =>
+        openLossPlacement(row, { propose, hasCard });
+    expect(forRole(true)).toEqual({
+        upper: {
+            kind: "waiting_return",
+            link: { requestId: 9, purpose: "return" },
+        },
+        card: {
+            showResolveAction: false,
+            link: { requestId: 10, purpose: "other" },
+        },
+    });
+    expect(forRole(true, false).upper).toEqual({
+        kind: "waiting_return",
+        link: { requestId: 9, purpose: "single" },
+    });
+    expect(forRole(false)).toEqual({
+        upper: { kind: "question", returnHeld: false, link: null },
+        card: { showResolveAction: false, link: null },
+    });
+    const closed = outage(4, {
+        ...row,
+        status: "resolved",
+        ends_at: "2026-11-10T21:00:00Z",
+        pending_return_request_id: null,
+    });
+    expect(openLossPlacement(closed, { propose: true, hasCard: true })).toEqual(
+        {
+            upper: null,
+            card: {
+                showResolveAction: false,
+                link: { requestId: 10, purpose: "single" },
+            },
+        },
+    );
+});
+
+test("only a return for an active partial loss gets a return receipt", () => {
+    const row = outage(4, { effect: "reduced_capacity", available_dc_mw: 6 });
+    const update = {
+        action: "update",
+        outage: row,
+        values: { ...valuesOf(row), title: "Changed" },
+        reason: "",
+    } as const;
+    const proposal = { id: 7, status: "pending" } as const;
+    expect(classifyReturnChange(update, proposal)).toBeNull();
+    expect(
+        classifyReturnChange(
+            { action: "cancel", outage: row, reason: "" },
+            proposal,
+        ),
+    ).toBeNull();
+    const ended = {
+        ...update,
+        values: { ...update.values, ends_at: "2026-11-10T21:00:00Z" },
+    };
+    expect(classifyReturnChange(ended, null)).toEqual({
+        kind: "direct",
+        title: "Changed",
+        targetId: 4,
+    });
+    expect(classifyReturnChange(ended, proposal)).toEqual({
+        kind: "proposal",
+        title: row.title,
+        targetId: 4,
+        requestId: 7,
+        status: "pending",
+    });
+    expect(
+        classifyReturnChange({ ...ended, outage: outage(4) }, null),
+    ).toBeNull();
+    expect(
+        classifyReturnChange(
+            {
+                ...ended,
+                outage: {
+                    ...row,
+                    status: "resolved",
+                    ends_at: ended.values.ends_at,
+                },
+            },
+            null,
+        ),
+    ).toBeNull();
 });

@@ -9624,6 +9624,11 @@
                         "type": "integer",
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "pending_return_request_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
                 "required": [
@@ -9636,6 +9641,7 @@
                     "kind",
                     "notes",
                     "pending_request_id",
+                    "pending_return_request_id",
                     "revision",
                     "starts_at",
                     "stations_out",
