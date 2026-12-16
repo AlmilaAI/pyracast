@@ -1011,6 +1011,150 @@ def test_an_operator_recheck_keeps_existing_service_when_the_row_changes(market:
     assert workspace_code_state(plant).proposal.state == "none"
 
 
+def test_reconnect_offers_a_choice_if_settlement_becomes_ambiguous(market: Market) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    system, plant = market.site("reconnect")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(70, 90, CODE))
+    access = Platform(system.admin)
+    assert reconnect_epias(
+        plant.pk, access=access, expected_version=plant_code_state(plant).version
+    )
+    market.cycle()
+    choice = PlantCodeProposal.objects.open().get(plant=plant)
+    assert (choice.provider_plant_id, choice.settlement_plant_id) == (71, 91)
+    assert not choice.operator_verified
+    assert not choice.manual_error
+
+    market.now += RECHECK
+    market.settlement.append(row(93, CODE))
+    request_directory_refresh([DirectoryScope.SETTLEMENT], market.now)
+    market.cycle()
+    choice.refresh_from_db()
+    assert choice.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    assert [entry["id"] for entry in choice.manual_candidates] == [71, 91, 93]
+    assert workspace_code_state(plant).proposal.state == "none"
+    assert connect_epias(
+        plant.pk,
+        access=access,
+        proposal_id=choice.pk,
+        provider_plant_id=71,
+        settlement_plant_id=93,
+        expected_version=plant_code_state(plant).version,
+    )
+    market.cycle()
+    connect_proposal(
+        access,
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        choice.pk,
+        plant_code_state(plant).version,
+    )
+    linked.refresh_from_db()
+    assert (linked.provider_plant_id, linked.settlement_plant_id) == (71, 93)
+
+
+@pytest.mark.parametrize("absent", [False, True])
+def test_withdrawn_manual_choice_is_rechecked_once_per_change(market: Market, absent: bool) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    system, plant = market.site("manual")
+    attach(market.patch, plant, system.admin, NOW, Meter(71, 91, CODE))
+    market.realtime.append(row(73, CODE))
+    assert connect_epias(
+        plant.pk,
+        access=Platform(system.admin),
+        provider_plant_id=71,
+        expected_version=plant_code_state(plant).version,
+    )
+    market.cycle()
+    choice = PlantCodeProposal.objects.open().get(plant=plant)
+    assert choice.operator_verified
+    market.now += RECHECK
+    market.realtime[0] = row(71, CODE, "Renamed")
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    market.cycle()
+    choice.refresh_from_db()
+    assert choice.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    assert not choice.operator_verified
+
+    market.now += LIFETIME
+    market.realtime[1] = row(72, SECOND, "Unrelated")
+    if absent:
+        market.realtime = [market.realtime[1]]
+    request_directory_refresh([DirectoryScope.REALTIME], market.now)
+    market.cycle(1)
+    reconcile_market_directory(market.now)
+    choice.refresh_from_db()
+    assert choice.looked_up_at == NOW + RECHECK
+    market.cycle()
+    choice.refresh_from_db()
+    assert choice.looked_up_at == market.now
+    assert [entry["id"] for entry in choice.manual_candidates] == ([91] if absent else [71, 73, 91])
+    market.now += timedelta(seconds=30)
+    reconcile_market_directory(market.now)
+    choice.refresh_from_db()
+    assert choice.looked_up_at == market.now - timedelta(seconds=30)
+    assert market.calls == [RT, ST, RT, RT, ST]
+
+
+def test_publication_before_enqueue_satisfies_outstanding_demand(market: Market) -> None:
+    from pyracast.metering import directory_reconcile
+    from pyracast.metering.directory_models import DirectoryRefresh
+    from tests.support.concurrency import paused_in
+
+    proposal = market.propose("waiting")
+    assert market.dispatch() == 1
+    paused_in(
+        market.patch,
+        directory_reconcile,
+        "request_directory_refresh",
+        lambda: directory_reconcile.reconcile_market_directory(market.now),
+        market.deliver,
+    )
+    assert list(DirectoryRefresh.objects.values_list("scope", "status")) == [
+        ("realtime", "succeeded")
+    ]
+    market.cycle()
+    proposal.refresh_from_db()
+    assert proposal.outcome == "matched"
+    assert market.calls == [RT, ST]
+
+
+def test_publication_before_console_commit_callback_satisfies_stale_scope(market: Market) -> None:
+    from pyracast.metering import plant_codes
+    from pyracast.metering.directory_models import DirectoryRefresh
+    from tests.support.concurrency import paused_in
+
+    choice = confirmed_choice(market)
+    plant = choice.plant
+    _, operator = verified_admin()
+    market.now += LIFETIME
+    assert market.dispatch() == 1
+
+    def activate() -> None:
+        with pytest.raises(DomainError) as refused:
+            connect_proposal(
+                Platform(operator),
+                plant.region.tenant_id,
+                plant.region_id,
+                plant.pk,
+                choice.pk,
+                plant_code_state(plant).version,
+            )
+        assert refused.value.code == ErrorCode.MARKET_EVIDENCE_STALE
+
+    paused_in(market.patch, plant_codes, "request_directory_refresh", activate, market.deliver)
+    assert market.calls == [RT, ST, RT]
+    assert list(
+        DirectoryRefresh.objects.filter(status="pending").values_list("scope", flat=True)
+    ) == ["settlement"]
+
+
 def test_identity_review_closes_only_when_the_known_identity_returns(market: Market) -> None:
     from pyracast.metering import directory_reconcile
     from pyracast.metering.directory_models import DirectoryScope

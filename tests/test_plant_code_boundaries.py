@@ -999,7 +999,7 @@ def test_production_review_and_console_form_boundaries() -> None:
     now = timezone.now()
 
     assert _manual_error_text("") == ""
-    assert _manual_error_text(ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH) != ""
+    assert _manual_error_text(EpiasJobError.PROVIDER_FAILURE) != ""
     assert _manual_error_text(ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH) != ""
 
     base_nr = NeedsReviewProposal(
