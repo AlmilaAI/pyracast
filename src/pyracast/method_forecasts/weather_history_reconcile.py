@@ -18,6 +18,7 @@ from pyracast.hosted_weather.models import (
     RecheckCause,
     WeatherFeed,
     WeatherFeedStatus,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal_sql
@@ -212,7 +213,9 @@ _progress_checks = _Rotation()
 
 
 def reconcile_weather_feeds(now: datetime) -> None:
-    if not quiet_for_planning(max(now, timezone.now())):
+    sampled = max(now, timezone.now())
+    WeatherService.objects.filter(rate_limited_until__lte=sampled).update(rate_limited_until=None)
+    if not quiet_for_planning(sampled):
         return
     failures = 0
     for rotation, rows, step in (

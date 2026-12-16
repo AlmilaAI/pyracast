@@ -59,7 +59,8 @@
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
 - Twenty first misses trigger hourly trials. Account refusals require dated evidence in Settings.
-  Rate limits use the exact account deadline across buyers. Service delays follow the item.
+  Buyers share the exact rate limit deadline. Reconciliation clears expired deadlines.
+  Service delays follow the item.
   A refused diagnostic or scan blocks only that use of its endpoint.
 
 ## Release and recovery

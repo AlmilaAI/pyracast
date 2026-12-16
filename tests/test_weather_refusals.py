@@ -108,7 +108,8 @@ def test_a_satellite_rate_limit_ends_at_the_provider_deadline(morning: Morning) 
     handle.finish(ExchangeOutcome(429, retry_after_seconds=30), morning.now)
     receipt = WeatherReceipt.objects.get()
     assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
-    coordination.sweep_expired_weather_claims(clock=lambda: REFERENCE)
+    morning.now = REFERENCE
+    reconcile.reconcile(morning.now)
     assert WeatherService.objects.get(mode="paid").rate_limited_until == REFERENCE + TICK
     assert not background_allowance(REFERENCE).endpoints
     morning.cycle(REFERENCE + TICK)
@@ -158,12 +159,12 @@ def test_gate_w_satellite_429_keeps_spending_without_the_expired_scan_time(
     assert WeatherService.objects.get(mode="paid").rate_limited_until is None
 
 
-def test_expiry_preserves_a_concurrent_rate_limit_extension() -> None:
+def test_expiry_preserves_a_concurrent_rate_limit_extension(weather: WeatherScenario) -> None:
     paid = WeatherService.objects.filter(mode="paid")
     paid.update(rate_limited_until=AS_OF)
     behind_open_transaction(
         lambda: paid.update(rate_limited_until=AS_OF + HOUR),
-        lambda: coordination.sweep_expired_weather_claims(clock=lambda: AS_OF),
+        weather.reconcile,
         expect_waiter="blocks",
     )
     assert paid.get().rate_limited_until == AS_OF + HOUR

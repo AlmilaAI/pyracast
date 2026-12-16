@@ -2126,6 +2126,9 @@ def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
         )
     seed_hosted_runs(rows)
     platform_observations(Point(*POINT))
+    # The seeded account deadline predates both workspace histories.
+    weather_history_reconcile.reconcile_weather_feeds(timezone.now())
+    assert WeatherService.objects.get(mode="paid").rate_limited_until is None
     sample = rows[0]
     HostedRunRecheck.objects.create(
         contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
