@@ -624,9 +624,6 @@ msgstr "Plan bağlantısı kaldırıldı"
 msgid "Plan link started"
 msgstr "Plan bağlantısı başladı"
 
-msgid "Plan retrieval time"
-msgstr "Planın alındığı zaman"
-
 msgid "Plan simulation"
 msgstr "Plan simülasyonu"
 

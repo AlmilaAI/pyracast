@@ -88,12 +88,10 @@ class PlanComparisonDay(TypedDict):
     forecast_id: int | None
     forecast_basis: dict[str, object] | None
     source: PlanSource
-    source_version: str
     measurement_basis: str | None
     measurement_basis_matches: bool
     decision_at: datetime | None
     comparison_cutoff_at: datetime
-    retrieved_at: datetime | None
     forecast_slot_at: datetime | None
     forecast_issued_at: datetime | None
     forecast_calculated_at: datetime | None
@@ -158,12 +156,10 @@ class _PlanAmount:
 class _Plan:
     target_date: date
     source: PlanSource
-    source_version: str
     basis: str | None
     basis_matches: bool
     cutoff: datetime
     decision: datetime | None = None
-    retrieved_at: datetime | None = None
     live_issue_id: int | None
     historical_issue_ids: Sequence[int]
     amounts: Sequence[_PlanAmount]
@@ -283,12 +279,10 @@ def _day_report(
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
     return {
         "source": plan.source,
-        "source_version": plan.source_version,
         "measurement_basis": plan.basis,
         "measurement_basis_matches": plan.basis_matches,
         "decision_at": plan.decision,
         "comparison_cutoff_at": plan.cutoff,
-        "retrieved_at": plan.retrieved_at,
         "forecast_id": issue.pk if issue else None,
         "forecast_basis": None,
         "forecast_slot_at": issue.slot_at if issue else None,
@@ -389,7 +383,6 @@ def _company_plans(plant: Plant, first: date, last: date, now: datetime) -> tupl
         _Plan(
             target_date=plan.target_date,
             source="company",
-            source_version=plan.source_version,
             basis=plan.measurement_basis,
             basis_matches=plan.measurement_basis == plan.current_measurement_basis,
             decision=plan.decision_at,
@@ -438,11 +431,9 @@ def _official_plans(
             _Plan(
                 target_date=day,
                 source="epias_first_kgup",
-                source_version="first",
                 basis=hours[0].measurement_basis,
                 basis_matches=hours[0].matches_plant(plant_basis, production.timezone),
                 cutoff=cutoffs[day],
-                retrieved_at=hours[0].retrieved_at,
                 live_issue_id=live_id,
                 historical_issue_ids=historical_candidates,
                 amounts=tuple(_PlanAmount(hour.interval_start, hour.planned_mwh) for hour in hours),

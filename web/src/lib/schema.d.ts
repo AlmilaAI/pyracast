@@ -2134,6 +2134,7 @@ export interface components {
             /** Format: date-time */
             readonly updated_at: string;
             readonly pending_request_id: number | null;
+            readonly pending_return_request_id: number | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -2908,8 +2909,6 @@ export interface components {
             /** Format: date-time */
             comparison_cutoff_at: string;
             /** Format: date-time */
-            retrieved_at: string | null;
-            /** Format: date-time */
             forecast_slot_at: string | null;
             /** Format: date-time */
             forecast_issued_at: string | null;
@@ -3586,12 +3585,6 @@ export interface components {
             energy_mwh: number;
             quality: string;
             source_kind: string;
-            snapshot_id: number;
-            /** Format: date-time */
-            collected_at: string;
-            /** Format: date-time */
-            available_at: string;
-            content_sha256: string;
             provisional: boolean;
         };
         ProductionRequestInput: {

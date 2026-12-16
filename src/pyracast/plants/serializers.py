@@ -922,7 +922,6 @@ class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
     measurement_basis_matches = serializers.BooleanField()
     decision_at = serializers.DateTimeField(allow_null=True)
     comparison_cutoff_at = serializers.DateTimeField()
-    retrieved_at = serializers.DateTimeField(allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     forecast_issued_at = serializers.DateTimeField(allow_null=True)
     forecast_calculated_at = serializers.DateTimeField(allow_null=True)
@@ -1079,10 +1078,6 @@ class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
     energy_mwh = serializers.FloatField()
     quality = serializers.CharField()
     source_kind = serializers.CharField()
-    snapshot_id = serializers.IntegerField()
-    collected_at = serializers.DateTimeField()
-    available_at = serializers.DateTimeField()
-    content_sha256 = serializers.CharField()
     provisional = serializers.BooleanField()
 
 

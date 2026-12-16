@@ -1,5 +1,5 @@
 import { outstandingAfter } from "@/lib/idempotency";
-import { contentOf } from "./change";
+import { contentOf, hasPendingChange } from "./change";
 import type { components } from "@/lib/schema";
 
 export type Outage = components["schemas"]["IncidentOutput"];
@@ -42,12 +42,12 @@ type Phase =
     | { status: "saved" }
     | { status: "held"; hold: Hold };
 
-type Target =
+export type OutageTarget =
     | { kind: "create" }
     | { kind: "update" | "resolve" | "cancel"; outage: Outage };
 
 // `outage` is the version the workflow sends against; `form` counts restarts of its form after a discarded stale change.
-export type Workflow = Target & {
+export type Workflow = OutageTarget & {
     phase: Phase;
     stale: Stale | null;
     form: number;
@@ -68,7 +68,8 @@ export const INITIAL_OUTAGES: OutageScreen = {
 };
 
 export type OutageEvent =
-    | { type: "open"; target: Target; live: Live }
+    | { type: "open"; target: OutageTarget; live: Live }
+    | { type: "clearReceipt" }
     | { type: "close" }
     | { type: "discard" }
     | { type: "send"; payload: string; key: string; change: OutageChange }
@@ -111,7 +112,7 @@ export const isEnding = (hold: Hold | null): hold is Ending =>
 
 // An outage that is gone or cancelled takes no change at all, and one no longer active takes no resolution.
 function endingOf(
-    kind: Target["kind"],
+    kind: OutageTarget["kind"],
     row: Outage | undefined,
 ): Ending | null {
     if (!row) return "removed";
@@ -126,7 +127,7 @@ function holdOf(workflow: Workflow, live: Live): Hold | null {
     const ending =
         workflow.kind === "create" ? null : endingOf(workflow.kind, row);
     if (ending || live.direct) return ending;
-    if (row?.pending_request_id != null) return "held";
+    if (row && hasPendingChange(row)) return "held";
     return atLimit(live) ? "pending_request_limit" : null;
 }
 
@@ -143,8 +144,7 @@ export function outageControls(
                 (row) =>
                     row.status !== "cancelled" &&
                     row.id !== open &&
-                    (live.direct ||
-                        (!atLimit(live) && row.pending_request_id == null)),
+                    (live.direct || (!atLimit(live) && !hasPendingChange(row))),
             )
             .map((row) => row.id),
     );
@@ -165,7 +165,7 @@ export function outageControls(
     };
 }
 
-function isOpen(workflow: Workflow | null, target: Target) {
+function isOpen(workflow: Workflow | null, target: OutageTarget) {
     if (!workflow || workflow.kind !== target.kind) return false;
     return target.kind === "create" || targetOf(workflow) === target.outage.id;
 }
@@ -197,6 +197,8 @@ export function reduceOutages(
                 },
             };
         }
+        case "clearReceipt":
+            return screen.receipt ? { ...screen, receipt: null } : screen;
         case "close":
             if (!workflow || sending(workflow)) return screen;
             return { ...screen, workflow: null, attempt: null };
@@ -259,9 +261,7 @@ export function reduceOutages(
                 };
             const hold =
                 endingOf(workflow.kind, current) ??
-                (!event.direct && current.pending_request_id != null
-                    ? "held"
-                    : null);
+                (!event.direct && hasPendingChange(current) ? "held" : null);
             return {
                 ...screen,
                 attempt,

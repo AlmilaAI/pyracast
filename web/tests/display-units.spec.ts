@@ -464,7 +464,6 @@ for (const { language, width, height } of MATRIX) {
                                 measurement_basis_matches: true,
                                 decision_at: forecastIssue.issued_at,
                                 comparison_cutoff_at: forecastIssue.issued_at,
-                                retrieved_at: forecastIssue.issued_at,
                                 forecast_slot_at: forecastIssue.slot_at,
                                 forecast_issued_at: forecastIssue.issued_at,
                                 forecast_calculated_at: forecastIssue.issued_at,
@@ -514,7 +513,6 @@ for (const { language, width, height } of MATRIX) {
                                 measurement_basis_matches: true,
                                 decision_at: forecastIssue.issued_at,
                                 comparison_cutoff_at: forecastIssue.issued_at,
-                                retrieved_at: forecastIssue.issued_at,
                                 forecast_slot_at: forecastIssue.slot_at,
                                 forecast_issued_at: forecastIssue.issued_at,
                                 forecast_calculated_at: forecastIssue.issued_at,
@@ -651,10 +649,6 @@ for (const { language, width, height } of MATRIX) {
                                 energy_mwh: 0.12,
                                 quality: "valid",
                                 source_kind: "settlement_injection",
-                                snapshot_id: 1,
-                                collected_at: "2026-11-09T10:00:00Z",
-                                available_at: "2026-11-09T10:00:00Z",
-                                content_sha256: "a".repeat(64),
                                 provisional: false,
                             },
                         ],
@@ -1044,9 +1038,17 @@ for (const { language, width, height } of MATRIX) {
         await page
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();
-        await expect(page.getByText("String trip")).toBeVisible();
+        const saved = page.getByRole("article").filter({
+            has: page.getByRole("heading", {
+                name: "String trip",
+                exact: true,
+            }),
+        });
         await expect(
-            page.getByText("350\u00a0kWp", { exact: true }),
+            saved.getByText("String trip", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            saved.getByText("350\u00a0kWp", { exact: true }),
         ).toBeVisible();
         expect(outagePayloads).toEqual([
             expect.objectContaining({ available_dc_mw: 0.35 }),

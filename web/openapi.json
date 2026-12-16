@@ -9702,6 +9702,11 @@
                         "type": "integer",
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "pending_return_request_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
                 "required": [
@@ -9714,6 +9719,7 @@
                     "kind",
                     "notes",
                     "pending_request_id",
+                    "pending_return_request_id",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -11524,11 +11530,6 @@
                         "type": "string",
                         "format": "date-time"
                     },
-                    "retrieved_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
                     "forecast_slot_at": {
                         "type": "string",
                         "format": "date-time",
@@ -11598,7 +11599,6 @@
                     "plan_hourly_mae_mwh",
                     "planned_energy_mwh",
                     "planned_hours",
-                    "retrieved_at",
                     "source"
                 ]
             },
@@ -13439,33 +13439,15 @@
                     "source_kind": {
                         "type": "string"
                     },
-                    "snapshot_id": {
-                        "type": "integer"
-                    },
-                    "collected_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "available_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "content_sha256": {
-                        "type": "string"
-                    },
                     "provisional": {
                         "type": "boolean"
                     }
                 },
                 "required": [
-                    "available_at",
-                    "collected_at",
-                    "content_sha256",
                     "ends_at",
                     "energy_mwh",
                     "provisional",
                     "quality",
-                    "snapshot_id",
                     "source_kind",
                     "starts_at"
                 ]

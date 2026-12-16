@@ -73,7 +73,8 @@ from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
-from tests.support.provisional_measurements import DAY, hourly_readings
+from tests.support.production_changes import provider
+from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -149,7 +150,6 @@ CUSTOMER_FIELDS = {
     "attention",
     "automatic",
     "availability",
-    "available_at",
     "available_count",
     "available_dc_mw",
     "available_end_date",
@@ -195,7 +195,6 @@ CUSTOMER_FIELDS = {
     "connection_agreement_date",
     "connection_power_mw",
     "consumption_sites",
-    "content_sha256",
     "contract_power_kw",
     "count",
     "coupling",
@@ -401,6 +400,7 @@ CUSTOMER_FIELDS = {
     "partial",
     "partial_energy_mwh",
     "pending_request_id",
+    "pending_return_request_id",
     "pending_review_count",
     "period_end",
     "period_start",
@@ -471,7 +471,6 @@ CUSTOMER_FIELDS = {
     "result",
     "results",
     "retrospective",
-    "retrieved_at",
     "retry_after",
     "revert_effective",
     "review_fingerprint",
@@ -505,7 +504,6 @@ CUSTOMER_FIELDS = {
     "shortfall_cost_per_mwh",
     "slot_at",
     "slot_scope",
-    "snapshot_id",
     "source",
     "source_age_seconds",
     "source_kind",
@@ -580,6 +578,10 @@ PRIVATE_VALUES = (
     "private-reference-k05",
 )
 PRIVATE_KEYS = {
+    "available_at",
+    "content_sha256",
+    "retrieved_at",
+    "snapshot_id",
     "algorithm_version",
     "api_key",
     "authorization_reference",
@@ -753,6 +755,18 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
         assert all(word not in value.lower() for word in ("analog", "level", "open-blend"))
     assert sorted({name for value in _json_strings(schema) for name in provider_names(value)}) == []
     schemas = schema["components"]["schemas"]
+    original = schemas["ProductionProviderOutput"]
+    assert (
+        set(original["properties"])
+        == set(original["required"])
+        == {"starts_at", "ends_at", "energy_mwh", "quality", "source_kind", "provisional"}
+    )
+    assert {"retrieved_at", "source_version"}.isdisjoint(
+        schemas["PlanComparisonDayOutput"]["properties"]
+    )
+    assert {
+        name for name, fields in schemas.items() if "collected_at" in fields.get("properties", {})
+    } == {"ReminderDeliveryOutput"}
     assert schemas["ProductionIntervalOutput"]["properties"]["revert_effective"] == {
         "allOf": [{"$ref": "#/components/schemas/RevertOutcomeOutput"}],
         "nullable": True,
@@ -918,6 +932,9 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
     if route.endswith("/forecast/"):
         for offset in (-1, 1):
             yield {"date": local_day(offset).isoformat()}
+    elif route.endswith("/production/"):
+        day = local_day(-1).isoformat()
+        yield {"start_date": day, "end_date": day}
     elif route == COMPARISON_EXPORT_ROUTE or route.endswith("/performance/"):
         for offset, mode, source in (
             (-1, "live", "company"),
@@ -1002,6 +1019,9 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
     request = production_request(RequestCase(system, read.plant, proposer))
     _store_provider_records(read)
     read.seed_readings()
+    config = read.plant.current_configuration
+    assert config is not None
+    acquisition((config, provider(system, read.plant)), day=local_day(-1))
     stages = _private_stages()
     read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, stages=stages)
     today = read.issue(0, stages=stages)
@@ -1084,6 +1104,8 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                         assert day["status"] == "matched"
                         assert day["plan_comparison"]["hours"]
                         assert data["plan_comparison"]["matched_hours"] > 0
+                    elif route.endswith("/production/"):
+                        assert any(row["provider_originals"] for row in data["intervals"])
                     elif route.endswith("/reminders/"):
                         [sent] = data["deliveries"]
                         assert sent["id"] == delivery.pk

@@ -92,6 +92,7 @@ HOUR = timedelta(hours=1)
 PAIR_START = datetime(2026, 11, 27, 10, tzinfo=UTC)
 V2_POLICY = "manual-over-settlement-over-provisional-hour-v2"
 V3_POLICY = "manual-over-settlement-over-provisional-hour-v3"
+V4_POLICY = "manual-over-settlement-over-provisional-hour-v4"
 CODE_B = EpiasPlant(8, "40W000000000788C", "Solar plant B", "Solar")
 
 
@@ -413,7 +414,7 @@ def test_weather_history_eligibility_isolates_epias_and_observations_by_basis(
     assert missing.remedy == "production_file"
 
 
-def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v3(
+def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v4(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
@@ -447,18 +448,21 @@ def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v3(
         c2.measurement_basis,
     )
     prepared = prepare(site, SLOT, {}, meter_known_by=SLOT)
-    assert prepared.manifest["measurement_selection_policy"] == V3_POLICY
+    assert prepared.manifest["measurement_selection_policy"] == V4_POLICY
     assert prepared.inputs.meter == (MeterHour(PAIR_START, 1.25),)
 
     target_day = prepared.inputs.target_days[0]
+    v3 = prepare(site, SLOT, {}, meter_known_by=SLOT, measurement_selection_policy=V3_POLICY)
+    assert v3.manifest["measurement_selection_policy"] == V3_POLICY
+    assert v3.inputs.meter == prepared.inputs.meter
     v3_issue = held_issue(
         facts,
         day=target_day,
         slot=SLOT,
         origin=MethodIssueOrigin.LIVE,
         inputs={
-            **prepared.manifest,
-            "target_runs": prepared.target_runs[target_day.isoformat()],
+            **v3.manifest,
+            "target_runs": v3.target_runs[target_day.isoformat()],
         },
         issued_at=SLOT,
     )
@@ -617,7 +621,7 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     expected_v3_sha = independent_sha256(V3_POLICY, [obs1_row, obs2_row])
     assert expected_v2_sha != expected_v3_sha
 
-    assert MEASUREMENT_POLICY == V3_POLICY
+    assert MEASUREMENT_POLICY == V4_POLICY
     v2_run = CalibrationRun.objects.create(
         plant=plant,
         configuration=c2,
@@ -666,6 +670,24 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     assert [row.pk for row in v3_rows] == [obs1_id, obs2_id]
     v3_sha, _ = selection_fingerprint(c2, v3_rows, NOW, policy=V3_POLICY)
     assert v3_sha == expected_v3_sha
+
+    v3_run = CalibrationRun(
+        plant=plant,
+        configuration=c2,
+        binding=system.binding,
+        capacity=capacity_of(plant),
+        window_start=DAY,
+        window_end=DAY,
+        cutoff_at=NOW,
+        code_run=0,
+        observation_id_cutoff=obs2_id,
+        measurement_selection_policy=V3_POLICY,
+        input_sha256=expected_v3_sha,
+        reference_snapshot_ids={DAY.isoformat(): source.pin},
+    )
+    entries = build_calibration_dataset(v3_run, c2).manifest["observations"]
+    assert isinstance(entries, list)
+    assert [row["observation_id"] for row in entries] == [obs1_id, obs2_id]
 
     fresh_run = CalibrationRun(
         plant=plant,
@@ -1271,3 +1293,27 @@ def test_history_refusal_respects_explicit_site_measurement_basis(
         _GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY
     }
     assert set(refusals[_GUARD_TOMORROW].member_meter_counts) == {(0, 0)}
+
+
+def test_morning_preflight_keeps_yesterdays_complete_meter_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.production_changes import provider
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    config = plant.current_configuration
+    assert config is not None
+    pair = (config, provider(system, plant))
+    day = SLOT.date() - timedelta(days=1)
+    acquisition(pair, day=day, complete=True)
+    acquisition(pair, day=day, minute=1, values=["0"])
+    site = WeatherSite(
+        PlantFacts(Site(39, 35, 1000), config.timezone, (), ()),
+        facts,
+        capacity_of(plant),
+        SLOT,
+        Mode.PAID,
+        config.measurement_basis,
+    )
+    assert meter_day_complete(site)

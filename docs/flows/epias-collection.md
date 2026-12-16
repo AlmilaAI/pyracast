@@ -22,7 +22,8 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 
 ## Meter readings
 - Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
-  is region-local. Settlement injection arrives the next month: an empty answer is unpublished, never zero.
+  is region-local. Settlement injection arrives the next month. An empty answer means unpublished, never
+  zero. A partial or empty reread leaves the previous complete day available.
 - The nightly window ends at 09:00 region-local. Jobs retry half-hourly, and a lost claim is retaken 30 minutes
   later; any retry reaching 09:00 moves forward to 08:55, or to the end of a provider pause or lost lease if
   later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch publishes one market
