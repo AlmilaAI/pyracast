@@ -1,7 +1,5 @@
-"""A meter period is the unbroken run of revisions of one connection that measure the same meter:
-the same plant code and realtime id, a settlement id that is unchanged or learnt, and no other
-connection holding the code in between. Collection, outage scope and settlement evidence carry
-across the revisions of one period; every activation keeps its own fence."""
+"""Collection, outage scope and settlement evidence follow contiguous revisions of one
+connection with the same code and realtime ID and an unchanged or newly learned settlement ID."""
 
 from typing import TYPE_CHECKING
 
@@ -11,16 +9,6 @@ from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 
 if TYPE_CHECKING:
     from pyracast.metering.operations import VerifiedMeter
-
-
-def held_since(previous: EpiasConnectionRevision) -> bool:
-    """Whether another connection recorded the code after this revision; read under the code
-    lock, which every revision writer holds."""
-    return (
-        EpiasConnectionRevision.objects.filter(eic=previous.eic, pk__gt=previous.pk)
-        .exclude(connection_id=previous.connection_id)
-        .exists()
-    )
 
 
 def next_meter_period_start(
@@ -35,7 +23,6 @@ def next_meter_period_start(
         or previous.revision != revision - 1
         or (previous.eic, previous.provider_plant_id) != (meter.eic, meter.provider_plant_id)
         or (previous_settlement_id is not None and previous_settlement_id != settlement_id)
-        or held_since(previous)
     ):
         return revision
     return previous.meter_period_start

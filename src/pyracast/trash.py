@@ -268,13 +268,10 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
 
 
 def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
-    held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-    if not held:
-        return
-    PlantCodeProposal.lock_codes(held)
-    connection = EpiasConnection.objects.select_for_update().get(plant=plant)
+    connection = EpiasConnection.objects.select_for_update().filter(plant=plant).first()
     if (
-        not is_bin_reservation(connection)
+        connection is None
+        or not is_bin_reservation(connection)
         or PlantCodeProposal.objects.open().filter(plant=plant).exists()
     ):
         return
@@ -293,16 +290,12 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
 
 
 def _disable_plant_meter(plant: Plant, by: ActedBy) -> None:
-    held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-    open_eic = (
-        PlantCodeProposal.objects.open().filter(plant=plant).values_list("eic", flat=True).first()
-    )
-    PlantCodeProposal.lock_codes(held or "", open_eic or "")
-    if held is not None:
-        meter = EpiasConnection.objects.select_for_update().get(plant=plant)
-        if not meter.disable(by=by, cause=DisconnectCause.BIN, require_reconnect=True):
-            meter.supersede_open_jobs()
-    if open_eic is not None:
+    meter = EpiasConnection.objects.select_for_update().filter(plant=plant).first()
+    if meter is not None and not meter.disable(
+        by=by, cause=DisconnectCause.BIN, require_reconnect=True
+    ):
+        meter.supersede_open_jobs()
+    if PlantCodeProposal.objects.open().filter(plant=plant).exists():
         PlantCodeProposal.cancel_plant_work(plant.pk)
         PlantCodeProposal.objects.open().filter(plant=plant).update(
             retired_at=timezone.now(),
@@ -357,13 +350,12 @@ def _detach(queryset: QuerySet[Any], budget: _Budget, **values: object) -> None:
 
 
 def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
-    retained_codes = (
-        EpiasConnectionRevision.objects.filter(connection__plant=plant)
-        .values_list("eic", flat=True)
-        .distinct()
+    list(
+        EpiasConnection.objects.select_for_update()
+        .filter(plant=plant)
+        .order_by("pk")
+        .values_list("pk", flat=True)
     )
-    PlantCodeProposal.lock_codes(*retained_codes)
-    list(EpiasConnection.objects.select_for_update().filter(plant=plant).order_by("pk"))
     _delete(EicVerification.objects.filter(lookup__plant=plant), budget)
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)

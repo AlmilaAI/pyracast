@@ -24,7 +24,6 @@ from pyracast.metering.code_state import (
     StalePlantCodeError,
     allows_manual_selection,
     is_operator_hold,
-    other_code_holder,
     plant_code_state,
 )
 from pyracast.metering.meter_periods import next_meter_period_start
@@ -56,7 +55,6 @@ __all__ = [
     "code_held_continuously",
     "connect_epias",
     "disconnect_epias",
-    "lock_metering_codes",
     "locked_connection",
     "locked_metering_plant",
     "metering_configuration_is_current",
@@ -72,27 +70,6 @@ RECHECK_BLOCKED_BY_PROPOSAL = _(
     "Withdraw the open proposal for another code in a support visit "
     "before checking this connection again."
 )
-
-
-def _held_eic(plant_id: int) -> str:
-    return (
-        EpiasConnection.objects.filter(plant_id=plant_id).values_list("eic", flat=True).first()
-        or ""
-    )
-
-
-def _open_proposal_eic(plant_id: int) -> str:
-    return (
-        PlantCodeProposal.objects.open()
-        .filter(plant_id=plant_id)
-        .values_list("eic", flat=True)
-        .first()
-        or ""
-    )
-
-
-def lock_metering_codes(plant: Plant, *codes: str) -> None:
-    PlantCodeProposal.lock_codes(*codes, _held_eic(plant.pk), _open_proposal_eic(plant.pk))
 
 
 def locked_metering_plant(plant_id: int, *, region_id: int | None = None) -> Plant | None:
@@ -131,25 +108,25 @@ def metering_configuration_is_current(plant: Plant) -> bool:
 
 
 def code_held_continuously(
-    plant: Plant, eic: str, *, since: EpiasConnectionRevision, through: datetime
+    plant: Plant,
+    eic: str,
+    *,
+    since: EpiasConnectionRevision,
+    through: EpiasConnectionRevision,
 ) -> bool:
-    other_code_here = (
-        EpiasConnectionRevision.objects.filter(
-            connection_id=since.connection_id,
-            revision__gt=since.revision,
-            connected_at__lte=through,
-        )
-        .exclude(eic=eic)
-        .exists()
+    if (
+        since.connection_id != through.connection_id
+        or since.connection.plant_id != plant.pk
+        or through.revision < since.revision
+        or not since.eic == eic == through.eic
+    ):
+        return False
+    matching = EpiasConnectionRevision.objects.filter(
+        connection_id=since.connection_id,
+        revision__range=(since.revision, through.revision),
+        eic=eic,
     )
-    code_elsewhere = (
-        EpiasConnectionRevision.objects.filter(
-            eic=eic, connected_at__gt=since.connected_at, connected_at__lte=through
-        )
-        .exclude(connection__plant=plant)
-        .exists()
-    )
-    return not other_code_here and not code_elsewhere
+    return matching.count() == through.revision - since.revision + 1
 
 
 @dataclass(frozen=True)
@@ -222,7 +199,6 @@ def _lock_operator_plant(
             if plant.current_configuration_id is not None
             else ErrorCode.CONFIGURATION_UNAVAILABLE
         )
-    lock_metering_codes(plant)
     return operator, plant, locked_connection(plant), locked_open_proposal(plant)
 
 
@@ -278,8 +254,6 @@ def _queue_verification(
     identity: VerifiedMeter,
     connection_revision: int | None,
 ) -> bool:
-    if other_code_holder(plant, identity.eic) is not None:
-        raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
     values = _verification_values(operator, action, identity, connection_revision)
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
         return False
@@ -521,7 +495,7 @@ def plan_connection_write(
     *,
     replace: bool,
 ) -> ConnectionWrite:
-    """Decides what a connection write will do without writing; read under the code lock."""
+    """Plan under the plant and connection locks."""
     settlement_id = proposed_settlement_id(connection, meter.eic, meter.settlement_plant_id)
     if connection is not None and connection.enabled:
         same_meter = (connection.eic, connection.provider_plant_id) == (

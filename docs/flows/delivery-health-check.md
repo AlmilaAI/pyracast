@@ -28,8 +28,9 @@ command and the console, which only reads it ([platform-console.md](platform-con
   or method facts adds no step to `steps_waiting_for_platform_admin`.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
-- An unresolved plant code requires a local check problem. Another plant's live or held connection
-  never raises this step. A confirmed code waiting to connect requires no operator action.
+- An unresolved plant code requires a problem with that plant's check. Confirmed matches waiting for
+  automatic connection and other plants using the same code add no review step. The count, list and
+  review links use the same local reasons.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in
   `src/pyracast/orchestration/waiting_steps.py` and its console link in `STEP_ACTIONS`
   (`src/pyracast/platform_admin/read_models.py`); the check and the alert stay unchanged.

@@ -2,7 +2,7 @@ from typing import Literal, Self, TypedDict
 
 from django.apps import apps
 from django.conf import settings
-from django.db import connection, models
+from django.db import models
 from django.db.models import Exists, OuterRef, Q
 
 from pyracast.accounts.acting import ActingRole
@@ -10,8 +10,6 @@ from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
 from pyracast.metering.market_calls import MarketCall
 from pyracast.plants.events import DisconnectCause
-
-EIC_LOCK_SPACE = 0x50594549
 
 
 class DirectoryCandidate(TypedDict):
@@ -173,19 +171,6 @@ class PlantCodeProposal(models.Model):
         self.save(
             update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
         )
-
-    @staticmethod
-    def lock_codes(*codes: str) -> None:
-        nonempty = sorted(set(codes) - {""})
-        if not nonempty:
-            return
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT DISTINCT hashtext(code) FROM unnest(%s::text[]) AS eics(code) ORDER BY 1",
-                [nonempty],
-            )
-            for (key,) in cursor.fetchall():
-                cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [EIC_LOCK_SPACE, key])
 
     @classmethod
     def cancel_plant_work(cls, plant_id: int) -> None:

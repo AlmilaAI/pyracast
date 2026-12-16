@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -1112,6 +1112,7 @@ def _twin(history: str) -> dict[str, Any]:
                 page[language] = canonical.text(page[language])
         return {
             "code": a.responses,
+            "sign_ins": len(market.sign_ins),
             "calls": _attempts(a, market, history),
             "weather": weather_calls,
             "responses": {
@@ -1162,10 +1163,12 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Atte
         "powerplant-list",
         "injection-quantity-powerplant-list",
     ]
-    return {
-        "directory": [call for call in calls if call.endpoint.endswith("powerplant-list")],
-        "market": [call for call in calls if not call.endpoint.endswith("powerplant-list")],
-    }
+    traffic = market.traffic_for(a.plant.pk)
+    assert len(traffic["directory"]) == 2
+    assert traffic["schedules"]
+    assert failure in traffic["periods"]
+    assert traffic["retries"]
+    return traffic
 
 
 def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
@@ -1545,11 +1548,27 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     assert run.status == "ready"
     assert run.dataset_sha256
     trained = run.dataset_sha256, run.result
+    client = Client()
+    client.force_login(north.member)
+    response = client.get(
+        f"/api/tenants/{north.tenant.pk}/regions/{a.region_id}/plants/{a.pk}/production/",
+        {"start_date": days[0].isoformat(), "end_date": days[0].isoformat()},
+    )
+    assert response.status_code == 200
+    selected = response.json()["intervals"][12:14]
     release(monkeypatch, a, north.admin, NOW)
     foreign = attach(monkeypatch, b, south.admin, NOW, meter)
     assert not ProductionObservation.objects.filter(plant=b).exists()
     assert not foreign.epiassnapshot_set.exists()
     exported = [
+        ObservationInput(
+            datetime.fromisoformat(row["starts_at"]),
+            datetime.fromisoformat(row["ends_at"]),
+            row["effective"]["energy_mwh"],
+        )
+        for row in selected
+    ]
+    assert exported == [
         ObservationInput(value.starts_at, value.ends_at, value.energy_mwh)
         for value in mask.effective
         if value.pk is not None

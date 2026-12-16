@@ -1212,6 +1212,7 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
     _, plant, op = _make_approved_plant("MigrationRefusalBoundary")
     conn = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
     now = timezone.now()
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
     EpiasConnectionRevision.objects.create(
         connection=conn,
         revision=2,
@@ -1221,6 +1222,7 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
         meter_period_start=2,
         code_run_start=2,
     )
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
     EpiasConnectionRevision.objects.create(
         connection=conn,
         revision=3,

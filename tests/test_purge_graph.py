@@ -739,11 +739,14 @@ def test_purge_preserves_a_live_reader_of_the_same_market_code(
         with monkeypatch.context() as limit:
             limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
             assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+            result = {"regions": 0, "plants": 0}
             while Region.objects.filter(pk=plant.region_id).exists():
                 before_rows = database_fingerprint()
                 assert protected.items() <= before_rows.items()
-                trash.purge_expired(due)
+                assert result == {"regions": 0, "plants": 0}
+                result = trash.purge_expired(due)
                 assert database_fingerprint() != before_rows
+            assert result == {"regions": 1, "plants": 1}
     else:
         assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
     assert protected.items() <= database_fingerprint().items()

@@ -1,19 +1,18 @@
 # EPİAŞ meter and plan data
 
-Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyracast/metering/` owns them, and
-[production-values.md](production-values.md) says which reading counts.
+[`src/pyracast/metering/`](../../src/pyracast/metering/) collects readings and first-version plans (KGÜP).
+See [production-values.md](production-values.md) for selection.
 
 ## Connecting a plant
-- Workspace administrators confirm a named, unrestricted match with one real-time and at most one settlement
-  result. Only local evidence affects confirmation and approval. PostgreSQL permits one enabled or held
-  connection per code.
-- An approved, confirmed match can connect in the next dispatcher cycle, which starts 30 s after the
-  previous one ends. The card refreshes every 30 s. Held codes wait outside the batch. The original
-  decision and current service survive the wait, even across administrator changes.
-- Withdrawal or changed local evidence ends consent. A restored proposal carrying an earlier person's
-  acceptance can connect once its region is approved again.
-- A platform disconnect holds the code until platform resolution or replacement. Console rechecks of a
-  live connection keep collecting and stay hidden from the workspace.
+- Each plant has one connection. Plants may share a code. Approval, consent, restrictions and data stay local.
+- Workspace administrators confirm a named, unrestricted match with one realtime and at most one settlement
+  result. Dispatch rechecks that version for due confirmations with current approval, configuration and no
+  pending verification. Cycles start 30 s after completion. The card refreshes every 30 s.
+- Withdrawal or changed evidence ends consent. Restored consent requires reapproval before activation.
+- A platform disconnect requires platform resolution or replacement. Hidden console rechecks keep collecting.
+- At read committed isolation PostgreSQL checks revisions against the locked connection and its latest
+  record. The index and trigger migration preserves history and service. Repair forward after cutover
+  because valid independent connections can prevent reversal.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429
@@ -30,26 +29,22 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   requests still store.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
-- A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one
-  meter identity: collection, repair, provider reading selection and outage scope follow it, while a revision
-  gap, another EIC or realtime ID, a changed settlement ID or another plant holding that EIC starts a new period
-  whose initial batch re-collects up to 90 days realtime and 12 settlement months and hides earlier-period
-  readings.
-- A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
-  plant holding that EIC: configurations, entered values and calibration follow it. First connection updates the
-  run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);
-  subsequent new code runs append a configuration, while a renumbered ID starts a new meter period and keeps
-  the configuration, entered values and calibration.
-- An initial batch skips days and months already collected whole in the same meter period under the current IDs
-  and EIC.
+- **Meter periods** (`src/pyracast/metering/meter_periods.py`) govern collection, repair, reading selection
+  and outage detection. A revision gap, different EIC or realtime ID, or changed known settlement ID
+  starts a period and hides earlier readings. Backfill covers up to 90 realtime days and 12 settlement
+  months, skipping complete periods under the same IDs and EIC.
+- **Code runs** (`src/pyracast/metering/code_runs.py`) break only on local revision gaps or EIC changes.
+  Renumbering preserves configuration, entered values and calibration. First connection updates a blank
+  or matching run-zero configuration in place (`src/pyracast/metering/plant_codes.py`). Subsequent runs
+  append configurations.
 - Unusable decoded answers (missing energy key, broken type/interval/page rule, or >10x power ceiling in
   `src/pyracast/metering/plausibility.py`) store nothing, fail the job and raise `market_response_changed` until
   the period succeeds or for a day after the last failure; refusals, empty and non-JSON answers keep their own
   outcomes. A resolved settlement ID is never cleared by a directory lookup.
 
 ## Production plans
-- A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
-  a reconnect keeps the link only while that identity holds. A manual mapping wins on its dates.
+- A plan link survives renumbering when plant and unit EICs match and every intervening local revision
+  exists with that plant EIC, regardless of timestamps. Manual mappings win on their dates.
 - A manual link is checked against the dated plant catalogue at save and on each read: missing evidence
   allows it, an ambiguous or failed check refuses it, and a contradiction refuses the save or marks the
   link contradicted so covered days keep failing, supply no official plan hours, and keep masking

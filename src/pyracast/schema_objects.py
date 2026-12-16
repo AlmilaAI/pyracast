@@ -332,8 +332,6 @@ _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION = """
             END;
             """
 
-# Takes the plant-code lock PlantCodeProposal.lock_codes takes (EIC_LOCK_SPACE), so every inserter
-# of a code's revisions is serialized and a revision can never land before a later one of its code.
 _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             DECLARE
                 previous metering_epiasconnectionrevision%ROWTYPE;
@@ -369,7 +367,7 @@ _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             END;
             """
 
-_METER_PERIOD_GUARD = """
+_METER_PERIOD_GUARD_BEFORE_INDEPENDENT = """
             DECLARE
                 previous metering_epiasconnectionrevision%ROWTYPE;
                 has_previous boolean;
@@ -396,6 +394,58 @@ _METER_PERIOD_GUARD = """
                 same_code_run := has_previous
                     AND previous.eic = NEW.eic
                     AND NOT other_holder;
+                IF NEW.meter_period_start <> NEW.revision AND (
+                    NOT same_code_run
+                    OR previous.provider_plant_id <> NEW.provider_plant_id
+                    OR previous.meter_period_start <> NEW.meter_period_start
+                ) THEN
+                    RAISE EXCEPTION 'A meter period continues only the same meter without a break'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF same_code_run THEN
+                    IF NEW.code_run_start <> previous.code_run_start THEN
+                        RAISE EXCEPTION 'A code run continues the same code without a break'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSE
+                    IF NEW.code_run_start <> NEW.revision THEN
+                        RAISE EXCEPTION 'A new code run starts at its revision'
+                            USING ERRCODE = '23514';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            """
+# At READ COMMITTED the volatile function reads a fresh local tail after waiting for the parent.
+_METER_PERIOD_GUARD = """
+            DECLARE
+                previous metering_epiasconnectionrevision%ROWTYPE;
+                parent_revision integer;
+                has_previous boolean;
+                same_code_run boolean;
+            BEGIN
+                IF current_setting('transaction_isolation') <> 'read committed' THEN
+                    RAISE EXCEPTION 'EPIAS revisions require read committed isolation'
+                        USING ERRCODE = '25001';
+                END IF;
+                SELECT revision INTO parent_revision FROM metering_epiasconnection
+                WHERE id = NEW.connection_id FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'EPIAS connection does not exist' USING ERRCODE = '23503';
+                END IF;
+                IF NEW.revision <> parent_revision THEN
+                    RAISE EXCEPTION 'EPIAS connection revision must match the connection revision'
+                        USING ERRCODE = '23514';
+                END IF;
+                SELECT * INTO previous FROM metering_epiasconnectionrevision
+                WHERE connection_id = NEW.connection_id ORDER BY revision DESC LIMIT 1;
+                has_previous := FOUND;
+                IF has_previous AND NEW.revision <= previous.revision THEN
+                    RAISE EXCEPTION 'EPIAS revisions of a connection advance in order'
+                        USING ERRCODE = '23514';
+                END IF;
+                same_code_run := has_previous AND NEW.revision = previous.revision + 1
+                    AND previous.eic = NEW.eic;
                 IF NEW.meter_period_start <> NEW.revision AND (
                     NOT same_code_run
                     OR previous.provider_plant_id <> NEW.provider_plant_id
@@ -1108,6 +1158,9 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         (
             BodyRevision(
                 _METER_PERIOD_GUARD_BEFORE_CODE_RUN, ("metering", "0018_plant_code_proposal")
+            ),
+            BodyRevision(
+                _METER_PERIOD_GUARD_BEFORE_INDEPENDENT, ("metering", "0019_independent_connections")
             ),
         ),
     ),

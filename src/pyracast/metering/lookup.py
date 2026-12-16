@@ -17,7 +17,6 @@ from pyracast.metering.client import get_epias_client
 from pyracast.metering.eic_directory import matching_plants
 from pyracast.metering.models import EpiasConnection, EpiasJobError
 from pyracast.metering.operations import (
-    lock_metering_codes,
     locked_connection,
     locked_metering_plant,
     verification_is_current,
@@ -50,12 +49,11 @@ class Claim:
 
 
 def _lock_lookup(lookup_id: int) -> tuple[Plant, EpiasConnection | None, PlantCodeProposal] | None:
-    reference = (
-        PlantCodeProposal.objects.filter(pk=lookup_id).values_list("plant_id", "eic").first()
+    plant_id = (
+        PlantCodeProposal.objects.filter(pk=lookup_id).values_list("plant_id", flat=True).first()
     )
-    if reference is None or (plant := locked_metering_plant(reference[0])) is None:
+    if plant_id is None or (plant := locked_metering_plant(plant_id)) is None:
         return None
-    lock_metering_codes(plant, reference[1])
     connection = locked_connection(plant)
     proposal = (
         PlantCodeProposal.objects.open()

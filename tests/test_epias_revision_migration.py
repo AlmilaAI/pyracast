@@ -249,6 +249,7 @@ def test_the_revision_table_replays_every_connection_event_once(
     assert stored() == expected
     assert "EPIAS connection revisions: 0 written, 8 skipped." in capsys.readouterr().out
 
+    EpiasConnection.objects.filter(pk=first.pk).update(revision=4)
     EpiasConnectionRevision.objects.create(
         connection_id=first.pk,
         revision=4,

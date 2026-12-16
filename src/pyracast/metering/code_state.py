@@ -4,8 +4,6 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from django.db.models import Q
-
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import (
@@ -199,20 +197,6 @@ def is_operator_hold(connection: EpiasConnection | None) -> bool:
         and not connection.enabled
         and connection.reconnect_required
         and connection.disconnect_cause != DisconnectCause.BIN
-    )
-
-
-def other_code_holder(plant: Plant, eic: str) -> Plant | None:
-    # Include suspended and binned plants, matching epiasconnection_held_code_uniq.
-    return (
-        Plant.objects.select_related("region__tenant", "epiasconnection")
-        .filter(
-            Q(epiasconnection__enabled=True) | Q(epiasconnection__reconnect_required=True),
-            epiasconnection__eic=eic,
-        )
-        .exclude(pk=plant.pk)
-        .order_by("name", "pk")
-        .first()
     )
 
 

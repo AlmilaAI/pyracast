@@ -160,11 +160,6 @@ class EpiasConnection(models.Model):
                 condition=Q(eic__regex=rf"^{EIC_PATTERN}$"),
                 name="%(class)s_eic_chk",
             ),
-            models.UniqueConstraint(
-                fields=("eic",),
-                condition=Q(enabled=True) | Q(reconnect_required=True),
-                name="%(class)s_held_code_uniq",
-            ),
         )
 
 

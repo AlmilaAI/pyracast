@@ -1,5 +1,3 @@
-from typing import Any
-
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -29,7 +27,7 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("
 BEFORE = ("metering", "0018_plant_code_proposal")
 
 
-def _inventory() -> dict[str, list[dict[str, Any]]]:
+def _inventory() -> dict[str, list[object]]:
     return {
         model._meta.label: list(model._default_manager.order_by("pk").values())
         for model in (
@@ -180,7 +178,7 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
             )
         legacy.append((system, meter, _confirmed(system, plant)))
     held = {}
-    for reason, flags in {
+    restrictions: dict[str, dict[str, object]] = {
         "pending": {"outcome": "pending"},
         "failed": {"outcome": "failed"},
         "ambiguous": {"outcome": "ambiguous"},
@@ -190,7 +188,8 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
         "manual_only": {"manual_only": True},
         "verified_choice": {"operator_verified": True},
         "stale": {"accepted_version": "0" * 64},
-    }.items():
+    }
+    for reason, flags in restrictions.items():
         proposal = _confirmed(*make_plant(monkeypatch, label=reason))
         PlantCodeProposal.objects.filter(pk=proposal.pk).update(**flags)
         held[reason] = proposal

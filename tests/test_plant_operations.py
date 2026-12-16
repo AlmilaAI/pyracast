@@ -1165,6 +1165,7 @@ def test_the_writer_refuses_a_mistyped_new_code_before_locking_the_connection(
     assert not any(
         'FROM "metering_epiasconnection"' in q["sql"] and "FOR UPDATE" in q["sql"] for q in queries
     )
+    assert not any('FROM "plants_plant"' in q["sql"] and "FOR UPDATE" in q["sql"] for q in queries)
     assert not PlantCodeProposal.objects.exists()
 
 

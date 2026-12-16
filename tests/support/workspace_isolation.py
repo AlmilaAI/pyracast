@@ -2237,6 +2237,18 @@ class Market:
     calls: list[tuple[int, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
 
+    def traffic_for(self, plant_id: int) -> dict[str, list[Attempt]]:
+        own = [call for plant, call in self.calls if plant == plant_id]
+        directory = {"powerplant-list", "injection-quantity-powerplant-list"}
+        return {
+            "directory": [call for call in own if call.endpoint in directory],
+            "periods": [call for call in own if call.period is not None],
+            "schedules": [
+                call for call in own if call.period is None and call.endpoint not in directory
+            ],
+            "retries": [call for call in own if call.retry],
+        }
+
     def respond(self, request: httpx.Request) -> httpx.Response:
         now = self.clock.now
         if str(request.url) == AUTH_URL:

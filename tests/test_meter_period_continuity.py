@@ -490,7 +490,9 @@ def test_global_id_order_does_not_constrain_independent_connections(
         cursor.execute(
             "SELECT nextval(pg_get_serial_sequence('metering_epiasconnectionrevision','id'))"
         )
-        (reserved,) = cursor.fetchone() or ()
+        row = cursor.fetchone()
+        assert row is not None
+        (reserved,) = row
     later = stored(other, 1, 1)
     first = stored(own, 1, 1, id=reserved)
     assert first.pk < later.pk
@@ -512,6 +514,22 @@ def test_concurrent_revision_writers_see_the_tail_after_the_parent_lock(
     with pytest.raises(IntegrityError) as error, transaction.atomic():
         stored(own, 2, 1)
     assert refused(error) == "23514"
+
+
+def test_a_waiting_insert_checks_the_new_tail_before_uniqueness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    own = bare_connection(plant.pk, system.admin)
+
+    def repeat() -> str | None:
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            stored(own, 1, 1)
+        return refused(error)
+
+    _, state = behind_open_transaction(lambda: stored(own, 1, 1), repeat, expect_waiter="blocks")
+    assert state == "23514"
+    assert starts(own) == [(1, 1)]
 
 
 def test_own_revision_ignores_an_uncommitted_foreign_revision(
@@ -1068,7 +1086,7 @@ def outage_meter(site: CapacitySite) -> int | None:
 @pytest.mark.parametrize(
     "change", ["realtime_id", "code_and_back", "handover_same_instant", "handover", "settlement"]
 )
-def test_a_different_meter_needs_its_own_decision_and_history(
+def test_only_a_local_meter_change_restarts_outage_history(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     site = capacity_site
@@ -1076,9 +1094,12 @@ def test_a_different_meter_needs_its_own_decision_and_history(
     start = MORNING - 20 * DAY
     attach(monkeypatch, plant, admin, start, Meter(settlement=17))
     first = outage_meter(site)
-    scan_days(monkeypatch, {MORNING.date() - 15 * DAY: STOP_AT_END})
+    floor = history_limit(site)
+    stop_day = MORNING.date() - 15 * DAY
+    scan_days(monkeypatch, {stop_day: STOP_AT_END})
     scan = new_scan(site)
-    scan_through(scan, MORNING.date() - 15 * DAY)
+    scan_through(scan, stop_day)
+    scan.refresh_from_db()
     [open_stop] = OutageCandidate.objects.filter(plant=plant, ends_at__isnull=True)
     moment = MORNING - 10 * DAY
     if change == "realtime_id":
@@ -1099,14 +1120,20 @@ def test_a_different_meter_needs_its_own_decision_and_history(
     current = EpiasConnectionRevision.objects.get(
         connection__plant=plant, revision=F("connection__revision")
     )
-    assert outage_meter(site) == current.pk != first
-    first_full_day = current.connected_at.astimezone(TIMEZONE).date() + DAY
-    assert history_limit(site) == first_full_day
     OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
     claim = _claim(scan.pk, MORNING)
     assert claim is not None
-    assert claim.reference_source is None
-    assert claim.start_day == first_full_day
+    if change in ("handover", "handover_same_instant"):
+        assert outage_meter(site) == first != current.pk
+        assert history_limit(site) == floor
+        assert claim.start_day == stop_day + DAY
+        assert claim.state == scan.checkpoint["detector"]
+    else:
+        assert outage_meter(site) == current.pk != first
+        first_full_day = current.connected_at.astimezone(TIMEZONE).date() + DAY
+        assert history_limit(site) == first_full_day
+        assert claim.reference_source is None
+        assert claim.start_day == first_full_day
     open_stop.refresh_from_db()
     assert (open_stop.ends_at, open_stop.retired_at) == (None, None)
 

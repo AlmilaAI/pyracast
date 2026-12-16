@@ -413,12 +413,14 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     first = EpiasConnectionRevision.objects.get(
         connection_id=latest["Out of order"].connection_id, revision=1
     )
-    first.delete()
-    first.save(force_insert=True)
     EpiasConnectionRevision.objects.filter(connection__plant=plants["Rowless"], revision=3).delete()
     candidate(plants["Listed evidence"], admin, [latest["Listed evidence"].pk])
 
     try:
+        # Only the historical guard permits reinserting an earlier revision behind the tail.
+        migrate_schema(("metering", "0018_plant_code_proposal"))
+        first.delete()
+        first.save(force_insert=True)
         printed = record_periods(capsys)
         starts = {name: stored_starts(plant) for name, plant in plants.items()}
     finally:

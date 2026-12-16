@@ -139,6 +139,7 @@ def proven_persons(sql: str, params: Any, rows: int) -> frozenset[object] | None
 @dataclass
 class LockOrder:
     locked: set[str] = field(default_factory=set)
+    code_locks: list[str] = field(default_factory=list)
     late: list[str] = field(default_factory=list)
     calibration: list[list[str]] = field(default_factory=list)
 
@@ -189,6 +190,8 @@ def lock_order() -> Iterator[LockOrder]:
         if connection.connection.info.transaction_status is TransactionStatus.IDLE:
             state = _Transaction()
         result = execute(sql, params, many, context)
+        if "pg_advisory_xact_lock" in sql:
+            order.code_locks.append(sql)
         several = LATER_STATEMENT.search(sql) is not None
         rows = -1 if several else context["cursor"].rowcount
         acquired = acquired_tables(sql)
@@ -340,6 +343,7 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
             expected_version=plant_code_state(plant).version,
         )
     for order in (queued, verified, connected_order):
+        assert order.code_locks == []
         assert PERSON in order.locked
         assert order.locked & WORKSPACE
         assert order.late == []
@@ -367,6 +371,7 @@ def test_automatic_connection_locks_the_workspace_without_a_person(
     )
     with lock_order() as order:
         assert connect_accepted_proposal(lookup.pk)
+    assert order.code_locks == []
     assert PERSON not in order.locked
     assert order.locked & WORKSPACE
     assert order.late == []

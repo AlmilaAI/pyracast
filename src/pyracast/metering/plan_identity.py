@@ -40,9 +40,7 @@ def continues_plan_link(
         verified is not None
         and current.plant_eic is not None
         and mapping_plan_identity(current) == identity
-        and code_held_continuously(
-            current.plant, current.plant_eic, since=verified, through=source.connected_at
-        )
+        and code_held_continuously(current.plant, current.plant_eic, since=verified, through=source)
     )
 
 

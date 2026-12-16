@@ -13,6 +13,7 @@ The plants application owns entered values and file imports.
   Corrections take precedence without superseding revisions across runs or bases.
 - Only `net_export` with an enabled EPİAŞ connection uses provider readings, including for training,
   scores and eligibility. Only the current meter period counts. Settlement (UEVM) outranks real-time.
+  Other plants sharing the code cannot change this plant's readings, entries or training inputs.
   Renumbering the same code hides older provider readings until backfill, preserving entered values.
 - For each meter day and kind, the newest answer carrying readings wins, including zeros.
   Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings

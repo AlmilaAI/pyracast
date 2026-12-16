@@ -57,7 +57,6 @@ class ErrorCode(models.TextChoices):
     DATE_OUT_OF_RANGE = "date_out_of_range"
     INVALID_EPIAS_PLANT = "invalid_epias_plant"
     EPIAS_PLANT_IDENTITY_MISMATCH = "epias_plant_identity_mismatch"
-    EIC_CONNECTED_ELSEWHERE = "eic_connected_elsewhere"
     INCIDENT_CLOSED = "incident_closed"
     INCIDENT_OVERLAP = "incident_overlap"
     INCIDENT_STARTS_IN_FUTURE = "incident_starts_in_future"
@@ -201,7 +200,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
         "The selected data is not available for this date. Choose another date."
     ),
     ErrorCode.INVALID_EPIAS_PLANT: _("Enter a positive EPİAŞ plant ID and the plant's EIC."),
-    ErrorCode.EIC_CONNECTED_ELSEWHERE: _("EIC connected to another plant."),
     ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH: _(
         "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
     ),

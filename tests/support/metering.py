@@ -36,7 +36,6 @@ from pyracast.metering.operations import (
     VerifiedMeter,
     connect_epias,
     disconnect_epias,
-    lock_metering_codes,
     locked_connection,
     locked_metering_plant,
     locked_open_proposal,
@@ -113,7 +112,6 @@ def connect(
         locked = locked_metering_plant(plant.pk)
         if locked is None or not metering_configuration_is_current(locked):
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        lock_metering_codes(locked, meter.eic)
         existing = locked_connection(locked)
         now = timezone.now()
         open_proposal = locked_open_proposal(locked)

@@ -37,8 +37,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   sites) the operator saw; a change since the page opened refuses it. Approval leaves open EIC proposals
   untouched.
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first
-  approval an unrestricted local match also qualifies, even before confirmation or while another plant
-  holds the code. A reservation alone never qualifies.
+  approval an unrestricted local match also qualifies, even before confirmation. Pending reconnection
+  alone is insufficient. Use of the same code by other plants has no effect on approval.
 - Approval needs no Solcast site. With one, it needs a validation under the account's current key and queues
   the first forecast collection ([solcast-collection](solcast-collection.md)).
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a

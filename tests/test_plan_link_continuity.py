@@ -514,8 +514,53 @@ def test_rediscovery_requires_an_unbroken_local_revision_range(
     world.discover()
     new = OfficialScheduleMapping.objects.get(plant=world.plant, ends_before=None)
     assert new.pk != first.pk
+    assert new.connection_revision is not None
     assert new.connection_revision.revision == 3
     assert not OfficialScheduleBasis.objects.filter(mapping=new).exists()
+
+
+def test_simultaneous_readers_keep_separate_plan_hours_and_basis(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    from pyracast.metering.operations import code_held_continuously
+
+    world = plan_link_world
+    first = world.confirmed_link()
+    basis = _basis_rows(first)
+    other = world.other_workspace_plant(PLANT_CODE)
+    world.connect_verified(other, REALTIME_ID, PLANT_CODE)
+    world.discover()
+    second = OfficialScheduleMapping.objects.get(plant=other)
+    assert not _basis_rows(second)
+    assert _basis_rows(first) == basis
+    left, right = first.connection_revision, second.connection_revision
+    assert left is not None
+    assert right is not None
+    assert not code_held_continuously(world.plant, PLANT_CODE, since=left, through=right)
+    assert not code_held_continuously(other, PLANT_CODE, since=left, through=left)
+    assert not code_held_continuously(world.plant, OTHER_CODE, since=left, through=left)
+    world.collect(RECONNECT_DAY)
+    world.run(PLAN)
+
+    def hours(mapping: OfficialScheduleMapping) -> list[tuple[object, ...]]:
+        return list(
+            OfficialScheduleHour.objects.filter(
+                snapshot__mapping=mapping, snapshot__target_date=RECONNECT_DAY
+            )
+            .order_by("interval_start")
+            .values_list("interval_start", "planned_mwh")
+        )
+
+    original = hours(first)
+    assert len(original) == 24
+    assert hours(second) == original
+    world.remove_code(other)
+    assert hours(first) == original
+    assert _basis_rows(first) == basis
+    world.disconnect()
+    world.reconnect()
+    latest = EpiasConnectionRevision.objects.get(connection=world.connection(), revision=2)
+    assert not code_held_continuously(world.plant, PLANT_CODE, since=latest, through=left)
 
 
 def test_a_removed_plan_link_stays_removed_across_a_reconnect(

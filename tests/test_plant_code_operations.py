@@ -2628,6 +2628,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
         meter_period_start=1,
         code_run_start=1,
     )
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
     with pytest.raises(IntegrityError), transaction.atomic():
         _create_revision(
             connection=conn,
@@ -2647,6 +2648,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
         meter_period_start=2,
         code_run_start=1,
     )
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
     with pytest.raises(IntegrityError), transaction.atomic():
         _create_revision(
             connection=conn,
@@ -3015,6 +3017,35 @@ def _confirm_snapshot(a: CodeApplicant, found: dict[str, Any]) -> tuple[object, 
     return result
 
 
+def test_an_open_approval_and_confirmation_survive_another_plants_purge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north", pending=True), _applicant("south", pending=True)
+    admin, _ = verified_admin()
+    url = _console_url(a.plant)
+    found = a.match()
+    fields = form_fields(admin.get(url).content, "approve")
+    steps = waiting_steps(NOW).get(a.plant.region_id, ())
+    matched = b.match()
+    assert b.post("connect", matched).status_code == 200
+    _approve_applicant(b)
+    assert reconcile_production() == [matched["proposal"]["id"]]
+    assert b.state()["connection"]["state"] == "connected"
+    _bin_applicant(b)
+    _restore_applicant(b)
+    _bin_applicant(b)
+    assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+
+    assert a.state() == found
+    assert form_fields(admin.get(url).content, "approve") == fields
+    assert waiting_steps(NOW).get(a.plant.region_id, ()) == steps
+    assert admin.post(url, fields | {"action": "approve"}).status_code == 302
+    assert a.post("connect", found).status_code == 200
+    assert reconcile_production() == [found["proposal"]["id"]]
+    assert a.state()["connection"]["state"] == "connected"
+
+
 def test_code_wait_preserves_the_local_match_and_approval_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3140,18 +3171,22 @@ def test_code_wait_survives_succession_and_a_holders_lifecycle(
     assert a.post("connect", found).status_code == 403
     assert decide_review(b.system.admin, b.plant.region_id, "suspend", reason="Review")
     assert reconcile_production() == [found["proposal"]["id"]]
-    live = a.state()
+
+    def successor_state() -> dict[str, Any]:
+        return _get_code(b.client, a.system, a.plant)
+
+    live = successor_state()
     assert live["connection"]["state"] == "connected"
     _approve_applicant(b)
     _bin_applicant(b)
     assert reconcile_production() == []
-    assert a.state() == live
+    assert successor_state() == live
     _restore_applicant(b)
     assert reconcile_production() == []
-    assert a.state() == live
+    assert successor_state() == live
     _bin_applicant(b)
     assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
-    assert a.state() == live
+    assert successor_state() == live
     assert reconcile_production() == []
     event = PlantEvent.objects.get(plant=a.plant, action="plant_code_changed")
     assert (event.details["accepted_by"], event.details["accepted_origin"]) == decision[:2]
