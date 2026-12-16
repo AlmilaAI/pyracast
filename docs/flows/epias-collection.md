@@ -9,6 +9,7 @@
   Separate private evidence pins the code, name and meter IDs.
 - Withdrawal ends consent. A different or lost match replaces the offer. Learning a missing settlement ID
   once preserves consent, as do equivalent checks. Pending and failed retries pause activation.
+  A refused manual choice alone leaves a matching offer intact.
 - PostgreSQL allows one enabled or held connection per code. Approved confirmations wait outside the batch
   while blocked, retaining service and consent across administrator changes. Dispatch restarts 30 s after
   each cycle. Settings refreshes every 30 s.
@@ -25,9 +26,9 @@
 - Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
   is region-local. Settlement injection arrives the next month: an empty answer is unpublished, never zero.
 - Jobs retry after 30 minutes, including lost claims. Retries reaching the 09:00 local cutoff move to
-  08:55 or the later pause or lease expiry. Skip this final attempt if the lease ends within one cycle of
-  cutoff. Dispatch publishes one due job per cycle (about ten in five minutes). Open jobs fail at cutoff.
-  In-flight requests still store.
+  08:55 or the later pause or lease expiry. There is no final attempt if the lease ends within one cycle of
+  cutoff. Dispatch publishes one job per cycle in due order (about ten in the final five minutes).
+  Open jobs fail at cutoff. In-flight requests still store.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
 - A **meter period** (`src/pyracast/metering/meter_periods.py`) is an unbroken run of revisions measuring one

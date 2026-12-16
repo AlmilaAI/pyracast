@@ -3737,6 +3737,27 @@ def test_accepted_proposal_survives_retry_failure_and_settlement_enrichment(
     assert EpiasConnection.objects.get(plant=a.plant).settlement_plant_id == 81
 
 
+def test_a_removed_connection_cannot_overrule_a_new_settlement_match_on_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    meter = attach(monkeypatch, a.plant, a.system.admin, NOW, Meter(71, 81, CODE_A))
+    assert a.post("remove", a.state()).status_code == 200
+    answer = MarketStub(settlement=(EpiasPlant(82, CODE_A, "New", "S"),))
+    found = _match_code(a, CODE_A, answer)
+    assert a.post("connect", found).status_code == 200
+    confirmed = a.state()
+    assert confirmed["proposal"]["state"] == "accepted"
+    _retry_match(a, answer)
+    assert a.state() == confirmed
+    _retry_match(a, MarketStub(settlement=()))
+    assert a.state() == confirmed
+    assert reconcile_production() == [found["proposal"]["id"]]
+    meter.refresh_from_db()
+    assert meter.settlement_plant_id == 82
+
+
 @pytest.mark.parametrize("route", ["removed", "reserved", "same"])
 def test_settlement_id_is_not_borrowed_across_realtime_ids_on_removed_or_restored_connection(
     monkeypatch: pytest.MonkeyPatch,
@@ -3838,6 +3859,9 @@ def test_conflicting_settlement_for_the_same_meter_requires_a_new_decision(
     )
     assert a.state()["proposal"]["state"] == "needs_review"
     assert reconcile_production() == []
+    _retry_match(a, MarketStub())
+    assert a.state()["proposal"]["id"] != proposal.pk
+    assert a.state()["proposal"]["state"] == "needs_review"
 
 
 def test_an_unnamed_stored_match_is_replaced_before_activation(

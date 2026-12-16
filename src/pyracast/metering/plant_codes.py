@@ -143,6 +143,11 @@ class DirectoryMatches:
     realtime: tuple[EpiasPlant, ...]
     settlement: tuple[EpiasPlant, ...] = ()
 
+    def single_match(self) -> EpiasPlant | None:
+        if len(self.realtime) == 1 and len(self.settlement) <= 1:
+            return self.realtime[0]
+        return None
+
     def candidates(self) -> list[DirectoryCandidate]:
         return [
             *(
@@ -823,16 +828,17 @@ def _row_for_result(
         known = connection.settlement_plant_id
     if proposal.offer_realtime_id is not None:
         pins = {
-            known,
             settlement_id,
             proposal.offer_settlement_id,
             proposal.accepted_settlement_id,
-        } - {None}
+        }
+        if connection is not None and (connection.enabled or connection.reconnect_required):
+            pins.add(known)
         if (
             realtime is None
             or realtime.id != proposal.offer_realtime_id
             or realtime.name != proposal.offer_registered_name
-            or len(pins) > 1
+            or len(pins - {None}) > 1
             or not intact_identity(proposal)
         ):
             proposal = _successor(plant, proposal, now)
@@ -873,12 +879,11 @@ def _record_automatic_result(
     now: datetime,
 ) -> None:
     first_lookup = proposal.looked_up_at is None
-    named_match = len(matches.realtime) == 1 and len(matches.settlement) <= 1
     proposal = _row_for_result(
         plant,
         connection,
         proposal,
-        matches.realtime[0] if named_match else None,
+        matches.single_match(),
         matches.settlement[0].id if matches.settlement else None,
         now,
     )
@@ -940,28 +945,37 @@ def _verification_result(
     verification: EicVerification,
     matches: DirectoryMatches,
     now: datetime,
-    realtime: EpiasPlant | None,
+    selected: EpiasPlant | None,
     settlement_id: int | None,
 ) -> None:
     verification.delete()
-    current = _row_for_result(plant, connection, proposal, realtime, settlement_id, now)
-    if realtime is None:
-        if verification.action == VerificationAction.RECONNECT or current.pk != proposal.pk:
-            current.outcome = (
-                LookupOutcome.NOT_FOUND if not matches.realtime else LookupOutcome.AMBIGUOUS
-            )
-            current.provider_plant_id = None
-            current.settlement_plant_id = None
-            current.epias_name = ""
-            current.candidates = []
-            current.looked_up_at = now
+    match = selected
+    if (
+        match is None
+        and verification.action == VerificationAction.CONNECT
+        and proposal.offer_realtime_id is not None
+    ):
+        match = matches.single_match()
+        settlement_id = matches.settlement[0].id if matches.settlement else None
+    current = _row_for_result(plant, connection, proposal, match, settlement_id, now)
+    if match is not None:
+        current.looked_up_at = now
+    elif verification.action == VerificationAction.RECONNECT or current.pk != proposal.pk:
+        current.outcome = (
+            LookupOutcome.NOT_FOUND if not matches.realtime else LookupOutcome.AMBIGUOUS
+        )
+        current.provider_plant_id = None
+        current.settlement_plant_id = None
+        current.epias_name = ""
+        current.candidates = []
+        current.looked_up_at = now
+    if selected is None:
         current.operator_verified = False
         current.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
         current.manual_candidates = matches.candidates()
         current.manual_last_call = verification.last_call
         current.manual_last_call_status = verification.last_call_status
     else:
-        current.looked_up_at = now
         current.operator_verified = verification.action == VerificationAction.CONNECT
         current.manual_error = ""
         current.manual_candidates = []

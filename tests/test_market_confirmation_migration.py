@@ -179,7 +179,8 @@ def test_migration_validates_open_acceptances_and_preserves_history(
         )
     retry.refresh_from_db()
     assert retry.resolution == "replaced"
-    assert PlantCodeProposal.objects.open().get(plant=retry.plant).pk != retry.pk
+    replacement = PlantCodeProposal.objects.open().get(plant=retry.plant)
+    assert replacement.pk != retry.pk
     system, plant = fixtures["direct"]
     replay = connect_proposal(
         Member(system.member), system.tenant.pk, plant.region_id, plant.pk, *saved["direct"]
@@ -228,7 +229,8 @@ def test_migration_rejects_restricted_and_unmatched_acceptances(
             accepted_version=_original_receipt(row, {"state": "none"}),
         )
     forward()
-    assert PlantCodeProposal.objects.open().count() == len(cases)
+    open_count = PlantCodeProposal.objects.open().count()
+    assert open_count == len(cases)
     assert not PlantCodeProposal.objects.filter(accepted_at__isnull=False).exists()
     assert set(
         PlantCodeProposal.objects.filter(offer_realtime_id=72).values_list("plant_id", flat=True)

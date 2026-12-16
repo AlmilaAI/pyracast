@@ -585,7 +585,8 @@ def test_internal_connect_proposal_and_acceptance_carry_boundaries() -> None:
     prop2.refresh_from_db()
     assert prop2.accepted_at is not None
     assert prop2.resolution == ProposalResolution.REPLACED
-    assert PlantCodeProposal.objects.open().get(plant=p2).accepted_at is None
+    replacement = PlantCodeProposal.objects.open().get(plant=p2)
+    assert replacement.accepted_at is None
 
     # Restore acceptance carry skipped when settlement plant ID differs from source.
     source_prop = PlantCodeProposal.objects.create(
@@ -2106,6 +2107,48 @@ def test_duplicate_retry_while_manual_error_lookup_is_in_flight_applies_result_o
     )
     next_reserved = reserve(timezone.now(), "look_up_eic")
     assert next_reserved is None
+
+
+@pytest.mark.parametrize("returned_id", [71, 73])
+def test_a_refused_manual_choice_rechecks_the_frozen_offer(returned_id: int) -> None:
+    member, plant, operator = _make_approved_plant("manual-after-match")
+    proposal = _matched_proposal(plant, member, CODE_A)
+    _accept_match(plant, member, proposal)
+    proposal.manual_error = EpiasJobError.PROVIDER_FAILURE
+    proposal.save(update_fields=("manual_error",))
+    queued = connect_epias(
+        plant.pk,
+        access=Platform(operator),
+        provider_plant_id=72,
+        proposal_id=proposal.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert queued
+    reserved = reserve(timezone.now(), "look_up_eic")
+    assert reserved == ("look_up_eic", proposal.pk)
+    answer = EpiasPlant(returned_id, CODE_A, "Alpha SPP", "Solar")
+    run_eic_lookup(proposal.pk, client=cast(EpiasClient, _StubEpiasClient(realtime=(answer,))))
+
+    current = PlantCodeProposal.objects.open().get(plant=plant)
+    assert current.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    assert not current.operator_verified
+    assert current.manual_candidates == [
+        {"directory": "realtime", "id": returned_id, "name": "Alpha SPP"}
+    ]
+    assert current.outcome == LookupOutcome.MATCHED
+    assert current.provider_plant_id == current.offer_realtime_id == returned_id
+    assert current.offer_registered_name == "Alpha SPP"
+    if returned_id == 71:
+        assert current.pk == proposal.pk
+        assert current.offer_settlement_id == current.accepted_settlement_id == 81
+        assert current.accepted_version == proposal.accepted_version != ""
+    else:
+        assert current.pk != proposal.pk
+        assert current.offer_settlement_id is None
+        assert current.accepted_at is None
+        proposal.refresh_from_db()
+        assert proposal.resolution == ProposalResolution.REPLACED
+    assert connect_accepted_proposal(current.pk) is False
 
 
 def test_a_refused_manual_choice_before_a_named_match_keeps_the_original_proposal() -> None:
