@@ -47,10 +47,11 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   selection. Fixed slots remain final, including incompatible ones.
 
 ## Point feeds
-- The first approved, supported layout opens a paid feed at the rounded location, immediately or
+- The first approved, supported ordinary layout opens a paid feed at the rounded location, immediately or
   on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
   named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
-  imports and meter readings cannot change purchases. A move leaves the original feed running.
+  imports and meter readings cannot change purchases. Internal workspaces use held runs only,
+  including during morning checks. Switching to internal cannot stop an existing feed. A move leaves the original feed running.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.

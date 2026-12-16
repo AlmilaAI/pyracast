@@ -30,7 +30,7 @@ from .weather_feeds import (
     active_feeds,
     current_point_feeds,
     new_feed,
-    qualifying_feed_site,
+    technically_qualifying_feed_site,
 )
 from .weather_history_eligibility import history_capacity
 from .weather_history_planning import quote_weather_history
@@ -118,6 +118,7 @@ class WeatherEstimate:
     active: bool
     calls: int
     spent: int
+    internal: bool = False
 
 
 def initial_requests(shown: Declarations, now: datetime) -> WeatherEstimate | None:
@@ -135,7 +136,13 @@ def initial_requests(shown: Declarations, now: datetime) -> WeatherEstimate | No
         ):
             continue
         point = _point(plant)
-        if active_feeds().filter(**point).exists():
+        feeds = active_feeds().filter(**point)
+        if (
+            plant.region.tenant.is_internal
+            and not feeds.exclude(status=WeatherFeedStatus.STOPPED).exists()
+        ):
+            return WeatherEstimate(False, 0, 0, internal=True)
+        if feeds.exists():
             return WeatherEstimate(True, 0, 0)
         plan = feed_plan(new_feed(point, zone, now), now)
         calls = sum(
@@ -177,10 +184,14 @@ class WeatherHistoryProgress:
 
 
 def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHistoryProgress:
-    if not plant or not qualifying_feed_site(plant, now):
+    if not plant or not technically_qualifying_feed_site(plant, now):
+        return WeatherHistoryProgress("not_needed")
+    feed = current_point_feeds().filter(**_point(plant)).first()
+    if plant.region.tenant.is_internal and (
+        feed is None or feed.status == WeatherFeedStatus.STOPPED
+    ):
         return WeatherHistoryProgress("not_needed")
     quote = quote_weather_history(plant, now)
-    feed = current_point_feeds().filter(**_point(plant)).first()
     hold = WeatherHistoryHold.objects.filter(pk=1).first()
 
     def progress(

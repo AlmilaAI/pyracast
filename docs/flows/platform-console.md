@@ -20,6 +20,10 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   come from the [health report](delivery-health-check.md).
 
 ## Changing settings and workspaces
+- Outside a support visit, a confirmed operator can change a workspace between ordinary and internal.
+  The change is revision-checked and logged. Internal work uses spare capacity. Operations shows
+  it separately from ordinary alarms. The overview counts a shared plant once by market code,
+  falling back to its registered place when uncoded. Different codes at one place remain distinct.
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
 - Creating or renaming a workspace, changing a platform limit and retrying weather access or a stopped point write the
   admin history. Settings shows only points needing attention. A stale retry cannot clear a later stop.

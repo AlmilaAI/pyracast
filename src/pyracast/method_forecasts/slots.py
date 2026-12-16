@@ -60,5 +60,6 @@ def method_slot_open(now: datetime, lookahead: datetime) -> bool:
     return MethodSlotJob.objects.filter(
         holding(SlotStatus.RUNNING, now)
         | Q(pk__in=due_slot_jobs(now).values("pk"))
-        | Q(pk__in=due_slot_jobs(lookahead).values("pk"))
+        | Q(pk__in=due_slot_jobs(lookahead).values("pk")),
+        plant__region__tenant__is_internal=False,
     ).exists()

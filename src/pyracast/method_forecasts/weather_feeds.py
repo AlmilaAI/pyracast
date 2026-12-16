@@ -14,7 +14,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
 )
 from pyracast.hosted_weather.plan import forward_boundary
-from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
@@ -62,6 +62,24 @@ def current_point_feeds() -> QuerySet[WeatherFeed]:
 
 
 def qualifying_feed_site(plant: Plant, now: datetime) -> bool:
+    return not plant.region.tenant.is_internal and technically_qualifying_feed_site(plant, now)
+
+
+def ordinary_qualifying_point_exists(point: WeatherPoint, now: datetime) -> bool:
+    plants = (
+        Plant.objects.active()
+        .filter(region__tenant__is_internal=False)
+        .alias(
+            lat=coordinate_decimal_sql("region__latitude"),
+            lon=coordinate_decimal_sql("region__longitude"),
+        )
+        .filter(lat=point.latitude, lon=point.longitude)
+        .select_related("region", "current_configuration")
+    )
+    return any(technically_qualifying_feed_site(plant, now) for plant in plants.iterator())
+
+
+def technically_qualifying_feed_site(plant: Plant, now: datetime) -> bool:
     region = plant.region
     config = plant.current_configuration
     return bool(

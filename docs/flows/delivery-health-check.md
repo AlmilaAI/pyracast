@@ -1,5 +1,7 @@
 # Delivery health
 
+Internal workspace counters are separate from ordinary alarms. Shared spending and personal mail stay visible.
+
 One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog, the `check_delivery_health`
 command and the console, which only reads it ([platform-console.md](platform-console.md)).
 

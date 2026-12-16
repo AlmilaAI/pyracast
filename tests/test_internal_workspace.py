@@ -79,7 +79,7 @@ def test_workspace_designation_is_platform_only_audited_guarded_and_hidden_from_
         ("tr", "Çal\u0131şma alan\u0131 türünü değiştir"),
         ("en", "Change workspace type"),
     ]:
-        weather.client.cookies["django_language"] = language
+        weather.client.cookies["pyracast_language"] = language
         assert label in weather.client.get(path).content.decode()
     assert weather.client.post(path, data).status_code == 302
     workspace.refresh_from_db()
@@ -131,7 +131,10 @@ def test_internal_morning_job_uses_held_data_only_and_makes_zero_provider_reques
     morning.cycle(CATCH_UP[0] + TICK)
     assert not morning.received
     assert not WeatherPurchaseAttempt.objects.exists()
-    assert list(morning.rows().values_list("status", flat=True)) == ["issued"] * 3
+    assert (
+        list(morning.rows().filter(slot_at=CATCH_UP[0]).values_list("status", flat=True))
+        == ["issued"] * 3
+    )
 
 
 def test_internal_workspace_never_opens_reopens_or_quotes_shared_weather_during_approval_race(
@@ -188,8 +191,8 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.db import transaction
-    from pyracast.accounts.fairness import advance_turn
 
+    from pyracast.accounts.fairness import advance_turn
     from pyracast.accounts.models import ServiceCursor
 
     pair = build_pair(monkeypatch)

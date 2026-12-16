@@ -5179,3 +5179,93 @@ msgstr "· anahtar revizyonu"
 
 msgid "· revision"
 msgstr "· revizyon"
+
+msgid "Workspace type"
+msgstr "Çalışma alanı türü"
+
+msgid "Ordinary"
+msgstr "Normal"
+
+msgid "Internal"
+msgstr "Dahili"
+
+msgid "All workspaces"
+msgstr "Tüm çalışma alanları"
+
+msgid "Ordinary workspaces"
+msgstr "Normal çalışma alanları"
+
+msgid "Internal workspaces"
+msgstr "Dahili çalışma alanları"
+
+msgid "Change designation"
+msgstr "Türü değiştir"
+
+msgid "Change workspace type"
+msgstr "Çalışma alanı türünü değiştir"
+
+msgid "Save workspace type"
+msgstr "Çalışma alanı türünü kaydet"
+
+msgid "Standard customer workspace with ordinary scheduling, mail, and shared weather collection."
+msgstr "Olağan zamanlama, e-posta ve ortak hava verisi toplaması olan standart müşteri çalışma alanı."
+
+msgid "Runs only on spare capacity, never opens or advances shared weather collection, sends workspace mail only to platform administrators, and stays separate from ordinary totals."
+msgstr "Yalnızca boş kapasitede çalışır, ortak hava verisi toplamayı açmaz veya ilerletmez, çalışma alanı e-postalarını yalnızca platform yöneticilerine gönderir ve olağan toplamlardan ayrı tutulur."
+
+msgid "Internal workspace: jobs run only on spare capacity, shared weather collection is not opened for this workspace, and workspace emails go only to current platform administrators (external addresses and invitations are skipped)."
+msgstr "Dahili çalışma alanı: işler yalnızca boş kapasitede çalışır, bu çalışma alanı için ortak hava verisi toplama açılmaz ve çalışma alanı e-postaları yalnızca mevcut platform yöneticilerine gider (dış adresler ve davetler atlanır)."
+
+#, python-format
+msgid "%(name)s is now marked as an internal workspace."
+msgstr "%(name)s artık dahili çalışma alanı olarak işaretlendi."
+
+#, python-format
+msgid "%(name)s is now marked as an ordinary workspace."
+msgstr "%(name)s artık normal çalışma alanı olarak işaretlendi."
+
+#, python-format
+msgid "Workspace type is already %(kind)s."
+msgstr "Çalışma alanı türü zaten %(kind)s."
+
+msgid "This workspace changed after you opened this page. Reload and try again."
+msgstr "Bu sayfayı açtıktan sonra çalışma alanı değişti. Sayfayı yenileyip tekrar deneyin."
+
+msgid "End the active support visit before changing workspace type."
+msgstr "Çalışma alanı türünü değiştirmeden önce etkin destek ziyaretini sonlandırın."
+
+msgid "Internal workspace: approving does not open shared weather collection (0 calls)."
+msgstr "Dahili çalışma alanı: onaylama ortak hava verisi toplamayı başlatmaz (0 çağrı)."
+
+msgid "Distinct observed plants"
+msgstr "Tekil izlenen santraller"
+
+msgid "Internal plants"
+msgstr "Dahili santraller"
+
+msgid "Internal approved"
+msgstr "Dahili onaylı"
+
+msgid "Internal in review"
+msgstr "Dahili incelemede"
+
+msgid "Internal production jobs waiting"
+msgstr "Bekleyen dahili üretim işleri"
+
+msgid "Internal production jobs running"
+msgstr "Çalışan dahili üretim işleri"
+
+msgid "Internal workspace status (separate from ordinary alarms)"
+msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
+
+msgid "Claimed turns (ordinary vs internal)"
+msgstr "Alınan sıralar (normal / dahili)"
+
+msgid "Service lane"
+msgstr "Hizmet kuyruğu"
+
+msgid "Ordinary claims"
+msgstr "Normal alımlar"
+
+msgid "Internal claims"
+msgstr "Dahili alımlar"

@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import or_
@@ -11,7 +11,7 @@ from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subq
 from django.db.models.functions import Coalesce, Greatest, Least
 from django.db.models.lookups import LessThan
 
-from pyracast.accounts.models import OutboundMail, OutboundMailStatus
+from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.background.failures import log_failure
@@ -50,6 +50,7 @@ from pyracast.method_forecasts.weather_history_progress import (
 )
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
+from pyracast.notifications.mail_queue import scoped_mail
 from pyracast.notifications.models import (
     PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
@@ -133,7 +134,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
     ),
-    "mail": OutboundMail.objects.all,
+    "mail": scoped_mail,
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
 }
@@ -459,13 +460,26 @@ def check(key: str) -> Check:
 
 
 def listed(item: Check, window: Window) -> QuerySet[Any]:
-    return TABLES[item.scope]().filter(item.condition(window))
+    return TABLES[item.scope]().filter(item.condition(window), ~_internal(item.scope))
 
 
-def _counts(window: Window) -> dict[str, int]:
+def _internal(scope: Scope) -> Q:
+    fields = {
+        "plants": "tenant__is_internal",
+        "collections": "binding__region__tenant__is_internal",
+        "deliveries": "schedule__region__tenant__is_internal",
+        "metering": "plant__region__tenant__is_internal",
+        "calibrations": "plant__region__tenant__is_internal",
+        "mail": "internal_mail",
+    }
+    return Q(**{fields[scope]: True}) if scope != "weather" else Q(pk__in=[])
+
+
+def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
     counts: dict[str, int] = {}
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
+        internal = _internal(scope)
         counts |= (
             table()
             .filter(reduce(or_, conditions.values()))
@@ -483,13 +497,25 @@ def _counts(window: Window) -> dict[str, int]:
                         Count(f"matched_{item.key}")
                         + Case(When(weather_access_refused(), then=1), default=0)
                         if item.key == "weather_history_stopped"
-                        else Count(f"matched_{item.key}", distinct=item.per_account)
+                        else Count(
+                            f"matched_{item.key}", filter=~internal, distinct=item.per_account
+                        )
                     )
                     for item in conditions
-                }
+                },
+                **{
+                    f"internal_{item.key}": Count(
+                        f"matched_{item.key}", filter=internal, distinct=item.per_account
+                    )
+                    for item in conditions
+                    if scope != "weather"
+                },
             )
         )
-    return {item.key: counts[item.key] for item in CHECKS}
+    return (
+        {item.key: counts[item.key] for item in CHECKS},
+        {item.key: counts[f"internal_{item.key}"] for item in CHECKS if item.scope != "weather"},
+    )
 
 
 @dataclass(frozen=True)
@@ -600,6 +626,7 @@ class HealthReport:
     broker: BrokerState | None = None
     # While a restore hold stands, no scheduled work runs and only requested mail goes out.
     restore_hold: RestoreHold | None = None
+    internal_counts: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -657,6 +684,7 @@ class HealthReport:
             "missing_queues": self.missing_queues,
             "unconsumed_queues": self.unconsumed_queues,
             "alarms": self.alarms,
+            "internal": dict(self.internal_counts),
             **self.counts,
             "provider_requests_max_binding_today": max(
                 (item.today for item in self.requests), default=0
@@ -686,10 +714,12 @@ def delivery_health(
     broker: BrokerState | None = None,
 ) -> HealthReport:
     window = Window(now, lag)
+    counts, internal = _counts(window)
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
-        counts=_counts(window),
+        counts=counts,
+        internal_counts=internal,
         requests=_requests(window),
         broker=broker,
         restore_hold=standing_hold(),

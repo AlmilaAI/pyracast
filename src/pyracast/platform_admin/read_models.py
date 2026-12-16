@@ -18,6 +18,7 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, gettext_noop
 
+from pyracast.accounts.models import ServiceCursor, Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
@@ -33,6 +34,7 @@ from pyracast.json_transforms import KT
 from pyracast.metering.market_priority import LOOKUP, METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnection,
     EpiasJobError,
     EpiasJobStatus,
     LookupOutcome,
@@ -108,6 +110,7 @@ from pyracast.regions.models import (
     RegionStatus,
     active_region,
 )
+from pyracast.regions.operations import canonical_coordinate_decimal
 from pyracast.regions.review import REVIEW_DECISIONS
 
 if TYPE_CHECKING:
@@ -644,7 +647,12 @@ class ScheduleOverviewRow:
 
 
 def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
-    candidates = plan_linked_plants().select_related("region__tenant").order_by("name", "pk")
+    candidates = (
+        plan_linked_plants()
+        .filter(region__tenant__is_internal=False)
+        .select_related("region__tenant")
+        .order_by("name", "pk")
+    )
     rows = []
     for plant in candidates:
         steps = schedule_steps(plant, now)
@@ -742,9 +750,10 @@ def _production_attention(
     )
 
 
-def _market_production_overview(now: datetime) -> MarketProductionOverview:
-    account = MarketAccount.objects.filter(pk=1).first()
-    jobs = EpiasCollectionJob.objects.filter(active_plant("plant__"))
+def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
+    jobs = EpiasCollectionJob.objects.filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=internal
+    )
     production = jobs.aggregate(
         running=Count("pk", filter=Q(status=EpiasJobStatus.RUNNING, lease_expires_at__gt=now)),
         waiting=Count(
@@ -753,17 +762,33 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
             | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
         ),
     )
-    lookups = PlantCodeProposal.objects.open().filter(active_plant("plant__"))
+    lookups = PlantCodeProposal.objects.open().filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=internal
+    )
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
     running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
     check_counts = lookups.filter(live).aggregate(
         running=Count("pk", filter=running), waiting=Count("pk", filter=~running)
     )
+    return {
+        "production_waiting": production["waiting"],
+        "production_running": production["running"],
+        "eic_waiting": check_counts["waiting"],
+        "eic_running": check_counts["running"],
+    }
+
+
+def _market_production_overview(now: datetime) -> MarketProductionOverview:
+    account = MarketAccount.objects.filter(pk=1).first()
+    totals = _market_totals(now, internal=False)
+    lookups = PlantCodeProposal.objects.open().filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=False
+    )
     counts = (
-        (_("Production jobs waiting"), production["waiting"]),
-        (_("Production jobs running"), production["running"]),
-        (_("EIC checks waiting"), check_counts["waiting"]),
-        (_("EIC checks running"), check_counts["running"]),
+        (_("Production jobs waiting"), totals["production_waiting"]),
+        (_("Production jobs running"), totals["production_running"]),
+        (_("EIC checks waiting"), totals["eic_waiting"]),
+        (_("EIC checks running"), totals["eic_running"]),
     )
     pause = account.provider_pause_until if account is not None else None
     request, request_url = _market_request(account, now)
@@ -778,9 +803,40 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
     )
 
 
+def distinct_observed_plant_count(regions: QuerySet[Region]) -> int:
+    held = EpiasConnection.objects.filter(
+        Q(enabled=True) | Q(reconnect_required=True), plant__region_id=OuterRef("pk")
+    )
+    proposed = PlantCodeProposal.objects.open().filter(plant__region_id=OuterRef("pk"))
+    records = regions.order_by().values_list(
+        "latitude",
+        "longitude",
+        Subquery(held.values("eic")[:1]),
+        Subquery(proposed.values("eic")[:1]),
+    )
+    codes = set()
+    coded = set()
+    uncoded = set()
+    for lat, lon, current, proposal in records.iterator():
+        place = canonical_coordinate_decimal(lat), canonical_coordinate_decimal(lon)
+        if code := (current or proposal or "").strip().upper():
+            codes.add(code)
+            coded.add(place)
+        else:
+            uncoded.add(place)
+    return len(codes) + len(uncoded - coded)
+
+
 def overview_context() -> dict[str, Any]:
     now = timezone.now()
-    regions = workspace_regions()
+    regions = workspace_regions().filter(tenant__is_internal=False)
+    internal = Region.objects.active().filter(tenant__is_internal=True)
+    totals = internal.aggregate(
+        plants=Count("pk"),
+        **{state: Count("pk", filter=Q(status=state)) for state in RegionStatus.values},
+    )
+    totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
+    totals.update(_market_totals(now, internal=True))
     health = delivery_health(now)
     counts = dict.fromkeys(RegionStatus.values, 0)
     counts.update(
@@ -789,14 +845,32 @@ def overview_context() -> dict[str, Any]:
             for row in regions.values("status").annotate(count=Count("pk")).order_by()
         }
     )
+    counts["distinct_observed_plants"] = distinct_observed_plant_count(Region.objects.active())
     counts["needs_attention"] = sum(
         summarize_plant(region).connection == "Needs attention" for region in regions
     )
     counts["location_changes"] = RegionLocationChangeRequest.objects.filter(
-        active_region("region__"), status=LocationChangeStatus.PENDING
+        active_region("region__"),
+        status=LocationChangeStatus.PENDING,
+        region__tenant__is_internal=False,
     ).count()
     return {
         "counts": counts,
+        "internal_counts": totals,
+        "internal_totals": [
+            (label, totals[key])
+            for label, key in (
+                (_("Internal plants"), "plants"),
+                (_("Internal approved"), "approved"),
+                (_("Internal in review"), "pending"),
+                (_("Suspended"), "suspended"),
+                (_("Internal production jobs waiting"), "production_waiting"),
+                (_("Internal production jobs running"), "production_running"),
+                (_("EIC checks waiting"), "eic_waiting"),
+                (_("EIC checks running"), "eic_running"),
+            )
+            if totals[key]
+        ],
         "schedule_rows": _schedule_overview_rows(now),
         "market_production": _market_production_overview(now),
         "review_plants": [
@@ -1151,6 +1225,15 @@ def provider_request_rows(requests: tuple[BindingRequests, ...]) -> list[dict[st
     ]
 
 
+def _claimed_turns() -> list[tuple[str, int, int]]:
+    totals: dict[str, list[int]] = {}
+    for row in ServiceCursor.objects.filter(workspace_id=0).exclude(scope__startswith="reconcile:"):
+        counts = totals.setdefault(row.scope.rpartition(":")[0], [0, 0])
+        counts[0] += row.ordinary_claims
+        counts[1] += row.internal_claims
+    return [(lane, *counts) for lane, counts in sorted(totals.items())]
+
+
 def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[str, Any]:
     now = timezone.now()
     health = delivery_health(now, broker=read_broker())
@@ -1165,6 +1248,10 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
     return {
         "health": health,
         "health_summary": summary,
+        "turns": _claimed_turns(),
+        "internal_checks": [
+            presented(key, count) for key, count in health.internal_counts.items() if count
+        ],
         "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
         "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",

@@ -81,6 +81,10 @@ def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | 
     estimate = initial_requests(shown, now)
     if not estimate:
         return None
+    if estimate.internal:
+        return ApprovalEstimate(
+            _("Internal workspace: approving does not open shared weather collection (0 calls).")
+        )
     if estimate.active:
         return ApprovalEstimate(
             _(

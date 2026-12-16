@@ -6,6 +6,7 @@ from typing import TypedDict
 
 from django.db import transaction
 
+from pyracast.accounts.models import Tenant
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.weather_selection import RunSummary
@@ -148,6 +149,34 @@ def _check(
     return RunCheck(member, run, day, outcome, version, requested)
 
 
+def observe_held_runs(
+    site: WeatherSite,
+    needed: dict[date, set[Member]],
+    *,
+    as_of: datetime,
+    snapshot: tuple[RunSummary, ...],
+) -> tuple[RunCheck, ...]:
+    required = {
+        _item(member, gate_run(member, site.slot)): days
+        for member in Member
+        if (days := tuple(day for day, members in needed.items() if member in members))
+    }
+    held = evaluate_held_weather(
+        site.point,
+        site.mode,
+        required,
+        cutoff=as_of,
+        zone=site.plant.timezone,
+        calculate=daylight_starts,
+        snapshot=snapshot,
+    )
+    return tuple(
+        _check(Member(item.model), gate_run(Member(item.model), site.slot), day, held[item])
+        for item, days in required.items()
+        for day in days
+    )
+
+
 @dataclass
 class Fetches:
     access: Access
@@ -164,6 +193,12 @@ class Fetches:
     wait: Callable[[float], None]
     yielded: set[HistoryItem] = field(default_factory=set)
     outcomes: dict[str, str] = field(default_factory=dict)
+
+    def _internal(self) -> bool:
+        # lease_deadline has locked this workspace through the end of claim or arm.
+        return Tenant.objects.filter(
+            pk=self.site.facts.plant.region.tenant_id, is_internal=True
+        ).exists()
 
     def _held(self, item: HistoryItem, days: tuple[date, ...]) -> HeldItem:
         return evaluate_held_weather(
@@ -246,6 +281,8 @@ class Fetches:
         deadline = self.lease_deadline()
         if deadline is None:
             return Observation(lost=True)
+        if self._internal():
+            return Observation(yielded=True)
         feedback = lock_feedback(self.access.mode, self.site.slot)
         receipt = lock_item(self.site.point, self.access.mode, item)
         held = self._held(item, days)
@@ -280,6 +317,8 @@ class Fetches:
         sampled = self.clock()
         if deadline is None or sampled >= deadline:
             veto = Observation(lost=True)
+        elif self._internal():
+            veto = Observation(yielded=True)
         if arm_attempt(attempt, sampled, allowed=veto is None):
             return None
         return veto or Observation(RunOutcome.TRANSIENT, yielded=True)

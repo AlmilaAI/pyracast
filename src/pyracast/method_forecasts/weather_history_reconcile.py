@@ -7,6 +7,7 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
+from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.background.lease import holding, release
 from pyracast.hosted_weather.contracts import feed_contract_sha256
@@ -65,20 +66,17 @@ def _eligible_plants() -> QuerySet[Plant]:
     candidates = Plant.objects.active().filter(
         approved_at_current_revision("region__"),
         region__timezone__in=QUALIFIED_ZONES,
+        region__tenant__is_internal=False,
         current_configuration__region_revision=F("region__revision"),
         current_configuration__timezone=F("region__timezone"),
     )
-    return (
-        Plant.objects.filter(pk__in=served_plant_ids(candidates))
-        .alias(
-            request_latitude=coordinate_decimal_sql("region__latitude"),
-            request_longitude=coordinate_decimal_sql("region__longitude"),
-        )
-        .filter(
-            ~Exists(
-                active_feeds().filter(
-                    latitude=OuterRef("request_latitude"), longitude=OuterRef("request_longitude")
-                )
+    return candidates.alias(
+        request_latitude=coordinate_decimal_sql("region__latitude"),
+        request_longitude=coordinate_decimal_sql("region__longitude"),
+    ).filter(
+        ~Exists(
+            active_feeds().filter(
+                latitude=OuterRef("request_latitude"), longitude=OuterRef("request_longitude")
             )
         )
     )
@@ -166,8 +164,8 @@ def _progress(pk: int, now: datetime) -> None:
 
 
 class _Rotation:
-    def __init__(self) -> None:
-        self.last = 0
+    def __init__(self, scope: str = "weather_admissions") -> None:
+        self.scope = "reconcile:" + scope
         self.failures = Deferrals(BACK_OFF)
 
     def visit(
@@ -181,34 +179,49 @@ class _Rotation:
             .order_by("pk")
             .values_list("pk", flat=True)
         )
-        batch = list(ids.filter(pk__gt=self.last)[:BATCH])
-        if self.last and len(batch) < BATCH:
-            batch.extend(ids.filter(pk__lte=self.last)[: BATCH - len(batch)])
+        last = read_discovery_cursor(self.scope)
+        batch = list(ids.filter(pk__gt=last)[:BATCH])
+        if last and len(batch) < BATCH:
+            batch.extend(ids.filter(pk__lte=last)[: BATCH - len(batch)])
+
+        served = (
+            set(served_plant_ids(Plant.objects.filter(pk__in=batch)))
+            if rows.model is Plant
+            else None
+        )
+        visited = None
 
         def visit_one(pk: int) -> None:
+            nonlocal visited
             sampled = max(now, timezone.now())
             if not quiet_for_planning(sampled):
                 return
-            self.last = pk
+            visited = pk
+            if served is not None and pk not in served:
+                return
             try:
                 step(pk, sampled)
             except OperationalError as error:
                 if not isinstance(error.__cause__, LockNotAvailable):
                     raise
 
-        isolate(
-            batch,
-            visit_one,
-            logger=logger,
-            event="weather_feed_reconcile_failed",
-            name=str,
-            back_off=lambda pk: self.failures.defer(pk, now),
-        )
+        try:
+            isolate(
+                batch,
+                visit_one,
+                logger=logger,
+                event="weather_feed_reconcile_failed",
+                name=str,
+                back_off=lambda pk: self.failures.defer(pk, now),
+            )
+        finally:
+            if visited is not None:
+                advance_discovery_cursor(self.scope, visited, now)
 
 
-_rollovers = _Rotation()
+_rollovers = _Rotation("weather_rollovers")
 _admissions = _Rotation()
-_progress_checks = _Rotation()
+_progress_checks = _Rotation("weather_progress")
 
 
 def reconcile_weather_feeds(now: datetime) -> None:

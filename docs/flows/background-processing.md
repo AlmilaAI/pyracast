@@ -32,6 +32,9 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Dramatiq's time limit works only after `process_boot`, which the `worker` command emits itself. Outside
   development a missing broker URL is an error.
 
+- Equal morning deadlines rotate by workspace, then plant. Only a committed claim moves the turn.
+  Window checks precede catch-up work. Internal work waits for ordinary work in its lane.
+
 ## Clock ladder
 
 - Actor time limit < job lease < worker drain < Compose stop grace < systemd stop timeout, so an interrupted

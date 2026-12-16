@@ -192,6 +192,11 @@ class PlatformAdminSite(admin.AdminSite):
             ),
             (WORKSPACE, partial(tenant_views.workspace, site=self), "workspace_tenant"),
             (
+                f"{WORKSPACE}designation/",
+                partial(tenant_views.workspace_designation, site=self),
+                "workspace_tenant_designation",
+            ),
+            (
                 f"{WORKSPACE}name/",
                 partial(tenant_views.workspace_name, site=self),
                 "workspace_tenant_name",
