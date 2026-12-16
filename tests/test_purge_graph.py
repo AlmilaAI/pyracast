@@ -387,7 +387,8 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch.setattr(trash, "_purge_region", statement_by_statement)
     monkeypatch.setattr(trash, "PURGE_CHUNK_SIZE", 1)
 
-    assert trash.purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
+    purged = trash.purge_expired(NOW + RETENTION)
+    assert purged == {"regions": 1, "plants": 1}
     assert not MethodIssue.objects.filter(pk=issue.pk).exists()
     assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
     assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
@@ -495,7 +496,8 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     )
 
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    assert trash.purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
+    purged = trash.purge_expired(NOW + RETENTION)
+    assert purged == {"regions": 1, "plants": 1}
 
     assert not PlantConsumptionSite.objects.filter(pk=site.pk).exists()
     assert not PlantRegimeRow.objects.filter(pk=row.pk).exists()
@@ -745,11 +747,13 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     if interrupted:
         with monkeypatch.context() as limit:
             limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
-            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+            partial = trash.purge_expired(due)
+            assert partial == {"regions": 0, "plants": 0}
         assert Region.objects.get(pk=plant.region_id).purge_started_at == due
         assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
         assert protected.items() <= database_fingerprint().items()
-    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    purged = trash.purge_expired(due)
+    assert purged == {"regions": 1, "plants": 1}
     assert Plant.objects.count() == int(keep_neighbor)
     assert Region.objects.count() == int(keep_neighbor)
     assert not PlantMethodFacts.objects.filter(plant_id=plant.pk).exists()
@@ -823,9 +827,10 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     assert connected.accepted_by_id == system.admin.pk
     markers = (CODE, connected.accepted_version, "removed-meter-name-2389")
     EpiasConnection.objects.filter(pk=meter.pk).update(name=markers[2])
-    assert reconnect_epias(
+    reconnected = reconnect_epias(
         plant.pk, access=Platform(system.admin), expected_version=plant_code_state(plant).version
     )
+    assert reconnected
     assert EicVerification.objects.filter(lookup__plant=plant).exists()
     trash_region(Member(system.member), system.tenant.pk, plant.region_id)
     meter.refresh_from_db()
@@ -839,9 +844,11 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     if interrupted:
         with monkeypatch.context() as limit:
             limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
-            assert trash.purge_expired(due) == {"regions": 0, "plants": 0}
+            partial = trash.purge_expired(due)
+            assert partial == {"regions": 0, "plants": 0}
         assert protected.items() <= database_fingerprint().items()
-    assert trash.purge_expired(due) == {"regions": 1, "plants": 1}
+    purged = trash.purge_expired(due)
+    assert purged == {"regions": 1, "plants": 1}
     assert protected.items() <= database_fingerprint().items()
     assert Plant.objects.count() == int(keep_neighbor)
     assert not EpiasConnection.objects.exists()
@@ -872,9 +879,52 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     request.units.update(status="done", outcome="replaced", finished_at=PLANNED)
     RetrospectiveRequest.objects.update(status="finished", finished_at=PLANNED)
     trash_region(Member(system.member), system.tenant.pk, plant.region_id)
-    assert trash.purge_expired(PLANNED + RETENTION) == {"regions": 1, "plants": 1}
+    purged = trash.purge_expired(PLANNED + RETENTION)
+    assert purged == {"regions": 1, "plants": 1}
     assert not RetrospectiveUnit.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_purge_removes_the_private_report_and_preserves_an_equal_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from base64 import b64encode
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    retained = []
+    for label in ("remaining", "departing"):
+        system, plant = make_plant(monkeypatch, label=label)
+        Plant.objects.filter(pk=plant.pk).update(name="Ova")
+        group(system, [f"{label}@example.com"])
+        enqueue_due(SLOT)
+        delivery = NotificationDelivery.objects.get(schedule__region=system.region)
+        book = Workbook()
+        book.worksheets[0]["A1"] = f"{label} private workbook"
+        buffer = BytesIO()
+        book.save(buffer)
+        payload = {
+            "format": "xlsx",
+            "subject": label,
+            "body": label,
+            "attachment_base64": b64encode(buffer.getvalue()).decode(),
+            "report_context": {
+                "workspace_name": system.tenant.name,
+                "plant_name": "Ova",
+                "tenant_id": system.tenant.pk,
+                "region_id": system.region.pk,
+                "days": [{"forecast_basis": {"panel_capacity_mwp": 91}}],
+            },
+        }
+        NotificationDelivery.objects.filter(pk=delivery.pk).update(prepared_message=payload)
+        retained.append((delivery.pk, payload))
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    purged = trash.purge_expired(NOW + RETENTION)
+    assert purged["plants"] == 1
+    assert list(NotificationDelivery.objects.values_list("pk", "prepared_message")) == retained[:1]
+    assert str(retained[1][1]["attachment_base64"]) not in _retained_data()
 
 
 @pytest.mark.django_db(transaction=True)

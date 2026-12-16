@@ -11,8 +11,9 @@ import {
 import type { Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
-import { useApiList, useRefresh } from "@/lib/api/query";
+import { useRefresh } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
+import { BinEntry, useTrash } from "@/features/trash/bin";
 import { useFormat } from "@/lib/format/use-format";
 import {
     submission,
@@ -94,7 +95,7 @@ type Status =
           holder: number | null;
       };
 
-type Found = { row: Trashed; others: number };
+type Found = { row: Trashed; others: number; label: string };
 type Offer =
     | { kind: "none" }
     | ({ kind: "offered" } & Found)
@@ -180,35 +181,12 @@ const EQUIPMENT_OPTIONS: readonly SiteEquipmentValue[] = [
     "both",
 ];
 
-export function PlantOnboarding({
-    existing,
-    ...props
-}: WizardProps & { existing?: Site }) {
-    return existing ? (
-        <Wizard {...props} existing={existing} />
-    ) : (
-        <NewPlant {...props} />
-    );
-}
-
 type WizardProps = {
     tenant: number;
     onCreated: (site: Site) => void;
     onCancel: () => void;
     onOpen: (site: number) => void;
 };
-
-function NewPlant(props: WizardProps) {
-    const trash = useApiList("/api/tenants/{tenant_id}/trash/regions/", {
-        path: { tenant_id: props.tenant },
-    });
-    return (
-        <Wizard
-            {...props}
-            readTrash={async () => (await trash.reload()).results}
-        />
-    );
-}
 
 function buildPlantBody(
     answers: DraftAnswers,
@@ -259,16 +237,23 @@ function buildPlantBody(
     };
 }
 
-function Wizard({
+export function PlantOnboarding({
     tenant,
     existing,
-    readTrash,
     onCreated,
     onCancel,
     onOpen,
-}: WizardProps & { existing?: Site; readTrash?: () => Promise<Trashed[]> }) {
+}: WizardProps & { existing?: Site }) {
     const t = useTranslations("PlantOnboarding");
     const offerHeadingId = useId();
+    const deadlineId = useId();
+    const dashboard = useTranslations("Dashboard");
+    const bin = useTranslations("RecycleBin");
+    const { regions, workspace, plantLabel } = useTrash(
+        tenant,
+        !existing,
+        false,
+    );
     const config = useTranslations("PlantConfiguration");
     const coord = useTranslations("CoordinateField");
     const decision = useTranslations("PlantWorkspace");
@@ -750,8 +735,9 @@ function Wizard({
         setStatus({ kind: "checking" });
         setOffer({ kind: "none" });
         try {
-            if (!declineRestore && readTrash) {
-                const binned = binnedAt(await readTrash(), place);
+            if (!declineRestore && !existing) {
+                const rows = (await regions.reload()).results;
+                const binned = binnedAt(rows, place);
                 if (!open.current) return;
                 if (!stillSameCoords()) {
                     setStatus({ kind: "idle" });
@@ -759,7 +745,11 @@ function Wizard({
                 }
                 if (binned) {
                     setStatus({ kind: "idle" });
-                    setOffer({ kind: "offered", ...binned });
+                    setOffer({
+                        kind: "offered",
+                        ...binned,
+                        label: plantLabel(rows, binned.row),
+                    });
                     return;
                 }
             }
@@ -1010,9 +1000,9 @@ function Wizard({
         if (offer.kind !== "offered" && offer.kind !== "failed") return;
         if (running.current) return;
         running.current = true;
-        const { row, others } = offer;
+        const { row, others, label } = offer;
         const own = submission();
-        setOffer({ kind: "restoring", row, others, submission: own });
+        setOffer({ kind: "restoring", row, others, label, submission: own });
         try {
             await api.post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/restore/",
@@ -1022,11 +1012,27 @@ function Wizard({
             );
             own.confirm();
         } catch (error) {
+            const rows = (await regions.reload().catch(() => undefined))
+                ?.results;
             running.current = false;
             if (!open.current) return;
+            const currentRow = rows?.find((item) => item.id === row.id);
+            if (rows && !currentRow) {
+                setOffer({ kind: "none" });
+                setStatus({
+                    kind: "error",
+                    stage: "check",
+                    error,
+                    fields: {},
+                    holder: holderOf(error),
+                });
+                return;
+            }
             setOffer({
                 kind: "failed",
-                row,
+                row: currentRow ?? row,
+                label:
+                    rows && currentRow ? plantLabel(rows, currentRow) : label,
                 others,
                 message: writeErrorMessage(error, {
                     fallback: t("unableToRestore"),
@@ -1096,7 +1102,7 @@ function Wizard({
     const nameField = (
         <Field
             name="name"
-            label={t("plantName")}
+            label={config("plantName")}
             hint={t("plantNameHint")}
             maxLength={200}
             value={answers.name}
@@ -1110,7 +1116,7 @@ function Wizard({
         <section className="panel onboarding onboarding-panel">
             <div className="panel-heading">
                 <TitleHeading>
-                    {existing ? t("completePlantSetup") : t("addASolarPlant")}
+                    {dashboard(existing ? "completeSetup" : "addPlant")}
                 </TitleHeading>
                 <div className="button-group">
                     {entered && (
@@ -1185,44 +1191,55 @@ function Wizard({
                     aria-labelledby={offerHeadingId}
                     className="notice"
                 >
-                    <p id={offerHeadingId}>
-                        <strong>
-                            {t("inBin", {
-                                name: offer.row.plant_name ?? offer.row.name,
-                            })}
-                        </strong>
-                    </p>
-                    <p>{t("inBinHelp")}</p>
+                    <BinEntry
+                        plant={offer.label}
+                        workspace={workspace}
+                        deadline={offer.row.purge_after}
+                        headingId={offerHeadingId}
+                        deadlineId={deadlineId}
+                    />
+                    {!offer.row.restore_blocker && <p>{bin("restoreHelp")}</p>}
                     {offer.others > 0 && (
                         <p>{t("inBinMore", { count: offer.others })}</p>
                     )}
                     {offer.kind === "failed" && (
-                        <Notice error>{offer.message}</Notice>
+                        <Notice error focus={!!offer.row.restore_blocker}>
+                            {offer.row.restore_blocker
+                                ? bin(`blockers.${offer.row.restore_blocker}`)
+                                : offer.message}
+                        </Notice>
                     )}
                     <div className="button-group">
-                        <button
-                            ref={restoreButton}
-                            type="button"
-                            className="button"
-                            disabled={offer.kind === "restoring"}
-                            onClick={() => void restoreBinned()}
-                        >
-                            {offer.kind === "restoring"
-                                ? t("restoring")
-                                : t("restore", {
-                                      name:
-                                          offer.row.plant_name ??
-                                          offer.row.name,
-                                  })}
-                        </button>
-                        <button
-                            type="button"
-                            className="button secondary"
-                            disabled={offer.kind === "restoring"}
-                            onClick={() => void checkWhere(true)}
-                        >
-                            {t("addNewPlant")}
-                        </button>
+                        {!offer.row.restore_blocker && (
+                            <button
+                                ref={restoreButton}
+                                aria-label={
+                                    offer.kind === "restoring"
+                                        ? undefined
+                                        : bin("restore", { name: offer.label })
+                                }
+                                aria-describedby={deadlineId}
+                                type="button"
+                                className="button"
+                                disabled={offer.kind === "restoring"}
+                                onClick={() => void restoreBinned()}
+                            >
+                                {offer.kind === "restoring"
+                                    ? bin("restoring")
+                                    : bin("restoreAction")}
+                            </button>
+                        )}
+                        {offer.row.restore_blocker !==
+                            "location_already_exists" && (
+                            <button
+                                type="button"
+                                className="button secondary"
+                                disabled={offer.kind === "restoring"}
+                                onClick={() => void checkWhere(true)}
+                            >
+                                {t("addNewPlant")}
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

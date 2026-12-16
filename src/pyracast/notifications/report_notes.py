@@ -1,0 +1,89 @@
+from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
+
+from pyracast.method_forecasts.assumed_state import AssumedState
+from pyracast.notifications.formats import assumed_day, panel_power_number
+from pyracast.notifications.presentation import ReportDay, figure
+from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.models import MeasurementBasis
+from pyracast.plants.report_identity import limit_label
+
+NBSP = "\u00a0"
+
+
+def _assumption(state: AssumedState, units: DisplayUnits, stopped: bool) -> str:
+    number = panel_power_number(
+        state.panels_mwp, scale=units.scale, decimals=units.summary_decimals
+    )
+    panels = f"{number}{NBSP}{units.dc_power}"
+    count = state.station_count
+    if state.whole_plant and not stopped:
+        if count is None:
+            detail = _("whole plant in service (%(panels)s of panel capacity)")
+        else:
+            detail = ngettext(
+                "whole plant in service (%(count)d inverter station, %(panels)s of panel capacity)",
+                "whole plant in service (%(count)d inverter stations, "
+                "%(panels)s of panel capacity)",
+                count,
+            )
+    elif count is None:
+        detail = _("%(panels)s of panel capacity in service")
+    else:
+        detail = ngettext(
+            "%(working)d of %(count)d inverter station and %(panels)s of panel capacity in service",
+            "%(working)d of %(count)d inverter stations and "
+            "%(panels)s of panel capacity in service",
+            count,
+        )
+    text = detail % {"count": count, "working": state.stations_in_service, "panels": panels}
+    if state.since:
+        day = assumed_day(state.since).replace(" ", NBSP)
+        text = _("%(state)s since %(day)s") % {"state": text, "day": day}
+    prefix = (
+        _("Apart from the recorded full outage: %(state)s") if stopped else _("Assumes: %(state)s")
+    )
+    return prefix % {"state": text}
+
+
+def day_notes(day: ReportDay, units: DisplayUnits) -> list[str]:
+    notes = []
+    state = day.assumed_state
+    if state:
+        notes.append(_assumption(state, units, figure(day).outage == "included"))
+    basis = day.forecast_basis
+    if not basis:
+        return notes
+
+    def power(value: float, unit: str) -> str:
+        number = panel_power_number(value, scale=units.scale, decimals=units.summary_decimals)
+        return f"{number}{NBSP}{unit}"
+
+    parts = []
+    if not state or not state.whole_plant:
+        parts.append(
+            _("Panel capacity: %(panels)s")
+            % {"panels": power(basis.panel_capacity_mwp, units.dc_power)}
+        )
+    if basis.limit_mw is not None and basis.limit_kind:
+        parts.append(f"{limit_label(basis.limit_kind)}: {power(basis.limit_mw, units.power)}")
+    parts.append(
+        _("Meter point: %(basis)s") % {"basis": MeasurementBasis(basis.measurement_basis).label}
+    )
+    if basis.history_from:
+        first = assumed_day(basis.history_from)
+        if basis.history_through:
+            history = _("History used: %(first)s \u2013 %(last)s") % {
+                "first": first,
+                "last": assumed_day(basis.history_through),
+            }
+            if basis.meter_days is not None:
+                count = ngettext(
+                    "%(count)d measured day", "%(count)d measured days", basis.meter_days
+                ) % {"count": basis.meter_days}
+                history += f" ({count})"
+        else:
+            history = _("History from: %(first)s") % {"first": first}
+        parts.append(history)
+    notes.append(" · ".join(parts))
+    return notes

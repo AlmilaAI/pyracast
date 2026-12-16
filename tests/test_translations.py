@@ -33,7 +33,8 @@ def ci_jobs() -> dict[str, dict[str, Any]]:
 
 
 def test_packaged_catalogs_are_complete_and_compiled() -> None:
-    assert compile_catalogs(ROOT, check=True) == 0
+    exit_code = compile_catalogs(ROOT, check=True)
+    assert exit_code == 0
     templates = ROOT / "src/pyracast/regions/templates"
     for template in templates.rglob("*.html"):
         get_template(template.relative_to(templates).as_posix())
@@ -57,8 +58,17 @@ def test_every_turkish_catalog_translates_in_the_test_run() -> None:
     with translation.override("tr"):
         for source in sources:
             entry = polib.pofile(str(source))[0]
-            assert entry.msgstr != entry.msgid, source
-            assert translation.gettext(entry.msgid) == entry.msgstr, source
+            if entry.msgid_plural:
+                for count, original in ((1, entry.msgid), (2, entry.msgid_plural)):
+                    expected = entry.msgstr_plural[count - 1]
+                    assert expected, source
+                    assert expected != original, source
+                    assert (
+                        translation.ngettext(entry.msgid, entry.msgid_plural, count) == expected
+                    ), source
+            else:
+                assert entry.msgstr != entry.msgid, source
+                assert translation.gettext(entry.msgid) == entry.msgstr, source
 
 
 def dockerfile_stages(path: Path) -> list[list[str]]:
@@ -171,7 +181,8 @@ def test_the_check_refuses_a_catalogued_text_no_source_marks(tmp_path: Path) -> 
     assert catalog_problems(tmp_path) == [
         "Orphan msgid: src/example/locale/tr/LC_MESSAGES/django.po: 'Reworded'"
     ]
-    assert compile_catalogs(tmp_path, check=True) == 1
+    exit_code = compile_catalogs(tmp_path, check=True)
+    assert exit_code == 1
 
 
 def test_the_check_refuses_a_marked_text_no_catalog_translates(tmp_path: Path) -> None:
@@ -279,19 +290,24 @@ def test_catalog_check_validates_sources_without_writing_and_compile_writes_them
     catalog.metadata = {"Language": "tr", "Content-Type": "text/plain; charset=UTF-8"}
     catalog.append(polib.POEntry(msgid="Saved", msgstr="Kaydedildi"))
     catalog.save(str(source))
-    assert compile_catalogs(tmp_path, check=True) == 0
+    exit_code = compile_catalogs(tmp_path, check=True)
+    assert exit_code == 0
     assert not compiled.exists()
-    assert compile_catalogs(tmp_path, check=False) == 0
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 0
     assert [(entry.msgid, entry.msgstr) for entry in polib.mofile(str(compiled))] == [
         ("Saved", "Kaydedildi")
     ]
     first = compiled.read_bytes()
-    assert compile_catalogs(tmp_path, check=False) == 0
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 0
     assert compiled.read_bytes() == first
     catalog.append(polib.POEntry(msgid="Unknown", msgstr=""))
     catalog.save(str(source))
-    assert compile_catalogs(tmp_path, check=True) == 1
-    assert compile_catalogs(tmp_path, check=False) == 1
+    exit_code = compile_catalogs(tmp_path, check=True)
+    assert exit_code == 1
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 1
 
 
 @pytest.mark.parametrize("rename", [False, True])
@@ -304,7 +320,8 @@ def test_compilation_removes_generated_catalogs_without_a_source(
     catalog = polib.POFile()
     catalog.append(polib.POEntry(msgid="Saved", msgstr="Kaydedildi"))
     catalog.save(str(source))
-    assert compile_catalogs(tmp_path, check=False) == 0
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 0
     compiled = source.with_suffix(".mo")
     assert compiled.exists()
     renamed = source.with_name("messages.po")
@@ -313,10 +330,12 @@ def test_compilation_removes_generated_catalogs_without_a_source(
     else:
         source.unlink()
 
-    assert compile_catalogs(tmp_path, check=True) == 0
+    exit_code = compile_catalogs(tmp_path, check=True)
+    assert exit_code == 0
     assert compiled.exists()
     assert not renamed.with_suffix(".mo").exists()
-    assert compile_catalogs(tmp_path, check=False) == 0
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 0
     assert not compiled.exists()
     if rename:
         assert [
@@ -333,7 +352,8 @@ def test_untranslated_or_fuzzy_catalog_cannot_replace_artifact(
     catalog = polib.POFile()
     catalog.append(polib.POEntry(msgid="Saved", msgstr="Kaydedildi" if flags else "", flags=flags))
     catalog.save(str(source))
-    assert compile_catalogs(tmp_path, check=False) == 1
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 1
     assert not source.with_suffix(".mo").exists()
 
 
@@ -343,11 +363,13 @@ def test_catalog_compilation_rejects_changed_interpolation_parameters(tmp_path: 
     catalog = polib.POFile()
     catalog.append(polib.POEntry(msgid="Forecast for %(plant)s", msgstr="%(user)s tahmini"))
     catalog.save(str(source))
-    assert compile_catalogs(tmp_path, check=False) == 1
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 1
     assert not source.with_suffix(".mo").exists()
     catalog[0].msgstr = "%(plant)s tahmini"
     catalog.save(str(source))
-    assert compile_catalogs(tmp_path, check=False) == 0
+    exit_code = compile_catalogs(tmp_path, check=False)
+    assert exit_code == 0
 
 
 def written(path: Path, *entries: tuple[str | None, str, str]) -> Path:
@@ -375,15 +397,18 @@ def test_the_check_refuses_an_unordered_catalog_and_sorting_orders_it(
         (None, "Queued", "Sirada"),
     )
 
-    assert compile_catalogs(tmp_path, check=True) == 1
-    assert "Unordered translation catalog:" in capsys.readouterr().out
+    exit_code = compile_catalogs(tmp_path, check=True)
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert "Unordered translation catalog:" in captured.out
     sort_catalogs(tmp_path)
     assert keys(source) == [
         (None, "Queued", "Sirada"),
         (None, "Saved", "Kaydedildi"),
         ("console", "Saved", "Kayitli"),
     ]
-    assert compile_catalogs(tmp_path, check=True) == 0
+    exit_code = compile_catalogs(tmp_path, check=True)
+    assert exit_code == 0
     text = source.read_bytes()
     sort_catalogs(tmp_path)
     assert source.read_bytes() == text
@@ -394,7 +419,8 @@ def test_the_merge_driver_keeps_both_sides_entries_in_order(tmp_path: Path) -> N
     ours = written(tmp_path / "ours.po", (None, "A", "a"), (None, "B", "b"), (None, "D", "d"))
     theirs = written(tmp_path / "theirs.po", (None, "B", "b2"), (None, "A", "a"), (None, "E", "e"))
 
-    assert merge_catalogs(base, ours, theirs) == 0
+    exit_code = merge_catalogs(base, ours, theirs)
+    assert exit_code == 0
     assert keys(ours) == [(None, "A", "a"), (None, "B", "b2"), (None, "D", "d"), (None, "E", "e")]
     assert polib.pofile(str(ours)).metadata["Language"] == "tr"
 
@@ -407,9 +433,11 @@ def test_the_merge_driver_refuses_an_entry_both_sides_changed(
     theirs = written(tmp_path / "theirs.po", (None, "A", "a2"))
     before = ours.read_bytes()
 
-    assert merge_catalogs(base, ours, theirs) == 1
+    exit_code = merge_catalogs(base, ours, theirs)
+    assert exit_code == 1
     assert ours.read_bytes() == before
-    assert "both sides changed 'A'" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "both sides changed 'A'" in captured.out
 
 
 def test_git_merges_the_catalogs_with_the_merge_driver() -> None:

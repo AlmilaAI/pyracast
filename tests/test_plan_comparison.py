@@ -143,7 +143,8 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert not OfficialScheduleMapping.objects.exists()
     actors = register_actors(StubBroker())
     dispatch_metering = dict(phases(actors, NOW))["metering"]
-    assert not dispatch_metering().error
+    dispatch = dispatch_metering()
+    assert not dispatch.error
     discovery = ScheduleDiscoveryJob.objects.get()
     assert discovery.dispatched_at == NOW
     assert discovery.connection_revision.connection_id == connected.pk
@@ -162,7 +163,8 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
 
     targets = [local_day(offset) for offset in (0, -1, -2)]
     for target in targets:
-        assert not dispatch_metering().error
+        dispatch = dispatch_metering()
+        assert not dispatch.error
         job = OfficialScheduleJob.objects.get(
             mapping=mapping,
             status=EpiasJobStatus.PENDING,
@@ -200,7 +202,8 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
         18,
         9,
     )
-    assert read.compare(-2, -1)[0]["plan_comparison"]["planned_hours"] == 24
+    comparison = read.compare(-2, -1)
+    assert comparison[0]["plan_comparison"]["planned_hours"] == 24
     response = read.client.get(
         read.path("performance/export"),
         {"plan_source": "first_kgup"},
@@ -264,7 +267,8 @@ def test_plan_results_only_carry_customer_dates(
     assert plan["measurement_basis_matches"] is company
     assert plan["comparison_cutoff_at"] == cutoff
     assert plan["decision_at"] == (cutoff if company else None)
-    assert set(plan) == {
+    public_fields = {
+        "forecast_basis",
         "source",
         "measurement_basis",
         "measurement_basis_matches",
@@ -282,8 +286,9 @@ def test_plan_results_only_carry_customer_dates(
         "forecast_hourly_mae_mwh",
         "hours",
     }
+    assert set(plan) == public_fields | {"forecast_id"}
     [public] = read.compare(-1, -1, plan_mode=mode)
-    assert set(public["plan_comparison"]) == set(plan)
+    assert set(public["plan_comparison"]) == public_fields
 
 
 def test_automatic_kgup_compares_only_the_selected_forecast_available_by_noon(
@@ -355,7 +360,8 @@ def test_automatic_kgup_scores_the_closest_forecast_published_by_the_cutoff(
     ]
     assert noon["forecast_energy_mwh"] == (None if after_cutoff else 5)
     assert parse_datetime(day["issue"]["issued_at"]) == expected.issued_at
-    assert day["issue"] == read.forecast(-1)["issue"]
+    forecast = read.forecast(-1)
+    assert day["issue"] == forecast["issue"]
 
     live, live_day = _comparison(read)
     assert parse_datetime(live_day["plan_comparison"]["forecast_slot_at"]) == cutoff - HOUR
@@ -425,7 +431,11 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     )
     assert unmatched_response.status_code == 200
     unmatched_workbook = load_workbook(BytesIO(unmatched_response.content))
-    assert unmatched_workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
+    assert unmatched_workbook.sheetnames == [
+        "Daily comparison",
+        "Hourly comparison",
+        "Forecast basis",
+    ]
     assert unmatched_workbook["Hourly comparison"]["D7"].value == 20
     assert unmatched_workbook["Hourly comparison"]["E7"].value == 12
 
@@ -533,8 +543,12 @@ def test_automatic_kgup_does_not_substitute_a_verified_older_forecast(
         )
         assert response.status_code == 200
         workbook = load_workbook(BytesIO(response.content))
-        assert workbook.sheetnames == list(titles)
-        daily, hourly = workbook.worksheets
+        assert workbook.sheetnames == [
+            *titles,
+            "Forecast basis" if language == "en" else "Tahmin temeli",
+        ]
+        daily, hourly, basis = workbook.worksheets
+        assert "ForecastBasis" in basis.tables
         assert [daily[f"D{row}"].value for row in (2, 3)] == [None, 0]
         no_plan_row = next(
             row
@@ -581,7 +595,7 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
     )
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content))
-    assert workbook.sheetnames == ["Daily comparison", "Hourly comparison"]
+    assert workbook.sheetnames == ["Daily comparison", "Hourly comparison", "Forecast basis"]
     assert workbook["Daily comparison"].max_column == 8
     assert workbook["Hourly comparison"].max_column == 7
 
@@ -716,12 +730,10 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
     assert automatic["plan_comparison"]["source"] == "first_kgup"
     assert automatic["plan_comparison"]["availability"] == "missing_mapping"
     assert automatic["days"][0]["plan_comparison"] is None
-    assert (
-        read.client.get(
-            read.path("performance"), {"plan_mode": "automatic", "plan_source": "company"}
-        ).status_code
-        == 400
+    conflicting = read.client.get(
+        read.path("performance"), {"plan_mode": "automatic", "plan_source": "company"}
     )
+    assert conflicting.status_code == 400
     for reason in ("missing_mapping", "missing_plan"):
         result = read.read("performance", plan_source="first_kgup")
         assert result["days"][0]["plan_comparison"] is None
@@ -729,14 +741,13 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
         assert result["plan_comparison"]["availability"] == reason
         if reason == "missing_mapping":
             official_mapping(read, None)
-    assert read.client.get(read.path("performance"), {"plan_source": "dpp"}).status_code == 400
-    assert (
-        read.client.get(
-            read.path("performance"),
-            {"plan_source": ["first_kgup", "company"]},
-        ).status_code
-        == 400
+    unsupported = read.client.get(read.path("performance"), {"plan_source": "dpp"})
+    assert unsupported.status_code == 400
+    multiple_sources = read.client.get(
+        read.path("performance"),
+        {"plan_source": ["first_kgup", "company"]},
     )
+    assert multiple_sources.status_code == 400
 
 
 def test_plan_compares_both_errors_and_costs_on_identical_hours_with_earlier_live_issue(
@@ -870,7 +881,8 @@ def test_a_plan_remains_visible_without_any_eligible_forecast_or_meter_but_is_te
     Membership.objects.create(tenant=tenant, user=outsider)
     client = Client()
     client.force_login(outsider)
-    assert client.get(read.path("performance"), {"plan_mode": "historical"}).status_code == 403
+    denied = client.get(read.path("performance"), {"plan_mode": "historical"})
+    assert denied.status_code == 403
     assert summary["forecast_hourly_error_sum_mwh"] is None
     assert summary["plan_hourly_error_sum_mwh"] is None
 

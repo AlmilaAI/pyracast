@@ -721,65 +721,21 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
     # Cross-tenant admin and viewer cannot read or mutate workspace A's plant or console layout.
     for role in ("administrator", "viewer"):
         client = pair.clients[role]
-        assert (
-            client.get(
-                f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/"
-            ).status_code
-            == 403
-        )
-        assert (
-            client.put(
-                plant_a_url,
-                {
-                    "name": "Hijack",
-                    "production_start": "2025-10-23",
-                    "measurement_basis": "net_export",
-                    "expected_revision": 1,
-                },
-                content_type="application/json",
-            ).status_code
-            == 403
-        )
-        assert (
-            client.post(
-                f"{plant_a_url}capacity/",
-                {
-                    "operation": "correct",
-                    "revision": 1,
-                    "entry": 1,
-                    "first_day": "2025-10-23",
-                    "dc_capacity_mw": 10.0,
-                    "export_limit_mw": 8.0,
-                    "inverter_station_count": None,
-                },
-                content_type="application/json",
-            ).status_code
-            == 403
-        )
-        assert client.get(layout_a_url).status_code in (302, 403)
-        assert client.post(layout_a_url, {}).status_code in (302, 403)
-
-    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
-    viewer_b = pair.clients["viewer"]
-    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
-    assert listed.status_code == 200
-    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
-    assert (
-        viewer_b.put(
-            plant_b_url,
+        plants = client.get(f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/")
+        assert plants.status_code == 403
+        edit = client.put(
+            plant_a_url,
             {
-                "name": "Viewer edit",
+                "name": "Hijack",
                 "production_start": "2025-10-23",
                 "measurement_basis": "net_export",
                 "expected_revision": 1,
             },
             content_type="application/json",
-        ).status_code
-        == 403
-    )
-    assert (
-        viewer_b.post(
-            f"{plant_b_url}capacity/",
+        )
+        assert edit.status_code == 403
+        correction = client.post(
+            f"{plant_a_url}capacity/",
             {
                 "operation": "correct",
                 "revision": 1,
@@ -790,15 +746,51 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
                 "inverter_station_count": None,
             },
             content_type="application/json",
-        ).status_code
-        == 403
+        )
+        assert correction.status_code == 403
+        layout = client.get(layout_a_url)
+        assert layout.status_code in (302, 403)
+        submission = client.post(layout_a_url, {})
+        assert submission.status_code in (302, 403)
+
+    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
+    viewer_b = pair.clients["viewer"]
+    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
+    assert listed.status_code == 200
+    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
+    edit = viewer_b.put(
+        plant_b_url,
+        {
+            "name": "Viewer edit",
+            "production_start": "2025-10-23",
+            "measurement_basis": "net_export",
+            "expected_revision": 1,
+        },
+        content_type="application/json",
     )
+    assert edit.status_code == 403
+    correction = viewer_b.post(
+        f"{plant_b_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": "2025-10-23",
+            "dc_capacity_mw": 10.0,
+            "export_limit_mw": 8.0,
+            "inverter_station_count": None,
+        },
+        content_type="application/json",
+    )
+    assert correction.status_code == 403
 
     # Same-tenant workspace admin gets 403/redirect on console layout route.
     admin_b = pair.clients["administrator"]
     layout_b_url = reverse("admin:workspace_plant_layout", args=(pair.b.region_id, 1))
-    assert admin_b.get(layout_b_url).status_code in (302, 403)
-    assert admin_b.post(layout_b_url, {}).status_code in (302, 403)
+    layout = admin_b.get(layout_b_url)
+    assert layout.status_code in (302, 403)
+    submission = admin_b.post(layout_b_url, {})
+    assert submission.status_code in (302, 403)
 
 
 def _creation_step(index: int) -> None:
@@ -836,7 +828,8 @@ def _pending_confirmation(
         monkeypatch.setattr(timezone, "now", lambda at=moment: at)
         if step == "a" or not alone:
             if step == "purge":
-                assert purge_expired(moment + timedelta(days=31))["plants"] == 1
+                purged = purge_expired(moment + timedelta(days=31))
+                assert purged["plants"] == 1
             else:
                 _creation_step(index)
                 system = make_system(label=step, approved=step == "former")
@@ -1107,7 +1100,8 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
         b.report_outage()
         b.schedule()
     elif index == 9:
-        assert decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        suspended = decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        assert suspended
     elif index == 10:
         b.approve(operator)
     elif index in (11, 13, 76):
@@ -1115,7 +1109,8 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     elif index in (12, 14):
         b.restore()
     elif index == 77:
-        assert purge_expired(timezone.now() + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        purged = purge_expired(timezone.now() + timedelta(days=31))
+        assert purged == {"plants": 1, "regions": 1}
 
 
 def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
@@ -1196,7 +1191,8 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
             assert north[key] != south[key], key
         assert set(south["weather_ids"]) < set(north["weather_ids"])
         trash_region(Member(member), b.region.tenant_id, b.region_id)
-        assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        purged = purge_expired(clock.now + timedelta(days=31))
+        assert purged == {"plants": 1, "regions": 1}
 
 
 def _run_history(
@@ -1217,6 +1213,7 @@ def _run_history(
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
                 MORNING.date() - timedelta(days=25 if publications else 4),
+                display_name="North" if history == "connected" else None,
             )
         if index == 1 and history == "former":
             b.approve(operator)
@@ -1227,7 +1224,8 @@ def _run_history(
                 expected_version=matched["version"],
             )
             assert state["proposal"]["state"] == "accepted"
-            assert reconcile_production() == [matched["proposal"]["id"]]
+            reconciled = reconcile_production()
+            assert reconciled == [matched["proposal"]["id"]]
             state = b.code()
             assert state["connection"]["state"] == "connected"
             b.code(operation="remove", code=CODE, expected_version=state["version"])
@@ -1241,7 +1239,8 @@ def _run_history(
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
             if history == "former":
-                assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                purged = purge_expired(clock.now + timedelta(days=31))
+                assert purged["plants"] == 1
         if index == 4:
             a.confirm()
             if history == "connected":
@@ -1249,6 +1248,8 @@ def _run_history(
         if index == 5:
             if history == "connected":
                 assert b.plant.pk < a.plant.pk
+                assert b.tenant.name == a.tenant.name
+                assert b.plant.name == a.plant.name
                 b.approve(operator)
             a.approve(operator)
             a.schedule()
@@ -1283,7 +1284,8 @@ def _run_history(
                         proposal_id=a.responses[2][1]["proposal"]["id"],
                     )
         if index == 3 and history in ("earlier", "later"):
-            assert b.code()["proposal"]["state"] == "found"
+            proposal = b.code()
+            assert proposal["proposal"]["state"] == "found"
         if index == 6 and history in ("owner", "connected"):
             neighbor = b.code()
             if history == "owner":
@@ -1334,6 +1336,7 @@ def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
         assert observations
         assert observation_digests() == observations
         assert not weather_calls
+        transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
         calls = list(market.calls)
         day = MORNING.date() + timedelta(days=1)
         responses = a.responses_for_day(day)
@@ -1351,7 +1354,8 @@ def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
         responses["automatic"] = automatic.content
         exported = a.client.get(a.url + "performance/export/", query)
         assert exported.status_code == 200
-        workbook = _comparison_workbook(a)
+        canonical = comparison_for(a, operator)
+        workbook = _comparison_workbook(a, canonical)
         assert market.calls == calls
         _assert_market_readings(responses["production/"])
         for key in ("performance/", "live", "automatic"):
@@ -1363,12 +1367,11 @@ def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
         assert all(
             stamp.astimezone(TIMEZONE).replace(tzinfo=None) not in row for row in sheet.values
         )
-        canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
         for page in reviews:
             for language in ("en", "tr"):
                 page[language] = canonical.text(page[language])
-        return {
+        result = {
             "code": a.responses,
             "calls": _attempts(a, market, history),
             "editions": [canonical.response(body) for body in market.production_responses]
@@ -1380,12 +1383,14 @@ def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
                 for path, body in responses.items()
             },
             "xlsx": workbook,
-            "official": exported.content,
+            "official": canonical.workbook(exported.content),
             "observations": observations,
             "mail": _forecast_message(a, canonical),
             "reviews": reviews,
             "records": rows,
         }
+        assert transports == (len(market.calls), len(market.sign_ins), len(weather_calls))
+        return result
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
@@ -1438,10 +1443,12 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     assert message.alternatives[0][0]
     assert message.attachments[0][1]
     mime = message.message()
+    [(name, content, mime_type)] = message.attachments
+    assert isinstance(content, bytes)
     assert mime["Message-ID"] == message_id(delivery)
     return {
-        "attachments": message.attachments,
-        "subject": message.subject,
+        "attachments": [(canonical.text(str(name)), canonical.workbook(content), mime_type)],
+        "subject": canonical.text(str(message.subject)),
         "text": canonical.text(str(message.body)),
         "html": canonical.text(str(message.alternatives[0][0])),
         "headers": [
@@ -1452,7 +1459,7 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     }
 
 
-def _comparison_workbook(a: Applicant) -> bytes:
+def _comparison_workbook(a: Applicant, canonical: Comparison) -> tuple[str, dict[str, str]]:
     day = (MORNING.date() + timedelta(days=1)).isoformat()
     export = a.client.get(
         a.url + "performance/export/",
@@ -1468,7 +1475,7 @@ def _comparison_workbook(a: Applicant) -> bytes:
     assert any(
         isinstance(row[2], (float, int)) and row[2] > 0 and row[3] is not None for row in hourly
     )
-    return export.content
+    return canonical.text(export["Content-Disposition"]), canonical.workbook(export.content)
 
 
 @pytest.fixture(scope="module")
@@ -1539,7 +1546,7 @@ def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(
             (
                 canonical.response(plan.content),
                 canonical.response(production.content),
-                export.content,
+                canonical.workbook(export.content),
             )
         )
     assert answers[0] == answers[1] == answers[2]
@@ -1581,7 +1588,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         a, operator, reviews = _run_history("alone", clock)
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
-        workbook = _comparison_workbook(a)
+        workbook = _comparison_workbook(a, before)
         issues = list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values())
         _creation_step(100)
         state = a.code()
@@ -1599,7 +1606,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             b.approve(operator)
             attach(patch, b.plant, operator, clock.now, Meter(82, code=OTHER_CODE))
         attempts = [attempt for plant, attempt in market.calls if plant == a.plant.pk]
-        assert a.code() == matched
+        current = a.code()
+        assert current == matched
         a.code(
             409, operation="connect", proposal_id=proposal_id, expected_version=checking["version"]
         )
@@ -1611,9 +1619,10 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         for step in ("enabled", "suspended", "held", "bin", "restored", "released", "purged"):
             if together:
                 if step == "suspended":
-                    assert decide_review(
+                    suspended = decide_review(
                         operator, b.plant.region_id, "suspend", reason="Check readings"
                     )
+                    assert suspended
                 elif step == "held":
                     b.approve(operator)
                     detach(patch, b.plant, operator, clock.now)
@@ -1632,18 +1641,19 @@ def _switch_twin(together: bool) -> dict[str, Any]:
                     )
                 elif step == "purged":
                     b.bin()
-                    assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                    purged = purge_expired(clock.now + timedelta(days=31))
+                    assert purged["plants"] == 1
                 if step not in ("released", "purged"):
-                    assert reconcile_production() == []
-            assert a.code() == accepted
-            assert (
-                a.code(
-                    operation="connect",
-                    proposal_id=proposal_id,
-                    expected_version=matched["version"],
-                )
-                == accepted
+                    reconciled = reconcile_production()
+                    assert reconciled == []
+            current = a.code()
+            assert current == accepted
+            repeated = a.code(
+                operation="connect",
+                proposal_id=proposal_id,
+                expected_version=matched["version"],
             )
+            assert repeated == accepted
             a.code(
                 409,
                 operation="withdraw",
@@ -1654,7 +1664,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             snapshots.append(comparison_for(a, operator).snapshot())
         assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
-        assert _comparison_workbook(a) == workbook
+        exported = _comparison_workbook(a, before)
+        assert exported == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
         return {
             "records": snapshots,
@@ -1749,7 +1760,8 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     from pyracast.plants.training import run_calibration
 
     for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
-        assert run_calibration(run.pk)
+        completed = run_calibration(run.pk)
+        assert completed
     weather.reconcile()
     if load := weather.loads(b).first():
         weather.slice(load.pk)
@@ -1766,6 +1778,166 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.models import (
+        Membership,
+        OutboundMail,
+        OutboundMailKind,
+        WorkspaceAdminChange,
+    )
+    from pyracast.notifications.scheduler import enqueue_due
+    from pyracast.regions.models import AuditEvent
+    from tests.support.notification_groups import group
+    from tests.support.notifications import SLOT
+    from tests.support.plant_operations import make_plant
+
+    a, plant = make_plant(monkeypatch, label="first")
+    b, _ = make_plant(monkeypatch, label="second")
+    a.member.email = "common@example.com"
+    a.member.save(update_fields=["email"])
+    Membership.objects.create(tenant=b.tenant, user=a.member)
+    identity = Applicant(a.member, a.tenant, Client(), plant)
+    expected = set()
+    for system in (a, b):
+        change = WorkspaceAdminChange.objects.create(
+            tenant=system.tenant, actor=a.admin, administrator=system.member
+        )
+        event = AuditEvent.objects.filter(region=system.region).latest("pk")
+        deadline = NOW + timedelta(days=2)
+        invitation = WorkspaceInvitation.objects.create(
+            tenant=system.tenant,
+            email="new@example.com",
+            created_by=system.member,
+            expires_at=deadline,
+        )
+        for kind, subject in [
+            (OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED, change),
+            (OutboundMailKind.WORKSPACE_ADMIN_RELEASED, change),
+            (OutboundMailKind.PURGE_WARNING, system.region),
+            (OutboundMailKind.PLANT_APPROVED, event),
+            (OutboundMailKind.PLANT_REJECTED, event),
+            (OutboundMailKind.PLANT_SUSPENDED, event),
+            (OutboundMailKind.WORKSPACE_INVITATION, None),
+            (OutboundMailKind.PASSWORD_CHANGED, None),
+        ]:
+            invited = kind == OutboundMailKind.WORKSPACE_INVITATION
+            intent = OutboundMail.objects.create(
+                kind=kind,
+                recipient=invitation.email if invited else a.member.email,
+                language="en",
+                created_at=NOW,
+                available_at=NOW,
+                expires_at=deadline,
+                invitation=invitation if invited else None,
+                context={"subject_id": str(subject.pk)} if subject else {},
+            )
+            if system is a and (subject or invited):
+                expected.add(intent.pk)
+    group(a, ["other@example.com"])
+    enqueue_due(SLOT)
+    NotificationDelivery.objects.filter(schedule__region=a.region).update(
+        prepared_message={"format": "plain", "body": "No forecast", "subject": "Unavailable"}
+    )
+    canonical = comparison_for(identity, a.admin)
+    assert {row["tenant_id"] for row in canonical.rows[Membership]} == {a.tenant.pk}
+    assert set(canonical.ranks[OutboundMail]) == expected
+    for intent_row in canonical.rows[OutboundMail]:
+        canonical._embedded(OutboundMail, intent_row)
+    [plain] = canonical.rows[NotificationDelivery]
+    canonical._embedded(NotificationDelivery, plain)
+    assert plain["prepared_message"]["body"] == "No forecast"
+
+
+def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts import support
+    from pyracast.accounts.models import Membership, SupportClosing, WorkspaceRole
+    from tests.support.method_issues import FACTS, enrol_capacity, enroll, neutral_plant
+    from tests.support.series_reads import ROWS, SeriesReads, company_plan, local_day
+    from tests.support.support_visits import operator_in_visit, support_headers
+
+    client = Client()
+    reads = []
+    for label, rows in [("north", ROWS), ("south", FACTS)]:
+        system, plant = neutral_plant(monkeypatch, label=label)
+        system.tenant.name = "Delta"
+        system.tenant.save(update_fields=["name"])
+        plant.name = "Ova"
+        plant.save(update_fields=["name"])
+        facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=rows)
+        read = SeriesReads(system, plant, facts, client)
+        plan = company_plan(read, -1, {12: 18}, priced=True)
+        read.issue(-1, issued_at=plan.decision_at, power_mw=10)
+        read.meter(-1, 8)
+        reads.append(read)
+    a, b = reads
+    member = a.system.member
+    other = Membership.objects.create(tenant=b.system.tenant, user=member)
+    client.force_login(member)
+    day = local_day(-1).isoformat()
+    query = {"start_date": day, "end_date": day, "plan_mode": "live", "plan_source": "company"}
+    for read, limit in [(a, 76), (b, 70)]:
+        answer = read.read("performance", **query)
+        assert answer["workspace_name"] == "Delta"
+        result = answer["days"][0]
+        assert result["forecast_basis"]["limit_mw"] == limit
+        assert (result["plan_comparison"]["hours"][0]["savings"] is not None) == (read is a)
+        download = client.get(read.path("performance/export"), query)
+        tenant = read.system.tenant.pk
+        site = read.plant.region_id
+        assert f"w{tenant}-delta-p{site}-ova" in download["Content-Disposition"]
+        sheet = load_workbook(BytesIO(download.content)).worksheets[-1]
+        assert sheet["B1"].value == f"Delta (#{tenant})"
+        assert sheet["B2"].value == f"Ova (#{site})"
+        assert sheet["F8"].value == limit
+    for region_id in (a.plant.region_id, b.plant.region_id):
+        mixed = (
+            f"/api/tenants/{a.system.tenant.pk}/regions/{region_id}/"
+            f"plants/{b.plant.pk}/performance/export/"
+        )
+        refusal = client.get(mixed, query)
+        assert refusal.status_code == 404
+        assert "Content-Disposition" not in refusal
+    before = b.forecast(-1)
+    enrol_capacity(a.plant, a.system.admin, NOW)
+    a.meter(-2)
+    after = b.forecast(-1)
+    assert after == before
+    Membership.objects.filter(user=member, tenant=a.system.tenant).update(role=WorkspaceRole.VIEWER)
+    performance = a.read("performance", **query)
+    assert performance["days"][0]["plan_comparison"]["hours"][0]["savings"] is None
+    other.delete()
+    denied = client.get(b.path("performance/export"), query)
+    assert denied.status_code == 403
+    operator, visit = operator_in_visit(a.system.tenant)
+    headers = support_headers(operator, visit)
+    allowed = operator.get(a.path("performance/export"), query, headers=headers)
+    assert allowed.status_code == 200
+    support.close(visit, SupportClosing.LEFT)
+    for response in (
+        operator.get(a.path("performance/export"), query, headers=headers),
+        operator.delete(
+            f"/api/tenants/{a.system.tenant.pk}/regions/{a.plant.region_id}/", headers=headers
+        ),
+    ):
+        assert response.status_code == 403
+        assert response.json()["code"] == "support_ended"
+
+
+def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> None:
+    from pyracast.accounts.models import Tenant
+    from pyracast.regions.models import Region
+
+    report = Comparison(User(), {Tenant: [{"id": 2}], Region: [{"id": 1}]})
+    assert report.text("pyracast-w2-west-p1-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
+    report = Comparison(User(), {Tenant: [{"id": 1}], Region: [{"id": 27}]})
+    assert report.text("pyracast-w1-west-p27-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
+    assert report.text("West (#1) · Plant (#27)") == "West (#1) · Plant (#1)"
 
 
 def test_meter_replacements_and_neighbor_corrections_leave_private_results_unchanged(

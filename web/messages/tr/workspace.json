@@ -1,7 +1,5 @@
 {
     "PlantOnboarding": {
-        "completePlantSetup": "Santral eklemeyi tamamla",
-        "addASolarPlant": "Santral ekle",
         "cancel": "Vazgeç",
         "save": "Kaydet",
         "startOver": "Baştan başla",
@@ -11,7 +9,6 @@
         "location": "Konum",
         "coordinatePair": "{latitude}°; {longitude}°",
         "unableToSaveThisPlant": "Santral kaydedilemedi.",
-        "plantName": "Santral adı",
         "plantNameHint": "Ekibinizin kullandığı ad.",
         "latitude": "Enlem (°)",
         "longitude": "Boylam (°)",
@@ -20,11 +17,7 @@
         "submitPlantForApproval": "Onaya gönder",
         "continue": "Devam et",
         "resubmitAfterSave": "Kaydettikten sonra santral sayfasındaki Yeniden onaya gönder düğmesini seçin.",
-        "inBin": "{name} geri dönüşüm kutusunda",
-        "inBinHelp": "Kayıtlı verilerini ve geçmişini korumak için geri yükleyin ya da bu konuma yeni bir santral ekleyin.",
         "inBinMore": "Bu konumdan {count, number} santral daha geri dönüşüm kutusunda.",
-        "restore": "Geri yükle: {name}",
-        "restoring": "Geri yükleniyor…",
         "addNewPlant": "Buraya yeni santral ekle",
         "unableToRestore": "Santral geri yüklenemedi.",
         "openExisting": "Mevcut santrali aç",
@@ -276,7 +269,7 @@
         "acceptedApproved": "Bağlantı bekleniyor. Uzun sürerse kodu kontrol edin veya bize yazın: {contact}",
         "held": "Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için bize yazın: {contact}",
         "removeConfirm": "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
-        "removeConfirmLabel": "EIC kodunu silmeyi onayla"
+        "removeConfirmTitle": "{code} EIC kodu silinsin mi?"
     },
     "PlantWorkspace": {
         "allPlants": "← Tüm santraller",
@@ -580,30 +573,29 @@
     },
     "RecycleBin": {
         "deletePlant": "Santrali sil",
-        "deletePlantConfirmation": "Santrali sil",
         "cancel": "Vazgeç",
         "moving": "Siliniyor…",
         "movePlantToRecycleBin": "Sil",
-        "recycleBin": "Geri dönüşüm kutusu",
         "deletedPlants": "Silinen santraller",
         "loadingDeletedPlants": "Silinen santraller yükleniyor…",
         "deleted": "Silindiği zaman",
-        "permanentDeletion": "Kalıcı olarak silineceği zaman",
+        "permanentDeletion": "Kalıcı silinme",
         "restoring": "Geri yükleniyor…",
         "noDeletedPlants": "Silinmiş santral yok.",
         "confirmMove": "{name} silinsin mi?",
-        "restored": "{name} geri yüklendi.",
+        "restored": "{workspace} çalışma alanındaki {plant} geri yüklendi.",
         "restore": "Geri yükle: {name}",
-        "deletionHelp": "Santral 30 gün geri dönüşüm kutusunda kalır ve sonra kalıcı olarak silinir; bu sürede tahminleri güncellenmez ve tahmin e-postası gönderilmez.",
-        "retentionHelp": "Silinen santraller ve kayıtlı verileri 30 gün saklanır.",
+        "deletionHelp": "Santral en az 30 gün kutuda kalır, tahminler ve tahmin e-postaları durur. Süre dolunca ayarlar, üretim geçmişi, kesintiler, tahminler ve e-posta takvimleri kalıcı olarak silinir. Aynı konumu yeniden kaydetmek bunları geri getirmez.",
+        "retentionHelp": "Santral, gösterilen kalıcı silinme zamanına kadar burada kalır.",
         "blockers": {
-            "trash_retention_expired": "30 günlük geri yükleme süresi doldu.",
+            "trash_retention_expired": "Geri yükleme süresi doldu.",
             "location_already_exists": "Bu konumu artık başka bir santral kullanıyor. Önce o santrali taşıyın veya silin."
         },
-        "openPlant": "Santrali aç",
-        "movedToBin": "{name} geri dönüşüm kutusunda.",
+        "movedToBin": "{plant}, {workspace} çalışma alanının geri dönüşüm kutusunda.",
         "undo": "Geri al",
-        "dismiss": "Kapat"
+        "dismiss": "Kapat",
+        "restoreAction": "Geri yükle",
+        "restoreHelp": "Santrali geri yüklemek ayarlarını, üretim ve tahmin geçmişini korur. Aynı konuma yeni santral eklemek bunları geri getirmez."
     },
     "WorkspaceMembers": {
         "title": "Üyeler",

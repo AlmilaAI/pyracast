@@ -642,11 +642,19 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
         "0",
     ]);
     expect(parsed.data[0]).toEqual({
-        Plant: "East array",
+        Workspace: "Sunfield Energy (#1)",
+        Plant: "East array (#11)",
         Start: "2026-01-01T06:00:00+03:00",
         End: "2026-01-01T07:00:00+03:00",
         "Forecast (MWh)": "0",
         "Average power (MW)": "0",
+        "Panel capacity (MWp)": "",
+        "Power limit (MW)": "",
+        "Limit basis": "",
+        "Meter point": "",
+        "History from": "",
+        "History through": "",
+        "Measured history days": "",
     });
     expect(csv).not.toContain("SUM(");
 });
@@ -1070,7 +1078,7 @@ test("recycle bin confirms deletion and restores a plant site with associated da
         .getByRole("button", { name: "Delete plant", exact: true })
         .click();
     const confirmation = page.getByRole("region", {
-        name: "Delete plant",
+        name: "Delete East array?",
     });
     await expect(confirmation).toContainText("30 days");
     await expect(confirmation).toContainText("deleted permanently");
@@ -1112,7 +1120,7 @@ test("recycle bin confirms deletion and restores a plant site with associated da
         })
         .click();
     await expect(
-        page.getByText(`${entity.name} restored.`, {
+        page.getByText(`${entity.name} in Sunfield Energy (#1) restored.`, {
             exact: true,
         }),
     ).toBeVisible();
@@ -1164,7 +1172,7 @@ test("recycle bin disables expired records", async ({ page }) => {
         }),
     ).toBeDisabled();
     await expect(
-        page.getByText("The 30-day restore period has ended.", { exact: true }),
+        page.getByText("The restore period has ended.", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByRole("button", { name: /permanently delete|purge/i }),
@@ -1322,9 +1330,12 @@ test("recycle bin ignores a prior workspace response and restores only in the se
         })
         .click();
     await expect(
-        page.getByText("Second workspace deleted region restored.", {
-            exact: true,
-        }),
+        page.getByText(
+            "Second workspace deleted region in Second workspace (#2) restored.",
+            {
+                exact: true,
+            },
+        ),
     ).toBeVisible();
 });
 

@@ -131,7 +131,8 @@ def test_a_location_without_a_plant_cannot_be_approved(site_free: SiteFree) -> N
 def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: SiteFree) -> None:
     region = site_free.region
     seen = ReviewSnapshot(region.status, region.revision, declaration_fingerprint(region.pk))
-    assert approve_without_site(site_free).status_code == 302
+    approval = approve_without_site(site_free)
+    assert approval.status_code == 302
     correct_location(
         Platform(site_free.operator),
         region.pk,
@@ -141,7 +142,8 @@ def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: S
         reason="Correct the plant location.",
     )
     region.refresh_from_db()
-    assert approve_without_site(site_free).status_code == 302
+    reapproval = approve_without_site(site_free)
+    assert reapproval.status_code == 302
     before = Region.objects.filter(pk=region.pk).values().get()
 
     with pytest.raises(ConflictError) as refusal:
@@ -166,7 +168,8 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     slot = MORNING.replace(hour=9, minute=0)
     approval_time = slot + timedelta(minutes=7)
     if moved:
-        assert approve_without_site(site_free).status_code == 302
+        approval = approve_without_site(site_free)
+        assert approval.status_code == 302
     ReminderSchedule.objects.create(
         region=region,
         enabled=True,
@@ -185,9 +188,11 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
         )
         region.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: approval_time)
-    assert approve_without_site(site_free).status_code == 302
+    approval = approve_without_site(site_free)
+    assert approval.status_code == 302
 
-    assert enqueue_due(slot + timedelta(minutes=8)) == []
+    queued_ids = enqueue_due(slot + timedelta(minutes=8))
+    assert queued_ids == []
     assert not NotificationDelivery.objects.filter(schedule__region=region).exists()
     next_slot = slot + timedelta(days=1)
     (delivery_id,) = enqueue_due(next_slot + timedelta(minutes=8))
@@ -205,7 +210,8 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
 ) -> None:
     settings.MAILERS = LOCAL_MAIL
     region = site_free.region
-    assert approve_without_site(site_free).status_code == 302
+    approval = approve_without_site(site_free)
+    assert approval.status_code == 302
     configure_reminders(
         Member(site_free.member),
         site_free.tenant.pk,
@@ -230,7 +236,8 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     region.refresh_from_db()
     reapproved_at = nine + timedelta(minutes=30)
     monkeypatch.setattr(timezone, "now", lambda: reapproved_at)
-    assert approve_without_site(site_free).status_code == 302
+    reapproval = approve_without_site(site_free)
+    assert reapproval.status_code == 302
     plant = Plant.objects.get(pk=site_free.plant.pk)
     enrol_capacity(plant, site_free.operator, reapproved_at)
     facts = PlantMethodFacts.objects.create(
@@ -249,10 +256,14 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     ten = nine + timedelta(hours=1)
     (delivery_id,) = enqueue_due(ten + timedelta(minutes=8))
     assert NotificationDelivery.objects.get(pk=delivery_id).scheduled_for == ten
-    assert process_notification(delivery_id, ten + timedelta(minutes=8))
+    delivered = process_notification(delivery_id, ten + timedelta(minutes=8))
+    assert delivered
     (message,) = mail.outbox
-    assert message.subject == "Solar plant: forecast for Fri 11 Dec"
-    assert message.attachments[0][0] == "pyracast-solar-plant-2026-12-11.xlsx"
+    assert message.subject == f"Solar plant: forecast for Fri 11 Dec · {region.tenant.name}"
+    assert (
+        message.attachments[0][0]
+        == f"pyracast-w{region.tenant_id}-solar-workspace-p{region.pk}-solar-plant-2026-12-11.xlsx"
+    )
 
 
 def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
@@ -267,22 +278,26 @@ def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
         include_workspace_members=True,
     )
     monkeypatch.setattr(timezone, "now", lambda: slot + timedelta(minutes=7))
-    assert approve_without_site(site_free).status_code == 302
+    approval = approve_without_site(site_free)
+    assert approval.status_code == 302
 
-    assert _create_slot(schedule, 1, "12:00", slot, slot + timedelta(minutes=8)) is None
+    created_slot = _create_slot(schedule, 1, "12:00", slot, slot + timedelta(minutes=8))
+    assert created_slot is None
     assert not NotificationDelivery.objects.filter(schedule=schedule).exists()
 
 
 def test_reapproval_keeps_its_time_until_the_location_changes(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert approve_without_site(site_free).status_code == 302
+    approval = approve_without_site(site_free)
+    assert approval.status_code == 302
     region = site_free.region
     decide_review(site_free.operator, region.pk, "suspend", reason="Check the location.")
     region.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: APPROVED_AT + timedelta(hours=6))
 
-    assert approve_without_site(site_free).status_code == 302
+    repeated = approve_without_site(site_free)
+    assert repeated.status_code == 302
     approvals = Region.objects.filter(pk=region.pk).values_list("approved_revision", "approved_at")
     assert approvals.get() == (1, APPROVED_AT)
 
@@ -324,7 +339,8 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
     deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
-    assert not process_notification(delivery_id, moved_at)
+    delivered = process_notification(delivery_id, moved_at)
+    assert not delivered
     delivery.refresh_from_db()
     assert delivery.region_revision == 1
     assert (delivery.status, delivery.last_error) == ("skipped", "schedule_or_authority_changed")
@@ -332,7 +348,8 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
 
     next_approval = moved_at + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: next_approval)
-    assert approve_without_site(site_free).status_code == 302
+    reapproval = approve_without_site(site_free)
+    assert reapproval.status_code == 302
     assert approvals.get() == (2, next_approval)
 
 

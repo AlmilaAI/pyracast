@@ -41,11 +41,17 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   unknown effect is only said to be left out; how to enter it stays on the Forecast screen, as the email may
   reach addresses outside the workspace. Without the morning forecast it uses the newest issued one or says none
   is available.
-- The selected forecast names the plant state it assumes before any full outage. Each kind of open
-  partial loss known at composition gets one return reminder, even without a forecast. Recipients
+- The subject and body, including the fallback, name the plant and workspace. They add the plant
+  number only when another plant outside the bin in that workspace shares its shortened subject
+  name, ignoring case. The attachment filename and workbook retain both numbers to distinguish
+  identically named workspaces.
+- Each day describes the assumed state before any full outage and the capacity, limit, meter point
+  and history recorded for that issue. The spreadsheet combines identical notes. Different history
+  dates keep notes separate. Each kind of open partial loss known at composition gets one
+  return reminder, even without a forecast. Recipients
   outside the workspace see no record details. One Outages link requires ordinary sign-in and access.
-  Damaged evidence logs a fault and omits the affected text. Both additions freeze in
-  `prepared_message["report_context"]`. The workbook and emergency fallback stay unchanged.
+  Damaged evidence logs a fault and omits the affected text. The context freezes in
+  `prepared_message["report_context"]`.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
