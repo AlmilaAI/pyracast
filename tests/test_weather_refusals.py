@@ -4,12 +4,14 @@ from uuid import UUID
 
 import httpx
 import pytest
+from django.conf import LazySettings
 from django.db import OperationalError
 from django.utils import timezone
 
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.hosted_weather import coordination
+from pyracast.hosted_weather.accounting import expire_standalone_receipt
 from pyracast.hosted_weather.capacity import item_spec
 from pyracast.hosted_weather.models import (
     RECEIPT_TIMES,
@@ -99,16 +101,18 @@ def test_a_satellite_rate_limit_ends_at_the_provider_deadline(morning: Morning) 
     assert WeatherService.objects.get(mode="paid").rate_limited_until == REFERENCE + TICK
 
 
-@pytest.mark.parametrize("exhausted", [True, False])
+@pytest.mark.parametrize("end", ["retry", "free", "exhausted", "unconfigured"])
 @pytest.mark.parametrize(
     ("status", "code"), [(401, "provider_authentication_failed"), (403, "provider_quota_exceeded")]
 )
 def test_a_slot_interrupted_before_its_first_issue_keeps_the_denial(
-    morning: Morning, status: int, code: str, exhausted: bool
+    morning: Morning, settings: LazySettings, status: int, code: str, end: str
 ) -> None:
     def interrupt() -> None:
         raise SystemExit
 
+    if end == "free":
+        settings.PYRACAST_OPENMETEO_API_KEY = ""
     morning.hold_previous()
     morning_version(morning, before_return=interrupt)
     morning.transport(
@@ -118,12 +122,16 @@ def test_a_slot_interrupted_before_its_first_issue_keeps_the_denial(
     )
     morning.cycle(REFERENCE + TICK, deliver=False)
     job = morning.job()
-    if exhausted:
-        job.attempts = METHOD_ISSUE.max_attempts - 1
+    if end in ("exhausted", "unconfigured"):
+        job.attempts = METHOD_ISSUE.max_attempts - (1 if end == "exhausted" else 2)
         job.save(update_fields=["attempts"])
     with pytest.raises(SystemExit):
         deliver_method_issue(job.pk)
-    assert morning.job().key_refused and not morning.rows().exists()
+    assert morning.job().key_refused
+    assert not morning.rows().exists()
+    if end == "unconfigured":
+        settings.DEBUG = False
+        settings.PYRACAST_OPENMETEO_API_KEY = ""
     morning_version(morning)
     morning.now += LEASE
     deliver_method_issue(job.pk)
@@ -137,12 +145,11 @@ def test_a_failed_expiry_does_not_strand_later_receipts_or_reconciliation(
 ) -> None:
     meter = diagnostic_meter(configured_access(), timezone.now)
     first, second = (meter.prepare(item_spec("single_run"), AS_OF) for _ in range(2))
-    expire = coordination.expire_standalone_receipt
 
     def fail_first(token: UUID, clock: Callable[[], datetime]) -> None:
         if token == first.token:
             raise OperationalError("private failure")
-        expire(token, clock)
+        expire_standalone_receipt(token, clock)
 
     monkeypatch.setattr(coordination, "expire_standalone_receipt", fail_first)
     later: list[datetime] = []

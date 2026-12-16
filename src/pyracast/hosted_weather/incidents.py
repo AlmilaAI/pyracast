@@ -84,9 +84,6 @@ def observe_exchange(
             (MAX_RETRY_AT - now) // timedelta(seconds=1),
         )
         until = now + timedelta(seconds=seconds)
-        if receipt.site_scoped:
-            hour = until.replace(minute=0, second=0, microsecond=0)
-            until = min(MAX_RETRY_AT, hour + timedelta(hours=int(until > hour)))
         service.rate_limited_until = max(service.rate_limited_until or until, until)
         service.save(update_fields=["rate_limited_until"])
     elif result.error_code == "provider_refused":

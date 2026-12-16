@@ -237,7 +237,7 @@ def test_rate_limit_is_shared_and_a_service_delay_is_local(weather: WeatherScena
         pending = meter.prepare(SATELLITE, AS_OF)
         pending.before_send()
         pending.finish(outcome, AS_OF)
-    assert account().rate_limited_until == AS_OF.replace(second=0) + HOUR
+    assert account().rate_limited_until == AS_OF + 900 * SECOND
     with pytest.raises(OpenMeteoError, match="rate_limited"):
         diagnostic_meter(configured_access(), timezone.now).prepare(DIAGNOSTIC, AS_OF)
     assert not WeatherIncident.objects.exists()

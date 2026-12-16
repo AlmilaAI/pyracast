@@ -25,7 +25,6 @@ from pyracast.hosted_weather.coordination import (
     lock_item,
     reserve_attempt,
 )
-from pyracast.hosted_weather.incidents import point_key
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
@@ -239,7 +238,6 @@ class Fetches:
             Usage.MORNING,
             now,
             own=own,
-            item_key=point_key(receipt),
         )
         if isinstance(decision, str):
             if decision in CREDENTIAL_ERRORS:
@@ -248,8 +246,6 @@ class Fetches:
             if decision in ACCESS_CODES.values():
                 self.outcomes["access"] = decision
                 return Observation(RunOutcome.KEY_REFUSED)
-            if decision == "request_refused":
-                return Observation(RunOutcome.REFUSED)
             return Observation(
                 RunOutcome.BLOCKED,
                 service.rate_limited_until if decision == "rate_limited" else None,

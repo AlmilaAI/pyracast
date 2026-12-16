@@ -58,9 +58,9 @@
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
-- Twenty first misses trigger hourly trials. Account refusals persist across mornings until
-  a platform administrator records matching dated evidence in Settings. Rate limits apply
-  across buyers. Service delays follow the item. Stored data remains usable.
+- Twenty first misses trigger hourly trials. Account refusals require dated evidence in Settings.
+  Rate limits use the exact account deadline across buyers. Service delays follow the item.
+  A refused diagnostic or scan blocks only that use of its endpoint.
 
 ## Release and recovery
 - Drain workers and sweep claims. Run `rehearse_weather_feeds --username USER` on the migrated

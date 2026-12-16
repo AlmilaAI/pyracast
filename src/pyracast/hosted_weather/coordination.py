@@ -183,5 +183,9 @@ def sweep_expired_weather_claims(
         .values_list("token", flat=True)[:limit]
     )
     for token in standalone:
-        expire_standalone_receipt(token, now)
+        try:
+            expire_standalone_receipt(token, now)
+        except Exception as error:
+            log_failure(logger, "weather_receipt_expiry_failed", error)
+            close_old_connections()
     return frozenset(affected)

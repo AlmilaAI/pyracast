@@ -24,6 +24,7 @@ from .models import (
     HISTORY,
     OPERATIONS,
     IncidentKind,
+    Usage,
     WeatherHistorySettings,
     WeatherIncident,
     WeatherPeriod,
@@ -224,16 +225,18 @@ def reservation_current(receipt: WeatherReceipt, now: datetime) -> bool:
     )
 
 
-def account_refusal(service: WeatherService, access: Access | None = None) -> str:
-    if reason := weather_credential_condition(service, access):
-        return reason
+def provider_denial(mode: str) -> str:
     kind = (
-        WeatherIncident.objects.filter(service=service, status="open", kind__in=ACCESS_CODES)
+        WeatherIncident.objects.filter(service__mode=mode, status="open", kind__in=ACCESS_CODES)
         .order_by("generation")
         .values_list("kind", flat=True)
         .first()
     )
     return ACCESS_CODES[IncidentKind(kind)] if kind else ""
+
+
+def account_refusal(service: WeatherService, access: Access | None = None) -> str:
+    return weather_credential_condition(service, access) or provider_denial(service.mode)
 
 
 def _free_room(service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal) -> bool:
@@ -277,12 +280,14 @@ def admission(
     if not terms or access.mode != service.mode:
         return "no_safe_capacity_bound"
     ops = usage in OPERATIONS
-    blocked = Q(kind=IncidentKind.ENDPOINT, endpoint=spec.endpoint)
-    if item_key:
+    blocked = Q()
+    if usage in (Usage.DIAGNOSTIC, Usage.SATELLITE):
+        blocked |= Q(kind=IncidentKind.ENDPOINT, endpoint=spec.endpoint)
+    if usage in HISTORY and item_key:
         blocked |= Q(kind=IncidentKind.POINT, scope_key=item_key)
     if not ops:
         blocked |= Q(kind=IncidentKind.PRICE, endpoint=spec.endpoint, exchange_kind=spec.kind)
-    if WeatherIncident.objects.filter(blocked, service=service, status="open").exists():
+    if blocked and WeatherIncident.objects.filter(blocked, service=service, status="open").exists():
         return "request_refused"
     pending = WeatherReceipt.objects.filter(
         service=service, status__in=ACTIVE_CLAIMS, processing_released=False
