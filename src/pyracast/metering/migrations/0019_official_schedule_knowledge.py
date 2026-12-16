@@ -111,6 +111,12 @@ def backfill(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             .filter(connection__plant_id=plant.pk)
             .order_by("revision")
         }
+        plant_events = rows("plants.PlantEvent").filter(plant_id=plant.pk)
+        created_on_change = set(
+            plant_events.filter(action="plant_code_changed").values_list(
+                "details__configuration_id", "details__code"
+            )
+        )
         uncertain: datetime | None = None
         for config in (
             rows("plants.PlantConfiguration").filter(plant_id=plant.pk).order_by("revision")
@@ -118,18 +124,17 @@ def backfill(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             created = config.created_at
             if config.code_run:
                 first = revisions.get(config.code_run)
-                # First connection overwrote the code on the current run-zero configuration.
                 boundary = first.connected_at if first else cutover
                 if created < boundary:
-                    uncertain = max(uncertain or boundary, boundary)
+                    # A code change names a newly created configuration, never an in-place edit.
+                    if first is None or (config.pk, first.eic) not in created_on_change:
+                        uncertain = max(uncertain or boundary, boundary)
                     created = boundary
             timeline.append((created, "configuration", config))
         for rev in revisions.values():
             timeline.append((rev.connected_at, "meter", rev))
         events: dict[int, list[Any]] = defaultdict(list)
-        for event in (
-            rows("plants.PlantEvent").filter(plant_id=plant.pk).order_by("created_at", "pk")
-        ):
+        for event in plant_events.order_by("created_at", "pk"):
             if event.action in ("epias_disconnected", "plant_code_removed"):
                 timeline.append((event.created_at, "meter", None))
             if event.action.startswith("plan_link_") and event.details.get("mapping_id"):

@@ -40,7 +40,8 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   basis and matching plant code, against a forecast issued by the cutoff in
   `src/pyracast/plants/plan_source.py`. Replay uses the link, units, meter code, confirmed basis and
   latest complete edition available at the requested time. Later corrections, including backdated
-  changes, leave earlier decisions intact. Uncertain history supplies no official total.
+  changes, leave earlier decisions intact. A recorded code change that created a new configuration
+  preserves earlier runs. Uncertain history supplies no official total.
 - A contradicted manual link masks automatic links on its dates until revoked. A newer complete
   publication without common evidence blocks earlier totals. A code mismatch allows display without
   comparison. Live and historical comparisons use a submitted plan only when the whole range lacks

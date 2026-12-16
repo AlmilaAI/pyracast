@@ -178,3 +178,45 @@ def test_migration_replays_dated_closure_reverification_and_veto_but_marks_incom
         assert not official_schedule_hours(plant, *bounds, known_by=NOW)
     finally:
         forward()
+
+
+def test_a_new_configuration_on_code_change_preserves_the_previous_run_at_its_cutoff(
+    plan_link_world: PlanLinkWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime
+
+    from django.utils import timezone
+
+    from pyracast.metering.models import EpiasConnectionRevision
+    from tests.support.plan_link import OTHER_CODE, RECONNECT_DAY, market_time
+
+    world = plan_link_world
+    world.confirmed_link()
+    original = world.clock.now
+    bounds = kgup_day_bounds(FIRST_DAY)
+    supported = official_schedule_hours(world.plant, *bounds, known_by=original)
+    assert len(supported) == 24
+    assert supported[0].matches_meter
+    world.clock.at(market_time(RECONNECT_DAY, 11))
+
+    def advancing_clock() -> datetime:
+        world.clock.at(world.clock.now + timedelta(milliseconds=1))
+        return world.clock.now
+
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", advancing_clock)
+        world.save_code(OTHER_CODE)
+        world.look_up()
+    config = world.plant.current_configuration
+    assert config is not None
+    assert config.code_run == 2
+    revision = EpiasConnectionRevision.objects.get(connection=world.connection(), revision=2)
+    assert config.created_at < revision.connected_at
+    world.clock.at(NOW)
+    try:
+        migrate(PREVIOUS)
+        migrate(KNOWLEDGE)
+        assert official_schedule_hours(world.plant, *bounds, known_by=original) == supported
+        assert not official_schedule_hours(world.plant, *bounds, known_by=NOW)[0].matches_meter
+    finally:
+        forward()
