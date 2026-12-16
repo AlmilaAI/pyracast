@@ -16,8 +16,10 @@
   live connection keep collecting and stay hidden from the workspace.
 
 ## The shared market account
-- One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429
-  pauses it for Retry-After or one dispatcher cycle, whichever is longer.
+- One account serializes requests across workspaces. Missing or invalid credentials pause it.
+  A 429 pauses it for Retry-After or one dispatcher cycle, whichever is longer, with a default
+  pause if the header is absent. A 503 with Retry-After also pauses it. Revoking a link during
+  a request preserves the pause.
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings

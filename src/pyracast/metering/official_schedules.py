@@ -37,7 +37,7 @@ from pyracast.epias import (
     OfficialKgupDay,
 )
 from pyracast.metering.client import get_epias_client
-from pyracast.metering.market_admission import manual_request, owns_permit
+from pyracast.metering.market_admission import manual_request, owns_permit, provider_cooldown
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -942,6 +942,8 @@ def _publish_schedule(
         or not _mapping_source_current(current)
         or (publication is not None and not publication.lock_current_job())
     ):
+        if read.error is not None and provider_cooldown(timezone.now(), read.error)[0] is not None:
+            raise read.error
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if current.catalogue_contradicted_on is not None:
         raise CatalogueContradictionError

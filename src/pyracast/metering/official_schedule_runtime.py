@@ -229,7 +229,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         return False
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
-    job.attempts -= int(rate_limited)
+    job.attempts -= int(rate_limited or isinstance(error, EpiasCredentialsError))
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):
@@ -251,7 +251,6 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         return True
     retryable = not isinstance(error, EpiasError) or error.retryable or awaiting_publication
     if isinstance(error, EpiasCredentialsError):
-        job.attempts -= 1
         reason = (
             EpiasJobError.CREDENTIALS_MISSING
             if str(error) == CREDENTIALS_MISSING
