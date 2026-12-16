@@ -101,6 +101,7 @@ DROPPED_DECLARATION_COLUMNS = {
     for table in ("plants_plantconfiguration", "plants_plantsubmission")
 }
 ADDED: dict[str, dict[str, object]] = {
+    "accounts_tenant": {"is_internal": False, "designation_revision": 1},
     "forecasts_requestattempt": {"http_status": None},
     "metering_epiascollectionjob": {
         "background": True,
@@ -596,6 +597,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         idempotency_key = row.pop("idempotency_key")
         assert idempotency_key is None
     for table in (
+        "accounts_servicecursor",
         "accounts_supportvisit",
         "forecasts_restorehold",
         "accounts_supportread",

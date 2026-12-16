@@ -1205,6 +1205,7 @@ INPUT_VOCABULARIES = (
 FREE_TEXT = frozenset(
     {
         ("accounts.Tenant", "name"),
+        ("accounts.ServiceCursor", "scope"),
         ("accounts.WorkspaceInvitation", "email"),
         ("accounts.WorkspaceInvitation", "token_hash"),
         ("accounts.SupportVisit", "workspace"),
