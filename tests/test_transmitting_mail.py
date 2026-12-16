@@ -92,13 +92,13 @@ def services_to_stop() -> tuple[list[str], dict[str, str]]:
         )
 
 
-def sender_locks() -> int:
+def sender_locks(space: int = SENDER_LOCK_SPACE) -> int:
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 "
             "AND classid = %s::oid "
             "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
-            [SENDER_LOCK_SPACE],
+            [space],
         )
         row = cursor.fetchone()
     assert row is not None
@@ -653,6 +653,25 @@ def test_a_sender_lock_already_gone_at_release_closes_the_connection_and_raises_
     assert connection.connection is None
     assert "mail_sender_lock_not_released reason=not_held" in caplog.text
     assert sender_locks() == 0
+
+
+def test_an_interrupted_lock_acquisition_leaves_no_sender_after_rollback() -> None:
+    def interrupt(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        result = execute(sql, *args)
+        if "pg_advisory_lock_shared" in sql:
+            raise TimeLimitExceeded
+        return result
+
+    with (
+        pytest.raises(TimeLimitExceeded),
+        connection.execute_wrapper(interrupt),
+        sender_at_work(delivery_id=2**40) as at_work,
+        transaction.atomic(),
+    ):
+        at_work.take()
+
+    assert transmitting_count() == 0
+    assert sender_locks(transmitting.DELIVERY_SENDER_LOCK_SPACE) == 0
 
 
 def test_a_time_limit_during_the_release_closes_the_connection_and_propagates() -> None:

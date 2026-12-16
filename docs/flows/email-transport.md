@@ -15,6 +15,8 @@ How every mail leaves the system; the code is in `src/pyracast/mail` and `src/py
   instant. A rename uses the current name. Reassigning the role never forwards a notice.
 - Purge removes identifying details without reopening an uncertain send. Account erasure follows the
   original person even if another person now holds the address.
+- A database rollback leaves sender locks in place. Even an interrupted attempt to take them needs
+  cleanup. If the worker cannot confirm every release, it closes the session.
 - The worker caps the notices that keep answers from revealing accounts
   ([accounts-and-sign-in.md](accounts-and-sign-in.md)) per hour and skips the rest.
 - `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or, in debug only, the console; the deployment check refuses

@@ -41,7 +41,7 @@ class TransmittingMail:
 class SenderLock:
     def __init__(self, delivery_id: int | None = None) -> None:
         self._delivery_id = delivery_id
-        self._keys: list[tuple[int, int]] = []
+        self._key: tuple[int, int] | None = None
         self._session: object = None
 
     def take(self) -> None:
@@ -53,28 +53,31 @@ class SenderLock:
             raise TransactionManagementError(
                 "The mail sender lock is taken in the transaction that commits the transmit marker."
             )
-        self._session = connection.connection
-        keys = [(MAIL_SENDER_LOCK_SPACE, int(monotonic()))]
+        key = (MAIL_SENDER_LOCK_SPACE, int(monotonic()))
         with connection.cursor() as cursor:
-            if self._delivery_id is not None:
-                # The second key is int4. A collision only defers an unrelated purge.
-                cursor.execute("SELECT hashtext(%s)", [str(self._delivery_id)])
-                keys.append((DELIVERY_SENDER_LOCK_SPACE, cursor.fetchone()[0]))
-            for key in keys:
+            # Session locks survive rollback even if interrupted before execute returns.
+            self._key, self._session = key, connection.connection
+            if self._delivery_id is None:
                 cursor.execute("SELECT pg_advisory_lock_shared(%s, %s)", key)
-                self._keys.append(key)
+            else:
+                # The second key is int4. A collision only defers an unrelated purge.
+                cursor.execute(
+                    "SELECT pg_advisory_lock_shared(%s, %s), "
+                    "pg_advisory_lock_shared(%s, hashtext(%s))",
+                    (*key, DELIVERY_SENDER_LOCK_SPACE, str(self._delivery_id)),
+                )
 
     def release(self) -> None:
         """Never raises an `Exception` over the sender's outcome: a lock it cannot release goes
         with the connection it closes."""
-        keys, self._keys = self._keys, []
-        if not keys:
+        key, self._key = self._key, None
+        if key is None:
             return
         try:
             released = (
                 connection.connection is self._session
                 and connection.is_usable()
-                and all(_unlocked(key) for key in reversed(keys))
+                and _unlocked(key, self._delivery_id)
             )
         except BaseException:
             connection.close()
@@ -83,11 +86,18 @@ class SenderLock:
             connection.close()
 
 
-def _unlocked(key: tuple[int, int]) -> bool:
+def _unlocked(key: tuple[int, int], delivery_id: int | None) -> bool:
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
-            refusal = "" if cursor.fetchone() == (True,) else "not_held"
+            if delivery_id is None:
+                cursor.execute("SELECT pg_advisory_unlock_shared(%s, %s)", key)
+            else:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock_shared(%s, hashtext(%s)), "
+                    "pg_advisory_unlock_shared(%s, %s)",
+                    (DELIVERY_SENDER_LOCK_SPACE, str(delivery_id), *key),
+                )
+            refusal = "" if all(cursor.fetchone()) else "not_held"
     except Exception as error:
         refusal = type(error).__name__
     if refusal:
