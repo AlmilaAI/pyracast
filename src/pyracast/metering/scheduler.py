@@ -1,5 +1,4 @@
 import logging
-from calendar import monthrange
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -16,6 +15,19 @@ from django.utils import timezone
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.collection_window import nightly_window
+from pyracast.metering.market_calendar import (
+    HISTORY_DAYS,
+    HORIZON_DAYS,
+    INITIAL_SETTLEMENT_MONTHS,
+    REPAIR_NIGHTS,
+    REPAIRS_PER_NIGHT,
+    ROLLING_DAYS,
+    ROLLING_MONTHS,
+    calendar_month,
+    completed_months,
+    prior_day,
+    recent_days,
+)
 from pyracast.metering.meter_periods import meter_period_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -30,16 +42,7 @@ from pyracast.plants.operations import configuration_is_current
 from pyracast.regions.models import approved_at_current_revision
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
-INITIAL_SETTLEMENT_MONTHS = 12
 SETTLEMENT_RECHECK = timedelta(days=1)
-HISTORY_DAYS = 366
-HORIZON_DAYS = 90
-ROLLING_DAYS = 7
-ROLLING_MONTHS = 3
-# A slot whose repairs keep failing after a request is repaired on at most this many nights, so a
-# deterministic failure ends visibly; each repair job ends after three requests.
-REPAIR_NIGHTS = 3
-REPAIRS_PER_NIGHT = 31
 
 logger = logging.getLogger(__name__)
 _deferrals = Deferrals(BACK_OFF)
@@ -68,27 +71,6 @@ def provider_plant(connection: EpiasConnection, kind: str) -> dict[str, object]:
     }
 
 
-def _prior_day(today: date, offset: int) -> date:
-    return today - timedelta(days=offset)
-
-
-def _recent_days(today: date, count: int) -> tuple[date, ...]:
-    return tuple(_prior_day(today, offset) for offset in range(1, count + 1))
-
-
-def _calendar_month(day: date) -> tuple[date, date]:
-    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
-
-
-def _completed_month(today: date, offset: int) -> tuple[date, date]:
-    year, month_index = divmod(today.year * 12 + today.month - 1 - offset, 12)
-    return _calendar_month(date(year, month_index + 1, 1))
-
-
-def _completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
-    return tuple(_completed_month(today, offset) for offset in range(1, count + 1))
-
-
 @dataclass(frozen=True)
 class ProductionRange:
     realtime_days: tuple[date, ...] = ()
@@ -99,11 +81,11 @@ def production_range(connection: EpiasConnection, today: date) -> ProductionRang
     configuration = connection.plant.current_configuration
     if not connection.enabled or configuration is None:
         return ProductionRange()
-    first = max(configuration.production_start, _prior_day(today, HISTORY_DAYS))
+    first = max(configuration.production_start, prior_day(today, HISTORY_DAYS))
     months = (today.year - first.year) * 12 + today.month - first.month
     return ProductionRange(
-        _recent_days(today, min(HORIZON_DAYS, (today - first).days)),
-        _completed_months(today, min(INITIAL_SETTLEMENT_MONTHS, months)),
+        recent_days(today, min(HORIZON_DAYS, (today - first).days)),
+        completed_months(today, min(INITIAL_SETTLEMENT_MONTHS, months)),
     )
 
 
@@ -160,7 +142,7 @@ def _whole_slots_of_the_meter(
     return {
         (kind, target)
         for kind, target, end in rows
-        if kind == EpiasSourceKind.REALTIME_GENERATION or (target, end) == _calendar_month(target)
+        if kind == EpiasSourceKind.REALTIME_GENERATION or (target, end) == calendar_month(target)
     }
 
 
@@ -232,7 +214,7 @@ def _nightly_slot(
     window: tuple[datetime, datetime],
 ) -> datetime:
     start, retry_until = window
-    yesterday = _prior_day(start.astimezone(MARKET_ZONE).date(), 1)
+    yesterday = prior_day(start.astimezone(MARKET_ZONE).date(), 1)
     return (
         _connection_jobs(connection, configuration)
         .filter(
@@ -278,7 +260,7 @@ def enqueue_connection(
         scheduled_for = _nightly_slot(connection, configuration, window)
         market_slot, retry_until = window
     today = market_slot.astimezone(MARKET_ZONE).date()
-    yesterday = _prior_day(today, 1)
+    yesterday = prior_day(today, 1)
     eligible = (
         _initial_batch(connection, configuration, scheduled_for, now)[0]
         if initial
