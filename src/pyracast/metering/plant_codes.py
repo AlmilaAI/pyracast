@@ -550,6 +550,16 @@ def _activate_if_available(
 ) -> bool:
     if other_code_holder(plant, proposal.eic) is not None:
         return False
+    return _connect_proposal_local(plant, connection, proposal, by, version)
+
+
+def _connect_proposal_local(
+    plant: Plant,
+    connection: EpiasConnection | None,
+    proposal: PlantCodeProposal,
+    by: ActedBy,
+    version: str,
+) -> bool:
     try:
         with transaction.atomic():
             _connect_proposal(plant, connection, proposal, by, accepted_version=version)

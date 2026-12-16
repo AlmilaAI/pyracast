@@ -363,6 +363,7 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
         .distinct()
     )
     PlantCodeProposal.lock_codes(*retained_codes)
+    list(EpiasConnection.objects.select_for_update().filter(plant=plant).order_by("pk"))
     _delete(EicVerification.objects.filter(lookup__plant=plant), budget)
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
