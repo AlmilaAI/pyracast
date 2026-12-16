@@ -1,11 +1,14 @@
+import psycopg
 import pytest
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member
+from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import (
     EicVerification,
+    EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
     PlantCodeProposal,
@@ -146,6 +149,93 @@ def _confirmed(system: System, plant: Plant, code: str = CODE) -> PlantCodePropo
     proposal.accepted_at = NOW
     proposal.save()
     return proposal
+
+
+def test_zero_and_duplicate_revisions_are_refused_before_and_after_cutover(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migrate(BEFORE)
+    system, plant = make_plant(monkeypatch)
+    meter = attach(monkeypatch, plant, system.admin, NOW)
+
+    def refusal(revision: int) -> psycopg.IntegrityError:
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            EpiasConnectionRevision.objects.create(
+                connection=meter,
+                revision=revision,
+                meter_period_start=revision,
+                code_run_start=revision,
+                provider_plant_id=7,
+                eic="EIC",
+                connected_at=NOW,
+            )
+        cause = error.value.__cause__
+        assert isinstance(cause, psycopg.IntegrityError)
+        return cause
+
+    zero = refusal(0)
+    assert zero.sqlstate == "23514"
+    assert zero.diag.constraint_name in {
+        "epiasconnectionrevision_revision_chk",
+        "epiasconnectionrevision_meter_period_start_chk",
+        "epiasconnectionrevision_code_run_start_chk",
+    }
+    duplicate = refusal(1)
+    assert duplicate.sqlstate == "23505"
+    assert duplicate.diag.constraint_name == "epiasconnectionrevision_connection_revision_uniq"
+
+    _cutover()
+    zero = refusal(0)
+    assert zero.sqlstate == "23514"
+    assert (
+        zero.diag.message_primary == "EPIAS connection revision must match the connection revision"
+    )
+    duplicate = refusal(1)
+    assert duplicate.sqlstate == "23514"
+    assert duplicate.diag.message_primary == "EPIAS revisions of a connection advance in order"
+
+
+def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migrate(BEFORE)
+    system, plant = make_plant(monkeypatch, label="ahead")
+    meter = EpiasConnection.objects.create(
+        plant=plant,
+        revision=2,
+        provider_plant_id=7,
+        eic=CODE,
+        enabled=False,
+        disconnect_cause="code_removed",
+    )
+    revisions = EpiasConnectionRevision.objects.filter(connection=meter).order_by("revision")
+    for revision in (1, 2, 3):
+        EpiasConnectionRevision.objects.create(
+            connection=meter,
+            revision=revision,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=7,
+            eic=CODE,
+            connected_at=NOW,
+        )
+    history = list(revisions.values())
+    proposal = _confirmed(system, plant)
+    waiting = _confirmed(*make_plant(monkeypatch, label="waiting"))
+    _cutover()
+
+    with pytest.raises(ItemsFailedError) as failed:
+        _schedule_market(NOW)
+    assert failed.value.count == 1
+    meter.refresh_from_db()
+    proposal.refresh_from_db()
+    assert (meter.enabled, meter.reconnect_required, meter.revision) == (False, False, 2)
+    assert list(revisions.values()) == history
+    assert not EpiasCollectionJob.objects.filter(connection=meter).exists()
+    assert proposal.retired_at is None
+    assert proposal.accepted_at == NOW
+    assert proposal.available_at == NOW + BACK_OFF
+    assert EpiasConnection.objects.get(plant=waiting.plant).enabled
 
 
 def test_first_dispatch_only_connects_current_confirmations_including_missing_tails(
