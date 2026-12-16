@@ -254,7 +254,13 @@ def _schedule_check(job: MethodSlotJob, at: datetime, phase: SlotPhase) -> None:
     _wait_until(job, at, error="")
 
 
-def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | None:
+@dataclass(frozen=True)
+class DeferredCheck:
+    at: datetime
+    phase: SlotPhase
+
+
+def _peek_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | DeferredCheck:
     if job.check_retry is not None:
         return datetime.fromisoformat(job.check_retry["check_at"]), False
     started = job.started_check_at
@@ -269,13 +275,11 @@ def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | 
     catch_up = catch_up_checks(job.slot_at)
     checks = window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up
     if (future := next_check(checks, now)) is not None:
-        _schedule_check(job, future, phase)
-        return None
+        return DeferredCheck(future, phase)
     if phase == SlotPhase.WINDOW and now < catch_up[0]:
         return checks[-1], False
     if (following := next_catch_up(job.slot_at, now, started)) is not None:
-        _schedule_check(job, following, phase)
-        return None
+        return DeferredCheck(following, phase)
     return catch_up[-1], False
 
 
@@ -300,6 +304,25 @@ def _exhaust(
         _end(job, SlotStatus.FAILED, now, error)
     else:
         _schedule_check(job, following, SlotPhase.CATCH_UP)
+
+
+def _configuration(job: MethodSlotJob) -> PlantConfiguration | None:
+    return (
+        PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
+        .order_by("-revision")
+        .first()
+    )
+
+
+def _facts(job: MethodSlotJob) -> PlantMethodFacts | None:
+    region = job.plant.region
+    return latest_facts_in_cell(
+        job.plant_id, region.latitude, region.longitude, as_of=job.slot_at
+    ) or (
+        PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
+        .order_by("-revision")
+        .first()
+    )
 
 
 def _claim(scope: Scope) -> Lease | None:
@@ -333,21 +356,11 @@ def _claim(scope: Scope) -> Lease | None:
         if start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        configuration = (
-            PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
-            .order_by("-revision")
-            .first()
-        )
+        configuration = _configuration(job)
         if configuration is not None and configuration.region_revision != region.revision:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        facts = latest_facts_in_cell(
-            job.plant_id, region.latitude, region.longitude, as_of=job.slot_at
-        ) or (
-            PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
-            .order_by("-revision")
-            .first()
-        )
+        facts = _facts(job)
         if facts is None:
             return None
         capacity = latest_capacity(job.plant_id, as_of=job.slot_at)
@@ -362,7 +375,9 @@ def _claim(scope: Scope) -> Lease | None:
             outcomes = {"access": KEY_REFUSED} if job.key_refused else {}
             _exhaust(job, site, configuration, unwritten, outcomes, now)
             return None
-        if (check := _select_check(job, now)) is None:
+        check = _peek_check(job, now)
+        if isinstance(check, DeferredCheck):
+            _schedule_check(job, check.at, check.phase)
             return None
         check_at, paid_check = check
         if job.started_check_at is None or check_at > job.started_check_at:
