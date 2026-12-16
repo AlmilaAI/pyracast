@@ -30,6 +30,8 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterCollection,
+    MeterRequirement,
 )
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.delivery_health import delivery_health
@@ -319,6 +321,9 @@ def test_weather_history_needs_current_approved_tracking_and_production(
         if evidence == "old-jobs":
             EpiasCollectionJob.objects.filter(connection=link).update(connection_revision=2)
         elif evidence in {"wrong-source", "open-wrong-source"}:
+            MeterCollection.objects.filter(metersubscription__connection=link).update(
+                provider_plant_id=1
+            )
             EpiasCollectionJob.objects.filter(connection=link).update(
                 provider_plant={"id": 1, "eic": "replaced"}
             )
@@ -434,6 +439,7 @@ def test_weather_waits_until_the_first_current_meter_day(weather: WeatherScenari
     plant = weather.plant()
     link = weather.connect(plant, measured=False)
     jobs = EpiasCollectionJob.objects.filter(connection=link)
+    MeterRequirement.objects.filter(epiascollectionjob__in=jobs).update(status="failed")
     jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION).update(
         status=EpiasJobStatus.FAILED
     )
@@ -1395,7 +1401,7 @@ def test_history_yields_when_live_production_becomes_due_during_http(
             "retry_until": weather.clock.now + HOUR,
         }
         committed_elsewhere(
-            lambda: EpiasCollectionJob.objects.filter(pk=production.pk).update(**updates)
+            lambda: MeterRequirement.objects.filter(epiascollectionjob=production).update(**updates)
         )
         return weather_answer(request)
 
@@ -2741,10 +2747,10 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
         result = execute(sql, params, many, context)
         if "hosted_weather_weatherhistoryallowance" in sql and "FOR UPDATE" in sql:
             committed_elsewhere(
-                lambda: EpiasCollectionJob.objects.filter(
-                    plant=plant,
-                    target_date=TODAY - DAY,
-                    source_kind=EpiasSourceKind.REALTIME_GENERATION,
+                lambda: MeterRequirement.objects.filter(
+                    epiascollectionjob__plant=plant,
+                    period__period_start=TODAY - DAY,
+                    period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
                 ).update(background=False, status="pending", available_at=AS_OF)
             )
         return result
@@ -3104,6 +3110,7 @@ def test_a_limited_load_with_no_remaining_production_days_waits_for_new_data(
     plant = _annual_plant(weather, measured=False)
     load = _new_load(weather, plant)
     weather.loads(plant).update(status="limit")
+    MeterRequirement.objects.filter(epiascollectionjob__plant=plant).update(status="superseded")
     EpiasCollectionJob.objects.filter(plant=plant).update(status="superseded")
     assert "Waiting for production data" in weather.page(plant)
     load.refresh_from_db()

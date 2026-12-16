@@ -15,15 +15,13 @@ from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import job_collects_current_meter
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
-    EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
 )
+from pyracast.metering.subscriptions import DeliveryWindow, batched_expected_meter_delivery_days
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
 from pyracast.plants.layout import method_serves_plant, method_serves_rows
@@ -185,24 +183,19 @@ def _snapshot_filter(link: EpiasConnection, window: MeterEvidenceWindow, period_
 
 
 def _job_days(
-    windows: Mapping[int, MeterEvidenceWindow], links: Mapping[int, tuple[EpiasConnection, int]]
+    windows: Mapping[int, MeterEvidenceWindow],
+    links: Mapping[int, tuple[EpiasConnection, int]],
+    now: datetime,
 ) -> dict[int, set[date]]:
     measured = Q()
-    collecting = Q()
-    days: dict[int, set[date]] = {}
+    requested: dict[int, DeliveryWindow] = {}
     for plant_id, (link, period_start) in links.items():
         site = windows[plant_id]
         if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
             continue
-        days[link.pk] = set()
+        requested[plant_id] = DeliveryWindow(site.configuration_id, site.first, site.today)
         measured |= _snapshot_filter(link, site, period_start)
-        collecting |= Q(
-            Q(target_date__gte=site.first) | Q(period_end_day__gte=site.first),
-            connection=link,
-            connection_revision=link.revision,
-            configuration_id=site.configuration_id,
-            target_date__lte=site.today,
-        )
+    days = batched_expected_meter_delivery_days(requested, links, now)
     if not days:
         return days
     for connection_id, day in (
@@ -211,22 +204,6 @@ def _job_days(
         .distinct()
     ):
         days[connection_id].add(day)
-    jobs = EpiasCollectionJob.objects.filter(
-        collecting, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
-    )
-    by_connection = {link.pk: link for link, _ in links.values()}
-    for job in jobs:
-        link = by_connection[job.connection_id]
-        site = windows[link.plant_id]
-        if job_collects_current_meter(job, link):
-            first = max(site.first, job.target_date)
-            end = (
-                job.period_end_day
-                if job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
-                else None
-            )
-            last = min(site.today, end or job.target_date)
-            days[link.pk].update(first + offset * DAY for offset in range((last - first).days + 1))
     return days
 
 
@@ -266,7 +243,7 @@ def batched_meter_evidence(
         link = getattr(plant, "epiasconnection", None)
         if link is not None and link.enabled:
             links[pk] = link, getattr(plant, "period_start", None) or link.revision
-    days = _job_days(windows, links)
+    days = _job_days(windows, links, now)
     result = {}
     for pk in windows:
         observation, live = observations.get(pk, (None, False))

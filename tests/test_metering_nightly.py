@@ -7,20 +7,25 @@ from types import SimpleNamespace
 import pytest
 from django.db import close_old_connections, connection, connections
 
-from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasDay, EpiasError, EpiasPlant
-from pyracast.metering.jobs import (
-    EpiasLease,
-    Fetcher,
-    ProductionAdmission,
-    claim_epias_job,
-    pending_epias_ids,
-    run_epias_job,
+from pyracast.epias import (
+    TIMEZONE,
+    EpiasCall,
+    EpiasCredentialsError,
+    EpiasDay,
+    EpiasError,
+    EpiasPlant,
 )
-from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
+from pyracast.metering.acquisition import Claim as EpiasLease
+from pyracast.metering.acquisition import expire_requirements
+from pyracast.metering.market_priority import due_requirements
+from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days, production_total
+from tests.support.meter_acquisition import Fetcher, ProductionAdmission
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import (
     NEXT_NIGHT,
     FixtureClient,
@@ -55,6 +60,11 @@ class MarketOperator(FixtureClient):
 
     def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float | None = None) -> EpiasDay:
         assert not connection.in_atomic_block
+        from pyracast.epias import _transmitting
+
+        arm = _transmitting.get()
+        assert arm
+        arm(EpiasCall.REALTIME_GENERATION)
         self.requests += 1
         answer = self.answers.pop(0) if self.answers else day_data
         return answer(plant, day)
@@ -62,7 +72,7 @@ class MarketOperator(FixtureClient):
 
 def market_operator(monkeypatch: pytest.MonkeyPatch, *answers: Fetcher) -> MarketOperator:
     operator = MarketOperator(*answers)
-    monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: operator)
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: operator)
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
     return operator
 
@@ -91,12 +101,35 @@ def nightly_job_alone(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
     job = nightly_job(monkeypatch)
     assert job.retry_until == CUT_OFF
     EpiasCollectionJob.objects.exclude(pk=job.pk).update(status="succeeded")
+    from pyracast.metering.models import MeterPeriod
+
+    assert job.requirement
+    MeterPeriod.objects.exclude(pk=job.requirement.period_id).update(
+        coverage_state="complete", latest_checked_at=NEXT_NIGHT, latest_complete_at=NEXT_NIGHT
+    )
+    assert job.requirement_id is not None
+    MeterRequirement.objects.exclude(pk=job.requirement_id).update(status="completed")
     return job
+
+
+def pending_epias_ids(at: datetime) -> list[int]:
+    expire_requirements(at)
+    return list(due_requirements(at).filter(background=False).values_list("pk", flat=True))
+
+
+def current_check(job: EpiasCollectionJob) -> MeterRequirement:
+    req = job.requirement
+    assert req
+    return MeterRequirement.objects.filter(period=req.period).latest("pk")
 
 
 def snapshots_complete(job: EpiasCollectionJob) -> list[bool]:
     return list(
-        EpiasSnapshot.objects.filter(job=job).order_by("attempt").values_list("complete", flat=True)
+        EpiasSnapshot.objects.filter(
+            job__subscription=job.subscription, target_date=job.target_date
+        )
+        .order_by("pk")
+        .values_list("complete", flat=True)
     )
 
 
@@ -160,17 +193,20 @@ def test_initial_yesterday_partial_data_can_recover_after_three_attempts(
 
     for attempt in range(1, 5):
         assert not run_epias_job(job.pk, fetch=partial, now=now)
-        job.refresh_from_db()
-        assert job.status == "pending"
-        assert job.attempts == attempt
-        assert job.available_at == now + timedelta(minutes=30)
-        now = job.available_at
+        req = current_check(job)
+        assert req.status == "pending"
+        assert req.publication_checks == attempt
+        assert req.available_at == now + timedelta(minutes=30)
+        now = req.available_at
+        enqueue_due_epias_jobs(now=now)
+        job = EpiasCollectionJob.objects.get(requirement=req)
     assert run_epias_job(job.pk, fetch=day_data, now=now)
     job.refresh_from_db()
     assert job.status == "succeeded"
-    assert job.attempts == 5
-    assert EpiasSnapshot.objects.filter(job=job, complete=False).count() == 4
-    assert EpiasSnapshot.objects.filter(job=job, complete=True).count() == 1
+    assert (
+        MeterRequirement.objects.filter(period=current_check(job).period, attempts=1).count() == 5
+    )
+    assert snapshots_complete(job) == [False, False, False, False, True]
 
 
 def test_midnight_slot_and_nine_am_deadline_are_independent_of_forecasts(
@@ -191,10 +227,11 @@ def test_midnight_slot_and_nine_am_deadline_are_independent_of_forecasts(
     assert set(jobs.values_list("retry_until", flat=True)) == {NEXT_NIGHT + timedelta(hours=6)}
     assert enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(hours=6)) == []
     assert not run_epias_job(nightly.pk, fetch=day_data, now=NEXT_NIGHT + timedelta(hours=6))
-    nightly.refresh_from_db()
-    assert nightly.status == "failed"
-    assert nightly.last_error == "retry_window_expired"
-    assert nightly.attempts == 0
+    expire_requirements(NEXT_NIGHT + timedelta(hours=6))
+    expired = current_check(nightly)
+    assert expired.status == "failed"
+    assert expired.last_error == "retry_window_expired"
+    assert expired.attempts == 0
     jobs.delete()
     assert enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(hours=6)) == []
     assert EpiasCollectionJob.objects.count() == 90
@@ -272,16 +309,16 @@ def test_an_empty_nightly_reread_keeps_the_collected_day_on_the_screens(
         )
 
     assert not run_epias_job(reread.pk, fetch=empty, now=night2)
-    attempt = EpiasSnapshot.objects.get(job=reread)
-    assert attempt.readings == []
-    assert attempt.raw_payload == {"items": []}
-    assert not attempt.complete
-    assert attempt.collected_at == attempt.available_at == night2
-    reread.refresh_from_db()
-    assert (reread.status, reread.last_error) == ("pending", "partial_data")
-    assert reread.available_at == night2 + timedelta(minutes=30)
-    assert production_total(plant, day, attempt.available_at) == 36.0
-    [shown] = native_production_days(plant, day, day, attempt.available_at).days
+    assert not EpiasSnapshot.objects.filter(job=reread).exists()
+    assert reread.requirement_id is not None
+    original = MeterRequirement.objects.get(pk=reread.requirement_id)
+    assert original.status == "completed_empty"
+    assert original.period.coverage_state == "unresolved_conflict"
+    assert original.attempt_ended_at == night2
+    assert current_check(reread).status == "pending"
+    assert current_check(reread).available_at == night2 + timedelta(minutes=30)
+    assert production_total(plant, day, night2) == 36.0
+    [shown] = native_production_days(plant, day, day, night2).days
     assert shown.complete
     assert shown.provisional_production == "all"
 
@@ -303,13 +340,21 @@ def test_nightly_missing_data_retries_every_half_hour_and_once_more_before_nine(
     for attempt, (now, next_start) in enumerate(zip(starts, next_starts, strict=True), start=1):
         assert not run_epias_job(job.pk, fetch=partial, now=now)
         job.refresh_from_db()
-        assert job.attempts == attempt
-        assert job.available_at == next_start
-        assert job.status == ("pending" if attempt < 13 else "failed")
-        assert EpiasSnapshot.objects.filter(job=job).count() == attempt
+        assert job.attempts == 1
+        assert job.status == "awaiting_publication"
+        req = current_check(job)
+        assert req.publication_checks == min(attempt, 12)
+        assert len(snapshots_complete(job)) == attempt
+        if attempt < 13:
+            assert req.available_at == next_start
+            assert req.status == "pending"
+            enqueue_due_epias_jobs(now=next_start)
+            job = EpiasCollectionJob.objects.get(requirement=req)
+        else:
+            assert req.status == ("completed_empty" if empty else "completed_partial")
         assert not run_epias_job(job.pk, fetch=partial, now=next_start - SECOND)
     now = next_starts[-1]
-    assert job.pk not in pending_epias_ids(now)
+    assert job.requirement_id not in pending_epias_ids(now)
     assert not run_epias_job(job.pk, fetch=partial, now=now)
     assert not EpiasSnapshot.objects.filter(job=job, complete=True).exists()
 
@@ -327,9 +372,9 @@ def test_nightly_transport_failures_honor_half_hour_and_longer_retry_after(
     assert not run_epias_job(job.pk, fetch=fail, now=NEXT_NIGHT)
     job.refresh_from_db()
     minimum = NEXT_NIGHT + timedelta(seconds=max(1800, retry_after or 0))
-    assert minimum <= job.available_at < minimum + timedelta(seconds=31)
-    assert job.status == ("failed" if retry_after == 86400 else "pending")
-    assert job.last_error == "epias_provider_failure"
+    assert minimum <= current_check(job).available_at < minimum + timedelta(seconds=31)
+    assert current_check(job).status == ("failed" if retry_after == 86400 else "pending")
+    assert current_check(job).last_error == "network"
     assert not EpiasSnapshot.objects.filter(job=job).exists()
 
 
@@ -354,15 +399,20 @@ def test_older_daily_reconciliation_retains_three_attempt_cap(
     now = NEXT_NIGHT
     for attempt in range(1, 4):
         assert not run_epias_job(job.pk, fetch=fetch, now=now)
-        job.refresh_from_db()
-        assert job.attempts == attempt
+        req = current_check(job)
         if transport:
-            assert now + timedelta(minutes=30) <= job.available_at < now + timedelta(minutes=31)
+            assert req.attempts == attempt
+            assert now + timedelta(minutes=30) <= req.available_at < now + timedelta(minutes=31)
+            assert req.status == ("pending" if attempt < 3 else "failed")
         else:
-            assert job.available_at == now + timedelta(minutes=30)
-        assert job.status == ("pending" if attempt < 3 else "failed")
-        now = job.available_at
+            assert req.publication_checks == attempt
+            assert req.available_at == now + timedelta(minutes=30)
+            assert req.status == "pending"
+            enqueue_due_epias_jobs(now=req.available_at)
+            job = EpiasCollectionJob.objects.get(requirement=req)
+        now = req.available_at
     assert not run_epias_job(job.pk, fetch=fetch, now=now)
+    assert current_check(job).status == ("failed" if transport else "pending")
 
 
 def test_nightly_expired_lease_waits_half_hour_and_dispatch_expires_once(
@@ -371,15 +421,16 @@ def test_nightly_expired_lease_waits_half_hour_and_dispatch_expires_once(
     job = nightly_job(monkeypatch)
     assert claim_epias_job(job.pk, NEXT_NIGHT) is not None
     assert claim_epias_job(job.pk, NEXT_NIGHT + timedelta(minutes=6)) is None
-    assert job.pk not in pending_epias_ids(NEXT_NIGHT + timedelta(minutes=6))
+    assert job.requirement_id not in pending_epias_ids(NEXT_NIGHT + timedelta(minutes=6))
     assert claim_epias_job(job.pk, NEXT_NIGHT + timedelta(minutes=31)) is not None
     assert job.retry_until is not None
-    assert job.pk not in pending_epias_ids(job.retry_until)
+    assert job.requirement_id not in pending_epias_ids(job.retry_until)
     job.refresh_from_db()
-    assert job.status == "failed"
-    assert job.last_error == "retry_window_expired"
-    assert job.attempts == 2
-    assert job.pk not in pending_epias_ids(job.retry_until + timedelta(hours=1))
+    assert current_check(job).status == "failed"
+    assert current_check(job).last_error == "retry_window_expired"
+    assert current_check(job).attempts == 0
+    assert current_check(job).generation == 2
+    assert job.requirement_id not in pending_epias_ids(job.retry_until + timedelta(hours=1))
 
 
 @pytest.mark.parametrize(
@@ -397,12 +448,15 @@ def test_a_claim_lost_before_the_last_start_is_taken_again_and_collects_the_day_
     for cycle in sorted({min(lost + timedelta(minutes=6), reclaimed - SECOND), reclaimed - SECOND}):
         assert pending_epias_ids(cycle) == []
         job.refresh_from_db()
-        assert job.status == "running"
-    assert pending_epias_ids(reclaimed) == [job.pk]
+        assert current_check(job).status == (
+            "running" if cycle < lost + timedelta(minutes=5) else "pending"
+        )
+    assert pending_epias_ids(reclaimed) == [job.requirement_id]
     assert run_epias_job(job.pk, now=reclaimed)
 
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 2)
+    assert (job.status, job.attempts) == ("succeeded", 1)
+    assert current_check(job).generation == 2
     assert snapshots_complete(job) == [True]
     for cycle in (CUT_OFF, istanbul("10:00")):
         assert pending_epias_ids(cycle) == []
@@ -421,7 +475,10 @@ def test_a_claim_lost_at_the_last_start_ends_with_the_night(
     assert pending_epias_ids(CUT_OFF) == []
 
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", "retry_window_expired")
+    assert (current_check(job).status, current_check(job).last_error) == (
+        "failed",
+        "retry_window_expired",
+    )
     assert operator.requests == 0
 
 
@@ -433,11 +490,13 @@ def test_a_partial_day_before_the_last_start_is_read_again_at_it(
 
     assert not run_epias_job(job.pk, now=istanbul("08:35"))
     job.refresh_from_db()
-    assert (job.status, job.available_at) == ("pending", LAST_START)
+    assert (current_check(job).status, current_check(job).available_at) == ("pending", LAST_START)
+    enqueue_due_epias_jobs(now=LAST_START)
+    job = EpiasCollectionJob.objects.get(requirement=current_check(job))
     assert run_epias_job(job.pk, now=LAST_START)
 
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 2)
+    assert (job.status, current_check(job).generation) == ("succeeded", 2)
     assert snapshots_complete(job) == [False, True]
     assert operator.requests == 2
 
@@ -450,12 +509,17 @@ def test_a_partial_day_whose_next_read_falls_before_nine_keeps_that_later_read(
 
     assert not run_epias_job(job.pk, now=istanbul("08:28"))
     job.refresh_from_db()
-    assert (job.status, job.available_at) == ("pending", istanbul("08:58"))
+    assert (current_check(job).status, current_check(job).available_at) == (
+        "pending",
+        istanbul("08:58"),
+    )
+    enqueue_due_epias_jobs(now=LAST_START)
+    job = EpiasCollectionJob.objects.get(requirement=current_check(job))
     assert pending_epias_ids(LAST_START) == []
     assert run_epias_job(job.pk, now=istanbul("08:58"))
 
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 2)
+    assert (job.status, current_check(job).generation) == ("succeeded", 2)
     assert snapshots_complete(job) == [False, True]
     assert operator.requests == 2
 
@@ -481,8 +545,11 @@ def test_a_failed_request_before_the_last_start_is_retried_before_nine_after_any
     assert not run_epias_job(job.pk, now=istanbul(failed_at))
 
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("pending", "epias_provider_failure")
-    assert job.available_at == istanbul(next_start)
+    assert (current_check(job).status, current_check(job).last_error) == (
+        "pending",
+        "http_5xx" if error.http_status else "network",
+    )
+    assert current_check(job).available_at == istanbul(next_start)
     assert operator.requests == 1
 
 
@@ -492,13 +559,13 @@ def test_a_failed_request_before_the_last_start_is_retried_before_nine_after_any
         pytest.param(
             "08:40",
             EpiasError("request_failed", retry_after_seconds=1800, http_status=503),
-            "epias_provider_failure",
+            "http_5xx",
             id="retry-after-past-nine",
         ),
         pytest.param(
             "08:46",
             EpiasCredentialsError("epias_credentials_rejected"),
-            "epias_credentials_rejected",
+            "credentials_rejected",
             id="credential-back-off-past-nine",
         ),
     ],
@@ -512,7 +579,7 @@ def test_a_provider_pause_that_ends_after_nine_ends_the_night_at_once(
     assert not run_epias_job(job.pk, now=istanbul(failed_at))
 
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", kept_error)
+    assert (current_check(job).status, current_check(job).last_error) == ("failed", kept_error)
 
 
 @pytest.mark.parametrize(("limited_at", "next_start"), [("08:40", "08:41"), ("08:57", "08:58")])
@@ -526,8 +593,8 @@ def test_a_rate_limit_near_nine_keeps_its_short_pause_and_returns_the_attempt(
     assert not run_epias_job(job.pk, now=istanbul(limited_at))
 
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("pending", 0)
-    assert job.available_at == istanbul(next_start)
+    assert (current_check(job).status, current_check(job).attempts) == ("pending", 0)
+    assert current_check(job).available_at == istanbul(next_start)
 
 
 def test_a_partial_day_after_the_last_start_ends_the_night_without_a_retry(
@@ -538,7 +605,7 @@ def test_a_partial_day_after_the_last_start_ends_the_night_without_a_retry(
 
     assert not run_epias_job(job.pk, now=istanbul("08:56"))
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", "partial_data")
+    assert (job.status, job.last_error) == ("awaiting_publication", "partial_data")
     assert pending_epias_ids(istanbul("08:57")) == []
     assert not run_epias_job(job.pk, now=istanbul("08:57"))
     assert operator.requests == 1
@@ -560,14 +627,19 @@ def test_a_capped_older_day_gets_its_last_attempt_at_the_last_start(
     )
     assert job.retry_until == CUT_OFF
 
-    assert not run_epias_job(job.pk, now=istanbul("08:00"))
-    assert not run_epias_job(job.pk, now=istanbul("08:35"))
-    job.refresh_from_db()
-    assert (job.status, job.attempts, job.available_at) == ("pending", 2, LAST_START)
+    for at in (istanbul("08:00"), istanbul("08:35")):
+        assert not run_epias_job(job.pk, now=at)
+        if answer is partial_day:
+            enqueue_due_epias_jobs(now=at)
+            job = EpiasCollectionJob.objects.get(requirement=current_check(job))
+    req = current_check(job)
+    assert req.status == "pending"
+    assert req.available_at == LAST_START
+    assert (req.publication_checks if answer is partial_day else req.attempts) == 2
     assert not run_epias_job(job.pk, now=LAST_START)
-
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == ("failed", 3)
+    req = current_check(job)
+    assert req.status == ("completed_partial" if answer is partial_day else "failed")
+    assert req.generation == 3
     assert not run_epias_job(job.pk, now=LAST_START + timedelta(minutes=30))
     assert operator.requests == 4
 
@@ -664,11 +736,14 @@ def test_deadline_reached_after_claim_prevents_provider_io(
         "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: elapsed)
     )
 
+    from pyracast.background.clock import Clock
+    from pyracast.metering.acquisition import claim_requirement
+
     def claim_then_delay(
-        job_id: int, now: datetime, *, admit_background: ProductionAdmission | None = None
+        job_id: int, clock: Clock, *, admit: ProductionAdmission | None = None
     ) -> EpiasLease | None:
         nonlocal elapsed
-        lease = claim_epias_job(job_id, now, admit_background=admit_background)
+        lease = claim_requirement(job_id, clock, admit=admit)
         elapsed = 2.0
         return lease
 
@@ -677,16 +752,18 @@ def test_deadline_reached_after_claim_prevents_provider_io(
         requested = True
         return day_data(plant, day)
 
-    monkeypatch.setattr("pyracast.metering.jobs.claim_epias_job", claim_then_delay)
+    monkeypatch.setattr("pyracast.metering.acquisition.claim_requirement", claim_then_delay)
 
     assert not run_epias_job(job.pk, fetch=fetch, now=job.retry_until - timedelta(seconds=1))
     assert not requested
     job.refresh_from_db()
-    assert job.status == "failed"
-    assert job.last_error == "retry_window_expired"
-    assert job.attempts == 1
-    assert job.lease_token is None
-    assert job.lease_expires_at is None
+    req = current_check(job)
+    assert req.status == "failed"
+    assert req.last_error == "retry_window_expired"
+    assert req.generation == 1
+    assert req.attempts == 0
+    assert req.lease_token is None
+    assert req.lease_expires_at is None
     assert not EpiasSnapshot.objects.filter(job=job).exists()
 
 
@@ -709,7 +786,7 @@ def test_response_started_before_deadline_can_archive_after_nine(
         run_epias_job(job.pk, fetch=fetch, now=job.retry_until - timedelta(seconds=1)) is complete
     )
     job.refresh_from_db()
-    assert job.status == ("succeeded" if complete else "failed")
+    assert job.status == ("succeeded" if complete else "awaiting_publication")
     snapshot = EpiasSnapshot.objects.get(job=job)
     assert snapshot.available_at == job.retry_until + timedelta(seconds=1)
     assert snapshot.complete is complete

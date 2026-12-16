@@ -52,6 +52,7 @@ COLLECTIONS = gettext_lazy("Review collections")
 EMAILS = gettext_lazy("Review forecast emails")
 OUTBOUND = gettext_lazy("Review outbound emails")
 METERING = gettext_lazy("Review production collection")
+MARKET = gettext_lazy("Review market collection")
 CALIBRATIONS = gettext_lazy("Review calibrations")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
@@ -162,6 +163,31 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Review the provider key and validate the connection after correcting it."),
         CONNECTIONS,
         "action",
+    ),
+    "open_market_incidents": Presentation(
+        gettext_lazy("Open market collection incidents"),
+        gettext_lazy("One or more shared meter feeds have an unresolved provider failure."),
+        MARKET,
+        "action",
+        recent=False,
+    ),
+    "paused_market_incidents": Presentation(
+        gettext_lazy("Incidents on stopped feeds"),
+        gettext_lazy("Checks resume when collection reopens."),
+        MARKET,
+        "review",
+        recent=False,
+    ),
+    "overdue_market_acquisitions": Presentation(
+        gettext_lazy("Delayed shared meter collection"),
+        gettext_lazy(
+            "Shared meter checks have not started on time. Check the dispatcher and worker."
+        ),
+        MARKET,
+        "delay",
+    ),
+    "interrupted_market_acquisitions": Presentation(
+        gettext_lazy("Interrupted shared meter collection"), RECOVERS, MARKET, "action"
     ),
     "market_response_changed": Presentation(
         gettext_lazy("Market response changed"),
@@ -333,6 +359,8 @@ PRESENTATION: Mapping[str, Presentation] = {
 
 def action_url(key: str) -> str:
     scope = check(key).scope
+    if scope in ("market_acquisitions", "market_incidents"):
+        return reverse("admin:workspace_market_collection")
     if scope == "plants":
         return f"{reverse('admin:workspace_plants')}?issue={key}"
     if key == "uncertain_outbound_mail":

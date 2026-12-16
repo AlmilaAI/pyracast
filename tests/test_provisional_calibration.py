@@ -16,7 +16,6 @@ from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.models import CollectionJob
 from pyracast.intervals import NormalizedInterval
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_runs import pin_inputs
@@ -35,6 +34,8 @@ from pyracast.plants.training import run_calibration
 from tests.support.domain import NOW, System
 from tests.support.historical_production_identity import record_identity
 from tests.support.jobs import publish
+from tests.support.meter_acquisition import bind_projection, install_store
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -260,12 +261,18 @@ def test_last_publication_prepares_once_when_seven_daylight_days_become_matched(
                 json.dumps({"items": [{"total": "26"}]}),
             )
 
+        req = bind_projection(production_job)
         succeeded = run_epias_job(production_job.pk, fetch=fetch, now=dispatch)
         production_job.refresh_from_db()
         assert succeeded is (last_source == "realtime_complete"), production_job.last_error
         assert production_job.status == (
-            "pending" if last_source == "realtime_partial" else "succeeded"
+            "awaiting_publication" if last_source == "realtime_partial" else "succeeded"
         )
+        if last_source == "realtime_partial":
+            assert (
+                req.period.meterrequirement_set.get(reason="publication_recheck").status
+                == "pending"
+            )
         assert not run_epias_job(production_job.pk, fetch=fetch, now=dispatch)
     run = CalibrationRun.objects.get(status="pending")
     assert run.pk != diagnostic.pk
@@ -405,11 +412,16 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
             provider, day, (), dispatch, '{"items": []}', source_kind="settlement_injection"
         )
 
+    store = install_store(monkeypatch)
+    req = bind_projection(job)
     assert not run_epias_job(job.pk, fetch=fetch, now=dispatch)
     job.refresh_from_db()
     assert job.status == "awaiting_publication"
-    empty = EpiasSnapshot.objects.get(job=job)
-    assert empty.readings == []
+    req.refresh_from_db()
+    empty = store.held(req)
+    assert empty
+    assert empty.data.readings == ()
+    assert not EpiasSnapshot.objects.filter(job=job).exists()
     assert CalibrationRun.objects.count() == 1
     assert not CalibrationRun.objects.filter(status="pending").exists()
     assert not CalibrationActivation.objects.filter(plant=plant).exists()
@@ -421,7 +433,7 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
     _, end = local_day_bounds(run.window_end, configuration.timezone)
     _, ids = select_measurements(configuration, start, end, empty.available_at)
     assert old_settlement.pk in ids
-    assert empty.pk not in ids
+    assert not EpiasSnapshot.objects.filter(pk__in=ids, job=job).exists()
     assert run.observation_id_cutoff is not None
     inputs = pin_inputs(
         configuration,

@@ -51,6 +51,12 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    MeterCollection,
+    MeterIncident,
+    MeterPeriod,
+    MeterRequirement,
+    MeterSubscription,
+    MeterTransmission,
     OfficialScheduleJob,
     PlantCodeProposal,
     ProposalResolution,
@@ -339,6 +345,49 @@ def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _forecast_snapshot(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return snapshot_for(make_system(), NOW.date())
+
+
+def _feed(monkeypatch: pytest.MonkeyPatch) -> MeterCollection:
+    return MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic="40X000000000001R",
+        provider_plant_id=7,
+        opened_at=NOW,
+    )
+
+
+def _period(monkeypatch: pytest.MonkeyPatch) -> MeterPeriod:
+    return MeterPeriod.objects.create(
+        collection=_feed(monkeypatch), period_start=NOW.date(), period_end=NOW.date()
+    )
+
+
+def _requirement(monkeypatch: pytest.MonkeyPatch) -> MeterRequirement:
+    return MeterRequirement.objects.create(
+        period=_period(monkeypatch),
+        reason="initial",
+        check_key="initial",
+        scheduled_for=NOW,
+        available_at=NOW,
+    )
+
+
+def _transmission(monkeypatch: pytest.MonkeyPatch) -> MeterTransmission:
+    return MeterTransmission.objects.create(
+        requirement=_requirement(monkeypatch), generation=1, token=uuid4(), reserved_at=NOW
+    )
+
+
+def _incident(monkeypatch: pytest.MonkeyPatch) -> MeterIncident:
+    return MeterIncident.objects.create(
+        collection=_feed(monkeypatch), fault_kind="directory_omitted", opened_at=NOW
+    )
+
+
+def _subscription(monkeypatch: pytest.MonkeyPatch) -> MeterSubscription:
+    return MeterSubscription.objects.get(
+        connection=connected(monkeypatch)[2], source_kind="realtime_generation"
+    )
 
 
 def _epias_snapshot(monkeypatch: pytest.MonkeyPatch) -> EpiasSnapshot:
@@ -716,6 +765,18 @@ def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 STORED_VOCABULARIES = (
+    StoredVocabulary(MeterCollection, "source_kind", _feed, published=False),
+    StoredVocabulary(MeterCollection, "status", _feed, published=False),
+    StoredVocabulary(MeterPeriod, "coverage_state", _period, published=False),
+    StoredVocabulary(MeterRequirement, "reason", _requirement, published=False),
+    StoredVocabulary(MeterRequirement, "status", _requirement, published=False),
+    StoredVocabulary(MeterRequirement, "last_error", _requirement, published=False),
+    StoredVocabulary(MeterRequirement, "last_call", _requirement, published=False),
+    StoredVocabulary(MeterTransmission, "call_kind", _transmission, published=False),
+    StoredVocabulary(MeterTransmission, "status", _transmission, published=False),
+    StoredVocabulary(MeterTransmission, "outcome_code", _transmission, published=False),
+    StoredVocabulary(MeterIncident, "fault_kind", _incident, published=False),
+    StoredVocabulary(MeterSubscription, "source_kind", _subscription, published=False),
     StoredVocabulary(SupportVisit, "closing", _support_visit, published=False),
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
@@ -1242,6 +1303,16 @@ FREE_TEXT = frozenset(
         ("metering.PlantCodeProposal", "manual_last_call_status"),
         ("metering.EicVerification", "expected_eic"),
         ("metering.EicVerification", "last_call_status"),
+        ("metering.MeterCollection", "provider"),
+        ("metering.MeterCollection", "timezone_name"),
+        ("metering.MeterCollection", "eic"),
+        ("metering.MeterCollection", "public_scope_key"),
+        ("metering.MeterCollection", "contract_version"),
+        ("metering.MeterCollection", "block_reason"),
+        ("metering.MeterCollection", "stopped_reason"),
+        ("metering.MeterRequirement", "check_key"),
+        ("metering.MeterRequirement", "last_call_status"),
+        ("metering.MeterIncident", "required_edition"),
         ("metering.EpiasCollectionJob", "last_call_status"),
         ("metering.MarketAccount", "kind"),
         ("metering.MarketAccount", "last_call_status"),

@@ -9,11 +9,11 @@ from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, Collect
 from pyracast.metering.market_admission import shared_provider_pause_until
 from pyracast.metering.market_priority import (
     delivery_days_open,
-    due_epias_jobs,
-    eligible_meter_jobs,
+    due_requirements,
 )
 from pyracast.metering.models import (
     EpiasJobStatus,
+    MeterRequirement,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
@@ -59,12 +59,12 @@ def live_work_open(now: datetime) -> bool:
             | Q(pk__in=ready_jobs(lookahead).values("pk")),
             endpoint=CollectionEndpoint.FORECASTS,
         ).exists()
-        or eligible_meter_jobs()
+        or MeterRequirement.objects.filter(period__collection__status="active")
         .filter(background=False)
         .filter(
             holding(EpiasJobStatus.RUNNING, now)
-            | Q(pk__in=due_epias_jobs(now).values("pk"))
-            | Q(pk__in=due_epias_jobs(lookahead).values("pk"))
+            | Q(pk__in=due_requirements(now).values("pk"))
+            | Q(pk__in=due_requirements(lookahead).values("pk"))
         )
         .exists()
         or _official_schedule_work(now)

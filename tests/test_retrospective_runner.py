@@ -25,6 +25,7 @@ from pyracast.forecasts.models import CollectionJob, DispatcherStatus
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
+    MeterRequirement,
     ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import retrospective_runtime
@@ -37,6 +38,7 @@ from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import (
     KINDS,
+    METER_ACQUISITION,
     METERING,
     QUEUES,
     RETROSPECTIVE_UNIT,
@@ -268,10 +270,10 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
     meter = connect(plant, system.admin)
-    jobs = EpiasCollectionJob.objects.filter(connection=meter)
+    jobs = MeterRequirement.objects.filter(epiascollectionjob__connection=meter)
     job = jobs.order_by("pk").first()
     assert job is not None
-    jobs.exclude(pk=job.pk).update(status="succeeded")
+    jobs.exclude(pk=job.pk).update(status="completed")
     jobs.filter(pk=job.pk).update(
         available_at=NOW + timedelta(days=1) if state == "future" else NOW,
         background=False,
@@ -285,24 +287,26 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
     assert job.status == "pending"
 
 
-def test_ineligible_meter_history_releases_past_day_work(
+def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes(
     site: tuple[System, Plant, PlantMethodFacts],
 ) -> None:
     system, _, facts = site
     unit = request_days(system, facts).units.get()
     other = sibling_plant(system)
     meter = connect(other, system.admin)
-    jobs = EpiasCollectionJob.objects.filter(connection=meter)
+    jobs = MeterRequirement.objects.filter(epiascollectionjob__connection=meter)
     job = jobs.earliest("pk")
-    jobs.exclude(pk=job.pk).update(status="succeeded")
+    jobs.exclude(pk=job.pk).update(status="completed")
     jobs.filter(pk=job.pk).update(available_at=NOW, retry_until=None, background=False)
     assert live_work_open(NOW)
     Region.objects.filter(pk=other.region_id).update(status=RegionStatus.SUSPENDED)
 
-    assert not live_work_open(NOW)
+    assert live_work_open(NOW)
     dispatcher.dispatch_epias(register_actors(StubBroker()), now=NOW)
     job.refresh_from_db()
-    assert (job.status, job.lease_token, job.lease_expires_at) == ("superseded", None, None)
+    assert (job.status, job.lease_token, job.lease_expires_at) == ("pending", None, None)
+    jobs.filter(pk=job.pk).update(status="completed")
+    assert not live_work_open(NOW)
     actor = MagicMock()
     assert publish_background(actor) == 1
     actor.send.assert_called_once_with(unit.pk)
@@ -325,16 +329,16 @@ def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> N
         type(slot).objects.filter(pk=slot.pk).update(status="retry", available_at=due)
     else:
         meter = connect(plant, system.admin)
-        jobs = EpiasCollectionJob.objects.filter(connection=meter).order_by("pk")
+        jobs = MeterRequirement.objects.filter(epiascollectionjob__connection=meter).order_by("pk")
         job = jobs.first()
         assert job is not None
-        jobs.exclude(pk=job.pk).update(status="succeeded")
+        jobs.exclude(pk=job.pk).update(status="completed")
         jobs.filter(pk=job.pk).update(
             attempts=1,
             available_at=due,
             background=False,
             retry_until=None,
-            last_error="epias_provider_failure",
+            last_error="network",
         )
 
 
@@ -1001,7 +1005,7 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
         connection=meter, target_date=date(2026, 12, 1), retry_until__isnull=False
     )
     assert [(message.actor_name, message.args) for message in sent] == [
-        (METERING.actor, (daily.pk,))
+        (METER_ACQUISITION.actor, (daily.requirement_id,))
     ]
     assert discovery.dispatched_at is None
     assert queued(broker, "default") == []
@@ -1010,6 +1014,7 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     unit.refresh_from_db()
     assert unit.dispatched_at is None
 
+    MeterRequirement.objects.update(status="completed")
     production.update(status=EpiasJobStatus.SUCCEEDED)
     ScheduleDiscoveryJob.objects.filter(pk=discovery.pk).update(
         status=EpiasJobStatus.SUCCEEDED, dispatched_at=None

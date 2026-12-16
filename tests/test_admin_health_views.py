@@ -9,7 +9,7 @@ from django.utils import timezone
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterRequirement
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
@@ -457,6 +457,9 @@ def test_plant_preparation_distinguishes_weather_history_states(
     if state != "not-needed":
         link = weather.connect(plant, measured=state != "waiting")
         if state == "waiting":
+            MeterRequirement.objects.filter(epiascollectionjob__connection=link).update(
+                status="failed"
+            )
             EpiasCollectionJob.objects.filter(connection=link).delete()
         elif state == "ready":
             seed_held(plant, complete_horizon(ANNUAL_FLOOR), fetched_at=AS_OF - HOUR)

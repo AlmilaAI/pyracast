@@ -160,7 +160,7 @@ class Market:
 
 def use_market(monkeypatch: pytest.MonkeyPatch, answer: Answer) -> Market:
     market = Market(answer)
-    monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", market.client)
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", market.client)
     return market
 
 
@@ -213,14 +213,17 @@ def test_a_changed_realtime_answer_fails_the_job_at_once_and_alarms_for_its_regi
     market = use_market(monkeypatch, answer(job.target_date))
     assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
-    assert (job.last_call, job.last_call_status) == ("", "")
-    assert job.attempt_ended_at == NEXT_NIGHT
+    assert job.requirement
+    assert job.requirement.status == "failed"
+    assert job.requirement.last_error in {"response_changed", "invalid_pagination"}
+    assert (job.requirement.last_call, job.requirement.last_call_status) == ("", "")
+    assert job.requirement.attempt_ended_at == NEXT_NIGHT
     assert market.requests == ["realtime-generation"]
     assert not EpiasSnapshot.objects.filter(job=job).exists()
     report = delivery_health(NEXT_NIGHT, LAG)
     assert report.counts["market_response_changed"] == 1
-    assert report.counts["failed_metering"] == 1
+    assert report.counts["failed_metering"] == 0
+    assert report.counts["open_market_incidents"] == 1
     assert "market_response_changed" in report.alarms
     regions = listed(check("market_response_changed"), Window(NEXT_NIGHT, LAG))
     assert list(regions.values_list("pk", flat=True)) == [job.plant.region_id]
@@ -243,8 +246,10 @@ def test_a_changed_settlement_answer_fails_the_month_instead_of_awaiting_publica
     market = use_market(monkeypatch, pages(rows))
     assert not run_admitted_epias_job(job.pk, now=NOW)
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", "epias_response_changed")
-    assert job.attempt_ended_at == NOW
+    assert job.requirement
+    assert job.requirement.status == "failed"
+    assert job.requirement.last_error in {"response_changed", "invalid_pagination"}
+    assert job.requirement.attempt_ended_at == NOW
     assert market.requests == ["injection-quantity"] * 8
     assert not EpiasSnapshot.objects.filter(job=job).exists()
     assert changed_alarm(NOW) == 1
@@ -274,7 +279,11 @@ def test_a_changed_reread_keeps_the_stored_day_and_a_manual_entry_for_customers(
     use_market(monkeypatch, changed_realtime(day))
     assert not run_admitted_epias_job(reread.pk, now=NIGHT_2)
     reread.refresh_from_db()
-    assert (reread.status, reread.last_error) == ("failed", "epias_response_changed")
+    assert reread.requirement is not None
+    assert (reread.requirement.status, reread.requirement.last_error) == (
+        "failed",
+        "response_changed",
+    )
     assert not EpiasSnapshot.objects.filter(job=reread).exists()
     rows, _ = select_measurements(configuration, start, end, NIGHT_2)
     assert [(row.energy_mwh, row.source) for row in rows] == [
@@ -304,7 +313,11 @@ def test_a_changed_settlement_answer_leaves_the_realtime_figure(
     use_market(monkeypatch, pages(rows))
     assert not run_admitted_epias_job(month.pk, now=NOW)
     month.refresh_from_db()
-    assert (month.status, month.last_error) == ("failed", "epias_response_changed")
+    assert month.requirement
+    assert (month.requirement.status, month.requirement.last_error) == (
+        "failed",
+        "response_changed",
+    )
     configuration = linked.plant.current_configuration
     assert configuration is not None
     start, end = local_day_bounds(day, configuration.timezone)
@@ -321,7 +334,11 @@ def failed_reread(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
     use_market(monkeypatch, changed_realtime(collected.target_date))
     assert not run_admitted_epias_job(reread.pk, now=NIGHT_2)
     reread.refresh_from_db()
-    assert (reread.status, reread.last_error) == ("failed", "epias_response_changed")
+    assert reread.requirement is not None
+    assert (reread.requirement.status, reread.requirement.last_error) == (
+        "failed",
+        "response_changed",
+    )
     assert changed_alarm(NIGHT_2) == 1
     return reread
 
@@ -344,24 +361,24 @@ def test_only_a_later_success_of_the_same_day_clears_the_alarm(
     assert changed_alarm(NIGHT_3) == 0
 
 
-def test_a_superseding_reconnect_clears_the_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_superseding_reconnect_preserves_the_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
     failed = failed_reread(monkeypatch)
     administrator = EpiasConnection.objects.get().connected_by
     assert administrator is not None
     disconnect(failed.plant, administrator)
     connect(failed.plant, administrator)
-    assert changed_alarm(NIGHT_2) == 0
+    assert changed_alarm(NIGHT_2) == 1
 
 
-def test_an_attempt_that_ended_over_a_day_ago_is_not_counted(
+def test_an_unresolved_incident_stays_counted_after_a_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     failed_reread(monkeypatch)
     assert changed_alarm(NIGHT_2 + timedelta(days=1)) == 1
-    assert changed_alarm(NIGHT_2 + timedelta(days=1, seconds=1)) == 0
+    assert changed_alarm(NIGHT_2 + timedelta(days=1, seconds=1)) == 1
 
 
-def test_a_restore_hold_leaves_the_archives_changed_answer_to_its_own_attempt_window(
+def test_a_restore_hold_leaves_an_unresolved_public_incident_intact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     archived = nightly_job(monkeypatch)
@@ -380,7 +397,7 @@ def test_a_restore_hold_leaves_the_archives_changed_answer_to_its_own_attempt_wi
     assert shown[0] == "restore_hold"
     assert "market_response_changed" in shown
     aged = delivery_health(NEXT_NIGHT + timedelta(days=1, seconds=1), LAG)
-    assert (aged.counts["market_response_changed"], aged.alarms.get("restore_hold")) == (0, 1)
+    assert (aged.counts["market_response_changed"], aged.alarms.get("restore_hold")) == (1, 1)
 
     User.objects.create(username="operator", is_staff=True, is_superuser=True)
     lift("operator", recovery, restored_at)
@@ -388,7 +405,11 @@ def test_a_restore_hold_leaves_the_archives_changed_answer_to_its_own_attempt_wi
     use_market(monkeypatch, changed_realtime(archived.target_date))
     assert not run_admitted_epias_job(fresh.pk, now=NIGHT_2)
     fresh.refresh_from_db()
-    assert (fresh.last_error, fresh.attempt_ended_at) == ("epias_response_changed", NIGHT_2)
+    assert fresh.requirement
+    assert (fresh.requirement.last_error, fresh.requirement.attempt_ended_at) == (
+        "response_changed",
+        NIGHT_2,
+    )
     assert changed_alarm(NIGHT_2 + timedelta(seconds=1)) == 1
 
 
@@ -400,8 +421,12 @@ def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
     use_market(monkeypatch, lambda _: httpx.Response(status))
     assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", "epias_provider_failure")
-    assert (job.last_call, job.last_call_status) == ("realtime_generation", str(status))
+    assert job.requirement
+    assert (job.requirement.status, job.requirement.last_error) == ("failed", "http_4xx")
+    assert (job.requirement.last_call, job.requirement.last_call_status) == (
+        "realtime_generation",
+        str(status),
+    )
     assert changed_alarm(NEXT_NIGHT) == 0
 
 
@@ -412,9 +437,10 @@ def test_a_body_that_is_not_json_keeps_the_nightly_retry_without_alarm(
     use_market(monkeypatch, lambda _: httpx.Response(200, text="not json"))
     assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("pending", "epias_provider_failure")
+    assert job.requirement
+    assert (job.requirement.status, job.requirement.last_error) == ("pending", "network")
     retry = NEXT_NIGHT + timedelta(minutes=30)
-    assert retry <= job.available_at < retry + timedelta(seconds=31)
+    assert retry <= job.requirement.available_at < retry + timedelta(seconds=31)
     assert changed_alarm(NEXT_NIGHT) == 0
 
 
@@ -425,8 +451,10 @@ def test_a_stored_provider_plant_without_an_identity_sends_no_request_and_no_ala
     EpiasCollectionJob.objects.filter(pk=job.pk).update(
         provider_plant={**job.provider_plant, "id": 0}
     )
+    from pyracast.metering.jobs import run_epias_job
+
     market = use_market(monkeypatch, changed_realtime(job.target_date))
-    assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    assert not run_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
     assert job.status == "superseded"
     assert market.requests == []

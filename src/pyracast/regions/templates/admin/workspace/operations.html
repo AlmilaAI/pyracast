@@ -6,6 +6,7 @@
   <section class="panel" aria-labelledby="checks-title">
     <div class="panel-head">
       <h2 id="checks-title">{% translate "Health checks" %}</h2>
+      <a class="text-link" href="{% url 'admin:workspace_market_collection' %}">{% translate "Market collection" %}</a>
     </div>
     {% include "admin/workspace/health.html" %}
   </section>

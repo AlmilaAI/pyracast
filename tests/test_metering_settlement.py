@@ -22,7 +22,7 @@ from pyracast.epias import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering import settlement_directory
-from pyracast.metering.jobs import pending_epias_ids, run_epias_job
+from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import SETTLEMENT as SETTLEMENT_DIRECTORY
 from pyracast.metering.models import (
@@ -30,12 +30,13 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasSnapshot,
     MarketAccount,
+    MeterIncident,
+    MeterRequirement,
 )
 from pyracast.metering.scheduler import (
-    ProductionRange,
     enqueue_due_epias_jobs,
+    enqueue_initial_backfill,
     enqueue_settlement_backfill,
-    production_range,
     settlement_candidate,
 )
 from pyracast.metering.settlement_directory import (
@@ -52,6 +53,8 @@ from tests.support.concurrency import (
 )
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_acquisition import install_store
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import NEXT_NIGHT, connected, run_admitted_epias_job
 from tests.support.metering_settlement import (
     SETTLEMENT,
@@ -85,7 +88,9 @@ def test_month_collection_splits_immutable_daily_sources_without_manual_observat
         prepared.append(plant_id)
 
     monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", prepare)
-    monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: SettlementClient())
+    monkeypatch.setattr(
+        "pyracast.metering.acquisition.get_epias_client", lambda: SettlementClient()
+    )
     assert run_admitted_epias_job(job.pk, now=NOW)
     assert not run_admitted_epias_job(job.pk, now=NOW)
     snapshots = EpiasSnapshot.objects.filter(job=job).order_by("target_date")
@@ -122,13 +127,20 @@ def test_a_throttled_settlement_page_pauses_the_account_before_another_request(
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
 
     def respond(request: httpx.Request) -> httpx.Response:
+        from pyracast.metering.models import MeterTransmission
+
+        assert not connection.in_atomic_block
+        tx = MeterTransmission.objects.get(requirement_id=job.requirement_id, status="armed")
+        assert tx.token == MarketAccount.objects.get().lease_token
         if str(request.url) == AUTH_URL:
+            assert tx.call_kind == "sign_in"
             return httpx.Response(201, text=TICKET)
         assert (request.method, str(request.url)) == ("POST", f"{BASE_URL}/injection-quantity")
         page = json.loads(request.content)["page"]
         number, size = page["number"], page["size"]
+        assert (tx.call_kind, tx.page_number) == ("data_page", number)
         pages.append(number)
-        if number == throttled_page:
+        if number == throttled_page and len(pages) == throttled_page:
             return httpx.Response(429, headers={"Retry-After": "75"})
         return httpx.Response(
             200,
@@ -140,19 +152,30 @@ def test_a_throttled_settlement_page_pauses_the_account_before_another_request(
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
-        monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: client)
+        monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: client)
         assert not run_admitted_epias_job(job.pk, now=NOW)
         deadline = NOW + timedelta(seconds=75)
         assert MarketAccount.objects.get().provider_pause_until == deadline
         assert reserve(deadline - timedelta(microseconds=1)) is None
         job.refresh_from_db()
-        assert (job.status, job.attempts, job.available_at) == ("pending", 0, deadline)
+        assert job.requirement
+        assert (job.requirement.status, job.requirement.attempts, job.requirement.available_at) == (
+            "pending",
+            0,
+            deadline,
+        )
         assert not EpiasSnapshot.objects.filter(job=job).exists()
         assert pages == list(range(1, throttled_page + 1))
+        assert run_admitted_epias_job(job.pk, now=deadline)
+        assert pages == list(range(1, throttled_page + 1)) + list(range(1, 9))
+        job.refresh_from_db()
+        assert job.requirement
+        assert job.requirement.generation == 2
+        assert job.requirement.attempts == 1
 
 
 @pytest.mark.parametrize("empty", [True, False])
-def test_unpublished_settlement_reread_keeps_the_published_day_and_a_partial_one_replaces_it(
+def test_unpublished_or_partial_rereads_preserve_complete_settlement_until_reconciled(
     monkeypatch: pytest.MonkeyPatch,
     empty: bool,
 ) -> None:
@@ -184,33 +207,42 @@ def test_unpublished_settlement_reread_keeps_the_published_day_and_a_partial_one
             {"date": full.readings[1].timestamp.isoformat(), "hour": 1, "total": None},
         ]
     }
+    store = install_store(monkeypatch)
+    from pyracast.metering.models import MeterPeriod
+
+    realtime_checks = MeterRequirement.objects.filter(
+        epiascollectionjob__pk__in=identifiers,
+        period__collection__source_kind="realtime_generation",
+    )
+    realtime_checks.update(status="completed")
+    MeterPeriod.objects.filter(pk__in=realtime_checks.values("period_id")).update(
+        coverage_state="complete", latest_checked_at=NEXT_NIGHT, latest_complete_at=NEXT_NIGHT
+    )
     partial = replace(full, readings=rows, raw_payload=json.dumps(raw))
     assert not run_epias_job(revised.pk, fetch=lambda *_: partial, now=NEXT_NIGHT)
     revised.refresh_from_db()
-    assert revised.status == "awaiting_publication"
-    assert revised.last_error == ("unpublished_data" if empty else "partial_data")
-    assert revised.attempts == 1
+    assert revised.status == "superseded"
+    assert revised.requirement
+    assert revised.requirement.status == ("completed_empty" if empty else "completed_partial")
+    assert revised.requirement.attempts == 1
     assert revised.pk not in pending_epias_ids(NOW + timedelta(days=2))
     assert not run_epias_job(revised.pk, fetch=lambda *_: full, now=NOW + timedelta(days=2))
-    latest = EpiasSnapshot.objects.get(job=revised, target_date=original.target_date)
-    assert not latest.complete
-    assert [r["total_mwh"] for r in latest.readings] == ([] if empty else ["0", None])
+    latest = store.held(revised.requirement)
+    assert latest
+    assert latest.data.readings == rows
+    assert latest.data.raw_payload != full.raw_payload
+    assert MeterIncident.objects.get().fault_kind == "withdrawal_conflict"
+    assert not EpiasSnapshot.objects.filter(job=revised).exists()
     original.refresh_from_db()
     assert original.complete
     assert len(original.readings) == 24
-    assert latest.content_sha256 != original.content_sha256
-    configuration = latest.configuration
+    configuration = original.configuration
     start, end = local_day_bounds(original.target_date, configuration.timezone)
     selected, ids = select_measurements(configuration, start, end, latest.available_at)
-    shown = [(row.starts_at, row.energy_mwh, row.source) for row in selected]
-    if empty:
-        assert shown == [
-            (start + timedelta(hours=hour), 1.5, "settlement_injection") for hour in range(24)
-        ]
-        assert ids == [original.pk]
-    else:
-        assert shown == [(start, 0.0, "settlement_injection")]
-        assert ids == [latest.pk]
+    assert [(row.starts_at, row.energy_mwh, row.source) for row in selected] == [
+        (start + timedelta(hours=hour), 1.5, "settlement_injection") for hour in range(24)
+    ]
+    assert ids == [original.pk]
     next_ids = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(days=1))
     assert len(next_ids) == 9
     monday_ids = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(days=6))
@@ -250,6 +282,9 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
     identifiers = enqueue_due_epias_jobs(now=now)
     assert len(identifiers) == 7
     assert calls == []
+    MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers).update(
+        status="completed"
+    )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     refresh_settlement_directory(linked.pk, now=now)
     linked.refresh_from_db()
@@ -281,6 +316,9 @@ def reserved_settlement_batch(monkeypatch: pytest.MonkeyPatch) -> tuple[EpiasCon
     now = NEXT_NIGHT + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     identifiers = enqueue_due_epias_jobs(now=now)
+    MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers).update(
+        status="completed"
+    )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     assert reserve(now, SETTLEMENT_DIRECTORY) == (SETTLEMENT_DIRECTORY, linked.pk)
     return linked, now
@@ -447,7 +485,7 @@ def test_settlement_backfill_requires_a_configuration_and_a_verified_settlement_
     linked = EpiasConnection.objects.select_related("plant__current_configuration").get(
         pk=linked.pk
     )
-    assert production_range(linked, NOW.date()) == ProductionRange()
+    assert enqueue_initial_backfill(linked, NOW) == []
     assert enqueue_settlement_backfill(linked, NOW) == []
     assert list(EpiasCollectionJob.objects.order_by("pk").values_list("pk", flat=True)) == jobs
 
@@ -458,6 +496,9 @@ def test_a_resolved_settlement_plant_is_never_looked_up_again(
     _, _, linked = connected(monkeypatch)
     now = NEXT_NIGHT + timedelta(hours=1)
     identifiers = enqueue_due_epias_jobs(now=now)
+    MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers).update(
+        status="completed"
+    )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     candidates = [{"directory": "settlement", "id": 7001, "name": "Solar"}]
     EpiasConnection.objects.filter(pk=linked.pk).update(

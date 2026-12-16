@@ -41,13 +41,11 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.evidence import current_incident_revision_ids, pinned_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.meter_periods import meter_period_jobs
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
-    EpiasJobStatus,
 )
+from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
     coverage_suffices,
@@ -592,27 +590,6 @@ def _restart_scan(
     scan.save()
 
 
-def _collecting(
-    link: EpiasConnection | None, configuration: PlantConfiguration, first: date, last: date
-) -> frozenset[date]:
-    """Days an open collection job of the meter period may still add readings to."""
-    if link is None or not link.enabled or first > last:
-        return frozenset()
-    days: set[date] = set()
-    for target, period_end in EpiasCollectionJob.objects.filter(
-        meter_period_jobs(link),
-        Q(target_date__lte=last),
-        Q(target_date__gte=first) | Q(period_end_day__gte=first),
-        configuration=configuration,
-        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
-    ).values_list("target_date", "period_end_day"):
-        day = max(target, first)
-        while day <= min(period_end or target, last):
-            days.add(day)
-            day += DAY
-    return frozenset(days)
-
-
 @transaction.atomic
 def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     plant_id = (
@@ -707,7 +684,9 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
         measured_activation=None if link is None else (link.revision, link.enabled),
         measured_at=now,
         collecting=(
-            _collecting(link, configuration, first, last) if identity is not None else frozenset()
+            expected_meter_delivery_days(link, configuration, first, last, now)
+            if identity is not None and link is not None
+            else frozenset()
         ),
         incident_window=window,
         incident_revision_ids=revision_ids,

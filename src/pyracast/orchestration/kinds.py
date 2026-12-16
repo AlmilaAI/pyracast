@@ -7,6 +7,7 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
+from pyracast.metering.acquisition import acquire_meter_period
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
@@ -47,8 +48,9 @@ COLLECTION = JobKind("collect_forecast", "default", partial(deliver, hooks=PUBLI
 CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
-METERING = JobKind(
-    "collect_epias", "epias", partial(deliver_epias, admit_background=admit_production)
+METERING = JobKind("collect_epias", "epias", deliver_epias)
+METER_ACQUISITION = JobKind(
+    "acquire_meter_period", METERING.queue, partial(acquire_meter_period, admit=admit_production)
 )
 
 
@@ -83,6 +85,7 @@ OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
 MARKET_KINDS = (
     METERING,
+    METER_ACQUISITION,
     EIC_LOOKUP,
     SETTLEMENT_DIRECTORY,
     OFFICIAL_SCHEDULE,

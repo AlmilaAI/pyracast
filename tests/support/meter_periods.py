@@ -187,6 +187,16 @@ def snapshot_of(
 def collected(jobs: Iterable[EpiasCollectionJob], at: datetime) -> None:
     """Store each job as the worker ends a complete reply: succeeded with a complete snapshot of
     every day it covers."""
+    from pyracast.metering.models import MeterPeriod, MeterRequirement
+
+    jobs = list(jobs)
+    checks = MeterRequirement.objects.filter(
+        pk__in=[j.requirement_id for j in jobs if j.requirement_id]
+    )
+    MeterPeriod.objects.filter(pk__in=checks.values("period_id")).update(
+        coverage_state="complete", latest_checked_at=at, latest_complete_at=at
+    )
+    checks.update(status="completed", lease_token=None, lease_expires_at=None, generation=1)
     for job in jobs:
         last = job.period_end_day or job.target_date
         day = job.target_date

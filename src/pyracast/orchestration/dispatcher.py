@@ -22,7 +22,7 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
-from pyracast.metering.jobs import expire_meter_jobs
+from pyracast.metering.jobs import expire_meter_jobs, pending_epias_ids
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
@@ -38,6 +38,7 @@ from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
     MARKET_KINDS,
+    METER_ACQUISITION,
     METERING,
     METHOD_ISSUE,
     OUTAGE_DETECTION,
@@ -142,11 +143,17 @@ def _schedule_market(now: datetime) -> None:
 
 
 def _publish_market(actors: Mapping[str, Actor[[int], None]], now: datetime) -> int:
-    if queue_full(actors[METERING.actor], logger) or not (chosen := reserve(now)):
+    if queue_full(actors[METERING.actor], logger):
         return 0
-    kind, work_id = chosen
-    actors[kind].send(work_id)
-    return 1
+    published = 0
+    if chosen := reserve(now):
+        kind, work_id = chosen
+        actors[kind].send(work_id)
+        published += 1
+    for job_id in pending_epias_ids(now, limit=10):
+        actors[METERING.actor].send(job_id)
+        published += 1
+    return published
 
 
 def dispatch_epias(actors: Mapping[str, Actor[[int], None]], *, now: datetime) -> int:
@@ -215,7 +222,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                     {
                         BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
                         BackgroundKind.WEATHER: actors[WEATHER_HISTORY.actor],
-                        BackgroundKind.PRODUCTION: actors[METERING.actor],
+                        BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
                         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
                     },
                 )

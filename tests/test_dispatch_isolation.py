@@ -19,13 +19,16 @@ from pyracast.metering.market_priority import SETTLEMENT
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
     MarketAccount,
+    MeterRequirement,
+    MeterSubscription,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs, settlement_candidate
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher as command
-from pyracast.orchestration.kinds import METERING, OFFICIAL_SCHEDULE_DISCOVERY
+from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants import automation
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from pyracast.plants.operations import request_calibration
@@ -219,14 +222,16 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     )
     EpiasCollectionJob.objects.filter(connection=healthy).update(background=False)
     monkeypatch.setattr(timezone, "now", lambda: moment)
-    original = metering_scheduler.enqueue_connection
+    from pyracast.metering.requirements import schedule_night
 
-    def enqueue(connection: EpiasConnection, now: datetime, *, initial: bool = False) -> list[int]:
-        if connection.pk == failing.pk:
+    failing_feed = MeterSubscription.objects.get(connection=failing).collection_id
+
+    def enqueue(feed_id: int, now: datetime) -> list[int]:
+        if feed_id == failing_feed:
             raise RuntimeError("private metering detail")
-        return list(original(connection, now, initial=initial))
+        return schedule_night(feed_id, now)
 
-    monkeypatch.setattr("pyracast.metering.scheduler.enqueue_connection", enqueue)
+    monkeypatch.setattr(metering_scheduler, "schedule_night", enqueue)
     EpiasCollectionJob.objects.filter(connection=failing).delete()
     broker = dispatch_once(monkeypatch)
 
@@ -243,7 +248,7 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
             target_date=moment.date() - timedelta(days=1),
             retry_until__isnull=False,
         )
-        expected = (METERING.actor, daily.pk)
+        expected = (METER_ACQUISITION.actor, daily.requirement_id)
     else:
         discovery = ScheduleDiscoveryJob.objects.get(dispatched_at=moment)
         expected = (OFFICIAL_SCHEDULE_DISCOVERY.actor, discovery.pk)
@@ -251,7 +256,7 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     phase = DispatcherStatus.objects.get(phase="metering")
     assert phase.last_error == "items_failed:1"
     assert phase.published == 1
-    assert f"item=connection:{failing.pk}" in pyracast_logs.text
+    assert f"item=collection:{failing_feed}" in pyracast_logs.text
     assert "private metering detail" not in pyracast_logs.text
 
 
@@ -356,6 +361,7 @@ def test_due_connections_share_one_settlement_list_request(
     now = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=now)
     assert lists == []
+    MeterRequirement.objects.update(status="completed")
     EpiasCollectionJob.objects.update(status="succeeded")
     assert refresh_settlement_directory(first.pk, now=now)
 
@@ -385,6 +391,7 @@ def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
     failed_at = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=failed_at)
     assert lists == []
+    MeterRequirement.objects.update(status="completed")
     EpiasCollectionJob.objects.update(status="succeeded")
     assert not refresh_settlement_directory(linked.pk, now=failed_at)
     assert len(lists) == 1
@@ -469,15 +476,16 @@ def test_nightly_scheduling_rechecks_the_target_after_selecting_a_feed(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    meter = EpiasConnection.objects.create(
-        plant=plant, provider_plant_id=1, eic="40X0000000000001", connected_by=system.admin
-    )
+    system, plant, meter = connected(monkeypatch)
+    EpiasCollectionJob.objects.all().delete()
+    feed = MeterSubscription.objects.get(connection=meter).collection_id
 
     def change_target() -> None:
         if change == "region_trashed":
             trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         elif change == "feed_removed":
+            MeterSubscription.objects.filter(connection=meter).delete()
+            EpiasConnectionRevision.objects.filter(connection=meter).delete()
             meter.delete()
         else:
             Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
@@ -485,9 +493,10 @@ def test_nightly_scheduling_rechecks_the_target_after_selecting_a_feed(
     jobs, _ = paused_in(
         monkeypatch,
         metering_scheduler,
-        "_enqueue_due_connection",
+        "project_held",
         lambda: enqueue_due_epias_jobs(now=NEXT_NIGHT),
         change_target,
     )
+    assert MeterRequirement.objects.filter(period__collection_id=feed, reason="nightly").exists()
     assert jobs == []
     assert not EpiasCollectionJob.objects.exists()

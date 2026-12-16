@@ -1016,7 +1016,7 @@ def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operat
     assert not PlantCodeProposal.objects.filter(verification__isnull=False).exists()
 
 
-def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_backfill(
+def test_recheck_connect_confirmation_drops_settlement_id_on_meter_replacement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1063,7 +1063,7 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     candidate_block = html.split('id="production-candidate-1"', 1)[1].split("</div>", 1)[0]
     candidate_text = " ".join(strip_tags(candidate_block).split())
     assert "Real-time · 916" in candidate_text
-    assert "Settlement · 888" in candidate_text
+    assert "Settlement" not in candidate_text
 
     confirm_fields = form_fields(page.content, "epias_connect_proposal") | {
         "action": "epias_connect_proposal"
@@ -1071,7 +1071,7 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     assert client.post(url, confirm_fields).status_code == 302
 
     connection.refresh_from_db()
-    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 888)
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, None)
     jobs = EpiasCollectionJob.objects.filter(connection=connection, connection_revision=2)
     realtime_ids = set(
         jobs.filter(source_kind="realtime_generation").values_list("provider_plant__id", flat=True)
@@ -1080,7 +1080,7 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
         jobs.filter(source_kind="settlement_injection").values_list("provider_plant__id", flat=True)
     )
     assert realtime_ids == {916}
-    assert settlement_ids == {888}
+    assert settlement_ids == set()
 
 
 def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
@@ -1094,7 +1094,7 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     client, operator = verified_admin()
     connection = EpiasConnection.objects.create(
         plant=plant,
-        provider_plant_id=716,
+        provider_plant_id=916,
         settlement_plant_id=None,
         eic=CONSOLE_EIC,
         name=PROVIDER_PLANT.name,
@@ -1105,7 +1105,7 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
         revision=1,
         meter_period_start=1,
         code_run_start=1,
-        provider_plant_id=716,
+        provider_plant_id=916,
         eic=CONSOLE_EIC,
         connected_at=NOW,
     )
@@ -1151,7 +1151,7 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     stale_response = client.post(url, confirm_fields)
     assert stale_response.status_code == 400
     connection.refresh_from_db()
-    assert (connection.provider_plant_id, connection.settlement_plant_id) == (716, 999)
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 999)
 
     # Restore 888 so the version captured from the page matches DB and connects (916, 888).
     EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=888)
@@ -1284,3 +1284,122 @@ def test_code_wait_keeps_the_holder_on_a_separate_operator_page(
     attach(monkeypatch, b, other.admin, NOW)
     detach(monkeypatch, b, other.admin, NOW)
     inspect("Pyracast taraf\u0131ndan durduruldu" if tr else "Held by Pyracast")
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from django.contrib.admin.models import LogEntry
+
+    from pyracast.metering.models import (
+        MeterCollection,
+        MeterIncident,
+        MeterPeriod,
+        MeterRequirement,
+    )
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    client, operator = verified_admin()
+    page = "/admin/market-collection/"
+    headers = {"Accept-Language": language}
+    tr = language == "tr"
+    empty = client.get(page, headers=headers)
+    assert empty.status_code == 200
+    assert (
+        "Henüz sayaç ak\u0131ş\u0131 yok." if tr else "No meter feeds yet."
+    ) in empty.content.decode()
+    assert PROVIDER_PLANT.eic
+    feed = MeterCollection.objects.create(
+        eic=PROVIDER_PLANT.eic,
+        provider_plant_id=7,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    day = NOW.date() - timedelta(days=1)
+    period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+    incident = MeterIncident.objects.create(
+        collection=feed, period=period, fault_kind="response_changed", opened_at=NOW
+    )
+    stop = f"{page}{feed.pk}/stop/"
+    reopen = f"{page}{feed.pk}/reopen/"
+    check = f"{page}incidents/{incident.pk}/recheck/"
+    body = client.get(page, headers=headers).content.decode()
+    assert ("Yeniden kontrol et" if tr else "Check again") in body
+    assert ("Eksik kalan dönemler" if tr else "Remaining gaps") in body
+    assert ("Yan\u0131t biçimi değişti." if tr else "The response format changed.") in body
+    assert stop in body
+    assert reopen not in body
+    assert feed.eic in body
+    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    for invalid in (" ", "x" * 501):
+        assert client.post(stop, {"reason": invalid, "expected_version": 1}).status_code == 400
+    action = {"reason": "maintenance", "expected_version": 1}
+    assert client.post(f"{page}99999999/stop/", action).status_code == 404
+    assert client.post(f"{page}incidents/99999999/recheck/").status_code == 404
+    assert client.post(stop, {**action, "expected_version": "invalid"}).status_code == 409
+    assert client.post(stop, action).status_code == 302
+    assert client.post(stop, action).status_code == 409
+    assert client.post(check).status_code == 409
+    assert delivery_health(NOW).counts["open_market_incidents"] == 0
+    assert delivery_health(NOW).counts["paused_market_incidents"] == 1
+    body = client.get(page, headers=headers).content.decode()
+    assert reopen in body
+    assert check not in body
+    assert stop not in body
+    assert client.post(reopen, action).status_code == 409
+    assert client.post(reopen, {**action, "expected_version": 2}).status_code == 302
+    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    assert MeterRequirement.objects.filter(period=period).count() == 1
+    assert client.post(check).status_code == 302
+    assert MeterRequirement.objects.filter(period=period).count() == 1
+    MeterRequirement.objects.filter(period=period).update(status="failed")
+    assert client.post(check).status_code == 302
+    MeterRequirement.objects.filter(period=period).update(status="failed")
+    assert client.post(check).status_code == 302
+    assert MeterRequirement.objects.filter(period=period, reason="incident_recheck").count() == 1
+    incident.refresh_from_db()
+    assert not incident.resolved_at
+    entries = LogEntry.objects.filter(user=operator)
+    assert entries.count() == 3
+    assert {entry.object_repr for entry in entries} == {f"{feed.eic} realtime_generation 7"}
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=1))
+    assert client.post(check).status_code == 302
+    assert MeterRequirement.objects.filter(period=period, reason="incident_recheck").count() == 2
+    incident.resolved_at = NOW + timedelta(hours=1)
+    incident.save(update_fields=("resolved_at",))
+    assert client.post(check).status_code == 409
+    assert delivery_health(NOW + timedelta(hours=1)).counts["open_market_incidents"] == 0
+
+
+def test_market_collection_refuses_active_subscriptions_visits_and_workspace_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import MeterCollection
+    from tests.support.metering import connected
+    from tests.support.support_visits import operator_in_visit
+
+    system, plant, link = connected(monkeypatch)
+    feed = MeterCollection.objects.get(eic=link.eic)
+    page = "/admin/market-collection/"
+    stop = f"{page}{feed.pk}/stop/"
+    action = {"reason": "maintenance", "expected_version": 1}
+    client, _ = verified_admin()
+    body = client.get(page).content.decode()
+    assert stop not in body
+    assert link.eic in body
+    assert client.post(stop, action).status_code == 409
+    unconfirmed, _ = verified_admin(confirmed=False)
+    assert unconfirmed.post(stop, action).status_code == 403
+    visitor, _ = operator_in_visit(system.tenant)
+    assert visitor.get(page).status_code == 200
+    assert visitor.post(stop, action).status_code == 409
+    customer = Client()
+    customer.force_login(system.member)
+    assert customer.get(page).status_code == 302
+    assert customer.post(stop, action).status_code == 302
+    assert customer.post(f"{page}{plant.pk}/stop/", action).status_code == 302
+    feed.refresh_from_db()
+    assert feed.status == "active"
+    assert feed.state_version == 1

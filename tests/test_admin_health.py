@@ -20,6 +20,10 @@ COUNTERS = [
     ("blocked_provider_credentials", "action", "plants"),
     ("weather_key_refused", "action", "plants"),
     ("market_response_changed", "action", "plants"),
+    ("open_market_incidents", "action", "market"),
+    ("paused_market_incidents", "review", "market"),
+    ("overdue_market_acquisitions", "delay", "market"),
+    ("interrupted_market_acquisitions", "action", "market"),
     ("regions_without_recent_forecasts", "action", "plants"),
     ("overdue_method_jobs", "action", "plants"),
     ("interrupted_method_jobs", "action", "plants"),
@@ -77,6 +81,8 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
     assert check.action_label
     if target == "plants":
         assert check.action_url == f"{reverse('admin:workspace_plants')}?issue={key}"
+    elif target == "market":
+        assert check.action_url == reverse("admin:workspace_market_collection")
     elif target == "mail":
         assert check.action_url == reverse("admin:notifications_outboundmail_changelist")
     elif target == "uncertain_mail":

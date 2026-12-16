@@ -249,6 +249,20 @@ def kgup_day_bounds(target_date: date) -> tuple[datetime, datetime]:
     )
 
 
+_transmitting: ContextVar[Callable[[EpiasCall], None] | None] = ContextVar(
+    "transmitting", default=None
+)
+
+
+@contextmanager
+def trace_transmissions(arm: Callable[[EpiasCall], None]) -> Iterator[None]:
+    handle = _transmitting.set(arm)
+    try:
+        yield
+    finally:
+        _transmitting.reset(handle)
+
+
 _request_guard: ContextVar[Callable[[], None] | None] = ContextVar(
     "epias_request_guard", default=None
 )
@@ -525,6 +539,8 @@ class EpiasClient:
         form: dict[str, str] | None = None,
         expected_status: int = 200,
     ) -> bytes:
+        if call is not None and (arm := _transmitting.get()) is not None:
+            arm(call)
         started = time.monotonic()
         try:
             with self._client.stream(

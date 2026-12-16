@@ -994,6 +994,17 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 OTHER_CODE if history == "connected" else CODE,
                 MORNING.date() - timedelta(days=4),
             )
+        if index == 1 and history == "warm":
+            from pyracast.metering.models import MeterCollection
+            from pyracast.metering.requirements import seed_collection
+
+            feed = MeterCollection.objects.create(
+                eic=CODE,
+                source_kind="realtime_generation",
+                provider_plant_id=71,
+                opened_at=clock.now,
+            )
+            seed_collection(feed, clock.now)
         if index == 1 and history == "former":
             b.approve(operator)
             matched = b.code()
@@ -1075,6 +1086,8 @@ def _twin(history: str) -> dict[str, Any]:
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
     market = Market(clock)
+    if history in ("warm", "former"):
+        market.opening = clock.now + timedelta(minutes=1)
     with (
         pytest.MonkeyPatch.context() as patch,
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
@@ -1119,11 +1132,15 @@ def _twin(history: str) -> dict[str, Any]:
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
-    calls = [item for plant, item in market.calls if plant == a.plant.pk]
+    calls = [
+        item
+        for plant, item in market.calls
+        if plant == a.plant.pk or (plant is None and item.identity == 71)
+    ]
     assert market.sign_ins
     assert calls
     (failure,) = [item for item in calls if item.status == 503]
-    assert failure.at == CONNECTION_TIME
+    assert failure.at == market.opening
     assert not failure.retry
     assert any(
         item.period == failure.period
@@ -1141,7 +1158,11 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Atte
         assert admissions[0].identity == 82
         assert admissions[0].status == 200
         assert admissions.index(failure) > 0
-    assert [attempt.endpoint for attempt in calls if attempt.at < CONNECTION_TIME] == [
+    assert [
+        attempt.endpoint
+        for attempt in calls
+        if attempt.at < CONNECTION_TIME and attempt.identity is None
+    ] == [
         "powerplant-list",
         "injection-quantity-powerplant-list",
     ]
@@ -1221,7 +1242,8 @@ def test_private_results_survive_neighboring_plant_histories(
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    baseline = solo_run()
+    # Compare the same public feed age with and without a former subscriber.
+    baseline = _twin("warm") if history == "former" else solo_run()
     together = _twin(history)
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
@@ -1281,7 +1303,11 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             drain(clock)
             b.approve(operator)
             attach(patch, b.plant, operator, clock.now, Meter(82, code=OTHER_CODE))
-        attempts = [attempt for plant, attempt in market.calls if plant == a.plant.pk]
+        attempts = [
+            attempt
+            for plant, attempt in market.calls
+            if plant == a.plant.pk or (plant is None and attempt.identity == 71)
+        ]
         assert a.code() == matched
         a.code(
             409, operation="connect", proposal_id=proposal_id, expected_version=checking["version"]
@@ -1335,7 +1361,11 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             )
             reviews.append(_review(a, admin, operator))
             snapshots.append(comparison_for(a, operator).snapshot())
-        assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
+        assert attempts == [
+            attempt
+            for plant, attempt in market.calls
+            if plant == a.plant.pk or (plant is None and attempt.identity == 71)
+        ]
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
         assert _comparison_workbook(a) == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
@@ -1449,3 +1479,74 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_a_new_workspace_projects_public_hours_without_the_previous_holders_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterSubscription
+    from pyracast.trash import RETENTION, purge_expired, trash_region
+    from tests.support.domain import NOW
+    from tests.support.meter_acquisition import install_store
+    from tests.support.metering import connect, day_data, run_admitted_epias_job
+    from tests.support.plant_operations import make_plant
+    from tests.support.workspace_isolation import retained_market_rows
+
+    store = install_store(monkeypatch)
+    marker = "leaving-workspace-742"
+    outgoing, first = make_plant(monkeypatch, label=marker)
+    source = connect(first, outgoing.admin)
+    job = EpiasCollectionJob.objects.filter(connection=source).latest("target_date")
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
+    previous = EpiasSnapshot.objects.get(job=job)
+    assert len(store.receipts) == 1
+    assert marker not in repr(store.receipts)
+    retained = retained_market_rows()
+    assert marker not in retained
+    trash_region(Member(outgoing.member), outgoing.tenant.pk, first.region_id)
+    assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
+    assert not MeterSubscription.objects.exists()
+    assert not EpiasSnapshot.objects.exists()
+    assert retained_market_rows() == retained
+
+    incoming, second = make_plant(monkeypatch, label="new-customer")
+    at = NOW + RETENTION + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    linked = connect(second, incoming.admin)
+    replacement = EpiasCollectionJob.objects.get(
+        connection=linked, requirement_id=job.requirement_id
+    )
+    assert run_epias_job(replacement.pk, now=at)
+    projected = EpiasSnapshot.objects.get(job=replacement)
+    assert projected.pk != previous.pk
+    assert projected.connection_id != previous.connection_id
+    assert projected.configuration_id == second.current_configuration_id
+    assert projected.readings == previous.readings
+    assert projected.collected_at == previous.collected_at
+    assert projected.available_at >= at > previous.available_at
+    assert marker not in repr(projected.provider_plant)
+    assert retained_market_rows() == retained
+    assert len(store.receipts) == 1
+
+    from pyracast.metering import acquisition
+    from pyracast.metering.models import MeterCollection, MeterRequirement, MeterTransmission
+    from pyracast.metering.requirements import schedule_night
+    from tests.support.meter_acquisition import FixtureMeter
+    from tests.support.metering import NEXT_NIGHT
+
+    trash_region(Member(incoming.member), incoming.tenant.pk, second.region_id)
+    assert purge_expired(at + RETENTION) == {"regions": 1, "plants": 1}
+    assert not MeterSubscription.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+    night = NEXT_NIGHT + 2 * RETENTION + timedelta(days=1)
+    due = schedule_night(MeterCollection.objects.get().pk, night)
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
+    acquisition.acquire_meter_period(due[0], now=night, admit=lambda *_: True)
+    assert MeterRequirement.objects.get(pk=due[0]).status == "completed"
+    assert MeterTransmission.objects.filter(requirement_id=due[0], status="settled").count() == 1
+    assert len(store.receipts) == 2
+    assert not EpiasCollectionJob.objects.exists()
+    assert not EpiasSnapshot.objects.exists()
+    assert marker not in retained_market_rows()

@@ -11,6 +11,15 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - The console has no sign-in form. The app's admin flag in `src/pyracast/api/session.py` must follow the
   gate's rule, or `/admin/` and `/app/` redirect to each other.
 
+## Market collection
+- Operations shows shared meter feeds, active subscriptions, coverage gaps, scheduled checks and
+  incidents. Check again queues one check per affected period. A pending request or a request
+  in the last hour prevents duplicates.
+- Stop needs zero active subscriptions. It preserves history and incidents and leaves other feeds,
+  plans and email alone. Reopen resumes collection. Both actions require the displayed version
+  and a reason of up to 500 characters. All three actions require recent confirmation, record the
+  public identity in the audit log and are unavailable during support visits.
+
 ## Records and pages
 - Record lists are read-only and show only models registered in `src/pyracast/platform_admin/records.py`;
   accounts, addresses, second factors, sessions and provider keys stay out. Register a model on purpose.

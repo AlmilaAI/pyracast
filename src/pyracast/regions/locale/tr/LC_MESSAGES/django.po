@@ -164,6 +164,9 @@ msgstr "Bu santralde bir hesaplama sürüyor."
 msgid "A calibration is already queued or being calculated."
 msgstr "Sırada bekleyen veya hesaplanan bir kalibrasyon zaten var."
 
+msgid "A check is pending or was requested within the last hour."
+msgstr "Bekleyen veya son bir saat içinde istenen bir kontrol var."
+
 msgid "A location change request is already in review by Pyracast."
 msgstr "Pyracast'in incelediği bir konum değişikliği talebi zaten var."
 
@@ -183,6 +186,9 @@ msgstr ""
 
 msgid "A platform administrator removed this plan link"
 msgstr "Bu plan bağlantısını bir platform yöneticisi kaldırdı"
+
+msgid "A previously complete period now has missing readings."
+msgstr "Daha önce tam olan bir dönemde artık eksik okumalar var."
 
 msgid "A provider site identity is required."
 msgstr "Sağlayıcı site kimliği gereklidir."
@@ -250,6 +256,12 @@ msgstr "İşlem gerekiyor"
 
 msgid "Actions"
 msgstr "İşlemler"
+
+msgid "Active"
+msgstr "Etkin"
+
+msgid "Active plants"
+msgstr "Etkin santraller"
 
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
@@ -706,6 +718,9 @@ msgstr "EIC kontrol ediliyor"
 msgid "Checking…"
 msgstr "Kontrol ediliyor…"
 
+msgid "Checks resume when collection reopens."
+msgstr "Toplama yeniden açıldığında kontroller devam eder."
+
 msgid "Choose %(date)s or a later day, no later than today."
 msgstr "%(date)s veya sonraki, en geç bugün olan bir gün seçin."
 
@@ -839,6 +854,9 @@ msgstr "Veri toplama"
 
 msgid "Collection continues in the background."
 msgstr "Arşivleme arka planda sürüyor."
+
+msgid "Collection failed on three nights."
+msgstr "Üç gece veri toplanamadı."
 
 msgid "Collection is available for previously verified dates."
 msgstr "Daha önce doğrulanan tarihler için veri alınabilir."
@@ -1038,6 +1056,9 @@ msgstr "Geciken sabah güncellemeleri"
 msgid "Delayed production collection"
 msgstr "Geciken üretim verisi toplama işleri"
 
+msgid "Delayed shared meter collection"
+msgstr "Geciken paylaşılan sayaç toplama"
+
 msgid "Deleted plants"
 msgstr "Silinen santraller"
 
@@ -1224,6 +1245,11 @@ msgstr "E-posta kimlik doğrulama hataları"
 msgid "End"
 msgstr "Bitiş"
 
+msgid "End the active support visit before changing shared market collection."
+msgstr ""
+"Paylaşılan piyasa toplamasını değiştirmeden önce etkin destek ziyaretini "
+"sonlandırın."
+
 msgid "End the active support visit before connecting a market code."
 msgstr "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonlandırın."
 
@@ -1275,6 +1301,9 @@ msgstr "En fazla 200 karakterlik bir santral adı girin."
 
 msgid "Enter a positive EPİAŞ plant ID and the plant's EIC."
 msgstr "Pozitif bir EPİAŞ santral kimliği ve santralin EIC kodunu girin."
+
+msgid "Enter a reason before continuing."
+msgstr "Devam etmeden önce bir gerekçe girin."
 
 msgid "Enter a reason for this revision."
 msgstr "Bu değişiklik için bir gerekçe girin."
@@ -1725,6 +1754,9 @@ msgstr "İncelemede"
 msgid "Inactive account"
 msgstr "Devre dışı hesap"
 
+msgid "Incidents on stopped feeds"
+msgstr "Durdurulan akışlardaki sorunlar"
+
 msgid "Inside licence"
 msgstr "Lisans içinde"
 
@@ -1757,6 +1789,9 @@ msgstr "Kesintiye uğrayan sabah güncellemeleri"
 
 msgid "Interrupted production collection"
 msgstr "Kesintiye uğrayan üretim verisi toplama işleri"
+
+msgid "Interrupted shared meter collection"
+msgstr "Kesintiye uğrayan paylaşılan sayaç toplama"
 
 msgid "Interval"
 msgstr "Periyot"
@@ -1897,6 +1932,9 @@ msgstr "Son kullanım: %(date)s"
 
 msgid "Last validation"
 msgstr "Son doğrulama"
+
+msgid "Latest complete"
+msgstr "Son tam dönem"
 
 msgid "Latest forecast"
 msgstr "Son tahmin"
@@ -2049,6 +2087,13 @@ msgstr "Sağlayıcı hesabını yönet"
 msgid "Manually verified mapping"
 msgstr "Operatör tarafından doğrulanan eşleme"
 
+msgid ""
+"Market account credentials were rejected. Collection will resume after a "
+"verified sign-in."
+msgstr ""
+"Piyasa hesabı kimlik bilgileri reddedildi. Doğrulanmış bir oturum açma "
+"sonrasında toplama yeniden başlayacaktır."
+
 msgid "Market catalog plant ID"
 msgstr "Piyasa kataloğu santral kimliği"
 
@@ -2057,6 +2102,22 @@ msgstr "Piyasa kataloğu isteği başarısız oldu"
 
 msgid "Market catalog results"
 msgstr "Piyasa kataloğu sonuçları"
+
+msgid "Market collection"
+msgstr "Piyasa veri toplama"
+
+msgid ""
+"Market collection reopened. Scheduled checks will resume automatically."
+msgstr ""
+"Piyasa veri toplama yeniden açıldı. Planlı kontroller otomatik olarak "
+"sürecek."
+
+msgid ""
+"Market collection stopped. Stored history and open incidents remain. Other "
+"feeds and schedules continue."
+msgstr ""
+"Piyasa veri toplama durduruldu. Kayıtlı geçmiş ve açık sorunlar korundu. "
+"Diğer akışlar ve planlar devam ediyor."
 
 #, python-format
 msgid ""
@@ -2121,6 +2182,9 @@ msgstr "Mesaj kuyruğu yanıt vermiyor"
 
 msgid "Message queues without a worker"
 msgstr "İşçisi olmayan mesaj kuyrukları"
+
+msgid "Meter feeds"
+msgstr "Sayaç akışları"
 
 msgid "Meter point"
 msgstr "Ölçüm noktası"
@@ -2231,6 +2295,9 @@ msgstr "Sonraki deneme:"
 msgid "Next attempt: %(when)s"
 msgstr "Sonraki deneme: %(when)s"
 
+msgid "Next check"
+msgstr "Sonraki kontrol"
+
 msgid "Next: %(day)s · %(clock)s"
 msgstr "Sıradaki: %(day)s · %(clock)s"
 
@@ -2283,6 +2350,9 @@ msgid ""
 msgstr ""
 "Henüz üye yok. Çalışma alanı yöneticisi, daveti kabul edince burada görünür."
 
+msgid "No meter feeds yet."
+msgstr "Henüz sayaç akışı yok."
+
 msgid "No new forecast data is arriving for this plant."
 msgstr "Bu santral için yeni tahmin verisi gelmiyor."
 
@@ -2295,6 +2365,9 @@ msgid ""
 msgstr ""
 "%(date)s için inverter istasyonu sayısı girilmemiş. Önce Kurulu güç bölümüne"
 " girin."
+
+msgid "No open market collection incidents."
+msgstr "Açık piyasa toplama sorunu yok."
 
 msgid "No other plant holds this EIC code."
 msgstr "Bu EIC kodunu tutan başka santral yok."
@@ -2523,6 +2596,14 @@ msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
 msgid "Onboarding"
 msgstr "Kurulum"
 
+msgid "One bounded recheck has been scheduled for this incident."
+msgstr "Bu sorun için tek bir sınırlı yeniden kontrol planlandı."
+
+msgid "One or more shared meter feeds have an unresolved provider failure."
+msgstr ""
+"Bir veya daha fazla paylaşılan sayaç akışında çözülmemiş sağlayıcı hatası "
+"var."
+
 msgid "Only Pyracast can do this."
 msgstr "Bunu yalnızca Pyracast yapabilir."
 
@@ -2556,6 +2637,12 @@ msgstr "Açık"
 
 msgid "Open EPİAŞ settings"
 msgstr "EPİAŞ ayarlarını aç"
+
+msgid "Open incidents"
+msgstr "Açık sorunlar"
+
+msgid "Open market collection incidents"
+msgstr "Açık piyasa toplama sorunları"
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
@@ -2683,6 +2770,9 @@ msgstr "Güncellemeyi durdur"
 
 msgid "Paused"
 msgstr "Ara verildi"
+
+msgid "Paused by directory"
+msgstr "Dizin nedeniyle duraklatıldı"
 
 msgid "Paused forecast email send times"
 msgstr "Duraklatılan tahmin e-postası gönderim saatleri"
@@ -3134,6 +3224,9 @@ msgstr "Hazır"
 msgid "Real-time"
 msgstr "Gerçek zamanlı"
 
+msgid "Real-time generation"
+msgstr "Gerçek zamanlı üretim"
+
 msgid "Reason"
 msgstr "Gerekçe"
 
@@ -3150,6 +3243,9 @@ msgstr "Gerekçe kodu"
 
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
+
+msgid "Reason must be 500 characters or fewer."
+msgstr "Gerekçe en fazla 500 karakter olabilir."
 
 msgid "Reason shown to the customer"
 msgstr "Müşteriye gösterilen gerekçe"
@@ -3266,6 +3362,9 @@ msgstr "Santrali yeniden yükle"
 msgid "Reload this page"
 msgstr "Bu sayfayı yeniden yükleyin"
 
+msgid "Remaining gaps"
+msgstr "Eksik kalan dönemler"
+
 msgid "Reminder times must use HH:MM."
 msgstr "Hatırlatıcı saatleri SS:DD biçiminde olmalıdır."
 
@@ -3297,6 +3396,9 @@ msgstr "Yeniden adlandır"
 
 msgid "Rename workspace"
 msgstr "Çalışma alanını yeniden adlandır"
+
+msgid "Reopen collection"
+msgstr "Toplamayı yeniden aç"
 
 msgid "Replace API key"
 msgstr "API anahtarını değiştir"
@@ -3446,6 +3548,9 @@ msgstr "Tahmin e-postası kayıtlarını aç"
 
 msgid "Review mapping"
 msgstr "Eşleşmeyi incele"
+
+msgid "Review market collection"
+msgstr "Piyasa veri toplamayı incele"
 
 msgid "Review outbound emails"
 msgstr "Giden e-postaları inceleyin"
@@ -3706,11 +3811,28 @@ msgstr "Ayar doğrulama referansı"
 msgid "Settlement"
 msgstr "Uzlaştırma"
 
+msgid "Settlement injection"
+msgstr "Uzlaştırmaya esas veriş"
+
 msgid "Settlement production"
 msgstr "Uzlaştırma üretimi"
 
+msgid "Several directory entries match this meter."
+msgstr "Dizinde bu sayaçla eşleşen birden fazla kayıt var."
+
 msgid "Shadow forecasts"
 msgstr "Gölge tahminler"
+
+msgid ""
+"Shared meter checks have not started on time. Check the dispatcher and "
+"worker."
+msgstr ""
+"Paylaşılan sayaç kontrolleri zamanında başlamadı. Dağıtıcı ve çalışanı "
+"kontrol edin."
+
+msgid "Shared meter feeds, open collection incidents, and stop controls."
+msgstr ""
+"Paylaşılan sayaç akışları, açık toplama sorunları ve durdurma denetimleri."
 
 msgid "Sheet"
 msgstr "Sayfa"
@@ -3879,8 +4001,21 @@ msgstr "Sizi bekleyen adımlar"
 msgid "Still needed by forecasts and revalidations today"
 msgstr "Bugün tahminlerin ve yeniden doğrulamaların hâlâ ihtiyaç duyduğu"
 
+msgid "Stop collection"
+msgstr "Toplamayı durdur"
+
+msgid "Stopped"
+msgstr "Durduruldu"
+
 msgid "Stopped: %(reason)s"
 msgstr "Durdu: %(reason)s"
+
+msgid ""
+"Stops future shared requests for this feed only. Stored history, open "
+"incidents, plant suspensions, and email pauses are unchanged."
+msgstr ""
+"Yalnızca bu akış için gelecek paylaşılan istekleri durdurur. Kayıtlı geçmiş,"
+" açık sorunlar, santral askıya almaları ve e-posta duraklatmaları değişmez."
 
 msgid "Storage"
 msgstr "Depolama"
@@ -4008,6 +4143,9 @@ msgstr ""
 "Bu sayfa açıldıktan sonra beyan edilen santral bilgileri değişti. Şimdi "
 "gösterilen bilgiler güncel olanlardır; onaylamadan önce bunları inceleyin."
 
+msgid "The directory no longer matches the meter."
+msgstr "Dizin artık sayaçla eşleşmiyor."
+
 msgid ""
 "The dispatcher renews its heartbeat only after the message broker answers "
 "and is restarted otherwise. Check the message broker."
@@ -4086,6 +4224,9 @@ msgstr "Piyasa birimi eşleşmesi incelenmeli."
 msgid "The member was not removed"
 msgstr "Üye çıkarılmadı"
 
+msgid "The meter is missing from the directory."
+msgstr "Sayaç dizinde yok."
+
 msgid "The morning update failed."
 msgstr "Sabah güncellemesi başarısız oldu."
 
@@ -4138,6 +4279,9 @@ msgstr ""
 
 msgid "The outage end must be after its start."
 msgstr "Kesinti bitişi başlangıcından sonra olmalıdır."
+
+msgid "The pages did not match."
+msgstr "Sayfalar eşleşmedi."
 
 msgid "The passkey could not be confirmed. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
@@ -4344,6 +4488,18 @@ msgstr ""
 
 msgid "The response could not be read"
 msgstr "Yanıt okunamadı"
+
+msgid "The response could not be read safely."
+msgstr "Yanıt güvenli bir şekilde okunamadı."
+
+msgid "The response format changed."
+msgstr "Yanıt biçimi değişti."
+
+msgid "The response identified a different meter."
+msgstr "Yanıt farklı bir sayaca aitti."
+
+msgid "The response was too large."
+msgstr "Yanıt çok büyüktü."
 
 msgid "The review changed. Check the updated summary before confirming."
 msgstr "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin."
@@ -4587,6 +4743,17 @@ msgid ""
 msgstr ""
 "Bu cihazda bu hesabın geçiş anahtarı zaten var. Başka bir cihazda ekleyin."
 
+msgid "This feed changed before your action was saved. Reload and try again."
+msgstr ""
+"İşleminiz kaydedilmeden önce bu akış değişti. Sayfayı yenileyip yeniden "
+"deneyin."
+
+msgid "This feed is paused."
+msgstr "Bu akış duraklatıldı."
+
+msgid "This feed still serves an active plant and cannot be stopped."
+msgstr "Bu akış hâlâ etkin bir santrale hizmet veriyor ve durdurulamaz."
+
 msgid "This field is required."
 msgstr "Bu alan zorunludur."
 
@@ -4606,6 +4773,9 @@ msgid ""
 msgstr ""
 "Bu form güncel değil. Yazdıklarınızı kopyalayın, sayfayı yenileyin ve tekrar"
 " deneyin."
+
+msgid "This incident is already resolved."
+msgstr "Bu sorun zaten çözüldü."
 
 msgid ""
 "This is historical model data for the selected reference configuration."

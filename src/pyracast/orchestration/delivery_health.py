@@ -8,7 +8,7 @@ from operator import or_
 from typing import Any, Literal
 
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value, When
-from django.db.models.functions import Coalesce, Greatest, Least
+from django.db.models.functions import Coalesce, Greatest, JSONObject, Least
 from django.db.models.lookups import LessThan
 
 from pyracast.accounts.models import OutboundMail, OutboundMailStatus
@@ -30,7 +30,9 @@ from pyracast.forecasts.models import (
 )
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.metering.collection_models import ANSWERED
+from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus, MeterRequirement
+from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -74,7 +76,16 @@ RECENT_WINDOW = timedelta(days=1)
 STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
-type Scope = Literal["plants", "collections", "deliveries", "mail", "metering", "calibrations"]
+type Scope = Literal[
+    "plants",
+    "collections",
+    "deliveries",
+    "mail",
+    "metering",
+    "calibrations",
+    "market_incidents",
+    "market_acquisitions",
+]
 
 
 @dataclass(frozen=True)
@@ -126,6 +137,10 @@ def _plants() -> QuerySet[Region]:
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "plants": _plants,
+    "market_incidents": open_meter_incidents,
+    "market_acquisitions": lambda: MeterRequirement.objects.filter(
+        period__collection__status="active"
+    ),
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
@@ -290,6 +305,27 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
     ),
+    Check(
+        "open_market_incidents",
+        "market_incidents",
+        lambda _: Q(collection__status__in=("active", "blocked_directory")),
+    ),
+    Check(
+        "paused_market_incidents",
+        "market_incidents",
+        lambda _: Q(collection__status="stopped"),
+        alarm=False,
+    ),
+    Check(
+        "overdue_market_acquisitions",
+        "market_acquisitions",
+        lambda w: Q(background=False, status="pending", available_at__lt=w.cutoff),
+    ),
+    Check(
+        "interrupted_market_acquisitions",
+        "market_acquisitions",
+        lambda w: claimable("running", w.now),
+    ),
     Check(waiting.CHECK_KEY, "plants", _steps_waiting),
     Check("regions_without_recent_forecasts", "plants", _stale),
     Check(
@@ -404,7 +440,10 @@ CHECKS: tuple[Check, ...] = (
         "overdue_metering",
         "metering",
         lambda window: Q(
-            background=False, status__in=metering_jobs.WAITING, available_at__lt=window.cutoff
+            Q(requirement__isnull=True) | Q(requirement__status__in=ANSWERED),
+            background=False,
+            status__in=metering_jobs.WAITING,
+            available_at__lt=window.cutoff,
         ),
     ),
     Check(
@@ -461,8 +500,28 @@ def listed(item: Check, window: Window) -> QuerySet[Any]:
 
 def _counts(window: Window) -> dict[str, int]:
     counts: dict[str, int] = {}
+    meter_counts: list[QuerySet[Any]] = []
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
+        if scope in ("metering", "market_incidents", "market_acquisitions"):
+            # Independent aggregates avoid multiplying periods by their subscriber count.
+            meter_counts.append(
+                table()
+                .order_by()
+                .filter(reduce(or_, conditions.values()))
+                .annotate(bucket=Value(scope))
+                .values("bucket")
+                .annotate(
+                    totals=JSONObject(
+                        **{
+                            item.key: Count("pk", filter=condition)
+                            for item, condition in conditions.items()
+                        }
+                    )
+                )
+                .values_list("totals", flat=True)
+            )
+            continue
         counts |= (
             table()
             .filter(reduce(or_, conditions.values()))
@@ -481,6 +540,8 @@ def _counts(window: Window) -> dict[str, int]:
                 }
             )
         )
+    for totals in meter_counts[0].union(*meter_counts[1:], all=True):
+        counts.update(totals)
     return {item.key: counts[item.key] for item in CHECKS}
 
 

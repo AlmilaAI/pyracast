@@ -50,6 +50,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasSnapshot,
+    MeterSubscription,
     OfficialScheduleBasis,
     OfficialScheduleHour,
     OfficialScheduleJob,
@@ -367,6 +368,7 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
+    _delete(MeterSubscription.objects.filter(plant=plant), budget)
     _delete(OfficialScheduleHour.objects.filter(snapshot__mapping__plant=plant), budget)
     _delete(OfficialScheduleSnapshot.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleUnit.objects.filter(mapping__plant=plant), budget)

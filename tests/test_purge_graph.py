@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -32,7 +31,14 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import (
+    MeterCollection,
+    MeterIncident,
+    MeterPeriod,
+    MeterRequirement,
+    MeterTransmission,
+    PlantCodeProposal,
+)
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
@@ -105,6 +111,9 @@ FOREIGN_KEYS = {
     ("metering.EpiasCollectionJob", "configuration"): ORDERED,
     ("metering.EpiasCollectionJob", "connection"): ORDERED,
     ("metering.EpiasCollectionJob", "plant"): ORDERED,
+    ("metering.EpiasCollectionJob", "subscription"): ORDERED,
+    ("metering.MeterSubscription", "plant"): ORDERED,
+    ("metering.MeterSubscription", "connection"): ORDERED,
     ("metering.PlantCodeProposal", "plant"): ORDERED,
     ("metering.PlantCodeProposal", "restored_from"): LEAVES_FIRST,
     ("metering.EicVerification", "lookup"): ORDERED,
@@ -485,6 +494,11 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
 
 
 OBSERVATIONS = (
+    MeterCollection,
+    MeterPeriod,
+    MeterRequirement,
+    MeterTransmission,
+    MeterIncident,
     HostedRun,
     HostedRunRecheck,
     HostedRunEvidence,
@@ -500,6 +514,20 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     for model in OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
+            if model is MeterCollection and field.name in {"eic", "provider_plant_id"}:
+                assert not field.is_relation
+                continue
+            if (
+                model in (MeterPeriod, MeterRequirement, MeterTransmission, MeterIncident)
+                and field.is_relation
+            ):
+                assert field.related_model in (
+                    MeterCollection,
+                    MeterPeriod,
+                    MeterRequirement,
+                    MeterTransmission,
+                )
+                continue
             if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
@@ -529,9 +557,11 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
             assert not field.name.endswith("_id")
 
 
-def _retained_data() -> str:
+def _retained_data(*, include_feed: bool = True) -> str:
     # Django's administration log is operational audit metadata with independent retention.
     keys = frozenset(key for key in database_fingerprint() if key[0] != "django_admin_log")
+    if not include_feed:
+        keys = frozenset(k for k in keys if k[0] != MeterCollection._meta.db_table)
     return json.dumps(rows_as_json(keys), ensure_ascii=False)
 
 
@@ -569,6 +599,30 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert (facts.plant_id, facts.origin, facts.source_run_id) == (plant.pk, "system", run.pk)
     assert facts.history_from == NOW.date() - timedelta(days=365)
     platform_observations(Point(float(run.latitude), float(run.longitude)))
+    from uuid import uuid4
+
+    feed = MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic="40X000000000002R",
+        provider_plant_id=7,
+        opened_at=NOW,
+    )
+    period = MeterPeriod.objects.create(
+        collection=feed, period_start=NOW.date(), period_end=NOW.date()
+    )
+    req = MeterRequirement.objects.create(
+        period=period, reason="initial", check_key="initial", scheduled_for=NOW, available_at=NOW
+    )
+    tx = MeterTransmission.objects.create(
+        requirement=req, generation=1, token=uuid4(), reserved_at=NOW
+    )
+    MeterIncident.objects.create(
+        collection=feed,
+        period=period,
+        fault_kind="response_changed",
+        causal_transmission=tx,
+        opened_at=NOW,
+    )
     start, _ = local_day_bounds(facts.history_from, system.binding.timezone)
     hour = timedelta(hours=1)
     import_file(
@@ -729,7 +783,7 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     assert meter.reconnect_required
     assert meter.disconnect_cause == "bin"
     assert not EicVerification.objects.exists()
-    before = _retained_data()
+    before = _retained_data(include_feed=False)
     assert all(marker in before for marker in markers)
     due = NOW + RETENTION
     if interrupted:
@@ -742,7 +796,8 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     assert Plant.objects.count() == int(keep_neighbor)
     assert not EpiasConnection.objects.exists()
     assert not PlantCodeProposal.objects.exists()
-    after = _retained_data()
+    assert MeterCollection.objects.filter(eic=CODE).exists()
+    after = _retained_data(include_feed=False)
     assert all(marker not in after for marker in markers)
 
 

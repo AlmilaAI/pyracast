@@ -1,0 +1,237 @@
+from datetime import date, datetime
+
+from django.db import transaction
+from django.db.models import QuerySet
+
+from pyracast.background.deadlines import LEASE
+from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
+from pyracast.epias import TIMEZONE
+from pyracast.metering.collection_models import (
+    OPEN,
+    CallKind,
+    CheckReason,
+    CollectionState,
+    Coverage,
+    EpiasSourceKind,
+    Fault,
+    MeterCollection,
+    MeterIncident,
+    MeterPeriod,
+    MeterRequirement,
+    MeterTransmission,
+    Outcome,
+    RequirementState,
+)
+from pyracast.metering.market_calendar import (
+    REPAIR_NIGHTS,
+    REPAIRS_PER_NIGHT,
+    ROLLING_DAYS,
+    ROLLING_MONTHS,
+    horizon,
+    istanbul_nightly_window,
+)
+
+
+def open_meter_incidents() -> QuerySet[MeterIncident]:
+    return MeterIncident.objects.filter(resolved_at__isnull=True)
+
+
+def record_fault(
+    period: MeterPeriod, fault: Fault, now: datetime, cause: MeterTransmission
+) -> None:
+    open_meter_incidents().get_or_create(
+        collection_id=period.collection_id,
+        period=period,
+        fault_kind=fault,
+        required_edition=period.collection.public_scope_key,
+        defaults={"opened_at": now, "causal_transmission": cause},
+    )
+
+
+def account_repair(req: MeterRequirement, now: datetime) -> None:
+    period = req.period
+    night = req.scheduled_for.astimezone(TIMEZONE).date()
+    if (
+        req.reason != CheckReason.REPAIR
+        or period.coverage_state == Coverage.COMPLETE
+        or period.last_repair_night == night
+        or period.repair_exhausted_at is not None
+        or period.repair_nights_used >= REPAIR_NIGHTS
+    ):
+        return
+    qualifying = MeterTransmission.objects.filter(
+        requirement=req,
+        call_kind=CallKind.PAGE,
+        armed_at__isnull=False,
+    ).exclude(outcome_code__in=(Outcome.RATE_LIMITED, Outcome.MISSING, Outcome.REJECTED))
+    free_generations = MeterTransmission.objects.filter(
+        requirement=req, outcome_code__in=(Outcome.RATE_LIMITED, Outcome.MISSING, Outcome.REJECTED)
+    ).values("generation")
+    cause = qualifying.exclude(generation__in=free_generations).order_by("-pk").first()
+    if cause is None:
+        return
+    period.last_repair_night = night
+    period.repair_nights_used += 1
+    if period.repair_nights_used == REPAIR_NIGHTS:
+        period.repair_exhausted_at = now
+        if period.latest_checked_at is None:
+            record_fault(period, Fault.EXHAUSTED, now, cause)
+    period.save(update_fields=("last_repair_night", "repair_nights_used", "repair_exhausted_at"))
+
+
+def publication_check(req: MeterRequirement, now: datetime) -> None:
+    if req.period.collection.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION or req.reason in (
+        CheckReason.INCIDENT,
+        CheckReason.REPAIR,
+    ):
+        return
+    end = req.retry_until
+    seq = req.publication_checks + 1
+    if end is not None:
+        at = next_attempt_start(now, now + NIGHT_RETRY_DELAY, end, LEASE)
+        if at >= end:
+            return
+    elif seq <= 3:
+        at = now + NIGHT_RETRY_DELAY * 2 ** (seq - 1)
+    else:
+        return
+    key = req.check_key.split(":recheck:")[0]
+    MeterRequirement.objects.create(
+        period=req.period,
+        check_key=f"{key}:recheck:{seq}",
+        reason=CheckReason.PUBLICATION,
+        scheduled_for=req.scheduled_for,
+        available_at=at,
+        retry_until=end,
+        background=req.background,
+        publication_checks=seq,
+    )
+
+
+def _periods(feed: MeterCollection, today: date) -> list[MeterPeriod]:
+    slots = horizon(today, settlement=feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION)
+    rows = MeterPeriod.objects.filter(
+        collection=feed, period_start__range=(slots[-1][0], slots[0][0])
+    )
+    known = {(p.period_start, p.period_end): p for p in rows.select_for_update().order_by("pk")}
+    missing = [
+        MeterPeriod(collection=feed, period_start=start, period_end=end)
+        for start, end in slots
+        if (start, end) not in known
+    ]
+    for period in MeterPeriod.objects.bulk_create(missing):
+        known[period.period_start, period.period_end] = period
+    return [known[slot] for slot in slots]
+
+
+@transaction.atomic
+def seed_collection(feed: MeterCollection, now: datetime, *, reopen: bool = False) -> None:
+    today = now.astimezone(TIMEZONE).date()
+    periods = _periods(feed, today)
+    window = istanbul_nightly_window(now)
+    busy = set(
+        MeterRequirement.objects.filter(period__in=periods, status__in=OPEN).values_list(
+            "period_id", flat=True
+        )
+    )
+    pending = []
+    for period in periods:
+        if (
+            period.pk in busy
+            or period.coverage_state != Coverage.UNKNOWN
+            or period.repair_nights_used
+        ):
+            continue
+        urgent = (
+            window is not None
+            and feed.source_kind == EpiasSourceKind.REALTIME_GENERATION
+            and period == periods[0]
+        )
+        pending.append(
+            MeterRequirement(
+                period=period,
+                check_key=f"reopen:{feed.state_version}" if reopen else "initial",
+                reason=CheckReason.REOPEN if reopen else CheckReason.INITIAL,
+                background=not urgent,
+                scheduled_for=now,
+                available_at=now,
+                retry_until=window[1] if window and urgent else None,
+            )
+        )
+    MeterRequirement.objects.bulk_create(pending)
+    if reopen and window:
+        schedule_night(feed.pk, now)
+
+
+def reopen_collection(feed: MeterCollection, now: datetime) -> None:
+    feed.status = CollectionState.ACTIVE
+    feed.stopped_at = None
+    feed.stopped_reason = ""
+    feed.state_version += 1
+    feed.save()
+    seed_collection(feed, now, reopen=True)
+
+
+@transaction.atomic
+def schedule_night(collection_id: int, now: datetime) -> list[int]:
+    window = istanbul_nightly_window(now)
+    if not window:
+        return []
+    feed = MeterCollection.objects.select_for_update().get(pk=collection_id)
+    if feed.status != CollectionState.ACTIVE:
+        return []
+    start, end = window
+    today = now.astimezone(TIMEZONE).date()
+    periods = _periods(feed, today)
+    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
+    jobs = MeterRequirement.objects.filter(period__in=periods)
+    tonight = jobs.filter(scheduled_for__gte=start, scheduled_for__lt=end)
+    scheduled = set(tonight.values_list("period_id", flat=True))
+    active = {
+        r.period_id: r for r in jobs.select_for_update().filter(status__in=OPEN).order_by("pk")
+    }
+    remaining = REPAIRS_PER_NIGHT - tonight.filter(reason=CheckReason.REPAIR).count()
+    pending = []
+    for index, period in enumerate(periods):
+        repair = index >= rolling
+        existing = active.get(period.pk)
+        if period.pk in scheduled:
+            continue
+        if repair:
+            if (
+                not remaining
+                or existing
+                or (settlement and index < ROLLING_MONTHS)
+                or period.coverage_state == Coverage.COMPLETE
+                or period.repair_exhausted_at is not None
+                or period.repair_nights_used >= REPAIR_NIGHTS
+            ):
+                continue
+            remaining -= 1
+        elif existing:
+            if (
+                existing.status == RequirementState.RUNNING
+                or existing.reason == CheckReason.INCIDENT
+            ):
+                continue
+            existing.status = RequirementState.SUPERSEDED
+            existing.save(update_fields=("status",))
+        reason = CheckReason.REPAIR if repair else CheckReason.NIGHTLY
+        pending.append(
+            MeterRequirement(
+                period=period,
+                reason=reason,
+                check_key=f"{reason}:{today}",
+                scheduled_for=start,
+                available_at=now,
+                retry_until=end,
+            )
+        )
+    MeterRequirement.objects.bulk_create(pending)
+    return list(
+        tonight.filter(background=False)
+        .exclude(reason__in=(CheckReason.INCIDENT, CheckReason.PUBLICATION))
+        .order_by("-period__period_start")
+        .values_list("pk", flat=True)
+    )

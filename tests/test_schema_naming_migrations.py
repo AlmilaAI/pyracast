@@ -103,6 +103,8 @@ DROPPED_DECLARATION_COLUMNS = {
 ADDED: dict[str, dict[str, object]] = {
     "forecasts_requestattempt": {"http_status": None},
     "metering_epiascollectionjob": {
+        "requirement_id": None,
+        "subscription_id": None,
         "background": True,
         "dispatched_at": None,
         "last_call": "",
@@ -700,6 +702,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         }
     ]
     for table in (
+        "metering_metercollection",
+        "metering_meterperiod",
+        "metering_meterrequirement",
+        "metering_metertransmission",
+        "metering_meterincident",
+        "metering_metersubscription",
         "metering_plantcodeproposal",
         "metering_eicverification",
         "metering_officialschedulehour",

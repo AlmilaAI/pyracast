@@ -10,11 +10,12 @@ from django.db import close_old_connections, connections
 
 from pyracast.collection_window import nightly_window
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
-from pyracast.metering.jobs import claim_epias_job, expire_meter_jobs
-from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
+from pyracast.metering.jobs import expire_meter_jobs
+from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connected, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, link_settlement, month_data
 
@@ -40,7 +41,36 @@ def window(moment: datetime) -> tuple[datetime, datetime]:
     return bounds
 
 
+def fail_repairs(target: date) -> None:
+    from uuid import uuid4
+
+    from pyracast.metering.models import MeterTransmission
+    from pyracast.metering.requirements import account_repair
+
+    for req in MeterRequirement.objects.filter(
+        period__period_start=target, reason="repair", status="pending"
+    ):
+        MeterTransmission.objects.create(
+            requirement=req,
+            token=uuid4(),
+            generation=1,
+            reserved_at=req.scheduled_for,
+            armed_at=req.scheduled_for,
+            claim_expires_at=req.scheduled_for + timedelta(minutes=5),
+            status="settled",
+            settled_at=req.scheduled_for + timedelta(seconds=1),
+            outcome_code="network",
+        )
+        req.status = "failed"
+        req.attempts = 3
+        req.save()
+        account_repair(req, req.scheduled_for + timedelta(hours=1))
+
+
 def fail(days: Iterable[date]) -> None:
+    MeterRequirement.objects.filter(period__period_start__in=days, status="pending").update(
+        status="failed", attempts=3
+    )
     EpiasCollectionJob.objects.filter(target_date__in=list(days)).update(
         status="failed", attempts=3, last_error="attempts_exhausted"
     )
@@ -95,10 +125,10 @@ def test_repair_stays_inside_the_horizon_and_skips_collected_or_rolling_days(
 
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
 
-    assert len(identifiers) == 7
-    assert repairs(NEXT_NIGHT) == []
+    assert len(identifiers) == 8
+    assert repairs(NEXT_NIGHT) == [partial_day]
     assert EpiasCollectionJob.objects.filter(target_date=date(2026, 8, 11)).count() == 1
-    assert EpiasCollectionJob.objects.filter(target_date=partial_day).count() == 1
+    assert EpiasCollectionJob.objects.filter(target_date=partial_day).count() == 2
 
 
 def test_a_day_that_keeps_failing_is_repaired_on_three_nights_and_then_left_failed(
@@ -110,6 +140,7 @@ def test_a_day_that_keeps_failing_is_repaired_on_three_nights_and_then_left_fail
     for offset in range(REPAIR_NIGHTS):
         enqueue_due_epias_jobs(now=night(offset))
         assert repairs(night(offset)) == [day]
+        fail_repairs(day)
         fail([day])
 
     enqueue_due_epias_jobs(now=night(REPAIR_NIGHTS))
@@ -159,6 +190,9 @@ def test_repair_nights_that_sent_no_request_are_not_counted(
     for offset in range(REPAIR_NIGHTS):
         enqueue_due_epias_jobs(now=night(offset))
         assert repairs(night(offset)) == [day]
+        MeterRequirement.objects.filter(period__period_start=day, status="pending").update(
+            status="failed", attempts=0, last_error="credentials_missing"
+        )
         EpiasCollectionJob.objects.filter(
             target_date=day, scheduled_for=window(night(offset))[0]
         ).update(status="failed", attempts=0, last_error="epias_credentials_missing")
@@ -212,6 +246,12 @@ def settlement(month: date) -> EpiasCollectionJob:
 
 
 def fail_months(months: Iterable[date]) -> None:
+    months = tuple(months)
+    MeterRequirement.objects.filter(
+        period__collection__source_kind="settlement_injection",
+        period__period_start__in=months,
+        status="pending",
+    ).update(status="failed", attempts=3)
     EpiasCollectionJob.objects.filter(
         source_kind="settlement_injection", target_date__in=list(months)
     ).update(status="failed", attempts=3, last_error="attempts_exhausted")
@@ -256,6 +296,7 @@ def test_settlement_months_four_to_twelve_back_without_a_snapshot_are_repaired(
 
     assert settlement_repairs(NEXT_NIGHT) == [
         (NEWEST_REPAIRABLE_MONTH, date(2026, 7, 31)),
+        (date(2026, 3, 1), date(2026, 3, 31)),
         (OLDEST_REPAIRABLE_MONTH, date(2025, 11, 30)),
     ]
     assert EpiasCollectionJob.objects.filter(target_date=date(2026, 8, 1)).count() == 1
@@ -281,6 +322,7 @@ def test_a_settlement_month_that_keeps_failing_is_repaired_on_three_nights(
     for offset in range(REPAIR_NIGHTS):
         enqueue_due_epias_jobs(now=night(offset))
         assert settlement_repairs(night(offset)) == [(month, date(2025, 11, 30))]
+        fail_repairs(month)
         fail_months([month])
 
     enqueue_due_epias_jobs(now=night(REPAIR_NIGHTS))

@@ -1,23 +1,22 @@
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db.models import (
     Count,
-    DateField,
     Exists,
-    ExpressionWrapper,
     Max,
     Min,
     OuterRef,
     Q,
     QuerySet,
-    Value,
 )
-from django.db.models.functions import Coalesce, TruncDate
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess, authorize, platform_actor
 from pyracast.epias import TIMEZONE
+from pyracast.metering.collection_models import RESPONSE_FAULTS, MeterRequirement, MeterSubscription
 from pyracast.metering.market_priority import eligible_meter_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -32,7 +31,8 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
-from pyracast.plants.models import Plant
+from pyracast.metering.subscriptions import matches, private_start
+from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.operations import configuration_is_current
 from pyracast.provider_readings import decode_provider_reading
 
@@ -54,25 +54,60 @@ def production_source(plant_id: int, *, access: WorkspaceAccess) -> ProductionSo
     configuration = plant.current_configuration
     if configuration is None or not configuration_is_current(configuration):
         return ProductionSource(connected=True)
-    previous_market_day = ExpressionWrapper(
-        TruncDate("scheduled_for", tzinfo=TIMEZONE) - Value(1), output_field=DateField()
+    now = timezone.now()
+    yesterday = now.astimezone(TIMEZONE).date() - timedelta(days=1)
+    sub = (
+        MeterSubscription.objects.select_related("collection")
+        .filter(
+            connection=connection,
+            active=True,
+            entered_at__lte=now,
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        )
+        .first()
     )
-    status = (
+    if (
+        configuration.measurement_basis != MeasurementBasis.NET_EXPORT
+        or sub is None
+        or not matches(sub, connection)
+        or yesterday < private_start(sub, configuration).astimezone(TIMEZONE).date()
+    ):
+        return ProductionSource(connected=True)
+    latest = (
+        MeterRequirement.objects.filter(
+            period__collection=sub.collection,
+            period__period_start=yesterday,
+            scheduled_for__gte=datetime.combine(
+                sub.entry_market_day, datetime.min.time(), TIMEZONE
+            ),
+            scheduled_for__lte=now,
+        )
+        .exclude(status="superseded")
+        .order_by("-scheduled_for", "-pk")
+        .first()
+    )
+    private = (
         EpiasCollectionJob.objects.filter(
+            subscription=sub,
             connection=connection,
             configuration=configuration,
             connection_revision=connection.revision,
-            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            source_kind=sub.source_kind,
+            target_date=yesterday,
             provider_plant__id=connection.provider_plant_id,
             provider_plant__eic=connection.eic,
-            target_date=previous_market_day,
         )
         .exclude(status=EpiasJobStatus.SUPERSEDED)
-        .order_by("-target_date", "-scheduled_for", "-pk")
-        .values_list("status", flat=True)
+        .order_by("-scheduled_for", "-pk")
         .first()
     )
-    return ProductionSource(connected=True, update_failed=status == EpiasJobStatus.FAILED)
+    return ProductionSource(
+        connected=True,
+        update_failed=bool(
+            (latest and latest.status == "failed")
+            or (private and private.status == EpiasJobStatus.FAILED)
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -254,4 +289,10 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
         Exists(preferred.filter(pk=OuterRef("mapping_id"))),
         response_changed_at__gte=since,
     ).values_list("mapping__plant__region_id", flat=True)
-    return meters.union(plans)
+    affected = MeterSubscription.objects.filter(
+        active=True,
+        connection__enabled=True,
+        collection__meterincident__resolved_at__isnull=True,
+        collection__meterincident__fault_kind__in=RESPONSE_FAULTS,
+    ).values_list("plant__region_id", flat=True)
+    return meters.union(plans, affected)

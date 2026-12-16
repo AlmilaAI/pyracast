@@ -40,3 +40,10 @@ command and the console, which only reads it ([platform-console.md](platform-con
   the work it leaves shows as lasting overdue or interrupted mail. Inspect a plant listed without a forecast,
   with late weather or a delayed or failed morning update with `pyracast forecast_method_status`
   ([forecast-issuance.md](forecast-issuance.md)).
+
+## Shared meter collection
+- An unresolved market incident stays visible through retries and consumer removal. Resolution
+  requires a valid answer for its scope. Stopped feeds retain their incidents in a separate
+  informational count until reopening. Valid publication gaps alone never trigger an alarm.
+- Delayed and interrupted checks count public work once per requirement. Review the feed and its
+  incident in Market collection before requesting a check.

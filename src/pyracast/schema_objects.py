@@ -1177,6 +1177,36 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("hosted_weather", "0006_weather_acquisition_coordination"),
     ),
     RowTrigger(
+        "metertransmission_lifecycle",
+        "metering_metertransmission",
+        "BEFORE DELETE OR UPDATE",
+        "guard_meter_transmission",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR
+                (OLD.status, NEW.status) NOT IN (
+                    ('reserved','armed'), ('reserved','cancelled_unsent'),
+                    ('reserved','abandoned_unsent'), ('armed','settled'),
+                    ('armed','expired_in_flight'), ('expired_in_flight','settled')
+                ) OR
+                (OLD.id, OLD.token, OLD.requirement_id, OLD.generation, OLD.page_number,
+                 OLD.call_kind, OLD.reserved_at)
+                IS DISTINCT FROM
+                (NEW.id, NEW.token, NEW.requirement_id, NEW.generation, NEW.page_number,
+                 NEW.call_kind, NEW.reserved_at)
+                OR (OLD.armed_at IS NOT NULL AND
+                    (OLD.armed_at, OLD.claim_expires_at) IS DISTINCT FROM
+                    (NEW.armed_at, NEW.claim_expires_at))
+                OR (OLD.expired_at IS NOT NULL AND OLD.expired_at IS DISTINCT FROM NEW.expired_at)
+            THEN
+                RAISE EXCEPTION 'Invalid meter transmission transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("metering", "0025_meter_collection"),
+    ),
+    RowTrigger(
         "weatherpurchaseattempt_lifecycle",
         "hosted_weather_weatherpurchaseattempt",
         "BEFORE DELETE OR UPDATE",

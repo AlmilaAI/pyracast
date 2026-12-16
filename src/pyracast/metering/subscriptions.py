@@ -1,0 +1,349 @@
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from django.db import transaction
+from django.db.models import Exists, F, OuterRef, Q
+
+from pyracast.epias import TIMEZONE
+from pyracast.metering.collection_models import (
+    ANSWERED,
+    OPEN,
+    CollectionState,
+    Coverage,
+    MeterCollection,
+    MeterRequirement,
+    MeterSubscription,
+)
+from pyracast.metering.market_calendar import entry_floor
+from pyracast.metering.meter_periods import meter_period_start
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSourceKind
+from pyracast.metering.operations import locked_metering_plant
+from pyracast.metering.requirements import reopen_collection, seed_collection
+from pyracast.plants.models import MeasurementBasis, PlantConfiguration
+from pyracast.plants.operations import configuration_is_current
+
+SETTLEMENT = EpiasSourceKind.SETTLEMENT_INJECTION
+REALTIME = EpiasSourceKind.REALTIME_GENERATION
+DAY = timedelta(days=1)
+
+
+def _products(link: EpiasConnection) -> dict[str, int]:
+    products: dict[str, int] = {REALTIME: link.provider_plant_id}
+    if link.settlement_plant_id is not None:
+        products[SETTLEMENT] = link.settlement_plant_id
+    return products
+
+
+def private_start(subscription: MeterSubscription, configuration: PlantConfiguration) -> datetime:
+    local_start = datetime.combine(
+        configuration.production_start, time.min, ZoneInfo(configuration.timezone)
+    )
+    return max(
+        local_start, datetime.combine(subscription.entry_floor_day, time.min, TIMEZONE)
+    ).astimezone(UTC)
+
+
+def matches(subscription: MeterSubscription, link: EpiasConnection) -> bool:
+    feed = subscription.collection
+    return (
+        subscription.active
+        and link.enabled
+        and subscription.connection_id == link.pk
+        and subscription.plant_id == link.plant_id
+        and feed.eic == link.eic
+        and feed.source_kind == subscription.source_kind
+        and feed.provider_plant_id == _products(link).get(feed.source_kind)
+        and subscription.meter_period_start == meter_period_start(link)
+    )
+
+
+def _open_feed(kind: str, eic: str, provider_id: int, now: datetime) -> MeterCollection:
+    feed, created = MeterCollection.objects.select_for_update().get_or_create(
+        source_kind=kind,
+        eic=eic,
+        provider_plant_id=provider_id,
+        provider="epias",
+        public_scope_key="",
+        timezone_name=TIMEZONE.key,
+        contract_version="hour-start-istanbul-v1",
+        defaults={"opened_at": now},
+    )
+    if created:
+        seed_collection(feed, now)
+    elif feed.status == CollectionState.STOPPED:
+        reopen_collection(feed, now)
+    return feed
+
+
+@transaction.atomic
+def ensure_subscriptions(
+    links: Iterable[EpiasConnection], now: datetime
+) -> list[MeterSubscription]:
+    eligible = [
+        link
+        for link in links
+        if link.enabled
+        and link.plant.current_configuration is not None
+        and configuration_is_current(link.plant.current_configuration)
+    ]
+    identities = {
+        (kind, link.eic, number) for link in eligible for kind, number in _products(link).items()
+    }
+    feeds = {key: _open_feed(*key, now) for key in sorted(identities)}
+    day = now.astimezone(TIMEZONE).date()
+    result = []
+    for link in eligible:
+        start = meter_period_start(link)
+        subscriptions = MeterSubscription.objects.filter(connection=link)
+        subscriptions.exclude(meter_period_start=start, source_kind__in=_products(link)).update(
+            active=False
+        )
+        for kind, number in _products(link).items():
+            feed = feeds[kind, link.eic, number]
+            settlement = kind == SETTLEMENT
+            sub, created = MeterSubscription.objects.get_or_create(
+                connection=link,
+                meter_period_start=start,
+                source_kind=kind,
+                defaults={
+                    "collection": feed,
+                    "plant_id": link.plant_id,
+                    "entered_at": now,
+                    "entry_market_day": day,
+                    "entry_floor_day": entry_floor(day, settlement=settlement),
+                    "settlement_enriched_at": now
+                    if settlement
+                    and subscriptions.filter(
+                        meter_period_start=start, source_kind=REALTIME, entered_at__lt=now
+                    ).exists()
+                    else None,
+                },
+            )
+            if sub.collection_id != feed.pk:
+                raise ValueError("A replacement meter needs a new meter period.")
+            if not created and not sub.active:
+                sub.active = True
+                sub.save(update_fields=("active",))
+            sub.collection = feed
+            config = link.plant.current_configuration
+            if config is not None:
+                _queue(sub, link, config, now)
+            result.append(sub)
+    return result
+
+
+def _queue(
+    sub: MeterSubscription,
+    link: EpiasConnection,
+    config: PlantConfiguration,
+    now: datetime,
+    requirement_id: int | None = None,
+) -> list[int]:
+    if config.measurement_basis != MeasurementBasis.NET_EXPORT:
+        return []
+    start = private_start(sub, config).astimezone(TIMEZONE).date()
+    feed = sub.collection
+    existing = EpiasCollectionJob.objects.filter(
+        subscription=sub, configuration=config, connection_revision=link.revision
+    )
+    candidates = MeterRequirement.objects.filter(
+        period__collection=feed, period__period_end__gte=start, status__in=(*ANSWERED, *OPEN)
+    ).exclude(status__in=ANSWERED, period__coverage_state=Coverage.CONFLICT)
+    latest = candidates.filter(
+        status__in=ANSWERED, period_id=OuterRef("period_id"), generation__gt=OuterRef("generation")
+    )
+    candidates = candidates.filter(Q(status__in=OPEN) | ~Exists(latest))
+    if requirement_id is not None:
+        candidates = candidates.filter(pk=requirement_id)
+        existing.filter(
+            requirement_id=requirement_id, status="pending", attempts=0, available_at__lt=now
+        ).update(available_at=now)
+    existing.filter(status="superseded", requirement__in=candidates).update(
+        status="pending", available_at=now
+    )
+    delivered = EpiasCollectionJob.objects.filter(
+        target_date=OuterRef("period__period_start"),
+        provider_plant__id=feed.provider_plant_id,
+        provider_plant__eic=feed.eic,
+        period_end_day=OuterRef("period__period_end") if sub.source_kind == SETTLEMENT else None,
+        subscription=sub,
+        configuration=config,
+        requirement_id=OuterRef("pk"),
+        status="succeeded",
+    )
+    missing = candidates.exclude(Exists(existing.filter(requirement_id=OuterRef("pk")))).exclude(
+        Exists(delivered)
+    )
+    jobs = []
+    for req in missing.select_related("period").order_by("-period__period_start")[:128]:
+        jobs.append(
+            EpiasCollectionJob(
+                subscription=sub,
+                requirement=req,
+                plant_id=link.plant_id,
+                connection=link,
+                connection_revision=link.revision,
+                configuration=config,
+                source_kind=feed.source_kind,
+                target_date=req.period.period_start,
+                period_end_day=req.period.period_end if feed.source_kind == SETTLEMENT else None,
+                scheduled_for=max(
+                    req.available_at if req.publication_checks else req.scheduled_for,
+                    config.created_at,
+                    link.updated_at,
+                ),
+                available_at=now,
+                background=req.background,
+                retry_until=req.retry_until,
+                provider_plant={
+                    "id": feed.provider_plant_id,
+                    "eic": feed.eic,
+                    "name": link.name,
+                    "short_name": "",
+                },
+            )
+        )
+    return [job.pk for job in EpiasCollectionJob.objects.bulk_create(jobs)]
+
+
+@transaction.atomic
+def project_held(
+    subscription_id: int, now: datetime, requirement_id: int | None = None
+) -> list[int]:
+    hint = MeterSubscription.objects.filter(pk=subscription_id, active=True).first()
+    if not hint:
+        return []
+    plant = locked_metering_plant(hint.plant_id)
+    if (
+        not plant
+        or not (config := plant.current_configuration)
+        or not configuration_is_current(config)
+    ):
+        return []
+    link = (
+        EpiasConnection.objects.select_for_update()
+        .filter(pk=hint.connection_id, plant=plant)
+        .first()
+    )
+    sub = (
+        MeterSubscription.objects.select_for_update(of=("self",))
+        .select_related("collection")
+        .filter(pk=subscription_id)
+        .first()
+    )
+    if not link or not sub or not matches(sub, link):
+        return []
+    return _queue(sub, link, config, now, requirement_id)
+
+
+def reconcile_collection_projections(requirement_id: int, now: datetime) -> None:
+    req = MeterRequirement.objects.select_related("period").get(pk=requirement_id)
+    for pk in (
+        MeterSubscription.objects.filter(collection_id=req.period.collection_id, active=True)
+        .order_by("pk")
+        .values_list("pk", flat=True)[:100]
+    ):
+        project_held(pk, now, req.pk)
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryWindow:
+    configuration_id: int
+    first: date
+    last: date
+
+
+def batched_expected_meter_delivery_days(
+    windows: Mapping[int, DeliveryWindow],
+    links: Mapping[int, tuple[EpiasConnection, int]],
+    now: datetime,
+) -> dict[int, set[date]]:
+    days: dict[int, set[date]] = {}
+    wanted = Q()
+    for plant_id, window in windows.items():
+        if plant_id in links:
+            link, period_start = links[plant_id]
+            days[link.pk] = set()
+            wanted |= Q(
+                connection=link,
+                connection__revision=link.revision,
+                meter_period_start=period_start,
+                plant_id=plant_id,
+                plant__current_configuration_id=window.configuration_id,
+            )
+    if not days:
+        return days
+    subs = MeterSubscription.objects.filter(
+        wanted,
+        active=True,
+        entered_at__lte=now,
+        connection__enabled=True,
+        plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+        collection__eic=F("connection__eic"),
+        plant_id=F("connection__plant_id"),
+    ).select_related("plant__current_configuration", "collection")
+    bounds: dict[int, tuple[int, date, date]] = {}
+    feeds: dict[int, list[int]] = {}
+    for sub in subs:
+        window = windows[sub.plant_id]
+        link = links[sub.plant_id][0]
+        config = sub.plant.current_configuration
+        if (
+            config is None
+            or sub.collection.source_kind != sub.source_kind
+            or _products(link).get(sub.source_kind) != sub.collection.provider_plant_id
+        ):
+            continue
+        first = max(window.first, private_start(sub, config).astimezone(TIMEZONE).date())
+        if first <= window.last:
+            bounds[sub.pk] = link.pk, first, window.last
+            feeds.setdefault(sub.collection_id, []).append(sub.pk)
+    if not bounds:
+        return days
+
+    def include(sub_id: int, start: date, end: date) -> None:
+        connection_id, first_day, last_day = bounds[sub_id]
+        current = max(first_day, start)
+        while current <= min(last_day, end):
+            days[connection_id].add(current)
+            current += DAY
+
+    private = EpiasCollectionJob.objects.filter(
+        subscription_id__in=bounds,
+        configuration_id=F("plant__current_configuration_id"),
+        connection_id=F("subscription__connection_id"),
+        connection_revision=F("connection__revision"),
+        status__in=OPEN,
+        requirement__status__in=ANSWERED,
+    ).values_list("subscription_id", "target_date", "period_end_day")
+    for sub_id, target, end in private:
+        if sub_id is not None:
+            include(sub_id, target, end or target)
+    public = MeterRequirement.objects.filter(
+        period__collection_id__in=feeds,
+        period__collection__status=CollectionState.ACTIVE,
+        status__in=OPEN,
+        period__period_start__lte=max(row[2] for row in bounds.values()),
+        period__period_end__gte=min(row[1] for row in bounds.values()),
+    ).values_list("period__collection_id", "period__period_start", "period__period_end")
+    for feed_id, start, finish in public:
+        for identifier in feeds[feed_id]:
+            include(identifier, start, finish)
+    return days
+
+
+def expected_meter_delivery_days(
+    connection: EpiasConnection,
+    configuration: PlantConfiguration,
+    first: date,
+    last: date,
+    now: datetime,
+) -> frozenset[date]:
+    by_link = batched_expected_meter_delivery_days(
+        {configuration.plant_id: DeliveryWindow(configuration.pk, first, last)},
+        {connection.plant_id: (connection, meter_period_start(connection))},
+        now,
+    )
+    return frozenset(by_link.get(connection.pk, ()))

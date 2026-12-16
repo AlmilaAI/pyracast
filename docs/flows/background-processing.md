@@ -32,6 +32,14 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Dramatiq's time limit works only after `process_boot`, which the `worker` command emits itself. Outside
   development a missing broker URL is an error.
 
+## Shared meter work
+- The market account admits one public period at a time, even with no current plant. Each claim
+  owns a new generation. Sign-in and individual data pages are armed before sending. Retries start
+  at page one. A retained receipt can finish an interrupted claim without another purchase.
+- Public completion commits before private delivery. Each projection checks its own plant,
+  configuration, connection revision and active subscription again. It uses no market permit.
+  Dispatch reconciles missed deliveries from held answers.
+
 ## Clock ladder
 
 - Actor time limit < job lease < worker drain < Compose stop grace < systemd stop timeout, so an interrupted

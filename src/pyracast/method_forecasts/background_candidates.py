@@ -13,10 +13,9 @@ from pyracast.hosted_weather.models import (
     WeatherHistoryStatus,
     monthly_history_limit,
 )
-from pyracast.metering.jobs import due_background_epias_jobs
+from pyracast.metering.collection_models import OPEN, CollectionState, MeterRequirement
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import (
     ProductionImportJob,
@@ -49,19 +48,19 @@ def _current_issue() -> Case:
 class Candidate:
     kind: BackgroundKind
     job_id: int
-    plant_id: int
+    owner_id: int
     tier: int
     issued: bool
     served_at: datetime | None
 
-    def rank(self) -> tuple[int, bool, bool, datetime | None, int, bool]:
+    def rank(self) -> tuple[int, bool, bool, datetime | None, bool, int]:
         return (
             self.tier,
             self.tier == 0 and self.issued,
             self.served_at is not None,
             self.served_at,
-            self.plant_id,
             self.kind == BackgroundKind.PRODUCTION,
+            self.owner_id,
         )
 
 
@@ -104,25 +103,26 @@ def _weather_candidate(now: datetime) -> Candidate | None:
     return min(candidates, key=Candidate.rank, default=None)
 
 
+def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
+    return due_requirements(now).filter(background=True)
+
+
 def _production_candidate(now: datetime) -> Candidate | None:
     row = (
         due_background_epias_jobs(now)
-        .alias(current_issue=latest_current_issue_at(OuterRef("plant__region_id")))
-        .annotate(has_live_issue=_current_issue())
         .order_by(
-            "has_live_issue",
-            F("plant__last_background_served_at").asc(nulls_first=True),
-            "plant_id",
+            F("period__collection__last_served_at").asc(nulls_first=True),
+            "period__collection_id",
             "available_at",
             "pk",
         )
-        .values_list("pk", "plant_id", "plant__last_background_served_at", "has_live_issue")
+        .values_list("pk", "period__collection_id", "period__collection__last_served_at")
         .first()
     )
     if row is None:
         return None
-    job_id, plant_id, served_at, issued = row
-    return Candidate(BackgroundKind.PRODUCTION, job_id, plant_id, 0, issued, served_at)
+    job_id, collection_id, served_at = row
+    return Candidate(BackgroundKind.PRODUCTION, job_id, collection_id, 0, False, served_at)
 
 
 def past_day_candidates(now: datetime) -> QuerySet[RetrospectiveUnit]:
@@ -188,7 +188,7 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
         Callable[
             [datetime],
             QuerySet[
-                WeatherHistoryLoad | EpiasCollectionJob | RetrospectiveUnit | ProductionImportJob
+                WeatherHistoryLoad | MeterRequirement | RetrospectiveUnit | ProductionImportJob
             ],
         ],
     ] = {
@@ -219,8 +219,8 @@ def has_background_candidates() -> bool:
             WeatherHistoryStatus.LIMIT,
         )
     )
-    production = EpiasCollectionJob.objects.filter(
-        background=True, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
+    production = MeterRequirement.objects.filter(
+        background=True, period__collection__status=CollectionState.ACTIVE, status__in=OPEN
     )
     imports = ProductionImportJob.objects.filter(
         status__in=(

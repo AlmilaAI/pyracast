@@ -57,6 +57,13 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
   [clock ladder](flows/background-processing.md#clock-ladder).
 - Logs never carry a password, code, token, secret, address, name or exception text (API tracebacks aside).
 
+## Shared meter collection
+
+A public period has one feed identity and no workspace owner. Its checks, transmission history and
+incidents survive plant removal. A private subscription binds an eligible plant to this evidence.
+Only the projection writes plant readings. Public transactions finish before private fanout so a
+plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-collection.md).
+
 ## External providers
 
 - No transaction stays open across a provider or mail call, so no row lock waits on the network.

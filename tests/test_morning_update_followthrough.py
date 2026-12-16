@@ -13,7 +13,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.metering.jobs import _current, claim_epias_job
+from pyracast.metering.jobs import _current
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.scheduler import enqueue_connection
 from pyracast.method_forecasts import runtime
@@ -31,6 +31,7 @@ from pyracast.update_clock import in_update_window
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, recent_forecast, weather_issue
 from tests.support.domain import System
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import held_issue, held_run
@@ -147,7 +148,9 @@ def test_the_nightly_meter_is_scheduled_inside_its_window(
     if initial:
         type(meter).objects.filter(pk=meter.pk).update(updated_at=NEXT_NIGHT)
         meter.updated_at = NEXT_NIGHT
-    ids = enqueue_connection(meter, NEXT_NIGHT, initial=initial)
+    if initial:
+        enqueue_connection(meter, NEXT_NIGHT, initial=True)
+    ids = enqueue_connection(meter, NEXT_NIGHT)
     assert ids
     job = EpiasCollectionJob.objects.get(
         pk__in=ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)

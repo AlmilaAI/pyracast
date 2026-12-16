@@ -9,6 +9,7 @@ import httpx
 import pytest
 from allauth.account.models import EmailAddress
 from django.db import connection as database
+from django.db.models import F
 from django.test import Client
 from django.utils import timezone
 from dramatiq import Message
@@ -19,7 +20,6 @@ from pyracast.accounts.models import OutboundMail
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
@@ -30,6 +30,8 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterPeriod,
+    MeterRequirement,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.scheduler import (
@@ -52,6 +54,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
 from tests.support.method_issues import enroll
@@ -300,7 +303,10 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
             if interleaving == "replacement":
                 committed_elsewhere(
                     lambda: EpiasConnection.objects.filter(pk=second.pk).update(
-                        eic="40X0000000000003", provider_plant_id=9, revision=second.revision + 1
+                        eic="40X0000000000003",
+                        provider_plant_id=9,
+                        revision=second.revision + 1,
+                        updated_at=night,
                     )
                 )
             return SETTLEMENT, second_match
@@ -313,6 +319,7 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     nightly_jobs = realtime_jobs.filter(retry_until__isnull=False)
     assert nightly_jobs.exists()
     nightly_jobs.update(status=EpiasJobStatus.SUCCEEDED)
+    MeterRequirement.objects.filter(background=False).update(status="completed")
     broker = StubBroker()
     actors = register_actors(broker)
     metering = dict(dispatcher.phases(actors, night))["metering"]
@@ -409,6 +416,9 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         enqueue_due_epias_jobs(now=now)
         jobs.filter(source_kind=REALTIME).update(status=EpiasJobStatus.SUCCEEDED)
+        MeterRequirement.objects.filter(period__collection__source_kind=REALTIME).update(
+            status="completed"
+        )
         check_directory()
         assert directory_requests == [night]
         assert linked.settlement_plant_id == (SETTLEMENT.id if initial_match else None)
@@ -432,9 +442,12 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         now = first_collection
         enqueue_due_epias_jobs(now=now)
         jobs.filter(source_kind=REALTIME).update(status=EpiasJobStatus.SUCCEEDED)
+        MeterRequirement.objects.filter(period__collection__source_kind=REALTIME).update(
+            status="completed"
+        )
         job = settlement.get()
         assert (job.target_date, job.period_end_day) == (start, date(2026, 12, 31))
-        assert reserve(now) == (METER, job.pk)
+        assert reserve(now) == (METER, job.requirement_id)
         assert run_epias_job(job.pk, now=now)
     assert directory_requests == ([night] if initial_match else [night, next_check])
     assert reading_pages == list(range(1, 9))
@@ -464,9 +477,9 @@ def test_the_nightly_missing_oldest_probe_recovers_the_declaration_boundary(
         start, date(2026, 12, 9)
     )
     assert set(
-        initial.filter(source_kind=SETTLEMENT_INJECTION).values_list(
-            "target_date", "period_end_day"
-        )
+        EpiasCollectionJob.objects.filter(
+            connection=connection, source_kind=SETTLEMENT_INJECTION
+        ).values_list("target_date", "period_end_day")
     ) == month_slots({NOVEMBER})
 
 
@@ -480,10 +493,11 @@ def test_repairs_respect_the_production_start_and_each_nights_retry_budget(
     enqueue_connection(connection, AFTERNOON, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=connection)
     jobs.update(status=EpiasJobStatus.FAILED, attempts=3)
+    MeterRequirement.objects.update(status="failed")
     previously_failed: dict[date, int] = {}
     for offset in range(31):
         night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE) + timedelta(days=offset)
-        first = max(start, night.date() - timedelta(days=90))
+        first = night.date() - timedelta(days=90)
         last = night.date() - timedelta(days=8)
         expected = [
             day
@@ -493,11 +507,26 @@ def test_repairs_respect_the_production_start_and_each_nights_retry_budget(
         ids = repair_connection(connection, configuration, night)
         assert repair_connection(connection, configuration, night) == ids
         repaired = jobs.filter(pk__in=ids)
+        assert list(repaired.order_by("-target_date").values_list("target_date", flat=True)) == [
+            target for target in expected if target >= start
+        ]
+        public = MeterRequirement.objects.filter(reason="repair", retry_until=night.replace(hour=9))
         assert (
-            list(repaired.order_by("-target_date").values_list("target_date", flat=True))
+            list(
+                public.order_by("-period__period_start").values_list(
+                    "period__period_start", flat=True
+                )
+            )
             == expected
         )
         assert all(job.retry_until == night.replace(hour=9) for job in repaired)
+        MeterPeriod.objects.filter(pk__in=public.values("period_id")).update(
+            repair_nights_used=F("repair_nights_used") + 1
+        )
+        MeterPeriod.objects.filter(repair_nights_used=3, repair_exhausted_at__isnull=True).update(
+            repair_exhausted_at=night
+        )
+        MeterRequirement.objects.filter(status="pending").update(status="failed")
         repaired.update(status=EpiasJobStatus.FAILED, attempts=3)
         for day in expected:
             previously_failed[day] = previously_failed.get(day, 0) + 1
@@ -508,9 +537,9 @@ def test_repairs_respect_the_production_start_and_each_nights_retry_budget(
     ("start", "month", "first_day"),
     [
         (date(2026, 6, 15), JUNE, date(2026, 6, 15)),
-        (date(2025, 1, 1), date(2025, 12, 1), date(2025, 12, 1)),
+        (date(2025, 1, 1), date(2025, 12, 1), AFTERNOON.date() - timedelta(days=366)),
     ],
-    ids=["june-start", "whole-oldest-month"],
+    ids=["june-start", "clipped-oldest-month"],
 )
 def test_settlement_publication_keeps_only_days_after_the_configuration_start(
     monkeypatch: pytest.MonkeyPatch, start: date, month: date, first_day: date
@@ -785,11 +814,16 @@ def test_moving_the_start_later_fences_a_running_month_and_clips_its_replacement
     running = EpiasCollectionJob.objects.get(
         connection=connection, source_kind=SETTLEMENT_INJECTION, target_date=JUNE
     )
+    from pyracast.metering.jobs import run_epias_job as project
+    from tests.support.meter_acquisition import install_store
+
+    store = install_store(monkeypatch)
     current_start = date(2026, 6, 20)
     data = month_data(SETTLEMENT, JUNE, JUNE_END)
 
     def fetch(_plant: EpiasPlant, _day: date) -> EpiasDay:
-        assert EpiasCollectionJob.objects.get(pk=running.pk).status == EpiasJobStatus.RUNNING
+        assert MeterRequirement.objects.get(epiascollectionjob=running).status == "running"
+        assert EpiasCollectionJob.objects.get(pk=running.pk).status == EpiasJobStatus.PENDING
         committed_elsewhere(lambda: save_start(system, connection, current_start))
         return data
 
@@ -804,7 +838,9 @@ def test_moving_the_start_later_fences_a_running_month_and_clips_its_replacement
         source_kind=SETTLEMENT_INJECTION,
         target_date=JUNE,
     )
-    assert run_admitted_epias_job(replacement.pk, fetch=lambda *_: data, now=AFTERNOON)
+    assert replacement.requirement_id == running.requirement_id
+    assert len(store.receipts) == 1
+    assert project(replacement.pk, now=AFTERNOON + timedelta(minutes=1))
     assert_complete_settlement(replacement, current_start, JUNE_END)
 
 

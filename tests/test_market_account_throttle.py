@@ -10,7 +10,6 @@ from pyracast.background.clock import Clock
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
 from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.jobs import claim_epias_job, run_epias_job
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import DISCOVERY, PLAN
@@ -33,6 +32,8 @@ from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import FixtureClient, connect
 from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant

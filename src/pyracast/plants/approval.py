@@ -31,7 +31,7 @@ from pyracast.plants.models import (
     PlantRegimeEvidence,
     PlantSubmission,
 )
-from pyracast.plants.operations import activate_submitted_plants
+from pyracast.plants.operations import activate_submitted_plants, set_region_metering
 from pyracast.plants.parameters import declaration, without_negative_zero
 from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
 from pyracast.regions.audit import record_audit
@@ -236,7 +236,7 @@ def approve_region(
             return Approval(job, False)
         if seen is not None:
             require_seen_status(region, seen.status)
-        list(Plant.objects.select_for_update().filter(region=region))
+        list(Plant.objects.select_for_update().filter(region=region).order_by("pk"))
         records = declarations(region.pk)
         if seen is not None and seen.declaration != fingerprint_of(records):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
@@ -305,6 +305,8 @@ def decide_review(
             return False
         _require_seen(region, seen)
         set_review_status(region, target)
+        if target == RegionStatus.SUSPENDED:
+            set_region_metering(region.pk, suspended=True)
         event = record_audit(
             actor=actor,
             region=region,

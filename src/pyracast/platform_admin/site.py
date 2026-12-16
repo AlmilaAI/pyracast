@@ -28,6 +28,7 @@ from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
     layout_views,
+    market_collection,
     pages,
     passkeys,
     plant_review,
@@ -142,6 +143,26 @@ class PlatformAdminSite(admin.AdminSite):
     def get_urls(self) -> list[URLPattern | URLResolver]:
         console = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
+            (
+                "market-collection/",
+                partial(market_collection.index, site=self),
+                "workspace_market_collection",
+            ),
+            (
+                "market-collection/<int:collection_id>/stop/",
+                partial(market_collection.change, site=self, active=False),
+                "workspace_market_collection_stop",
+            ),
+            (
+                "market-collection/<int:collection_id>/reopen/",
+                partial(market_collection.change, site=self, active=True),
+                "workspace_market_collection_reopen",
+            ),
+            (
+                "market-collection/incidents/<int:incident_id>/recheck/",
+                partial(market_collection.recheck, site=self),
+                "workspace_market_collection_incident_recheck",
+            ),
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             ("language/", access.language, "workspace_language"),

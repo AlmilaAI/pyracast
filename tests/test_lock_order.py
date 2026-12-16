@@ -1232,3 +1232,52 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+def test_public_settlement_releases_market_locks_before_writing_a_private_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import EpiasCollectionJob, MeterRequirement
+    from tests.support.metering import day_data
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).latest("target_date")
+    EpiasCollectionJob.objects.filter(pk=job.pk).delete()
+    assert job.requirement_id
+    req = MeterRequirement.objects.get(pk=job.requirement_id)
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasCall
+    from pyracast.metering import acquisition
+    from pyracast.metering.period_store import Receipt
+
+    clock = Clock(NOW)
+    claim = acquisition.claim_requirement(req.pk, clock, admit=lambda *_: True)
+    assert claim
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    receipt = Receipt(day_data(PROVIDER_PLANT, job.target_date), clock.now())
+    held = False
+    writes = []
+
+    def inspect(execute: Callable[..., object], sql: str, *args: object) -> object:
+        nonlocal held
+        if 'FROM "metering_metercollection"' in sql and "FOR UPDATE" in sql:
+            held = True
+        if sql.startswith(("INSERT", "UPDATE", "DELETE")):
+            writes.append(sql.split('"')[1])
+        return execute(sql, *args)
+
+    with transaction.atomic():
+        with connection.execute_wrapper(inspect):
+            acquisition._settle(claim, clock, receipt)
+        assert held
+        assert "metering_meterperiod" in writes
+        assert set(writes) <= {
+            "metering_marketaccount",
+            "metering_metercollection",
+            "metering_meterperiod",
+            "metering_meterrequirement",
+            "metering_metertransmission",
+            "metering_meterincident",
+        }
+        assert not EpiasCollectionJob.objects.filter(requirement=req).exists()
+    assert EpiasCollectionJob.objects.filter(requirement=req, connection=link).count() == 1

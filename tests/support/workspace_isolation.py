@@ -59,10 +59,11 @@ from pyracast.incidents.operations import create_incident
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    MeterCollection,
+    MeterRequirement,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
@@ -75,8 +76,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.kinds import METER_ACQUISITION, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -2162,6 +2163,10 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
 
 
 def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
+    from tests.support.meter_acquisition import install_store
+
+    install_store(patch)
+
     class RunTime(datetime):
         @classmethod
         def now(cls, tz: tzinfo | None = None) -> Self:
@@ -2234,7 +2239,8 @@ class Attempt:
 @dataclass
 class Market:
     clock: Clock
-    calls: list[tuple[int, Attempt]] = field(default_factory=list)
+    opening: datetime = CONNECTION_TIME
+    calls: list[tuple[int | None, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
@@ -2246,10 +2252,11 @@ class Market:
         body = json.loads(request.content) if request.content else {}
         identity = body.get("powerPlantId")
         period = (body["startDate"], body["endDate"]) if identity is not None else None
-        answer = _market_answer(endpoint, identity, body, now)
+        answer = _market_answer(endpoint, identity, body, now == self.opening)
         account = MarketAccount.objects.get(pk=1)
         assert account.work_id is not None
         assert account.lease_token is not None
+        plant_id: int | None
         retry = False
         if account.kind == "look_up_eic":
             proposal = PlantCodeProposal.objects.get(pk=account.work_id)
@@ -2262,9 +2269,12 @@ class Market:
             plant_id = discovery.connection_revision.connection.plant_id
             retry = discovery.attempts > 1
         else:
-            assert account.kind == "collect_epias"
-            job = EpiasCollectionJob.objects.get(pk=account.work_id)
-            plant_id = job.plant_id
+            assert account.kind == "acquire_meter_period"
+            job = MeterRequirement.objects.select_related("period__collection").get(
+                pk=account.work_id
+            )
+            assert job.period.collection.provider_plant_id == identity
+            plant_id = None
             retry = job.attempts > 1
         self.calls.append(
             (plant_id, Attempt(endpoint, identity, period, retry, now, answer.status_code))
@@ -2273,7 +2283,7 @@ class Market:
 
 
 def _market_answer(
-    endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
+    endpoint: str, identity: int | None, body: dict[str, Any], opening: bool
 ) -> httpx.Response:
     if endpoint == "powerplant-list":
         return httpx.Response(
@@ -2291,11 +2301,7 @@ def _market_answer(
     assert identity in DIRECTORY
     first = datetime.fromisoformat(body["startDate"])
     assert datetime.fromisoformat(body["endDate"]) == first + timedelta(hours=23)
-    if (
-        identity == 71
-        and first.date() == MORNING.date() - timedelta(days=1)
-        and now == CONNECTION_TIME
-    ):
+    if identity == 71 and first.date() == MORNING.date() - timedelta(days=1) and opening:
         return httpx.Response(503)
     items = []
     for hour in range(24):
@@ -2318,16 +2324,30 @@ def _market_answer(
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
+    # Two independent 90-day feeds can each require a full calendar at one clock tick.
+    seen: set[int] = set()
+    background = dict(phases(actors, clock.now))["background"]
     for _ in range(150):
         assert not dispatch_cycle(actors, clock.now)
         work = 0
         for queue in broker.queues.values():
             while not queue.empty():
                 message = Message.decode(queue.get_nowait())
+                if message.actor_name == METER_ACQUISITION.actor:
+                    assert message.args[0] not in seen
+                    seen.add(message.args[0])
+                    assert len(seen) <= 2 * 90
                 if message.actor_name == METHOD_ISSUE.actor:
                     deliver_method_issue(message.args[0], monotonic=clock.monotonic)
                 else:
                     actors[message.actor_name](*message.args)
+                if message.actor_name == METER_ACQUISITION.actor:
+                    # Drain the singleton through both admission paths at this fixed instant.
+                    if chosen := reserve(clock.now):
+                        kind, work_id = chosen
+                        actors[kind].send(work_id)
+                    else:
+                        assert not background().error
                 queue.task_done()
                 work += 1
         if not work:
@@ -2681,6 +2701,26 @@ class Comparison:
 
     def snapshot(self) -> dict[str, list[Record]]:
         result = {}
+        identities = (
+            "provider",
+            "source_kind",
+            "eic",
+            "provider_plant_id",
+            "timezone_name",
+            "public_scope_key",
+            "contract_version",
+        )
+        feeds = {row[0]: row[1:] for row in MeterCollection.objects.values_list("pk", *identities)}
+        checks = {
+            pk: (feeds[feed], start.isoformat(), end.isoformat(), key)
+            for pk, feed, start, end, key in MeterRequirement.objects.values_list(
+                "pk",
+                "period__collection_id",
+                "period__period_start",
+                "period__period_end",
+                "check_key",
+            )
+        }
         for model, records in sorted(self.rows.items(), key=lambda pair: pair[0]._meta.label):
             pk = _primary_key(model)
             for row in records:
@@ -2690,7 +2730,11 @@ class Comparison:
                     value = row[column]
                     if value is None or target in (HostedRun, HostedRunRecheck):
                         continue
-                    if target is User and value == self.operator.pk:
+                    if target is MeterCollection:
+                        row[column] = feeds[value]
+                    elif target is MeterRequirement:
+                        row[column] = checks[value]
+                    elif target is User and value == self.operator.pk:
                         row[column] = "operator"
                     else:
                         row[column] = self.rank(target, value)
@@ -2700,3 +2744,30 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+def retained_market_rows() -> str:
+    from django.contrib.admin.models import LogEntry
+    from django.core.serializers.json import DjangoJSONEncoder
+
+    from pyracast.metering.models import (
+        MeterIncident,
+        MeterPeriod,
+        MeterTransmission,
+    )
+
+    return json.dumps(
+        {
+            model._meta.label: list(model.objects.order_by("pk").values())
+            for model in (
+                MeterCollection,
+                MeterPeriod,
+                MeterRequirement,
+                MeterTransmission,
+                MeterIncident,
+                LogEntry,
+            )
+        },
+        cls=DjangoJSONEncoder,
+        sort_keys=True,
+    )

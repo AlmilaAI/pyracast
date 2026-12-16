@@ -7,7 +7,7 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import holding
 from pyracast.hosted_weather.models import WeatherHistoryLoad, WeatherHistoryStatus
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.metering.collection_models import MeterRequirement, RequirementState
 from pyracast.plants.models import (
     Plant,
     ProductionImportJob,
@@ -31,9 +31,9 @@ class BackgroundKind(StrEnum):
 def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None = None) -> bool:
     recently_dispatched = Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
     units = RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
-    production = EpiasCollectionJob.objects.filter(
-        holding(EpiasJobStatus.RUNNING, now)
-        | (recently_dispatched & Q(status=EpiasJobStatus.PENDING)),
+    production = MeterRequirement.objects.filter(
+        holding(RequirementState.RUNNING, now)
+        | (recently_dispatched & Q(status=RequirementState.PENDING)),
         background=True,
     )
     weather = WeatherHistoryLoad.objects.filter(

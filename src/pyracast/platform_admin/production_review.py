@@ -202,7 +202,9 @@ def _connect_proposal_option(
         "epias_connect_proposal",
         proposal_id=proposal.id,
         realtime_id=proposal.realtime_id,
-        settlement_id=proposed_settlement_id(connection, proposal.code, proposal.settlement_id),
+        settlement_id=proposed_settlement_id(
+            connection, proposal.code, proposal.settlement_id, proposal.realtime_id
+        ),
         candidate_name=proposal.registered_name,
         directory="realtime",
         code=proposal.code,

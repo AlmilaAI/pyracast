@@ -8,6 +8,27 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
 from pyracast.eic import EIC_PATTERN
+from pyracast.metering.collection_models import (
+    EpiasSourceKind as EpiasSourceKind,
+)
+from pyracast.metering.collection_models import (
+    MeterCollection as MeterCollection,
+)
+from pyracast.metering.collection_models import (
+    MeterIncident as MeterIncident,
+)
+from pyracast.metering.collection_models import (
+    MeterPeriod as MeterPeriod,
+)
+from pyracast.metering.collection_models import (
+    MeterRequirement as MeterRequirement,
+)
+from pyracast.metering.collection_models import (
+    MeterSubscription as MeterSubscription,
+)
+from pyracast.metering.collection_models import (
+    MeterTransmission as MeterTransmission,
+)
 from pyracast.metering.market_calls import MarketCall
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis as OfficialScheduleBasis,
@@ -47,11 +68,6 @@ from pyracast.plants.models import PlantEventAction
 
 if TYPE_CHECKING:
     from pyracast.accounts.authorization import ActedBy
-
-
-class EpiasSourceKind(models.TextChoices):
-    REALTIME_GENERATION = "realtime_generation", "Real-time generation"
-    SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
 
 
 class EpiasJobStatus(models.TextChoices):
@@ -111,6 +127,7 @@ class EpiasConnection(models.Model):
         ).created_at
 
     def supersede_open_jobs(self) -> None:
+        MeterSubscription.objects.filter(connection=self, active=True).update(active=False)
         EpiasCollectionJob.objects.filter(
             connection=self,
             status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
@@ -263,6 +280,8 @@ class MarketAccount(models.Model):
 
 
 class EpiasCollectionJob(models.Model):
+    subscription = models.ForeignKey(MeterSubscription, null=True, on_delete=models.PROTECT)
+    requirement = models.ForeignKey(MeterRequirement, null=True, on_delete=models.PROTECT)
     background = models.BooleanField(default=False)
     dispatched_at = models.DateTimeField(null=True)
     connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
@@ -298,6 +317,11 @@ class EpiasCollectionJob(models.Model):
         constraints = (
             *refusal_constraints(),
             models.UniqueConstraint(
+                fields=("subscription", "connection_revision", "configuration", "requirement"),
+                condition=Q(subscription__isnull=False),
+                name="%(class)s_projection_uniq",
+            ),
+            models.UniqueConstraint(
                 fields=(
                     "connection",
                     "connection_revision",
@@ -306,6 +330,7 @@ class EpiasCollectionJob(models.Model):
                     "target_date",
                     "scheduled_for",
                 ),
+                condition=Q(subscription__isnull=True),
                 name="%(class)s_slot_uniq",
             ),
             models.UniqueConstraint(

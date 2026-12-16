@@ -5,6 +5,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -442,6 +443,51 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     assert "EPIAS meter periods: 1 joined, 5 kept apart." in printed
 
 
+def restore_test_calendars(now: datetime) -> list[int]:
+    from pyracast.metering.market_calendar import entry_floor
+    from pyracast.metering.meter_periods import meter_period_jobs, meter_period_start
+    from pyracast.metering.models import MeterCollection, MeterRequirement, MeterSubscription
+    from pyracast.metering.requirements import seed_collection
+    from pyracast.metering.subscriptions import project_held
+
+    # Rolling back to the continuity migration drops the public calendars. Recreate the
+    # fixture's outstanding periods from the revisions proven by that migration.
+    queued: list[int] = []
+    for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
+        day = link.updated_at.astimezone(TIMEZONE).date()
+        jobs = EpiasCollectionJob.objects.filter(
+            meter_period_jobs(link),
+            Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED),
+            configuration_id=link.plant.current_configuration_id,
+        )
+        for kind, number in (
+            (REALTIME, link.provider_plant_id),
+            (SETTLEMENT, link.settlement_plant_id),
+        ):
+            if number is None:
+                continue
+            feed = MeterCollection.objects.create(
+                eic=link.eic, source_kind=kind, provider_plant_id=number, opened_at=link.updated_at
+            )
+            seed_collection(feed, link.updated_at)
+            MeterRequirement.objects.filter(
+                period__collection=feed,
+                period__period_start__in=jobs.filter(source_kind=kind).values("target_date"),
+            ).update(status="superseded")
+            sub = MeterSubscription.objects.create(
+                connection=link,
+                plant_id=link.plant_id,
+                collection=feed,
+                source_kind=kind,
+                meter_period_start=meter_period_start(link),
+                entered_at=link.updated_at,
+                entry_market_day=day,
+                entry_floor_day=entry_floor(day, settlement=kind == SETTLEMENT),
+            )
+            queued.extend(project_held(sub.pk, now))
+    return queued
+
+
 def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuous(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -565,10 +611,10 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     after_release = NOW + HOUR
     monkeypatch.setattr(timezone, "now", lambda: after_release)
     market = Market()
-    for module in ("jobs", "settlement_directory", "lookup", "official_schedules"):
+    for module in ("acquisition", "settlement_directory", "lookup", "official_schedules"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", lambda: market)
     identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
-    queued = enqueue_due_epias_jobs(now=after_release)
+    queued = restore_test_calendars(after_release)
     added = EpiasCollectionJob.objects.exclude(pk__in=identifiers)
     assert set(added.values_list("pk", flat=True)) <= set(queued)
     assert sorted(

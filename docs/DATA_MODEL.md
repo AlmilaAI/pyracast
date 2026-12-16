@@ -1687,6 +1687,8 @@ erDiagram
         timestamp_with_time_zone dispatched_at "nullable"
         boolean background
         timestamp_with_time_zone attempt_ended_at "nullable"
+        bigint requirement_id FK "nullable; references metering_meterrequirement.id"
+        bigint subscription_id FK "nullable; references metering_metersubscription.id"
     }
     metering_epiasconnection {
         bigint id PK
@@ -1744,6 +1746,100 @@ erDiagram
         timestamp_with_time_zone provider_pause_until "nullable"
         varchar_20 last_call
         varchar_12 last_call_status
+    }
+    metering_metercollection {
+        bigint id PK
+        varchar_32 provider
+        varchar_30 source_kind
+        varchar_64 timezone_name
+        varchar_100 eic
+        bigint provider_plant_id
+        varchar_64 public_scope_key
+        varchar_40 contract_version
+        varchar_24 status
+        varchar_32 block_reason
+        integer state_version
+        timestamp_with_time_zone opened_at
+        timestamp_with_time_zone stopped_at "nullable"
+        varchar_500 stopped_reason
+        timestamp_with_time_zone last_served_at "nullable"
+    }
+    metering_meterincident {
+        bigint id PK
+        varchar_64 required_edition
+        varchar_32 fault_kind
+        timestamp_with_time_zone opened_at
+        timestamp_with_time_zone resolved_at "nullable"
+        bigint collection_id FK "references metering_metercollection.id"
+        bigint period_id FK "nullable; references metering_meterperiod.id"
+        bigint causal_transmission_id FK "nullable; references metering_metertransmission.id"
+        bigint resolved_by_transmission_id FK "nullable; references metering_metertransmission.id"
+    }
+    metering_meterperiod {
+        bigint id PK
+        date period_start
+        date period_end
+        varchar_24 coverage_state
+        smallint missing_hours
+        timestamp_with_time_zone latest_complete_at "nullable"
+        timestamp_with_time_zone latest_checked_at "nullable"
+        smallint repair_nights_used
+        date last_repair_night "nullable"
+        timestamp_with_time_zone repair_exhausted_at "nullable"
+        integer next_generation
+        bigint collection_id FK "references metering_metercollection.id"
+    }
+    metering_meterrequirement {
+        bigint id PK
+        varchar_64 check_key
+        varchar_24 reason
+        boolean background
+        varchar_24 status
+        timestamp_with_time_zone scheduled_for
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone retry_until "nullable"
+        timestamp_with_time_zone dispatched_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        smallint attempts
+        smallint publication_checks
+        integer generation
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_40 last_error
+        varchar_20 last_call
+        varchar_12 last_call_status
+        timestamp_with_time_zone attempt_ended_at "nullable"
+        timestamp_with_time_zone created_at
+        bigint period_id FK "references metering_meterperiod.id"
+    }
+    metering_metersubscription {
+        bigint id PK
+        integer meter_period_start
+        varchar_30 source_kind
+        date entry_market_day
+        date entry_floor_day
+        timestamp_with_time_zone entered_at
+        timestamp_with_time_zone settlement_enriched_at "nullable"
+        boolean active
+        bigint collection_id FK "references metering_metercollection.id"
+        bigint connection_id FK "references metering_epiasconnection.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    metering_metertransmission {
+        bigint id PK
+        uuid token
+        integer generation
+        smallint page_number
+        varchar_12 call_kind
+        varchar_24 status
+        timestamp_with_time_zone reserved_at
+        timestamp_with_time_zone armed_at "nullable"
+        timestamp_with_time_zone claim_expires_at "nullable"
+        timestamp_with_time_zone settled_at "nullable"
+        timestamp_with_time_zone expired_at "nullable"
+        smallint http_status "nullable"
+        varchar_32 outcome_code
+        bigint requirement_id FK "references metering_meterrequirement.id"
     }
     metering_officialschedulebasis {
         bigint id PK
@@ -1865,6 +1961,8 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
     plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
+    metering_meterrequirement |o--o{ metering_epiascollectionjob : "requirement_id"
+    metering_metersubscription |o--o{ metering_epiascollectionjob : "subscription_id"
     auth_user |o--o{ metering_epiasconnection : "connected_by_id"
     plants_plant ||--o| metering_epiasconnection : "plant_id"
     auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
@@ -1872,6 +1970,16 @@ erDiagram
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
     metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
+    metering_metercollection ||--o{ metering_meterincident : "collection_id"
+    metering_meterperiod |o--o{ metering_meterincident : "period_id"
+    metering_metertransmission |o--o{ metering_meterincident : "causal_transmission_id"
+    metering_metertransmission |o--o{ metering_meterincident : "resolved_by_transmission_id"
+    metering_metercollection ||--o{ metering_meterperiod : "collection_id"
+    metering_meterperiod ||--o{ metering_meterrequirement : "period_id"
+    metering_metercollection ||--o{ metering_metersubscription : "collection_id"
+    metering_epiasconnection ||--o{ metering_metersubscription : "connection_id"
+    plants_plant ||--o{ metering_metersubscription : "plant_id"
+    metering_meterrequirement ||--o{ metering_metertransmission : "requirement_id"
     metering_officialschedulemapping ||--o{ metering_officialschedulebasis : "mapping_id"
     auth_user ||--o{ metering_officialschedulebasis : "confirmed_by_id"
     metering_officialschedulesnapshot ||--o{ metering_officialschedulehour : "snapshot_id"
@@ -1919,7 +2027,8 @@ erDiagram
 - `epiascollectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data', 'epias_response_changed'))`
 - `epiascollectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `epiascollectionjob_period_end_day_chk`: `CHECK (("period_end_day" IS NULL OR "period_end_day" >= ("target_date")))`
-- `epiascollectionjob_slot_uniq`: `UNIQUE ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for")`
+- `epiascollectionjob_projection_uniq`: `UNIQUE INDEX ("subscription_id", "connection_revision", "configuration_id", "requirement_id") WHERE "subscription_id" IS NOT NULL`
+- `epiascollectionjob_slot_uniq`: `UNIQUE INDEX ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for") WHERE "subscription_id" IS NULL`
 - `epiascollectionjob_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
 - `epiascollectionjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
@@ -1970,6 +2079,72 @@ erDiagram
 - `marketaccount_paired_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
 - `marketaccount_singleton_chk`: `CHECK ("id" = 1)`
 - column check (name generated by PostgreSQL): `CHECK ("work_id" >= 0)`
+
+#### `metering_metercollection`
+
+- `metercollection_active_idx`: `INDEX ("status", "last_served_at", "id")`
+- `metercollection_blocked_chk`: `CHECK ((("block_reason" IN ('directory_omitted', 'directory_ambiguous', 'directory_contradiction') AND "status" = 'blocked_directory') OR (NOT ("status" = 'blocked_directory') AND "block_reason" = '')))`
+- `metercollection_identity_chk`: `CHECK (("eic"::text ~ '^[A-Z0-9-]{16}$' AND "provider" = 'epias' AND "provider_plant_id" >= 1 AND "timezone_name" = 'Europe/Istanbul' AND NOT ("contract_version" = '')))`
+- `metercollection_identity_uniq`: `UNIQUE ("provider", "source_kind", "timezone_name", "eic", "provider_plant_id", "public_scope_key", "contract_version")`
+- `metercollection_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
+- `metercollection_status_chk`: `CHECK ("status" IN ('active', 'stopped', 'blocked_directory'))`
+- `metercollection_stopped_chk`: `CHECK ((("status" = 'stopped' AND "stopped_at" IS NOT NULL AND "stopped_reason"::text ~  E'\\S') OR (NOT ("status" = 'stopped') AND "stopped_at" IS NULL AND "stopped_reason" = '')))`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("state_version" >= 0)`
+
+#### `metering_meterincident`
+
+- `meterincident_fault_kind_chk`: `CHECK ("fault_kind" IN ('response_changed', 'invalid_pagination', 'identity_mismatch', 'response_too_large', 'unsafe_response', 'repair_exhausted', 'directory_omitted', 'directory_ambiguous', 'directory_contradiction', 'withdrawal_conflict'))`
+- `meterincident_open_idx`: `INDEX ("resolved_at", "opened_at")`
+- `meterincident_open_scope_uniq`: `UNIQUE INDEX ("collection_id", "period_id", "required_edition", "fault_kind") NULLS NOT DISTINCT WHERE "resolved_at" IS NULL`
+
+#### `metering_meterperiod`
+
+- `meterperiod_bounds_chk`: `CHECK ("period_end" >= ("period_start"))`
+- `meterperiod_budget_chk`: `CHECK ("repair_nights_used" <= 3)`
+- `meterperiod_collection_period_uniq`: `UNIQUE ("collection_id", "period_start", "period_end")`
+- `meterperiod_coverage_state_chk`: `CHECK ("coverage_state" IN ('unknown', 'complete', 'partial', 'empty', 'withdrawn', 'unresolved_conflict'))`
+- `meterperiod_repair_idx`: `INDEX ("collection_id", "coverage_state", "period_start")`
+- column check (name generated by PostgreSQL): `CHECK ("missing_hours" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("next_generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("repair_nights_used" >= 0)`
+
+#### `metering_meterrequirement`
+
+- `meterrequirement_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `meterrequirement_key_chk`: `CHECK (NOT ("check_key" = ''))`
+- `meterrequirement_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `meterrequirement_last_error_chk`: `CHECK ("last_error" IN ('', 'ok_complete', 'ok_partial', 'ok_empty', 'page_received', 'signed_in', 'rate_limited', 'credentials_missing', 'credentials_rejected', 'retry_window_expired', 'timeout', 'network', 'slow_body', 'http_5xx', 'http_4xx', 'invalid_pagination', 'response_changed', 'identity_mismatch', 'response_too_large', 'unsafe_response'))`
+- `meterrequirement_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `meterrequirement_one_open_uniq`: `UNIQUE INDEX ("period_id") WHERE "status" IN ('pending', 'running')`
+- `meterrequirement_period_key_uniq`: `UNIQUE ("period_id", "check_key")`
+- `meterrequirement_reason_chk`: `CHECK ("reason" IN ('initial', 'reopen', 'nightly', 'repair', 'publication_recheck', 'withdrawal_recheck', 'incident_recheck'))`
+- `meterrequirement_status_chk`: `CHECK ("status" IN ('pending', 'running', 'completed', 'completed_partial', 'completed_empty', 'failed', 'superseded'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("publication_checks" >= 0)`
+
+#### `metering_metersubscription`
+
+- `metersubscription_col_idx`: `INDEX ("collection_id", "active")`
+- `metersubscription_conn_run_kind_uniq`: `UNIQUE ("connection_id", "meter_period_start", "source_kind")`
+- `metersubscription_entry_chk`: `CHECK (("entry_floor_day" <= ("entry_market_day") AND "meter_period_start" >= 1))`
+- `metersubscription_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
+- column check (name generated by PostgreSQL): `CHECK ("meter_period_start" >= 0)`
+
+#### `metering_metertransmission`
+
+- `metertransmission_arming_chk`: `CHECK ((("armed_at" IS NULL AND "claim_expires_at" IS NULL AND "status" IN ('reserved', 'abandoned_unsent', 'cancelled_unsent')) OR ("armed_at" IS NOT NULL AND "claim_expires_at" > ("armed_at") AND "claim_expires_at" IS NOT NULL AND "status" IN ('armed', 'expired_in_flight', 'settled'))))`
+- `metertransmission_call_kind_chk`: `CHECK ("call_kind" IN ('data_page', 'sign_in'))`
+- `metertransmission_expiry_chk`: `CHECK ((("expired_at" IS NOT NULL AND "status" = 'expired_in_flight') OR "status" = 'settled' OR (NOT ("status" = 'expired_in_flight') AND "expired_at" IS NULL)))`
+- `metertransmission_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_meter_transmission()`
+- `metertransmission_outcome_code_chk`: `CHECK ("outcome_code" IN ('', 'ok_complete', 'ok_partial', 'ok_empty', 'page_received', 'signed_in', 'rate_limited', 'credentials_missing', 'credentials_rejected', 'retry_window_expired', 'timeout', 'network', 'slow_body', 'http_5xx', 'http_4xx', 'invalid_pagination', 'response_changed', 'identity_mismatch', 'response_too_large', 'unsafe_response'))`
+- `metertransmission_page_uniq`: `UNIQUE ("requirement_id", "generation", "call_kind", "page_number")`
+- `metertransmission_result_chk`: `CHECK ((("settled_at" IS NOT NULL AND "status" = 'settled' AND NOT ("outcome_code" = '')) OR (NOT ("status" = 'settled') AND "http_status" IS NULL AND "outcome_code" = '' AND "settled_at" IS NULL)))`
+- `metertransmission_status_chk`: `CHECK ("status" IN ('reserved', 'armed', 'settled', 'expired_in_flight', 'cancelled_unsent', 'abandoned_unsent'))`
+- column check (name generated by PostgreSQL): `CHECK ("generation" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("http_status" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("page_number" >= 0)`
 
 #### `metering_officialschedulebasis`
 
