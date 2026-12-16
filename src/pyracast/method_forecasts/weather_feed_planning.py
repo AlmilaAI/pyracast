@@ -20,6 +20,7 @@ from pyracast.hosted_weather.plan import (
     FIXED_PURCHASE_KINDS,
     HistoryItem,
     Kind,
+    candidate_days,
     feed_entry_plan,
     forward_boundary,
     forward_published_items,
@@ -33,7 +34,7 @@ from pyracast.openmeteo.series import HourWindow, Model, Point
 
 from .weather_feeds import point_fields
 from .weather_history_spending import month_start, next_month_start
-from .weather_items import candidate_days, eligible
+from .weather_items import eligible
 
 RECENT_DAYS = 30 * DAY
 

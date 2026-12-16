@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from pyracast.forecast_method.availability import published_at
 from pyracast.forecast_method.contract import Member
-from pyracast.openmeteo.series import HourWindow, Model, validate_utc_hour
+from pyracast.openmeteo.series import HOUR, HourWindow, Model, validate_utc_hour
 from pyracast.update_clock import MORNING_UTC, catch_up_checks, check_deadline
 
 # The archive refused every earlier named run of these four models.
@@ -27,6 +27,22 @@ class HistoryItem:
     kind: Kind
     run_time: datetime | None
     window: HourWindow
+
+
+def candidate_days(item: HistoryItem, zone: ZoneInfo) -> tuple[date, ...]:
+    start = item.window.start
+    candidates: tuple[date, ...]
+    if item.run_time is None:
+        candidates = tuple(
+            dict.fromkeys(at.astimezone(zone).date() for at in (start, item.window.end - HOUR))
+        )
+    else:
+        # The morning gate for evening models precedes their midnight run's publication.
+        first_offset = 1 if start.hour == 18 or item.model in EVENING_MODELS else 0
+        candidates = tuple(
+            start.date() + i * DAY for i in range(first_offset, NAMED_RUN_LOOKBACK.days + 1)
+        )
+    return candidates
 
 
 def _first_fixed_day(first_day: date, zone: ZoneInfo) -> date:

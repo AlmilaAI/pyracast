@@ -6,6 +6,7 @@ from pyracast.hosted_weather.models import RecheckCause
 from pyracast.hosted_weather.plan import (
     NAMED_RUN_LOOKBACK,
     HistoryItem,
+    candidate_days,
     history_horizon,
     history_plan,
     run_published_at,
@@ -23,7 +24,7 @@ from .weather_history_eligibility import (
     memoized_manual_days,
     meter_evidence,
 )
-from .weather_items import candidate_days, eligible
+from .weather_items import eligible
 
 
 @dataclass(frozen=True)
