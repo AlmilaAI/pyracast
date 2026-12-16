@@ -7,7 +7,7 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member, Platform
@@ -103,19 +103,24 @@ def _ready(plant: Plant, calls: int = 0) -> WeatherFeed:
     )
 
 
-def _verified() -> None:
+def _verified(weather: WeatherScenario) -> None:
+    from pyracast.hosted_weather.models import WeatherArchiveFloor
+    from pyracast.method_forecasts.weather_history_operations import record_weather_archive_floor
+
     for model in MIDNIGHT_MODELS:
-        history_rows("WeatherArchiveFloor").update_or_create(
-            mode="paid",
-            model=model,
-            kind="fixed_24h",
-            defaults={
-                "status": "verified",
-                "floor_utc": date(2025, 1, 1),
-                "evidence_kind": "archive_audit",
-                "evidence_reference": "verified-archive",
-                "verified_at": AS_OF,
-            },
+        floor, _ = WeatherArchiveFloor.objects.get_or_create(
+            mode="paid", model=model, kind="fixed_24h"
+        )
+        record_weather_archive_floor(
+            Platform(weather.admin),
+            "paid",
+            model,
+            "fixed_24h",
+            date(2025, 1, 1),
+            "archive_audit",
+            "verified-archive",
+            expected_revision=floor.revision,
+            now=AS_OF,
         )
 
 
@@ -169,7 +174,7 @@ def test_extension_discovery_and_dispatch_acquire_earlier_verified_runs_at_exist
     weather.reconcile()
     assert history_rows("WeatherExtensionSpan").get().first_day == FIRST
     assert weather.publish() == []
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.slice(feed.pk)
     assert {request_key(req) for _, req in weather.requests} == complete_horizon(
@@ -200,7 +205,7 @@ def test_extension_refusal_and_twenty_absences_isolate_ordinary_feed_and_persist
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant, FIRST - 5 * DAY)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.answer = lambda _: httpx.Response(200, json={})
     weather.slice(feed.pk)
@@ -242,7 +247,7 @@ def test_extension_origin_recheck_stays_out_of_ordinary_tier1_repairs_and_obeys_
     _facts(weather, plant)
     weather.reconcile()
     assert weather.publish() == []
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.slice(feed.pk)
     assert charged(feed) == 7
@@ -255,7 +260,7 @@ def test_extension_protects_local_entry_unrefreshed_feeds_remaining_month_forwar
     plant = weather.plant()
     feed = _ready(plant, 1992)
     _facts(weather, plant, ANNUAL_FLOOR - 128 * DAY)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     from pyracast.method_forecasts.weather_extension_estimate import estimate_point_weather
 
@@ -281,7 +286,7 @@ def test_extension_yields_globally_through_dispatch_claim_reserve_and_arming_and
     a, b = _ready(first), _ready(other)
     for plant in first, other:
         _facts(weather, plant, FIRST - 5 * DAY)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     candidate = next(ranked_background_candidates(AS_OF))
     assert candidate.tier == 3
@@ -325,7 +330,7 @@ def test_extension_preserves_issued_editions_serves_new_issues_and_accounts_pros
     _reading(plant, FIRST)
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     before = (RetrospectiveRequest.objects.count(), RetrospectiveUnit.objects.count())
     weather.slice(feed.pk)
@@ -374,7 +379,7 @@ def test_earlier_extension_preserves_neighbor_isolation_and_leaves_shared_record
     assert list(rows.values_list("first_day", "until_day")) == [(FIRST, ANNUAL_FLOOR)]
     assert "Southern" not in weather.page(a)
     assert not PlantMethodFacts.objects.filter(plant=a).exists()
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.slice(feed.pk)
     assert len(weather.requests) == 8
@@ -483,7 +488,7 @@ def test_extension_reconciles_fulfilled_work_while_blocked_handles_armed_crash_a
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     lease, item, reservation = _reservation(weather, feed)
     arm_history(feed.pk, lease.token, item, reservation, lambda: AS_OF, lambda: True)
@@ -551,7 +556,7 @@ def test_concurrent_postgres_sessions_race_last_monthly_unit_against_entry_repai
     feed = _ready(plant, 1)
     other = _ready(weather.plant("Other", longitude=36))
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     if block == "repair":
         _repair(other, WeatherKey(EARLY.model, midnight(TODAY - 10 * DAY)))
         HostedRunRecheck.objects.update(due_at=AS_OF + SECOND)
@@ -664,7 +669,7 @@ def test_approval_signs_spans_and_rejects_concealed_growth_while_permitting_redu
     assert waiting.active
     token = sign_extension_preview(waiting)
     assert "Earlier history is waiting for archive verification." in weather.page(plant)
-    _verified()
+    _verified(weather)
     quote = initial_requests(shown, AS_OF)
     assert quote
     assert quote.additional == 8
@@ -706,7 +711,7 @@ def test_retry_and_progress_are_only_available_to_verified_platform_administrato
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.answer = lambda _: httpx.Response(200, json={})
     weather.slice(feed.pk)
@@ -776,9 +781,12 @@ def test_unpaired_and_unchanged_history_leave_figures_refusals_and_rendered_mail
 
 
 def test_archived_comparison_preserves_issued_inputs_and_complete_exports(morning: Morning) -> None:
+    from django.db import transaction
+
     from pyracast.hosted_weather.models import WeatherHistorySettings
     from pyracast.method_forecasts.status import export_inputs
     from pyracast.method_forecasts.weather_extension_evaluation import historical
+    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
     from pyracast.notifications.models import NotificationDelivery
     from pyracast.plants.models import MethodIssue
     from tests.support.method_issues import fake_version
@@ -811,6 +819,9 @@ def test_archived_comparison_preserves_issued_inputs_and_complete_exports(mornin
     paired = historical(morning.plant, feed, REFERENCE + 2 * DAY, None)
     assert paired["paired_days"] == 1
     assert paired["metrics"]["full"][0]["coverage"] > 0
+    with transaction.atomic():
+        other = ensure_weather_feed(39, 37, feed.timezone, REFERENCE)
+    assert historical(morning.plant, other, REFERENCE + 2 * DAY, None)["paired_days"] == 0
     morning.monkeypatch.setattr(
         weather_extension_evaluation, "recorded_inputs_match", lambda *_: False
     )
@@ -823,28 +834,41 @@ def test_archived_comparison_preserves_issued_inputs_and_complete_exports(mornin
 
 def test_unavailable_former_point_is_held_without_opening_a_feed(weather: WeatherScenario) -> None:
     from pyracast.method_forecasts.management.commands.inventory_earlier_weather import inventory
+    from pyracast.plants.models import PlantSubmission
 
     plant = weather.plant()
     feed = _ready(plant)
-    PlantMethodFacts.objects.create(
-        plant=plant,
-        revision=1,
-        altitude_m=900,
-        latitude=40,
-        longitude=36,
-        history_from=FIRST,
-        recorded_at=AS_OF - DAY,
-        actor=weather.admin,
-        reason="Earlier location",
-    )
+    for revision in (1, 2):
+        PlantMethodFacts.objects.create(
+            plant=plant,
+            revision=revision,
+            altitude_m=900,
+            latitude=40,
+            longitude=36,
+            history_from=FIRST,
+            recorded_at=AS_OF - (3 - revision) * DAY,
+            actor=weather.admin,
+            reason="Earlier location",
+        )
     _facts(weather, plant)
     weather.reconcile()
     report = inventory(AS_OF)
     record = report["records"][0]
+    assert len(record["former_sites"]) == 1
     assert record["former_sites"][0]["held_reason"] == "no_feed"
     assert record["former_sites"][0]["held_no_feed_days"] > 0
     assert record["former_sites"][0]["admissible_calls"] == 0
     assert record["sites"][0]["held_ambiguous_days"] > 0
+    PlantSubmission.objects.update_or_create(
+        plant=plant,
+        defaults={
+            "production_start": TODAY,
+            "base_configuration": plant.current_configuration,
+            "submitted_by": Membership.objects.get().user,
+        },
+    )
+    amended = inventory(AS_OF)["records"][0]
+    assert not any(site["admissible_calls"] for site in amended["former_sites"])
     assert WeatherFeed.objects.get() == feed
     assert not history_rows("WeatherExtensionSpan").exists()
     assert not weather.requests
@@ -868,7 +892,7 @@ def test_shared_coverage_survives_inverse_purge_and_repeated_discovery(
     }
     feed = _ready(plants["a"])
     point = point_fields(feed)
-    _verified()
+    _verified(weather)
     assert estimate_point_weather(point, AS_OF).eta_status == "zero"
     _facts(weather, plants["a"], ANNUAL_FLOOR)
     _facts(weather, plants["b"])
@@ -908,7 +932,7 @@ def test_armed_expiry_and_replacement_preserve_both_charges_and_one_result(
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     lease, item, original = _reservation(weather, feed)
     arm_history(feed.pk, lease.token, item, original, lambda: AS_OF, lambda: True)
@@ -960,6 +984,8 @@ def test_move_preview_rechecks_growth_and_keeps_earlier_coverage_at_original_poi
         longitude=36,
     )
     change = RegionLocationChangeRequest.objects.get()
+    assert not move_estimate([], change, AS_OF).notice
+    assert "0 additional calls" in move_estimate(declarations(b.region_id), change, AS_OF).notice
 
     def preview() -> str:
         return move_estimate(declarations(a.region_id), change, AS_OF).token
@@ -977,7 +1003,9 @@ def test_move_preview_rechecks_growth_and_keeps_earlier_coverage_at_original_poi
     change.refresh_from_db()
     assert change.status == "pending"
     data["weather_preview_token"] = preview()
-    assert weather.client.post(url, data).status_code == 302
+    with CaptureQueriesContext(connection) as queries:
+        assert weather.client.post(url, data).status_code == 302
+    assert _weather_locks(queries) == [["weatherfeed", "weatherpointspend"]]
     change.refresh_from_db()
     assert change.status == "approved"
     from pyracast.method_forecasts.weather_extension_discovery import site_intervals
@@ -1006,7 +1034,7 @@ def test_estimates_keep_repairs_and_entry_separate_and_measure_the_monthly_wait(
     feed = _ready(plant, 1992)
     point = point_fields(feed)
     _facts(weather, plant, ANNUAL_FLOOR - 30 * DAY)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     assert estimate_point_weather(point, AS_OF).marginal_calls == 120
     _repair(feed, EARLY)
@@ -1066,7 +1094,7 @@ def test_extension_transient_backoff_and_access_refusal_do_not_trip_the_ordinary
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.answer = lambda _: httpx.Response(503)
     for failures in range(1, 7):
@@ -1112,7 +1140,7 @@ def test_inventory_delta_uses_available_daylight_pairs_and_rejects_changed_evide
     _reading(plant, FIRST)
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     report = StringIO()
     call_command("inventory_earlier_weather", username=weather.admin.username, stdout=report)
@@ -1190,7 +1218,7 @@ def test_simulated_turns_wait_for_the_clock_and_do_not_offer_an_impossible_finis
         == "no_feed"
     )
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.limits(8, 8)
     estimate = estimate_point_weather(point, AS_OF)
@@ -1251,7 +1279,7 @@ def test_fixed_missing_daylight_is_a_terminal_gap_after_publication(
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     lease, item, call = _reservation(weather, feed)
     spend = WeatherPointSpend.objects.get()
@@ -1289,7 +1317,7 @@ def test_new_ordinary_repair_preempts_discovery_dispatch_and_reservation(
     feed = _ready(plant)
     second = _ready(weather.plant("Competing point", longitude=36))
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     _repair(second, WeatherKey(EARLY.model, midnight(TODAY - 10 * DAY)))
     discover_weather_extensions(AS_OF)
     assert not history_rows("WeatherExtensionSpan").exists()
@@ -1329,7 +1357,7 @@ def test_purchases_recheck_each_spending_guard_before_creating_an_attempt(
     plant = weather.plant()
     feed = _ready(plant, 1)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     _repair(feed, EARLY)
     weather.reconcile()
     lease = _claim(feed.pk, lambda: AS_OF)
@@ -1363,7 +1391,7 @@ def test_local_delivery_faults_release_the_extension_lease_and_preserve_ordinary
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
 
     def fail() -> None:
@@ -1448,7 +1476,7 @@ def test_unsent_earlier_trial_restores_the_due_time_and_its_own_budget(
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     if repair:
         seed_held(plant, complete_horizon(FIRST) - complete_horizon(ANNUAL_FLOOR) - {EARLY})
         _repair(feed, EARLY)
@@ -1470,22 +1498,28 @@ def test_unsent_earlier_trial_restores_the_due_time_and_its_own_budget(
     assert not weather.requests
 
 
+@pytest.mark.parametrize("retry_after", [False, True])
 def test_rate_limited_earlier_trial_preserves_failed_days_and_ordinary_health(
-    weather: WeatherScenario,
+    weather: WeatherScenario, retry_after: bool
 ) -> None:
+    from datetime import timedelta
+
     from pyracast.hosted_weather.models import WeatherHistoryHold
 
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     WeatherPointSpend.objects.update(extension_no_data_count=20, extension_next_trial_at=AS_OF)
-    weather.answer = lambda _: httpx.Response(429)
+    headers = {"Retry-After": "120"} if retry_after else {}
+    weather.answer = lambda _: httpx.Response(429, headers=headers)
     weather.slice(feed.pk)
     spend = WeatherPointSpend.objects.get()
     assert spend.extension_failures == 1
     assert spend.extension_next_attempt_at == WeatherHistoryHold.objects.get().until
+    if retry_after:
+        assert spend.extension_next_attempt_at == AS_OF + timedelta(seconds=120)
     assert spend.extension_next_trial_at
     assert spend.extension_next_trial_at > AS_OF
     assert len(weather.requests) == 1
@@ -1519,6 +1553,10 @@ def test_unserved_declarations_and_unavailable_cutoffs_cannot_authorise_weather(
     assert not initial_requests([(plant, config)], AS_OF)
     config.region_revision += 1
     assert initial_requests([(plant, config)], AS_OF)
+    plant.region.deleted_at = AS_OF
+    estimate = initial_requests([(plant, config)], AS_OF)
+    assert estimate
+    assert not estimate.additional
     assert not weather.requests
 
 
@@ -1534,7 +1572,7 @@ def test_fixed_slot_filled_during_an_earlier_request_retains_the_original_answer
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     lease, item, call = _reservation(weather, feed)
     arm_history(feed.pk, lease.token, item, call, lambda: AS_OF, lambda: True)
@@ -1560,7 +1598,7 @@ def test_earlier_answer_waits_for_its_publication_and_is_not_bought_twice(
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     seed_held(plant, [EARLY], fetched_at=AS_OF + HOUR)
     weather.reconcile()
     point = point_fields(feed)
@@ -1580,7 +1618,7 @@ def test_additional_intervals_and_verified_floors_do_not_reopen_a_stopped_point(
     plant = weather.plant()
     feed = _ready(plant)
     _facts(weather, plant)
-    _verified()
+    _verified(weather)
     weather.reconcile()
     weather.answer = lambda _: httpx.Response(200, json={})
     weather.slice(feed.pk)
@@ -1636,8 +1674,9 @@ def test_an_unexplained_prospective_mail_difference_holds_release_without_sendin
     assert not weather.requests
 
 
+@pytest.mark.parametrize("failure", [ValueError, OperationalError])
 def test_discovery_failure_is_deferred_without_stalling_other_plants_or_feeds(
-    weather: WeatherScenario, caplog: pytest.LogCaptureFixture
+    weather: WeatherScenario, caplog: pytest.LogCaptureFixture, failure: type[Exception]
 ) -> None:
     from pyracast.background.failures import ItemsFailedError
     from pyracast.hosted_weather.models import WeatherDiscoveryCursor
@@ -1668,7 +1707,7 @@ def test_discovery_failure_is_deferred_without_stalling_other_plants_or_feeds(
         original(plant, now, nowait=nowait)
         if plant.pk == broken.pk:
             failures.append(plant.pk)
-            raise ValueError("private diagnostic")
+            raise failure("private diagnostic")
 
     weather.monkeypatch.setattr(discovery, "admit_plant", admit)
     with pytest.raises(ItemsFailedError) as raised:
@@ -1687,16 +1726,20 @@ def test_discovery_failure_is_deferred_without_stalling_other_plants_or_feeds(
     assert not weather.requests
 
 
+@pytest.mark.parametrize("due_recheck", [False, True])
 def test_unverified_only_point_waits_without_feed_writes_or_attention(
     weather: WeatherScenario,
+    due_recheck: bool,
 ) -> None:
     from django.urls import reverse
 
     from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_feeds
 
     plant = weather.plant()
-    _ready(plant)
+    feed = _ready(plant)
     _facts(weather, plant)
+    if due_recheck:
+        _repair(feed, EARLY)
     reconcile_weather_feeds(AS_OF)
     spend = WeatherPointSpend.objects.get()
     assert spend.extension_complete_at is None
@@ -1714,6 +1757,23 @@ def test_unverified_only_point_waits_without_feed_writes_or_attention(
     assert "2 days waiting for archive verification" in page
     assert "No weather collection point needs attention." in page
     assert not weather.publish()
+
+
+def test_last_pending_earlier_item_completes_when_published(weather: WeatherScenario) -> None:
+    from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_feeds
+
+    plant = weather.plant()
+    _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    items = complete_horizon(FIRST) - complete_horizon(ANNUAL_FLOOR)
+    seed_held(plant, items, fetched_at=AS_OF + HOUR)
+    reconcile_weather_feeds(AS_OF)
+    assert WeatherPointSpend.objects.get().extension_complete_at is None
+    assert not weather.publish()
+    reconcile_weather_feeds(AS_OF + HOUR)
+    assert WeatherPointSpend.objects.get().extension_complete_at == AS_OF + HOUR
+    assert not weather.requests
 
 
 def _weather_locks(queries: CaptureQueriesContext) -> list[list[str]]:
@@ -1757,3 +1817,346 @@ def test_signed_approval_takes_point_locks_before_shared_weather_locks(
         locks[: locks.index("weatherextensionspan")]
     )
     assert history_rows("WeatherExtensionSpan").get().first_day == FIRST
+
+
+def test_extension_locks_progress_from_point_to_policy_to_attempt_and_days(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+    from pyracast.method_forecasts.weather_extension_discovery import discover_weather_extensions
+    from tests.support.weather_acquisitions import series
+
+    plant = weather.plant()
+    feed = _ready(plant)
+    point = ["weatherfeed", "weatherpointspend"]
+    with CaptureQueriesContext(connection) as queries:
+        store_facts(
+            weather.admin,
+            plant,
+            1000,
+            FIRST,
+            "Verified start",
+            expected_revision=0,
+            region_revision=plant.region.revision,
+        )
+    assert _weather_locks(queries) == [[*point, "weatherextensionspan"]]
+    with CaptureQueriesContext(connection) as queries:
+        discover_weather_extensions(AS_OF)
+    assert _weather_locks(queries) == [[*point, "weatherextensionspan"], ["weatherdiscoverycursor"]]
+    with CaptureQueriesContext(connection) as queries:
+        _verified(weather)
+    assert _weather_locks(queries) == [
+        ["weatherpointspend", "weatherarchivefloor"] for _ in MIDNIGHT_MODELS
+    ]
+    weather.reconcile()
+    purchase = [
+        *point,
+        "weatherpointrepairallowance",
+        "weatherhistoryhold",
+        "weatherhistorysettings",
+        "weatherarchivefloor",
+        "weatherhistoryallowance",
+        "hostedrunrecheck",
+    ]
+    with CaptureQueriesContext(connection) as queries:
+        lease, item, reserved = _reservation(weather, feed)
+    assert _weather_locks(queries) == [point, purchase]
+    with CaptureQueriesContext(connection) as queries:
+        arm_history(feed.pk, lease.token, item, reserved, lambda: AS_OF, lambda: True)
+    assert _weather_locks(queries) == [[*purchase, "weatherpurchaseattempt"]]
+    with CaptureQueriesContext(connection) as queries:
+        settle_acquisition_attempt(reserved.token, series(item, AS_OF), clock=lambda: AS_OF)
+    [settlement] = _weather_locks(queries)
+    assert settlement[:2] == ["hostedrunrecheck", "weatherpurchaseattempt"]
+    assert set(settlement[2:]) == {"weatherextensionday"}
+
+
+@pytest.mark.parametrize("order", ["alone", "equal", "a_first", "b_first", "concurrent"])
+def test_shared_point_charges_only_the_union_across_workspaces(
+    weather: WeatherScenario, order: str
+) -> None:
+    from pyracast.method_forecasts.weather_extension_discovery import admitted_spans
+    from tests.support.api import verified_admin
+
+    a = weather.plant("North")
+    feed = _ready(a)
+    _verified(weather)
+    first = FIRST + DAY
+
+    def admit_a() -> None:
+        store_facts(
+            weather.admin,
+            a,
+            1000,
+            first,
+            "Verified start",
+            expected_revision=0,
+            region_revision=a.region.revision,
+        )
+
+    if order == "alone":
+        admit_a()
+    else:
+        b = weather.plant("South")
+        assert a.region.tenant_id != b.region.tenant_id
+        _, operator = verified_admin()
+
+        def admit_b() -> None:
+            store_facts(
+                operator,
+                b,
+                1000,
+                first if order == "equal" else FIRST,
+                "Earlier record",
+                expected_revision=0,
+                region_revision=b.region.revision,
+            )
+
+        if order == "concurrent":
+            behind_open_transaction(admit_a, admit_b, expect_waiter="blocks")
+        elif order == "b_first":
+            admit_b()
+            admit_a()
+        else:
+            admit_a()
+            admit_b()
+    expected = first if order in {"alone", "equal"} else FIRST
+    assert admitted_spans(point_fields(feed)) == ((expected, ANNUAL_FLOOR),)
+    weather.reconcile()
+    weather.slice(feed.pk)
+    expected_items = complete_horizon(expected) - complete_horizon(ANNUAL_FLOOR)
+    assert {request_key(request) for _, request in weather.requests} == expected_items
+    assert len(weather.requests) == charged(feed) == len(expected_items)
+    assert not weather.publish()
+
+
+def test_neighbor_admission_preserves_issued_and_future_results_at_identical_cutoffs(
+    morning: Morning,
+) -> None:
+    from pyracast.method_forecasts.status import export_inputs
+    from pyracast.method_forecasts.weather_extension_discovery import admit_plant, admitted_spans
+    from pyracast.method_forecasts.weather_extension_evaluation import prospective
+    from pyracast.notifications.jobs import process_notification
+    from pyracast.notifications.mail import message_payload, render_message
+    from pyracast.notifications.management.commands.evaluate_earlier_weather import _at_slot
+    from pyracast.notifications.models import NotificationDelivery
+    from pyracast.notifications.preparation import compose
+    from pyracast.plants.comparison_figure import comparison_figure
+    from tests.support.method_issues import HISTORY_FROM, fake_version, neutral_plant
+    from tests.support.morning import MINUTE, REFERENCE, TICK
+
+    a = morning.plant
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK)
+    when = REFERENCE + 20 * MINUTE
+    morning.cycle(when)
+    delivery = NotificationDelivery.objects.get(schedule__region=a.region, scheduled_for=when)
+    assert process_notification(delivery.pk, when)
+    feed = weather_feed(a)
+    admit_plant(a, when)
+    point = point_fields(feed)
+    assert admitted_spans(point) == ((HISTORY_FROM, feed.entry_first_day),)
+    earlier = HISTORY_FROM - 3 * DAY
+    seed_held(
+        a,
+        [WeatherKey(EARLY.model, midnight(day), "fixed_24h") for day in (earlier, HISTORY_FROM)],
+        fetched_at=when,
+    )
+    slot = REFERENCE + DAY
+
+    def results() -> tuple[object, ...]:
+        delivery.refresh_from_db()
+        assert delivery.prepared_message
+        context = compose(delivery, when).context
+        messages = []
+        for language in ("en", "tr"):
+            delivery.language = language
+            message = render_message(delivery, context, prepared_at=when, stale=False)
+            payload = message_payload(message)
+            assert payload["attachment_base64"]
+            messages.append(_at_slot(payload, when))
+        assert messages[0]["subject"] != messages[1]["subject"]
+        rows = list(morning.rows())
+        assert len(rows) == 3
+        figures = [comparison_figure(row, context="comparison") for row in rows]
+        _, _, future, _ = prospective(a, feed, slot, when)
+        return (
+            list(morning.rows().values()),
+            export_inputs(a, rows[0].slot_at),
+            figures,
+            delivery.prepared_message,
+            messages,
+            future.prepared,
+            future.days,
+        )
+
+    control = results()
+    with morning.monkeypatch.context() as patch:
+        system, b = neutral_plant(patch, label="neighbor")
+    assert a.region.tenant_id != b.region.tenant_id
+    store_facts(
+        system.admin,
+        b,
+        1000,
+        earlier,
+        "Earlier record",
+        expected_revision=0,
+        region_revision=b.region.revision,
+    )
+    assert admitted_spans(point) == ((earlier, feed.entry_first_day),)
+    assert results() == control
+
+
+def test_disappearing_plant_advances_discovery_without_admitting_demand(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherDiscoveryCursor
+    from pyracast.method_forecasts import weather_extension_discovery as discovery
+
+    plant = weather.plant()
+    _ready(plant)
+    _facts(weather, plant)
+    with weather.monkeypatch.context() as patch:
+        patch.setattr(discovery, "lock_history_plant", lambda *args, **kwargs: None)
+        discovery.discover_weather_extensions(AS_OF)
+    assert WeatherDiscoveryCursor.objects.get().last_key == plant.pk
+    assert not history_rows("WeatherExtensionSpan").exists()
+    discovery.discover_weather_extensions(AS_OF)
+    assert history_rows("WeatherExtensionSpan").count() == 1
+
+
+def test_settlement_during_contract_change_preserves_charge_without_crediting_days(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+    from pyracast.method_forecasts.weather_history_progress import extension_progress_groups
+    from tests.support.weather_acquisitions import series
+
+    plant = weather.plant()
+    feed = _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    lease, item, call = _reservation(weather, feed)
+    arm_history(feed.pk, lease.token, item, call, lambda: AS_OF, lambda: True)
+    WeatherFeed.objects.filter(pk=feed.pk).update(contract_sha256="b" * 64)
+    attempt = settle_acquisition_attempt(call.token, series(item, AS_OF), clock=lambda: AS_OF)
+    assert attempt.stored_run_id == HostedRun.objects.get().pk
+    assert charged(feed) == WeatherHistoryAllowance.objects.get().calls == 1
+    assert not history_rows("WeatherExtensionDay").exists()
+    assert extension_progress_groups(AS_OF) == ([], [])
+
+
+def test_raising_only_the_repair_limit_leaves_an_entry_only_point_capped(
+    weather: WeatherScenario,
+) -> None:
+    from django.urls import reverse
+
+    from pyracast.method_forecasts.weather_history_operations import set_weather_history_limits
+
+    weather.limits(1, 10000)
+    plant = weather.plant()
+    _ready(plant, calls=1)
+    _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    spend = WeatherPointSpend.objects.get()
+    assert spend.extension_limit_reached
+    assert spend.extension_next_work_at is None
+    set_weather_history_limits(Platform(weather.admin), 1, 501, 10000, expected=(1, 500, 10000))
+    spend.refresh_from_db()
+    assert spend.extension_limit_reached
+    assert spend.extension_next_work_at is None
+    page = weather.client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "Earlier weather history" in page
+    assert "retry_weather_extension" not in page
+    assert not weather.publish()
+
+
+def test_missing_recheck_does_not_count_as_a_new_earlier_absence(weather: WeatherScenario) -> None:
+    plant = weather.plant()
+    feed = _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    seed_held(plant, complete_horizon(FIRST) - complete_horizon(ANNUAL_FLOOR) - {EARLY})
+    _repair(feed, EARLY)
+    weather.reconcile()
+    weather.answer = missing_weather
+    weather.slice(feed.pk)
+    assert WeatherPointRepairAllowance.objects.get().calls == 1
+    assert WeatherPointSpend.objects.get().extension_no_data_count == 0
+    assert history_rows("WeatherExtensionDay").filter(status="confirmed_absence").exists()
+
+
+def test_preview_locks_the_predecessor_before_an_approval_can_open_its_successor(
+    weather: WeatherScenario,
+) -> None:
+    from django.db import transaction
+
+    from pyracast.method_forecasts.weather_extension_preview import initial_requests
+    from pyracast.plants.approval import declarations
+
+    old = _ready(weather.plant())
+    WeatherFeed.objects.filter(pk=old.pk).update(contract_sha256="f" * 64)
+    pending = weather.plant("Pending", approved=False)
+    shown = declarations(pending.region_id)
+
+    @transaction.atomic
+    def rollover() -> WeatherFeed:
+        return WeatherFeed.objects.select_for_update().get(pk=old.pk)
+
+    estimate, locked = behind_open_transaction(
+        lambda: initial_requests(shown, AS_OF, lock=True), rollover, expect_waiter="blocks"
+    )
+    assert estimate
+    assert not estimate.active
+    assert locked == old
+
+
+def test_named_day_with_a_repairable_daylight_gap_stays_open_after_publication(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherExtensionDayStatus
+    from pyracast.method_forecasts.weather_extension_planning import extension_plan, reconcile_days
+
+    plant = weather.plant()
+    feed = _ready(plant)
+    day = date(2026, 5, 5)
+    feed.entry_first_day = day + 5 * DAY
+    key = WeatherKey(EARLY.model, midnight(day))
+    seed_held(plant, [key], fetched_at=midnight(day) + 8 * HOUR, missing_hour=9)
+    rows = history_rows("WeatherExtensionDay")
+    for date_wanted in (day, day + DAY):
+        rows.create(
+            **point_fields(feed),
+            model=key.model,
+            kind=key.kind,
+            first_hour=key.first_hour,
+            day=date_wanted,
+            status=WeatherExtensionDayStatus.AWAITING_PUBLICATION,
+            recorded_at=midnight(day) + 8 * HOUR,
+        )
+    plan = extension_plan(feed, ((day, day + DAY),), AS_OF, {})
+    reconcile_days(feed, plan, AS_OF)
+    assert rows.get(day=day).status == WeatherExtensionDayStatus.UNUSABLE_STORED
+    assert rows.get(day=day + DAY).status == WeatherExtensionDayStatus.AWAITING_PUBLICATION
+    assert not weather.requests
+
+
+def test_inventory_preserves_unserved_and_no_feed_records_without_inventing_pairs(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.method_forecasts.management.commands.inventory_earlier_weather import inventory
+
+    weather.plant("Unsupported", mounting="fixed")
+    plant = weather.plant("Pending rollover", reference_days=(FIRST,))
+    _facts(weather, plant)
+    _reading(plant, FIRST)
+    weather.feeds(plant).update(contract_sha256="f" * 64)
+    report = inventory(AS_OF)
+    assert report["inactive_demand"][0]["sites"] == []
+    site = report["records"][0]["sites"][0]
+    assert site["potential_paired_daylight_hours"] == 1
+    assert site["paired_daylight_hours"] == 0
+    assert WeatherFeed.objects.count() == 1

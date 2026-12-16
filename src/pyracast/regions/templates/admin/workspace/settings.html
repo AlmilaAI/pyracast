@@ -74,6 +74,12 @@
       </form>
     {% endif %}
     <ul class="plain-list">
+    {% for item in extension_waiting %}
+      <li>
+        <strong>{{ item.feed.latitude|unlocalize }}, {{ item.feed.longitude|unlocalize }}</strong>
+        {% include "admin/workspace/earlier_weather.html" with estimate=item.estimate only %}
+      </li>
+    {% endfor %}
     {% for item in extension_attention %}
       <li>
         <strong>{{ item.feed.latitude|unlocalize }}, {{ item.feed.longitude|unlocalize }}</strong>

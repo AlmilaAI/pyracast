@@ -1,4 +1,5 @@
-from collections.abc import Iterable
+import logging
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -7,6 +8,7 @@ from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
+from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.hosted_weather.models import (
     WeatherDiscoveryCursor,
     WeatherExtensionSpan,
@@ -33,6 +35,8 @@ from .weather_history_state import PointFields, active_feeds, lock_history_plant
 
 type Span = tuple[date, date]
 BATCH = 20
+logger = logging.getLogger(__name__)
+_failures = Deferrals(BACK_OFF)
 
 
 def union_spans(spans: Iterable[Span]) -> tuple[Span, ...]:
@@ -154,6 +158,7 @@ def discover_weather_extensions(now: datetime) -> None:
             current_configuration__region_revision=F("region__revision"),
             current_configuration__timezone=F("region__timezone"),
         )
+        .exclude(pk__in=_failures.active(now))
         .alias(opening=Subquery(feed.values("entry_first_day")[:1]))
         .filter(
             Exists(earlier)
@@ -171,13 +176,22 @@ def discover_weather_extensions(now: datetime) -> None:
     batch = list(candidates.filter(pk__gt=last)[:BATCH])
     if last and len(batch) < BATCH:
         batch.extend(candidates.filter(pk__lte=last)[: BATCH - len(batch)])
-    for pk, tenant, region in batch:
-        sampled = max(now, timezone.now())
-        if (
-            not quiet_for_planning(sampled)
-            or ordinary_commitments(None, sampled, WeatherHistorySettings.objects.get(pk=1)).ready
-        ):
-            break
+
+    def ready() -> Iterator[tuple[int, int, int, datetime]]:
+        for pk, tenant, region in batch:
+            sampled = max(now, timezone.now())
+            if (
+                not quiet_for_planning(sampled)
+                or ordinary_commitments(
+                    None, sampled, WeatherHistorySettings.objects.get(pk=1)
+                ).ready
+            ):
+                break
+            yield pk, tenant, region, sampled
+            WeatherDiscoveryCursor.objects.update_or_create(pk=1, defaults={"last_key": pk})
+
+    def visit(candidate: tuple[int, int, int, datetime]) -> None:
+        pk, tenant, region, sampled = candidate
         try:
             with transaction.atomic():
                 plant = lock_history_plant(tenant, region, pk, nowait=True)
@@ -186,4 +200,12 @@ def discover_weather_extensions(now: datetime) -> None:
         except OperationalError as exc:
             if not isinstance(exc.__cause__, LockNotAvailable):
                 raise
-        WeatherDiscoveryCursor.objects.update_or_create(pk=1, defaults={"last_key": pk})
+
+    isolate(
+        ready(),
+        visit,
+        logger=logger,
+        event="weather_extension_discovery_failed",
+        name=lambda row: str(row[0]),
+        back_off=lambda row: _failures.defer(row[0], now),
+    )

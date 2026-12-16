@@ -8,6 +8,9 @@
   creation and approval. Readings, imports, incidents and subscriptions confer no authority.
 - Approval, corrected facts and a rotating discovery pass check eligibility. Exclude the day
   of a move and hold ambiguous dates. A former site without a feed waits for ordinary opening.
+  A failed discovery rolls back and defers that plant while ordinary collection continues.
+- Approval and move previews lock the point while checking for increased exposure. Each
+  purchase checks shared limits and archive floors under lock at reservation and before send.
 - A point retains the union of admitted half-open intervals through departure, purge and
   contract changes. The union has no consumer identity. Opening, initial completion, forward
   publication and ordinary readiness keep their own boundaries.
@@ -17,6 +20,8 @@
 - Expand each interval separately to intersecting UTC days and published named runs with
   up to two days of lookback. Deduplicate overlapping work. Remove ordinary coverage and
   credit compatible observations even below a purchase floor. A fixed slot cannot be replaced.
+  Settings shows points waiting only for archive verification as information. Recording the
+  floor wakes the affected work. Waiting days remain incomplete.
 - Earlier calls use lifetime entry room after ordinary entry. Rechecks use remaining point
   repair room. Both protect ordinary entry, forward publications and fundable repairs across
   points before spending shared monthly room. Work can wait through rollover. A lifetime

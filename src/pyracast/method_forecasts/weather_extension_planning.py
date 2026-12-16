@@ -241,22 +241,25 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
         if plan.work or plan.unverified or plan.pending
         else (spend.extension_complete_at or now)
     )
-    wake = []
+    wake = [
+        status.publication_at
+        for status in plan.held.values()
+        if status.awaiting_publication and not status.ready and status.publication_at
+    ]
     for work in plan.work:
         if work.bucket == ChargeBucket.ENTRY and spend.extension_limit_reached:
             continue
-        if work.due:
-            wait = spend.extension_monthly_blocked_month or (
-                work.bucket == ChargeBucket.REPAIR and spend.extension_repair_limit_month
+        wait = spend.extension_monthly_blocked_month or (
+            work.bucket == ChargeBucket.REPAIR and spend.extension_repair_limit_month
+        )
+        wake.append(
+            max(
+                work.due or now,
+                next_month_start(now) if wait else now,
+                spend.extension_next_attempt_at or now,
+                spend.extension_next_trial_at or now,
             )
-            wake.append(
-                max(
-                    work.due,
-                    next_month_start(now) if wait else now,
-                    spend.extension_next_attempt_at or now,
-                    spend.extension_next_trial_at or now,
-                )
-            )
+        )
     stopped = (
         feed.status == WeatherFeedStatus.STOPPED
         or spend.extension_status == WeatherExtensionStatus.STOPPED

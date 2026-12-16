@@ -9,7 +9,12 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.hosted_weather.models import ChargeBucket, WeatherHistorySettings, WeatherPointSpend
+from pyracast.hosted_weather.models import (
+    ChargeBucket,
+    WeatherFeed,
+    WeatherHistorySettings,
+    WeatherPointSpend,
+)
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations, declarations
@@ -56,12 +61,17 @@ def initial_requests(
         longitude=coordinate_decimal(target.longitude),
         mode=Mode.PAID,
     )
-    feeds = active_feeds().filter(**point)
     spend_rows = WeatherPointSpend.objects.filter(**point)
     if lock:
-        feeds = feeds.select_for_update()
+        # A successor inherits its predecessor's state. Match the opening path's lock order.
+        list(
+            WeatherFeed.objects.select_for_update()
+            .filter(**point)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
         spend_rows = spend_rows.select_for_update()
-    current = feeds.first()
+    current = active_feeds().filter(**point).first()
     feed = current or new_feed(point, zone, now)
     proposed: list[Span] = []
     served = False
@@ -88,12 +98,9 @@ def initial_requests(
     if not served:
         return None
     spend = spend_rows.first() or WeatherPointSpend(**point)
-    settings = (
-        WeatherHistorySettings.objects.select_for_update()
-        if lock
-        else WeatherHistorySettings.objects.all()
-    ).filter(pk=1).first() or WeatherHistorySettings()
-    floors = archive_floors(feed.mode, lock=lock)
+    # Approval still needs to lock the point's spans. Shared policy locks come later, at purchase.
+    settings = WeatherHistorySettings.objects.filter(pk=1).first() or WeatherHistorySettings()
+    floors = archive_floors(feed.mode)
     calls = 0
     if not current:
         plan = feed_plan(feed, now)

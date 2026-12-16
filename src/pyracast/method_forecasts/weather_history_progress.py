@@ -200,24 +200,35 @@ def earlier_progress(plant: Plant | None, now: datetime) -> PointExtensionEstima
     return estimate if estimate.days_wanted else None
 
 
-def extension_attention(now: datetime) -> list[dict[str, object]]:
-    rows = []
+def extension_progress_groups(
+    now: datetime,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    attention: list[dict[str, object]] = []
+    waiting: list[dict[str, object]] = []
     for spend in WeatherPointSpend.objects.filter(
         extension_revision__gt=0, extension_complete_at__isnull=True
     ).order_by("latitude", "longitude"):
         point = point_fields(spend)
         feed = active_feeds().filter(**point).first()
         if feed:
-            rows.append(
-                {"feed": feed, "spend": spend, "estimate": estimate_point_weather(point, now)}
+            estimate = estimate_point_weather(point, now)
+            passive = (
+                estimate.eta_reason == "unverified"
+                and not estimate.marginal_calls
+                and not estimate.days_failed
+                and not spend.extension_next_trial_at
             )
-    return rows
+            rows = waiting if passive else attention
+            rows.append({"feed": feed, "spend": spend, "estimate": estimate})
+    return attention, waiting
 
 
 def attention_context(now: datetime, issue: str) -> dict[str, object]:
+    attention, waiting = extension_progress_groups(now) if not issue else ([], [])
     return {
         "weather_hold": WeatherHistoryHold.objects.filter(pk=1, access_refused=True).first(),
         "weather_points": attention_points(now, issue),
-        "extension_attention": extension_attention(now) if not issue else [],
+        "extension_attention": attention,
+        "extension_waiting": waiting,
         "weather_month": month_start(now),
     }

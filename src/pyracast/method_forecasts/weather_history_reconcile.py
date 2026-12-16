@@ -1,9 +1,10 @@
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -16,11 +17,19 @@ from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     HostedRunRecheck,
     RecheckCause,
+    WeatherExtensionDay,
+    WeatherExtensionDayStatus,
     WeatherFeed,
     WeatherFeedStatus,
     WeatherPointSpend,
 )
-from pyracast.hosted_weather.plan import forward_boundary
+from pyracast.hosted_weather.plan import (
+    DAY,
+    FIXED_PURCHASE_KINDS,
+    NAMED_RUN_LOOKBACK,
+    SINGLE_RUNS_FROM,
+    forward_boundary,
+)
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.hosted_weather.selection import active_contracts
 from pyracast.hosted_weather.store import reconcile_pending_availability
@@ -88,14 +97,31 @@ def _eligible_plants() -> QuerySet[Plant]:
 
 
 def _pending(now: datetime) -> QuerySet[WeatherFeed]:
-    rechecks = HostedRunRecheck.objects.filter(
+    # A fixed UTC day also serves the following local day in the qualified zone.
+    rechecks = HostedRunRecheck.objects.alias(day=TruncDate("first_hour", tzinfo=UTC)).filter(
         active_contracts(Mode.PAID, ""),
+        Q(kind__in=FIXED_PURCHASE_KINDS, day__gte=OuterRef("entry_first_day") - DAY)
+        | Q(
+            kind="single_run",
+            first_hour__gte=SINGLE_RUNS_FROM,
+            day__gte=OuterRef("entry_first_day") - NAMED_RUN_LOOKBACK,
+        ),
         latitude=OuterRef("latitude"),
         longitude=OuterRef("longitude"),
         mode=Mode.PAID,
         due_at__lte=now,
     )
+    unsettled = WeatherExtensionDay.objects.filter(
+        latitude=OuterRef("latitude"), longitude=OuterRef("longitude"), mode=OuterRef("mode")
+    ).exclude(
+        status__in=(WeatherExtensionDayStatus.RESOLVED, WeatherExtensionDayStatus.PERMANENT_GAP)
+    )
     extensions = WeatherPointSpend.objects.filter(
+        Q(extension_next_work_at__lte=now)
+        | Q(extension_limit_reached=True)
+        | Q(extension_monthly_blocked_month__isnull=False)
+        | Q(extension_repair_limit_month__isnull=False)
+        | Exists(unsettled),
         latitude=OuterRef("latitude"),
         longitude=OuterRef("longitude"),
         mode=OuterRef("mode"),
@@ -240,8 +266,11 @@ _progress_checks = _Rotation()
 def reconcile_weather_feeds(now: datetime) -> None:
     if not quiet_for_planning(max(now, timezone.now())):
         return
-    discover_weather_extensions(now)
     failures = 0
+    try:
+        discover_weather_extensions(now)
+    except ItemsFailedError as error:
+        failures += error.count
     for rotation, rows, step in (
         (
             _rollovers,
