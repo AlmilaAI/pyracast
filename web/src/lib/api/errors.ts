@@ -39,6 +39,8 @@ export class ApiError extends DisplayError {
 // Status 0 like a lost connection, but this tab refused the request before it left.
 export class NotSentError extends ApiError {}
 
+export class NetworkError extends ApiError {}
+
 // A refusal the person lifts without leaving the screen, so the same save can follow and its input stays.
 export function liftedInPlace(error: unknown) {
     return error instanceof ApiError && error.code === "support_read_only";

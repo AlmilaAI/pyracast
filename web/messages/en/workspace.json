@@ -748,8 +748,12 @@
         "sending": "Sending…",
         "discardDraft": "Discard change request",
         "discarded": "Change request discarded.",
+        "returnSubject": "Return · {title}",
+        "otherChangeSubject": "Other change · {title}",
+        "returnProposalLabel": "Return",
+        "otherChangeProposalLabel": "Other change",
         "waitingForApproval": "Waiting for approval · View",
-        "waitingForApprovalOf": "Waiting for approval: view the change request for {subject}",
+        "waitingForApprovalOf": "Waiting for approval · View ({subject})",
         "linkedRequest": "Change request"
     },
     "CoordinateField": {
@@ -1007,6 +1011,8 @@
         "backInServiceOn": "Back in service on",
         "saveReturn": "Save return",
         "sendProposal": "Send proposal",
+        "unreachable": "Pyracast could not be reached. Check your connection and press “Still so” again.",
+        "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Return recorded.",
         "close": "Close",
         "returnFromTomorrow": "Recorded from today. You can report its return from tomorrow.",
