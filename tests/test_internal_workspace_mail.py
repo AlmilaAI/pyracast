@@ -12,6 +12,7 @@ from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind,
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.outbox import send_outbound_mail
 from tests.support.api import verified_admin
+from tests.support.lock_order import lock_order
 from tests.support.notifications import SLOT, candidates, ready
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -42,11 +43,28 @@ def test_internal_workspace_mail_intersection_at_transmit_and_personal_security_
     )
     assert send_outbound_mail(OutboundMail.objects.get(kind=OutboundMailKind.LOGIN_CODE).pk, SLOT)
     assert mail.outbox[0].to == [member.user.email]
-    assert not send_outbound_mail(intent.pk, SLOT)
+    with lock_order() as order:
+        assert not send_outbound_mail(intent.pk, SLOT)
+    assert order.late == []
+    assert order.row_locks == [
+        ["accounts_tenant", "notifications_outboundmail"],
+        ["accounts_tenant", "notifications_outboundmail", "accounts_workspaceinvitation"],
+    ]
     invitation.refresh_from_db()
     assert invitation.token_hash is None
     assert invitation.delivery_status == "failed"
-    assert process_notification(delivery.pk, SLOT)
+    with lock_order() as order:
+        assert process_notification(delivery.pk, SLOT)
+    assert order.late == []
+    assert [
+        [table for table in locks if table in {"accounts_tenant", "regions_region"}]
+        for locks in order.row_locks
+        if "regions_region" in locks
+    ] == [
+        ["accounts_tenant", "regions_region"],
+        ["regions_region"],
+        ["accounts_tenant", "regions_region"],
+    ]
     assert len(mail.outbox) == 2
     assert mail.outbox[-1].recipients() == ["operator@example.com"]
     assert candidates(delivery) == ["operator@example.com"]

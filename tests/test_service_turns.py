@@ -12,6 +12,7 @@ from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.fairness import advance_turn
 from pyracast.accounts.mail_intents import enqueue_mail
@@ -48,9 +49,9 @@ from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.api import verified_admin
 from tests.support.concurrency import row_locked_elsewhere
 from tests.support.domain import NOW, System
-from tests.support.late_morning import plant_at_the_same_point
+from tests.support.lock_order import lock_order
 from tests.support.method_email import method_email as method_email
-from tests.support.method_issues import fake_version, pending_slot
+from tests.support.method_issues import enroll, fake_version, neutral_plant, pending_slot
 from tests.support.morning import (
     ICON,
     MINUTE,
@@ -62,7 +63,7 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
-from tests.support.notifications import SLOT, ready
+from tests.support.notifications import SLOT, attached_sheet, candidates, ready
 from tests.support.ob4 import APPROVED_AT, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
 from tests.support.official_schedule_jobs import (
@@ -109,6 +110,11 @@ def test_designation_cancels_the_reserved_purchase_at_the_transport_boundary(
 def test_a_shared_internal_reader_preserves_ordinary_inputs_weather_cost_and_mail(
     morning: Morning,
 ) -> None:
+    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+    from pyracast.method_forecasts.operator import store_facts
+    from pyracast.trash import RETENTION, purge_expired, trash_region
+    from tests.support.workspace_isolation import database_fingerprint, rows_as_json
+
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK)
@@ -122,19 +128,63 @@ def test_a_shared_internal_reader_preserves_ordinary_inputs_weather_cost_and_mai
     )
 
     def rendered() -> tuple[object, ...]:
+        delivery.refresh_from_db()
         content = compose(delivery, when).context
         message = render_message(delivery, content, prepared_at=when, stale=False)
-        return message.subject, message.body, message.alternatives
+        return (
+            message.subject,
+            message.body,
+            message.alternatives,
+            list(attached_sheet(message).values),
+            candidates(delivery),
+        )
 
     before = rendered()
-    peer = plant_at_the_same_point(morning)
+    ordinary = database_fingerprint()
+
+    def unchanged() -> None:
+        assert len(morning.received) == 4
+        assert list(morning.rows().values_list("inputs", "payloads")) == rows
+        for issue in morning.rows():
+            assert recorded_inputs_match(issue, prepare_recorded_issue(issue))
+        assert rendered() == before
+        after = database_fingerprint()
+        assert {key: after[key] for key in ordinary} == ordinary
+
+    with morning.monkeypatch.context() as clock:
+        system, peer = neutral_plant(clock, label="internal")
+        facts = enroll(system, peer, clock, at=REFERENCE - timedelta(days=4))
     Tenant.objects.filter(pk=peer.region.tenant_id).update(is_internal=True)
     job = pending_slot(peer, REFERENCE)
     deliver_method_issue(job.pk)
     assert MethodIssue.objects.filter(plant=peer, status="issued").count() == 3
-    assert len(morning.received) == 4
-    assert list(morning.rows().values_list("inputs", "payloads")) == rows
-    assert rendered() == before
+    assert (
+        ServiceCursor.objects.get(
+            scope="method:internal", workspace_id=system.tenant.pk
+        ).last_item_id
+        == peer.pk
+    )
+    unchanged()
+
+    sentinel = f"survey-{uuid4().hex}"
+    corrected = store_facts(
+        system.admin,
+        peer,
+        facts.altitude_m + 1,
+        facts.history_from,
+        sentinel,
+        expected_revision=facts.revision,
+        region_revision=peer.region.revision,
+    )
+    assert corrected.revision == 2
+    assert sentinel in str(rows_as_json(frozenset(database_fingerprint().keys() - ordinary.keys())))
+    unchanged()
+    trash_region(WorkspaceMember(system.member), system.tenant.pk, peer.region_id)
+    assert purge_expired(when + RETENTION) == {"regions": 1, "plants": 1}
+    assert not Plant.objects.filter(pk=peer.pk).exists()
+    assert not MethodIssue.objects.filter(plant=peer).exists()
+    unchanged()
+    assert sentinel not in str(rows_as_json(frozenset(database_fingerprint())))
 
 
 def test_only_ordinary_qualifying_plants_require_continuity(weather: WeatherScenario) -> None:
@@ -174,13 +224,21 @@ def test_an_ordinary_history_plan_displaces_a_reserved_internal_deadline(
 
 
 def test_approval_already_queued_is_suppressed_after_designation(site_free: SiteFree) -> None:
-    assert approve_without_site(site_free).status_code == 302
+    with lock_order() as order:
+        assert approve_without_site(site_free).status_code == 302
+    assert order.late == []
+    assert [locks[:2] for locks in order.row_locks if "regions_region" in locks] == [
+        ["accounts_tenant", "regions_region"]
+    ]
     event = OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED)
     published: list[int] = []
     assert publish_due_mail(published.append, APPROVED_AT) == 1
     assert published == [event.pk]
     Tenant.objects.filter(pk=site_free.region.tenant_id).update(is_internal=True)
-    assert not send_outbound_mail(event.pk, APPROVED_AT)
+    with lock_order() as order:
+        assert not send_outbound_mail(event.pk, APPROVED_AT)
+    assert order.late == []
+    assert order.row_locks == [["accounts_tenant", "notifications_outboundmail"]] * 2
     event.refresh_from_db()
     assert event.last_error == "recipient_unavailable"
     assert not mail.outbox
@@ -613,3 +671,8 @@ def test_ordinary_alarm_drilldown_excludes_an_internal_overdue_job(
     assert list(listed(check("overdue_method_jobs"), window).values_list("pk", flat=True)) == [
         ordinary.region_id
     ]
+
+
+def test_operations_can_show_claims_from_a_new_lane(weather: WeatherScenario) -> None:
+    ServiceCursor.objects.create(scope="future_lane:ordinary", ordinary_claims=1, updated_at=AS_OF)
+    assert b"future_lane" in weather.client.get("/admin/operations/").content

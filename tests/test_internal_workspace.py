@@ -26,6 +26,7 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.late_morning import plant_at_the_same_point
+from tests.support.lock_order import lock_order
 from tests.support.method_issues import pending_slot
 from tests.support.morning import (
     CATCH_UP,
@@ -62,9 +63,16 @@ def test_workspace_designation_is_platform_only_audited_guarded_and_hidden_from_
     assert not workspace.is_internal
     path = f"/admin/workspaces/{workspace.pk}/designation/"
     data = {"is_internal": "1", "expected_revision": 1}
-    for customer, _ in [operator_in_visit(workspace), verified_admin(confirmed=False)]:
-        assert customer.post(path, data).status_code in {302, 400, 403}
-        assert not Tenant.objects.get(pk=workspace.pk).is_internal
+    visiting, _ = operator_in_visit(workspace)
+    refused = visiting.post(path, data)
+    assert refused.status_code == 400
+    assert b"End the active support visit before changing workspace type." in refused.content
+    assert not Tenant.objects.get(pk=workspace.pk).is_internal
+    unconfirmed, _ = verified_admin(confirmed=False)
+    refused = unconfirmed.post(path, data)
+    assert refused.status_code == 403
+    assert "X-Console-Confirmation" in refused.headers
+    assert not Tenant.objects.get(pk=workspace.pk).is_internal
     csrf, _ = verified_admin(enforce_csrf_checks=True)
     assert csrf.post(path, data).status_code == 403
     client = Client()
@@ -92,7 +100,11 @@ def test_workspace_designation_is_platform_only_audited_guarded_and_hidden_from_
         ).count()
         == 1
     )
-    assert weather.client.post(path, {**data, "is_internal": "0"}).status_code in {200, 400, 409}
+    stale = weather.client.post(path, {**data, "is_internal": "0"})
+    assert stale.status_code == 400
+    assert (
+        b"This workspace changed after you opened this page. Reload and try again." in stale.content
+    )
     assert Tenant.objects.get(pk=workspace.pk).is_internal
     assert b"Internal" in weather.client.get("/admin/workspaces/?type=internal").content
     assert b"Internal workspace" in weather.client.get(f"/admin/workspaces/{workspace.pk}/").content
@@ -184,6 +196,7 @@ def test_distinct_observed_plants_and_separated_ordinary_vs_internal_totals_and_
     health = delivery_health(REFERENCE + timedelta(hours=1))
     assert health.counts["overdue_method_jobs"] == 0
     assert health.internal_counts["overdue_method_jobs"] == 1
+    assert health.as_json()["internal"] == dict(health.internal_counts)
     assert b"Internal workspace status" in weather.client.get("/admin/operations/").content
 
 
@@ -202,6 +215,7 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
     assert original.status_code == 200
     assert b"is_internal" not in original.content
     assert b"designation_revision" not in original.content
+    queued = [pending_slot(workspace.screens.plant, REFERENCE) for workspace in (pair.a, pair.b)]
     existing_turns = set(ServiceCursor.objects.values_list("workspace_id", flat=True))
     before = database_fingerprint()
     for index, internal in enumerate((True, False), 1):
@@ -214,6 +228,11 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
                 is_internal=internal,
                 now=AS_OF,
             )
+        assert set(
+            MethodSlotJob.objects.filter(status="pending", slot_at=REFERENCE).values_list(
+                "pk", flat=True
+            )
+        ) >= {job.pk for job in queued}
         after = database_fingerprint()
         assert {k: after[k] for k in before.keys() - pair.a_rows} == {
             k: v for k, v in before.items() if k not in pair.a_rows
@@ -227,12 +246,21 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
 
 def test_approval_locks_workspace_before_region(weather: WeatherScenario) -> None:
     plant = weather.plant(approved=False)
-    with CaptureQueriesContext(connection) as statements:
+    with lock_order() as order, CaptureQueriesContext(connection) as statements:
         approve_region(weather.admin, plant.region_id, None, AS_OF, verified_market_code=False)
     locks = [
         q["sql"].split(" FROM ")[1].split()[0]
         for q in statements
         if " FOR " in q["sql"] and "UPDATE" in q["sql"] and " FROM " in q["sql"]
     ]
+    assert order.late == []
     assert locks[:2] == ['"accounts_tenant"', '"regions_region"']
     assert '"auth_user"' not in locks
+
+
+def test_designation_locks_the_operator_before_the_workspace(weather: WeatherScenario) -> None:
+    plant = weather.plant()
+    with lock_order() as order:
+        designate(weather.admin, plant.region.tenant_id)
+    assert order.late == []
+    assert order.row_locks == [["auth_user", "accounts_tenant"]]

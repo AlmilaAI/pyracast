@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.mail_intents import enqueue_mail
-from pyracast.accounts.models import Membership, OutboundMailKind
+from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import finish_permit, reserve
@@ -207,3 +208,135 @@ def test_urgent_security_and_operational_mail_preempt_forecast_backlog_within_si
     runtime.deliver_notification(delivery.pk)
     assert len(mail.outbox) == 3
     broker.close()
+
+
+def test_held_ordinary_collection_does_not_publish_an_unclaimable_internal_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.models import Tenant
+    from pyracast.forecasts.jobs.ready import pending_job_ids
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.method_forecasts.scheduler import awaiting_method_issue
+    from tests.support.method_issues import enroll
+    from tests.support.morning import REFERENCE
+
+    ordinary, plant = make_plant(monkeypatch, label="ordinary")
+    internal, _ = make_plant(monkeypatch, label="internal")
+    Tenant.objects.filter(pk=internal.tenant.pk).update(is_internal=True)
+    enroll(ordinary, plant, monkeypatch)
+    pending_slot(plant, REFERENCE)
+    CollectionJob.objects.update(status="succeeded")
+    jobs = [
+        CollectionJob.objects.create(
+            binding=system.binding,
+            scheduled_for=REFERENCE,
+            available_at=REFERENCE,
+            target_date=REFERENCE.date() + timedelta(days=1),
+        )
+        for system in (ordinary, internal)
+    ]
+    held = awaiting_method_issue(REFERENCE)
+    assert pending_job_ids(REFERENCE) == [jobs[0].pk]
+    assert pending_job_ids(REFERENCE, held_back=held) == []
+    CollectionJob.objects.filter(pk=jobs[0].pk).update(status="succeeded")
+    assert pending_job_ids(REFERENCE, held_back=held) == [jobs[1].pk]
+
+
+def test_a_reminder_batch_rotates_plants_before_repeating_one() -> None:
+    from pyracast.notifications.jobs import pending_notification_ids
+    from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+    from tests.support.notifications import configured
+    from tests.support.trash_operations import sibling
+
+    system, first = configured()
+    region, _ = sibling(system)
+    second = ReminderSchedule.objects.create(
+        region=region, enabled=True, times=["10:00"], effective_from=NOW
+    )
+
+    def queued(schedule: ReminderSchedule, day: int) -> int:
+        at = SLOT + timedelta(days=day)
+        return NotificationDelivery.objects.create(
+            schedule=schedule,
+            scheduled_for=at,
+            available_at=at,
+            preparation_deadline=at + timedelta(minutes=10),
+            region_revision=schedule.region.revision,
+        ).pk
+
+    a, b, c = queued(first, 0), queued(first, 1), queued(second, 1)
+    assert pending_notification_ids(SLOT + timedelta(days=1)) == [a, c, b]
+
+
+def test_a_busy_urgent_intent_leaves_the_exchange_for_the_reminder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.concurrency import row_locked_elsewhere
+
+    delivery = ready()
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "login@example.com",
+        language="en",
+        code="123456",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=5),
+    )
+    urgent = OutboundMail.objects.get()
+    with row_locked_elsewhere(OutboundMail, urgent.pk):
+        runtime.deliver_notification(delivery.pk)
+    delivery.refresh_from_db()
+    urgent.refresh_from_db()
+    assert (delivery.status, urgent.attempts) == ("sent", 0)
+    assert [message.recipients() for message in mail.outbox] == [["default@example.com"]]
+
+
+def test_an_expired_daily_plan_advances_only_the_history_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.models import ServiceCursor
+
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: JobProvider())
+    job = OfficialScheduleJob.objects.create(
+        mapping=manual_mapping(system, plant), target_date=TODAY, available_at=NOW, retry_until=NOW
+    )
+    assert reserve(NOW) == (PLAN, job.pk)
+    assert claim_official_schedule(job.pk, NOW)
+    root = ServiceCursor.objects.get(workspace_id=0)
+    assert (root.scope, root.ordinary_claims) == ("market:t4:ordinary", 1)
+
+
+def test_an_uncertain_urgent_exchange_never_starts_a_second_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.mail import EmailMultiAlternatives
+
+    from pyracast.mail.errors import DeliveryUncertainError
+    from pyracast.notifications import outbox
+
+    delivery = ready()
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "login@example.com",
+        language="en",
+        code="123456",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=5),
+    )
+
+    def interrupted(message: EmailMultiAlternatives, *, before_send: Callable[[], bool]) -> None:
+        assert before_send()
+        assert message.to == ["login@example.com"]
+        raise DeliveryUncertainError
+
+    monkeypatch.setattr(outbox, "send", interrupted)
+    runtime.deliver_notification(delivery.pk)
+    delivery.refresh_from_db()
+    assert OutboundMail.objects.get().status == "uncertain"
+    assert (delivery.status, delivery.attempts) == ("pending", 0)
+    assert not mail.outbox
