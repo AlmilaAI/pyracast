@@ -540,3 +540,60 @@ def test_a_decision_note_longer_than_500_characters_is_refused() -> None:
         )
     change.refresh_from_db()
     assert change.status == "pending"
+
+
+@pytest.mark.parametrize("approve_request", [True, False])
+def test_known_location_error_suspends_immediately_while_planned_move_keeps_service(
+    approve_request: bool,
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.notifications.eligibility import revision_can_notify
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+    from pyracast.regions.models import AuditAction
+
+    system = make_system(approved=True)
+    region = system.region
+    change = request_location_change(
+        Member(system.member),
+        region.pk,
+        system.tenant.pk,
+        expected_revision=region.revision,
+        **TARGET,
+    )
+    revision = region.revision
+    assert revision_can_notify(region.pk, revision)
+    mark_location_error(
+        system.admin,
+        region.pk,
+        reason="Wrong coordinates",
+        seen=ReviewSnapshot(region.status, revision),
+        location_change_id=change.pk,
+    )
+    region.refresh_from_db()
+    change.refresh_from_db()
+    assert (
+        region.latitude,
+        region.longitude,
+        region.status,
+        region.approved_revision,
+        change.status,
+    ) == (40, 29, "suspended", revision, "pending")
+    assert not revision_can_notify(region.pk, revision)
+    assert AuditEvent.objects.filter(region=region, details__cause="location_error").exists()
+    assert submit(system)[1]["code"] == "plant_edit_blocked"
+    if approve_request:
+        operations.approve_location_change(system.admin, change.pk, expected_revision=revision)
+    else:
+        operations.correct_location(
+            Platform(system.admin), region.pk, expected_revision=revision, latitude=39, longitude=35
+        )
+        assert AuditEvent.objects.filter(
+            region=region,
+            action=AuditAction.LOCATION_CHANGE_REJECTED,
+            details__superseded_by_correction=True,
+        ).exists()
+    region.refresh_from_db()
+    change.refresh_from_db()
+    assert (region.status, region.approved_revision) == ("pending", None)
+    assert region.latitude == (41.5 if approve_request else 39)
+    assert change.status == ("approved" if approve_request else "rejected")

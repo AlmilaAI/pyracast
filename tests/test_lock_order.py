@@ -1271,3 +1271,29 @@ def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
     assert feed.repair_limit_month is None
     assert (feed.next_work_tier, feed.next_work_at) == (0, AS_OF)
     assert weather.requests == []
+
+
+def test_withdrawal_and_site_validity_obey_weather_lock_order(weather: WeatherScenario) -> None:
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
+
+    from pyracast.accounts.authorization import Platform
+    from pyracast.hosted_weather.models import HostedRun
+    from pyracast.method_forecasts.operator import reconcile_method_facts
+    from pyracast.openmeteo.series import Model
+    from tests.support.weather_loads import DAY, TODAY, WeatherKey, midnight, seed_held
+
+    plant = weather.plant()
+    seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - DAY))])
+    run = HostedRun.objects.get()
+    access = Platform(weather.admin)
+    now = weather.clock.now
+    with weather_lock_order() as locks:
+        reconcile_method_facts(now)
+        preview = preview_run_withdrawal(access, run.pk, now=now)
+        withdraw_hosted_run(
+            access, run.pk, reason="Bad sensor", preview_token=preview.token, now=now
+        )
+    assert any(1 in row and 3 in row for row in locks)

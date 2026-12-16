@@ -1496,3 +1496,13 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     assert alone[0] == together[0]
     assert alone[0] == [missing]
     assert alone[1] == together[1]
+
+
+def test_site_recheck_and_weather_withdrawal_preserve_workspace_isolation_and_inverse_purge(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from tests.support.workspace_isolation import withdrawal_twin
+
+    assert withdrawal_twin(monkeypatch, settings, peer=False) == withdrawal_twin(
+        monkeypatch, settings, peer=True
+    )

@@ -1542,3 +1542,114 @@ def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
     assert proposal.history_from is None
     assert not proposal.pending_recording
     assert operator.reconcile_method_facts(QUIET_NOW) == []
+
+
+def test_same_cell_move_requires_fresh_facts_while_rebinding_keeps_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherPurchaseAttempt
+    from pyracast.regions.operations import configure_binding
+    from tests.support.method_issues import enroll, neutral_plant
+
+    system, plant = neutral_plant(monkeypatch)
+    member, admin, tenant, region = system.member, system.admin, system.tenant, system.region
+    facts = enroll(system, plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    _seed_run(39, 35)
+    binding = configure_binding(
+        admin,
+        region.pk,
+        provider_account_id=system.account.pk,
+        site_id="new",
+        capacity_kw=1,
+        capacity_semantics_verified=True,
+    )
+    validate_binding(admin, binding.pk, FakeAdapter(), QUIET_NOW - HOUR)
+    approve_region(admin, region.pk, binding.pk, QUIET_NOW, verified_market_code=False)
+    region.refresh_from_db()
+    plant.refresh_from_db()
+    assert (
+        proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
+        == facts
+    )
+    assert operator.reconcile_method_facts(QUIET_NOW) == []
+    _move_and_reapprove(member, admin, tenant, region, 39.004, 35.004, at=QUIET_NOW)
+    plant.refresh_from_db()
+    assert (
+        proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
+        is None
+    )
+    assert plant_morning_to_open(plant.pk, QUIET_NOW + DAY) is None
+    (fresh,) = operator.reconcile_method_facts(QUIET_NOW)
+    assert fresh.altitude_m == 812
+    assert fresh.history_from == facts.history_from
+    assert not WeatherPurchaseAttempt.objects.exists()
+
+
+def test_return_move_to_previous_cell_does_not_revive_earlier_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherPurchaseAttempt
+
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    member, admin, tenant, region, plant = _make_site()
+    old = store_facts(
+        admin, plant, 951, START, "Survey", expected_revision=0, region_revision=region.revision
+    )
+    run = _seed_run(*CELL_A)
+    for point in (CELL_B, CELL_A):
+        _move_and_reapprove(member, admin, tenant, region, *point, at=QUIET_NOW)
+    plant.refresh_from_db()
+    assert (
+        proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
+        is None
+    )
+    (fresh,) = operator.reconcile_method_facts(QUIET_NOW)
+    assert (fresh.source_run_id, fresh.altitude_m, fresh.history_from) == (
+        run.pk,
+        812,
+        old.history_from,
+    )
+    assert not WeatherPurchaseAttempt.objects.exists()
+
+
+@pytest.mark.parametrize("move_first", [True, False])
+def test_location_change_and_meter_replacement_stay_independent_in_both_orders(
+    monkeypatch: pytest.MonkeyPatch, move_first: bool
+) -> None:
+    from tests.support.meter_periods import Meter, attach, detach, revision_rows
+
+    member, admin, tenant, region, plant = _make_site(approved_at=QUIET_NOW - 6 * DAY)
+    clock = QUIET_NOW - 4 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    first = attach(monkeypatch, plant, admin, clock)
+    _seed_run(*CELL_A, fetched_at=clock - HOUR)
+    (initial,) = operator.reconcile_method_facts(clock)
+    plant.refresh_from_db()
+    capacity = capacity_of(plant)
+    original = plant.current_configuration
+    assert original is not None
+    for move in (move_first, not move_first):
+        clock += DAY
+        if move:
+            before = list(revision_rows(first))
+            _move_and_reapprove(member, admin, tenant, region, 39.004, 35.004, at=clock)
+            plant.refresh_from_db()
+            assert plant_morning_to_open(plant.pk, clock + DAY) is None
+            (new,) = operator.reconcile_method_facts(clock)
+            assert new.site_location_change_id
+            assert new.pk != initial.pk
+            assert list(revision_rows(first)) == before
+            assert plant.current_configuration
+            assert plant.current_configuration.pk != original.pk
+            assert plant.current_configuration.latitude == 39.004
+            assert plant.current_configuration.measurement_basis == original.measurement_basis
+            assert plant_morning_to_open(plant.pk, clock + DAY) is not None
+        else:
+            detach(monkeypatch, plant, admin, clock)
+            second = attach(monkeypatch, plant, admin, clock + HOUR, Meter(realtime=70901))
+            assert list(
+                revision_rows(second).values_list("meter_period_start", "code_run_start")
+            ) == [(1, 1), (2, 1)]
+            assert operator.reconcile_method_facts(clock + HOUR) == []
+        assert capacity_of(plant) == capacity
