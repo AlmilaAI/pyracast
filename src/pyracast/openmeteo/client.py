@@ -78,12 +78,16 @@ class ExchangeOutcome:
 
 
 class ExchangeHandle(Protocol):
-    def before_send(self) -> None: ...
-    def finish(self, outcome: ExchangeOutcome, received_at: datetime) -> None: ...
+    def before_send(self) -> None:
+        """Recheck the reservation at the transport boundary and raise to prevent a send."""
+
+    def finish(self, outcome: ExchangeOutcome, received_at: datetime) -> None:
+        """Settle the exchange even when transport failed without a response."""
 
 
 class ExchangeMeter(Protocol):
-    def prepare(self, spec: ExchangeSpec, at: datetime) -> ExchangeHandle: ...
+    def prepare(self, spec: ExchangeSpec, at: datetime) -> ExchangeHandle:
+        """Reserve capacity for one physical request before it can be sent."""
 
 
 class RequestNotSentError(Exception):
