@@ -338,13 +338,19 @@ def test_new_subscription_reopens_a_stopped_feed_but_never_a_directory_block(
         assert MeterRequirement.objects.filter(reason="reopen").count() == 90
 
 
+@pytest.mark.parametrize("withdrawn", [False, True])
 def test_repair_transport_exhaustion_opens_a_durable_incident_until_a_valid_answer(
     monkeypatch: pytest.MonkeyPatch,
+    withdrawn: bool,
 ) -> None:
     install_store(monkeypatch)
     period = MeterPeriod.objects.create(
         collection=feed_of(), period_start=TARGET, period_end=TARGET
     )
+    if withdrawn:
+        period.coverage_state = "withdrawn"
+        period.latest_checked_at = NOW
+        period.save()
     calls = respond(
         monkeypatch,
         *(httpx.Response(503) for _ in range(3)),
@@ -562,3 +568,126 @@ def test_missing_private_receipt_defers_delivery_without_market_access(
     store.retain(req, Receipt(day_data(PROVIDER_PLANT, TARGET), NOW))
     assert run_epias_job(job.pk, now=job.available_at)
     assert EpiasSnapshot.objects.get(job=job).available_at >= job.available_at
+
+
+def test_unbound_store_leaves_market_account_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.metering.market_admission import reserve
+
+    monkeypatch.setattr(period_store, "store", None)
+    req = pending()
+    assert reserve(NOW) is None
+    assert MarketAccount.objects.get().reserved_until is None
+    install_store(monkeypatch)
+    assert reserve(NOW) == ("acquire_meter_period", req.pk)
+
+
+def test_first_private_day_requires_an_hour_start_after_local_midnight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+    from pyracast.plants.models import PlantConfiguration
+
+    system, plant = unconnected(monkeypatch)
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        production_start=TARGET, timezone="Asia/Tehran"
+    )
+    link = connect(plant, system.admin)
+    config = link.plant.current_configuration
+    assert config
+    enqueue_due_epias_jobs(now=NOW)
+    assert expected_meter_delivery_days(link, config, TARGET - DAY, TARGET, NOW) == {TARGET}
+    assert list(EpiasCollectionJob.objects.values_list("target_date", flat=True)) == [TARGET]
+
+
+def test_only_calendar_work_fills_the_rolling_slots() -> None:
+    feed = feed_of()
+    seed_collection(feed, NEXT_NIGHT)
+    ids = schedule_night(feed.pk, NEXT_NIGHT)
+    assert len(ids) == 7
+    assert schedule_night(feed.pk, NEXT_NIGHT) == ids
+    assert MeterRequirement.objects.filter(status="pending").count() == 90
+    assert all(
+        not req.background and req.retry_until == NEXT_NIGHT + timedelta(hours=6)
+        for req in MeterRequirement.objects.filter(pk__in=ids)
+    )
+
+
+def test_incident_check_waits_in_place_then_leaves_the_calendar_slot_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.utils import timezone
+
+    from pyracast.metering.collection_controls import recheck_incident
+
+    system, _ = unconnected(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    feed = feed_of()
+    day = NEXT_NIGHT.date() - DAY
+    period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+    incident = MeterIncident.objects.create(
+        collection=feed, period=period, opened_at=NOW, fault_kind="response_changed"
+    )
+    assert recheck_incident(system.admin.pk, incident.pk)
+    schedule_night(feed.pk, NEXT_NIGHT)
+    check = MeterRequirement.objects.get(period=period)
+    assert (check.reason, check.status) == ("incident_recheck", "pending")
+    check.status = "failed"
+    check.save()
+    ids = schedule_night(feed.pk, NEXT_NIGHT)
+    assert MeterRequirement.objects.get(pk__in=ids, period=period).reason == "nightly"
+
+
+def test_same_night_reopen_replaces_cancelled_checks_and_resumes_partial_yesterday(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.utils import timezone
+
+    from pyracast.metering.collection_controls import set_collection_active
+
+    system, _ = unconnected(monkeypatch)
+    feed = feed_of()
+    seed_collection(feed, NOW)
+    ids = schedule_night(feed.pk, NEXT_NIGHT)
+    yesterday = MeterRequirement.objects.get(pk=ids[0])
+    respond(monkeypatch, httpx.Response(200, json={"items": []}))
+    acquire(yesterday, NEXT_NIGHT)
+    assert yesterday.status == "completed_empty"
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT + timedelta(minutes=5))
+    set_collection_active(system.admin.pk, feed.pk, active=False, expected_version=1, reason="Stop")
+    assert not MeterRequirement.objects.filter(status="pending").exists()
+    set_collection_active(
+        system.admin.pk, feed.pk, active=True, expected_version=2, reason="Resume"
+    )
+    pending_checks = MeterRequirement.objects.filter(status="pending", background=False)
+    assert pending_checks.count() == 7
+    assert pending_checks.get(period=yesterday.period).retry_until == NEXT_NIGHT + timedelta(
+        hours=6
+    )
+    schedule_night(feed.pk, timezone.now())
+    assert pending_checks.count() == 7
+
+
+def test_later_page_rate_limit_does_not_erase_an_earlier_sent_repair_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.epias import EpiasError
+
+    install_store(monkeypatch)
+    req = pending()
+    req.reason = "repair"
+    req.retry_until = NOW + LEASE
+    req.save()
+    clock = Clock(NOW)
+    claim = acquisition.claim_requirement(req.pk, clock)
+    assert claim
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    acquisition._settle(
+        claim, clock, EpiasError("limited", http_status=429, retry_after_seconds=3600)
+    )
+    req.refresh_from_db()
+    assert req.status == "failed"
+    assert list(
+        MeterTransmission.objects.order_by("page_number").values_list("outcome_code", flat=True)
+    ) == ["page_received", "rate_limited"]
+    assert req.period.repair_nights_used == 1

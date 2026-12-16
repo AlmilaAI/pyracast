@@ -1281,3 +1281,52 @@ def test_public_settlement_releases_market_locks_before_writing_a_private_projec
         }
         assert not EpiasCollectionJob.objects.filter(requirement=req).exists()
     assert EpiasCollectionJob.objects.filter(requirement=req, connection=link).count() == 1
+
+
+def test_idle_market_sweep_takes_no_private_locks_and_recovers_an_omitted_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).latest("target_date")
+    with CaptureQueriesContext(connection) as statements:
+        enqueue_due_epias_jobs(now=NOW)
+    assert not [query["sql"] for query in statements if "FOR UPDATE" in query["sql"]]
+    job.delete()
+    enqueue_due_epias_jobs(now=NOW)
+    assert (
+        EpiasCollectionJob.objects.filter(
+            connection=link, requirement_id=job.requirement_id
+        ).count()
+        == 1
+    )
+
+
+def test_nightly_market_locks_end_before_the_first_private_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.scheduler import enqueue_connection
+    from tests.support.metering import NEXT_NIGHT
+
+    _, _, link = connected(monkeypatch)
+    locks: list[tuple[str, int]] = []
+    number = 0
+
+    def inspect(execute: Callable[..., object], sql: str, *args: object) -> object:
+        nonlocal number
+        if connection.connection.info.transaction_status is TransactionStatus.IDLE:
+            number += 1
+        if "FOR UPDATE" in sql:
+            for table in ("metering_metercollection", "regions_region"):
+                if f'FROM "{table}"' in sql:
+                    locks.append((table, number))
+        return execute(sql, *args)
+
+    with connection.execute_wrapper(inspect):
+        assert enqueue_connection(link, NEXT_NIGHT)
+    assert [table for table, _ in locks] == ["metering_metercollection", "regions_region"]
+    assert locks[0][1] < locks[1][1]

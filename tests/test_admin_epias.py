@@ -1403,3 +1403,71 @@ def test_market_collection_refuses_active_subscriptions_visits_and_workspace_rol
     feed.refresh_from_db()
     assert feed.status == "active"
     assert feed.state_version == 1
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("status", [503, None])
+def test_market_incident_identifies_the_failed_request(
+    language: str,
+    status: int | None,
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.metering.models import (
+        MeterCollection,
+        MeterIncident,
+        MeterPeriod,
+        MeterRequirement,
+        MeterTransmission,
+    )
+
+    client, _ = verified_admin()
+    assert PROVIDER_PLANT.eic
+    feed = MeterCollection.objects.create(
+        eic=PROVIDER_PLANT.eic,
+        provider_plant_id=7,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    day = NOW.date() - timedelta(days=1)
+    period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+    req = MeterRequirement.objects.create(
+        period=period,
+        reason="repair",
+        check_key="repair",
+        status="failed",
+        available_at=NOW,
+        scheduled_for=NOW,
+        last_call="realtime_generation",
+    )
+    cause = MeterTransmission.objects.create(
+        requirement=req,
+        generation=1,
+        token=uuid4(),
+        reserved_at=NOW,
+        armed_at=NOW,
+        claim_expires_at=NOW + timedelta(minutes=5),
+        settled_at=NOW + timedelta(seconds=1),
+        status="settled",
+        outcome_code="http_5xx" if status else "timeout",
+        http_status=status,
+    )
+    MeterIncident.objects.create(
+        collection=feed,
+        period=period,
+        fault_kind="repair_exhausted",
+        opened_at=NOW,
+        causal_transmission=cause,
+    )
+    page = "/admin/market-collection/"
+    headers = {"Accept-Language": language}
+    body = client.get(page, headers=headers).content.decode()
+    assert ("Son istek" if language == "tr" else "Last request") in body
+    assert cause.outcome_code in body
+    assert ("HTTP 503" in body) == bool(status)
+    directory = MeterIncident.objects.create(
+        collection=feed, fault_kind="directory_omitted", opened_at=NOW
+    )
+    refused = client.post(f"{page}incidents/{directory.pk}/recheck/", headers=headers)
+    assert refused.status_code == 409
+    assert ("Dizin" if language == "tr" else "Directory") in refused.content.decode()

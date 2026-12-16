@@ -404,7 +404,7 @@ def test_older_daily_reconciliation_retains_three_attempt_cap(
             assert req.attempts == attempt
             assert now + timedelta(minutes=30) <= req.available_at < now + timedelta(minutes=31)
             assert req.status == ("pending" if attempt < 3 else "failed")
-        else:
+        elif attempt < 3:
             assert req.publication_checks == attempt
             assert req.available_at == now + timedelta(minutes=30)
             assert req.status == "pending"
@@ -412,7 +412,12 @@ def test_older_daily_reconciliation_retains_three_attempt_cap(
             job = EpiasCollectionJob.objects.get(requirement=req)
         now = req.available_at
     assert not run_epias_job(job.pk, fetch=fetch, now=now)
-    assert current_check(job).status == ("failed" if transport else "pending")
+    last = current_check(job)
+    assert last.status == ("failed" if transport else "completed_empty")
+    checks = MeterRequirement.objects.filter(period=last.period, retry_until=CUT_OFF)
+    assert checks.count() == (1 if transport else 3)
+    assert sum(check.attempts for check in checks) == 3
+    assert not checks.filter(status="pending").exists()
 
 
 def test_nightly_expired_lease_waits_half_hour_and_dispatch_expires_once(
