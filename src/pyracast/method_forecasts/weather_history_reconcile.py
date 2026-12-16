@@ -137,13 +137,27 @@ def _open(plant_id: int, now: datetime) -> None:
     plant = lock_history_plant(*scope, plant_id, nowait=True)
     if plant and qualifying_feed_site(plant, now) and quiet_for_planning(max(now, timezone.now())):
         region = plant.region
-        ensure_weather_feed(region.latitude, region.longitude, region.timezone, now, nowait=True)
+        ensure_weather_feed(
+            region.latitude,
+            region.longitude,
+            region.timezone,
+            now,
+            nowait=True,
+            defer_entry_count=True,
+        )
 
 
 @transaction.atomic
 def _rollover(pk: int, now: datetime) -> None:
     old = WeatherFeed.objects.get(pk=pk)
-    ensure_weather_feed(float(old.latitude), float(old.longitude), old.timezone, now, nowait=True)
+    ensure_weather_feed(
+        float(old.latitude),
+        float(old.longitude),
+        old.timezone,
+        now,
+        nowait=True,
+        defer_entry_count=True,
+    )
 
 
 @transaction.atomic

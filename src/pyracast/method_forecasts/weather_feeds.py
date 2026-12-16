@@ -102,7 +102,13 @@ def _carry(feed: WeatherFeed, previous: WeatherFeed, now: datetime) -> None:
 
 
 def ensure_weather_feed(
-    latitude: float, longitude: float, zone: str, now: datetime, *, nowait: bool = False
+    latitude: float,
+    longitude: float,
+    zone: str,
+    now: datetime,
+    *,
+    nowait: bool = False,
+    defer_entry_count: bool = False,
 ) -> WeatherFeed:
     point = PointFields(
         latitude=coordinate_decimal(latitude),
@@ -124,7 +130,8 @@ def ensure_weather_feed(
             spend.entry_calls >= WeatherHistorySettings.objects.get(pk=1).calls_per_point_entry
         )
         _carry(fresh, older[-1], now)
-    fresh.entry_remaining_items = count_remaining_entry(fresh, now)
+    if not defer_entry_count:
+        fresh.entry_remaining_items = count_remaining_entry(fresh, now)
     WeatherFeed.objects.bulk_create([fresh], ignore_conflicts=True)
     WeatherPointSpend.objects.bulk_create([WeatherPointSpend(**point)], ignore_conflicts=True)
     return current.get()

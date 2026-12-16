@@ -22,6 +22,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, covering, latest_capacity
+from pyracast.plants.issued_forecasts import Issued
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import MethodIssue, Plant
@@ -35,6 +36,7 @@ from .inputs import (
     recorded_inputs_match,
     visible_weather_snapshot,
 )
+from .payloads import figures
 from .retrospective_runtime import past_weather_site
 from .weather_extension_budget import ordinary_commitments
 from .weather_extension_estimate import simulated_arrivals
@@ -112,6 +114,41 @@ def prospective(
             "inputs_equal": a.prepared == b.prepared,
         },
     )
+
+
+def prospective_issues(plant: Plant, site: WeatherSite, arm: Arm) -> dict[date, Issued]:
+    slot = site.slot
+    days = {}
+    configuration = plant.current_configuration
+    for day in arm.days:
+        if day.status != "issued" or not configuration:
+            continue
+        facts = arm.prepared.inputs.plant
+        version = choose_version(facts.layouts_by_date)
+        values = figures(
+            day,
+            facts,
+            covering(capacity_rows(site.capacity), day.day),
+            configuration,
+            version,
+            slot,
+            slot,
+            label=slot,
+        )
+        issue = MethodIssue(
+            plant=plant,
+            configuration=configuration,
+            capacity=site.capacity,
+            facts=site.facts,
+            slot_at=slot,
+            status=day.status,
+            version=version,
+            target_date=day.day,
+            inputs=arm.prepared.manifest,
+            **values,
+        )
+        days[day.day] = Issued(issue)
+    return days
 
 
 @dataclass(frozen=True)

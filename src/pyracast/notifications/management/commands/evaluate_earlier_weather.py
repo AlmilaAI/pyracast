@@ -9,54 +9,26 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone, translation
 
 from pyracast.db import read_snapshot
-from pyracast.forecast_method.method import choose_version
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.inputs import WeatherSite
-from pyracast.method_forecasts.payloads import figures
-from pyracast.method_forecasts.weather_extension_evaluation import Arm, historical, prospective
+from pyracast.method_forecasts.weather_extension_evaluation import (
+    Arm,
+    historical,
+    prospective,
+    prospective_issues,
+)
 from pyracast.method_forecasts.weather_feeds import active_feeds
 from pyracast.method_forecasts.weather_history_progress import _point
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.rendering import ForecastMail, render_forecast
 from pyracast.notifications.report_data import report_context
 from pyracast.operator_commands import active_plant, operator
-from pyracast.plants.capacity import capacity_rows, covering
-from pyracast.plants.issued_forecasts import Issued
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.models import Plant
 
 
 def _mail(plant: Plant, site: WeatherSite, arm: Arm) -> list[dict[str, str]]:
     slot = site.slot
-    days = {}
-    configuration = plant.current_configuration
-    for day in arm.days:
-        if day.status != "issued" or not configuration:
-            continue
-        facts = arm.prepared.inputs.plant
-        version = choose_version(facts.layouts_by_date)
-        values = figures(
-            day,
-            facts,
-            covering(capacity_rows(site.capacity), day.day),
-            configuration,
-            version,
-            slot,
-            slot,
-            label=slot,
-        )
-        issue = MethodIssue(
-            plant=plant,
-            configuration=configuration,
-            capacity=site.capacity,
-            facts=site.facts,
-            slot_at=slot,
-            status=day.status,
-            version=version,
-            target_date=day.day,
-            inputs=arm.prepared.manifest,
-            **values,
-        )
-        days[day.day] = Issued(issue)
+    days = prospective_issues(plant, site, arm)
     delivery = NotificationDelivery(
         schedule=ReminderSchedule(region=plant.region), scheduled_for=slot
     )
