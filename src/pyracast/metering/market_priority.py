@@ -196,6 +196,12 @@ def leading(
         return Candidate(PUBLICATION, catalogue.pk, 2, catalogue.available_at)
     if recheck := public.filter(purpose="recheck").order_by("available_at", "pk").first():
         return Candidate(PUBLICATION, recheck.pk, 3, recheck.available_at)
+    if (
+        plan := plans.filter(recheck_requested_at__isnull=False)
+        .order_by("available_at", "pk")
+        .first()
+    ):
+        return Candidate(PLAN, plan.pk, 3, plan.available_at)
     allowed = history_allowed(now)
     if allowed:
         directories = [

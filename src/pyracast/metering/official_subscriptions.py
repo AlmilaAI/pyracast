@@ -16,7 +16,7 @@ from pyracast.metering.official_publication_models import (
     PROVIDER,
     OfficialResource,
 )
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import Region
 
 
@@ -83,9 +83,9 @@ def verified_by_current_meter() -> Q:
 
 def _eligible() -> QuerySet[OfficialScheduleMapping]:
     return OfficialScheduleMapping.objects.filter(
+        active_plant("plant__"),
         Q(source="manual") | verified_by_current_meter(),
         revoked_at__isnull=True,
-        plant__region__deleted_at__isnull=True,
     )
 
 

@@ -140,14 +140,17 @@ def test_midnight_creates_each_plants_job_and_reserves_one_per_cycle(
     assert reserve_official_schedule_jobs(FIRST_REQUEST) == []
     reserved_job = OfficialScheduleJob.objects.get(pk=first_reservation[0])
     provider.known_units = (UNIT, MOVED_UNIT)
-    if reserved_job.mapping_id == first.pk:
-        provider.changed_days.add(DELIVERY_DAY)
+    provider.changed_days.add(DELIVERY_DAY)
     assert _run_for_day(monkeypatch, provider, reserved_job, FIRST_REQUEST)
     assert reserved_job.status == EpiasJobStatus.SUCCEEDED
     second_reservation = reserve_official_schedule_jobs(FIRST_REQUEST)
     assert len(second_reservation) == 1
     assert first_reservation[0] != second_reservation[0]
     assert {first_reservation[0], second_reservation[0]} == {jobs[first.pk], jobs[second.pk]}
+    remaining = OfficialScheduleJob.objects.get(pk=second_reservation[0])
+    assert _run_for_day(monkeypatch, provider, remaining, FIRST_REQUEST)
+    assert remaining.status == EpiasJobStatus.SUCCEEDED
+    assert provider.calls == [("units_by_plant", DELIVERY_DAY), ("plan", DELIVERY_DAY)]
 
 
 @pytest.mark.parametrize(

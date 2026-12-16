@@ -220,6 +220,10 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         migrated_market = {
             **historical_rows(old, OfficialScheduleJob).values().get(pk=market.pk),
             "response_changed_at": None,
+            "capacity_refused_at": None,
+            "capacity_refused_configuration_id": None,
+            "capacity_refused_capacity_id": None,
+            "repair_requested": False,
         }
 
         if not account_released:

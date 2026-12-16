@@ -491,9 +491,13 @@ def test_operator_rechecks_one_saved_plan_without_duplicating_unchanged_snapshot
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
     assert run_official_schedule_job(job.pk, now=NOW)
+    history = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=day - DAY, available_at=NOW
+    )
     now = NOW + timedelta(hours=1)
     assert request_official_schedule_recheck(system.admin, plant.pk, day, now=now)
     assert not request_official_schedule_recheck(system.admin, plant.pk, day, now=now)
+    assert reserve_official_schedule_jobs(now) == [job.pk]
     provider.retrieved_at = now
     assert run_official_schedule_job(job.pk, now=now)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day).count() == 1
@@ -505,6 +509,7 @@ def test_operator_rechecks_one_saved_plan_without_duplicating_unchanged_snapshot
     assert run_official_schedule_job(job.pk, now=now)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day).count() == 2
     assert provider.requests == [day, day, day]
+    assert reserve_official_schedule_jobs(now) == [history.pk]
 
 
 @pytest.mark.parametrize("lease_expires", [False, True], ids=["live_lease", "expired_lease"])

@@ -787,6 +787,54 @@ def test_console_refusal_can_be_corrected_without_an_alarm(
     assert provider.calls == [("units_by_org", TODAY)] * 2
 
 
+@pytest.mark.parametrize("action", ["lookup", "save", "refused", "paused"])
+def test_console_can_retry_a_scheduled_catalogue_without_resetting_its_budget(
+    monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    from pyracast.metering.official_acquisition import Scope, demand
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    request = demand(Scope("units_by_org", TODAY, {"organization_id": 31}), NOW, "catalogue")
+    provider.refusals["units_by_org"] = refused("units_by_org", 429 if action == "paused" else 503)
+    assert not run_official_publication(request.pk, client=provider, now=NOW)
+    request.refresh_from_db()
+    retry_at = request.available_at
+    assert retry_at > NOW
+    assert request.status == "pending"
+    assert not run_official_publication(request.pk, client=provider, now=NOW)
+    form = ScheduleCatalogForm({"effective_date": TODAY, "organization_id": 31})
+    if action == "paused":
+        with pytest.raises(EpiasError, match="market_account_unavailable"):
+            form.lookup(actor=system.admin, client=provider)
+        request.refresh_from_db()
+        assert (request.available_at, request.attempts) == (retry_at, 0)
+        assert provider.calls == [("units_by_org", TODAY)]
+        return
+    if action == "refused":
+        with pytest.raises(EpiasError, match="epias_request_failed"):
+            form.lookup(actor=system.admin, client=provider)
+    else:
+        provider.refusals.clear()
+        if action == "save":
+            assert configure_official_schedule(
+                plant.pk,
+                actor=system.admin,
+                starts_on=TODAY,
+                ends_before=None,
+                units=(UNIT,),
+                client=provider,
+            )
+        assert form.lookup(actor=system.admin, client=provider).units[0].id == 841
+        assert not run_official_publication(request.pk, client=provider, now=retry_at)
+    request.refresh_from_db()
+    assert request.status == ("pending" if action == "refused" else "succeeded")
+    assert (request.purpose, request.attempts) == ("catalogue", 2)
+    assert OfficialAttempt.objects.filter(request=request).count() == 2
+    assert provider.calls.count(("units_by_org", TODAY)) == 2
+    assert not OfficialIncident.objects.exists()
+
+
 def test_a_stale_catalogue_failure_cannot_settle_the_dependent_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

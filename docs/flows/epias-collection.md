@@ -19,6 +19,7 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429
   pauses it for Retry-After or one dispatcher cycle, whichever is longer.
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
+  Rechecks of saved plans take priority over history.
 
 ## Meter readings
 - Market days and hour labels are Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)), while the nightly window
@@ -51,10 +52,13 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Links follow plant and unit EICs across renumbering. Manual links take precedence on their dates.
   Missing catalogue entries permit manual links. Ambiguity or failure blocks saving and collection.
   Contradictions prevent saving or disable existing links, masking automatic links until revocation.
-- Console and workers share dated queries and unit publications by EIC and day. Each complete solar
-  series commits independently. Identical evidence adds a receipt. Conflicting answers under one revision enter quarantine.
-- Refused interactive checks return form errors. Scheduled catalogues own retries and incidents.
-  Dependent units wait for those retries. Retry and backfill repair failed inputs, reusing valid ones.
+- Console and workers share dated catalogues. Reconnecting requires fresh verification, including
+  during a manual override. Automatic discovery checks again when the override ends.
+- A console lookup or save can use a scheduled catalogue's next attempt early. Provider pauses
+  still apply. The catalogue keeps its retry budget and incidents. Dependent units wait for it.
+  Interactive refusals return form errors. Retry and backfill reuse valid inputs.
+- Each complete solar series commits independently by unit EIC and day. Identical evidence adds
+  a receipt. Conflicting answers under one revision enter quarantine.
 - Plants check membership and capacity independently. Multiple units or pages require a common
   revision. Incomplete or inconsistent inputs yield no total. Newer editions trigger another attempt.
   Snapshots record inputs at projection, when they become visible. Legacy snapshots stay private.

@@ -123,9 +123,26 @@ def abandon(row: OfficialRequest, now: datetime) -> None:
         )
 
 
+def _reusable_result(row: OfficialRequest, repair: bool, observed_since: datetime | None) -> bool:
+    if row.status != "succeeded":
+        return not repair
+    return (
+        observed_since is None
+        or OfficialAttempt.objects.filter(
+            request=row, status="succeeded", started_at__gte=observed_since
+        ).exists()
+    )
+
+
 @transaction.atomic
 def demand(
-    scope: Scope, now: datetime, purpose: str, *, refresh: bool = False, repair: bool = False
+    scope: Scope,
+    now: datetime,
+    purpose: str,
+    *,
+    refresh: bool = False,
+    repair: bool = False,
+    observed_since: datetime | None = None,
 ) -> OfficialRequest:
     resource = _locked_resource(scope.resource_id)
     previous = OfficialRequest.objects.filter(scope_key=scope.key).order_by("-pk").first()
@@ -150,7 +167,7 @@ def demand(
     if previous and previous.status != "superseded":
         if previous.status in ("pending", "running"):
             return previous
-        if not refresh and (not repair or previous.status == "succeeded"):
+        if not refresh and _reusable_result(previous, repair, observed_since):
             return previous
         if previous.status == "awaiting_publication":
             OfficialRequest.objects.filter(pk=previous.pk, status="awaiting_publication").update(
@@ -194,9 +211,19 @@ def recover_expired(now: datetime) -> None:
         )
 
 
+def _ready_at(row: OfficialRequest, purpose: str, now: datetime) -> datetime:
+    # A console read can spend the scheduled catalogue's next try, never a provider pause.
+    available = now if purpose == "console" and row.purpose == "catalogue" else row.available_at
+    return max(available, row.provider_pause_until or available)
+
+
 @transaction.atomic
 def _begin(
-    request: OfficialRequest, token: UUID | None, now: datetime, unit: UnitIdentity | None
+    request: OfficialRequest,
+    token: UUID | None,
+    now: datetime,
+    unit: UnitIdentity | None,
+    purpose: str,
 ) -> OfficialAttempt:
     if token is None:
         if not may_claim(PUBLICATION, request.pk, now):
@@ -207,8 +234,7 @@ def _begin(
     locked = OfficialRequest.objects.select_for_update().get(pk=request.pk)
     if (
         locked.status != "pending"
-        or locked.available_at > now
-        or (locked.provider_pause_until and locked.provider_pause_until > now)
+        or _ready_at(locked, purpose, now) > now
         or (resource and resource.state == "stopped" and locked.purpose != "recheck")
     ):
         raise _cancelled()
@@ -444,6 +470,7 @@ class Acquisition:
     refresh: bool = False
     repair: bool = False
     retry_at: datetime | None = None
+    catalogue_since: datetime | None = None
 
     def acquire(
         self,
@@ -453,10 +480,17 @@ class Acquisition:
         unit: UnitIdentity | None = None,
     ) -> OfficialEdition | None:
         now = self.clock.now()
-        request = demand(scope, now, purpose, refresh=self.refresh, repair=self.repair)
+        request = demand(
+            scope,
+            now,
+            purpose,
+            refresh=self.refresh,
+            repair=self.repair,
+            observed_since=self.catalogue_since if purpose == "catalogue" else None,
+        )
         if request.status == "succeeded":
             return request.result_edition
-        ready = max(request.available_at, request.provider_pause_until or request.available_at)
+        ready = _ready_at(request, purpose, now)
         if request.status != "pending" or ready > now:
             if request.status == "pending":
                 self.retry_at = max(self.retry_at or ready, ready)
@@ -471,7 +505,7 @@ class Acquisition:
                 if request.last_call_status.isdigit()
                 else None,
             )
-        attempt = _begin(request, self.token, now, unit)
+        attempt = _begin(request, self.token, now, unit, purpose)
         error = None
         evidence = None
         try:

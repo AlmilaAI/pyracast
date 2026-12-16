@@ -86,14 +86,21 @@ class JobProvider(EpiasClient):
         self.before_discovery()
         if self.catalog_error is not None:
             raise self.catalog_error
-        return tuple(EpiasPmsPlant(22, eic) for eic in ("40X000000000001R", "40W000000000788C"))
+        return (
+            EpiasPmsPlant(22, "40X000000000001R"),
+            EpiasPmsPlant(22, "40W000000000788C"),
+            EpiasPmsPlant(23, "40W000000000789C"),
+        )
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
     ) -> tuple[EpiasScheduleUnit, ...]:
         self._record_call("units_by_plant", target_date)
-        assert pms_plant_id == 22
-        unit = MOVED_UNIT if target_date in self.changed_days else UNIT
+        if pms_plant_id == 23:
+            unit = UNIT
+        else:
+            assert pms_plant_id == 22
+            unit = MOVED_UNIT if target_date in self.changed_days else UNIT
         return (EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, "Verified solar block"),)
 
     def schedule_organizations(

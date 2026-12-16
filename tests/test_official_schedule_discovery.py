@@ -20,6 +20,11 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_discovery import (
+    enqueue_discovery,
+    run_official_schedule_discovery,
 )
 from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
@@ -488,6 +493,54 @@ def test_a_new_verified_meter_revision_keeps_or_ends_the_automatic_scope_by_plan
         assert initial.revoked_at is not None
     else:
         assert initial.ends_before == TODAY
+
+
+def test_reconnect_retry_reuses_only_catalogues_checked_since_the_reconnect(
+    trusted: tuple[System, Plant, EpiasConnectionRevision], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, revision = trusted
+    server = CatalogServer()
+    with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+        assert discover_official_schedule_mapping(
+            revision.connection_id, revision.revision, now=NOW, client=provider
+        )
+        later = NOW + timedelta(hours=1)
+        EpiasConnection.objects.filter(pk=revision.connection_id).update(revision=2)
+        source = EpiasConnectionRevision.objects.create(
+            connection_id=revision.connection_id,
+            revision=2,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=revision.provider_plant_id,
+            eic=revision.eic,
+            connected_at=later,
+        )
+        enqueue_discovery(later)
+        job = ScheduleDiscoveryJob.objects.get(connection_revision=source)
+        changed = {"id": 841, "eic": "40W000000000941X"}
+        server.pms_units = [changed]
+        server.bulk_rows = [{**changed, "orgId": 502}]
+
+        def interrupt() -> None:
+            raise httpx.ReadTimeout("Directory unavailable")
+
+        server.before_market_directory = interrupt
+        assert not run_official_schedule_discovery(job.pk, now=later)
+        job.refresh_from_db()
+        assert job.status == "pending"
+        server.before_market_directory = lambda: None
+        server.calls.clear()
+        assert run_official_schedule_discovery(job.pk, now=job.available_at)
+        assert [url.rsplit("/", 1)[-1] for url, _ in server.calls] == [
+            "organization-list",
+            "uevcb-list-bulk",
+            "uevcb-list-bulk",
+            "uevcb-list-bulk",
+        ]
+        mapping = OfficialScheduleMapping.objects.get(verified_revision=source)
+        assert mapping.units.get().uevcb_eic == changed["eic"]
 
 
 def test_duplicate_discovery_delivery_returns_its_existing_automatic_mapping(

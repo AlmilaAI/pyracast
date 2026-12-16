@@ -75,6 +75,11 @@ from pyracast.metering.plan_identity import (
     plan_identity,
     vetoed,
 )
+from pyracast.metering.plant_code_models import (
+    EicVerification,
+    PlantCodeProposal,
+    VerificationAction,
+)
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.plants.capacity import current_capacity
 from pyracast.plants.events import record_plant_event
@@ -500,12 +505,22 @@ def discover_official_schedule_mapping(
         return None
     if deadline is None:
         deadline = monotonic() + DISCOVERY_SECONDS
-    provider = OfficialPublications(
-        client or get_epias_client(),
+    acquisition = (
         Acquisition(publication.clock, publication.token, repair=publication.repair)
         if publication
-        else Acquisition(Clock(now), refresh=refresh, repair=True),
+        else Acquisition(Clock(now), refresh=refresh, repair=True)
     )
+    # Restoring a plant without a plan can also advance its meter revision.
+    if revision > 1 and (
+        current is not None
+        or PlantCodeProposal.objects.filter(
+            plant=plant, connected_revision=revision, manual_only=True
+        ).exists()
+    ):
+        if publication:
+            acquisition.refresh = not publication.repair
+        acquisition.catalogue_since = source.connected_at
+    provider = OfficialPublications(client or get_epias_client(), acquisition)
     pms_id, identities = _pms_identity(provider, source.eic, day, deadline)
     units = _discover_units(provider, identities, day, deadline)
     return _publish_discovery(source, plant, day, pms_id, units, publication)
@@ -806,6 +821,30 @@ def current_schedule_mapping(plant_id: int, target_date: date) -> OfficialSchedu
     return mapping if mapping is not None and _mapping_source_current(mapping) else None
 
 
+def _manual_catalogue_since(mapping: OfficialScheduleMapping, day: date) -> datetime | None:
+    start, end = kgup_day_bounds(day)
+    # A daily plan can run before the queued reconnect verifies the new meter revision.
+    queued = EicVerification.objects.filter(
+        lookup__plant_id=mapping.plant_id,
+        expected_eic=mapping.plant_eic,
+        action=VerificationAction.RECONNECT,
+        lookup__proposed_at__gte=start,
+        lookup__proposed_at__lt=end,
+    ).values_list("lookup__proposed_at", flat=True)
+    connected = (
+        _trusted_meter_revisions()
+        .filter(
+            connection__plant_id=mapping.plant_id,
+            revision__gt=1,
+            eic=mapping.plant_eic,
+            connected_at__gte=start,
+            connected_at__lt=end,
+        )
+        .values_list("connected_at", flat=True)
+    )
+    return queued.union(connected, all=True).order_by("-lookup__proposed_at").first()
+
+
 def collect_official_schedule(
     mapping_id: int,
     target_date: date,
@@ -835,6 +874,8 @@ def collect_official_schedule(
         if publication
         else Acquisition(Clock(timezone.now()), refresh=refresh)
     )
+    if mapping.source == OfficialScheduleSource.MANUAL:
+        acquisition.catalogue_since = _manual_catalogue_since(mapping, target_date)
     provider = OfficialPublications(
         client or get_epias_client(),
         acquisition,
