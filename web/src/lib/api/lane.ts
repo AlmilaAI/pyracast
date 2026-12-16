@@ -3,6 +3,7 @@ import {
     ApiError,
     errorFromResponse,
     isContractBody,
+    NetworkError,
     UnconfirmedError,
 } from "./errors";
 
@@ -213,7 +214,7 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
         response = await fetch(url, init);
     } catch {
         if (unsafe(method)) throw new UnconfirmedError(t("unconfirmed"));
-        throw new ApiError(t("network"));
+        throw new NetworkError(t("network"));
     }
     const { status, ok } = response;
     if (ok && download) {

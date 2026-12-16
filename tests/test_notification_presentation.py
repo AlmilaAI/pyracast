@@ -62,6 +62,8 @@ def day_row(
 ) -> dict[str, object]:
     return {
         "date": day,
+        "assumed_state": None,
+        "forecast_basis": None,
         "slot_at": START.isoformat() if normal is not None else None,
         "normal": normal,
         "outage": outage,
@@ -77,6 +79,10 @@ def context(
     status: str | None = None,
 ) -> dict[str, object]:
     return {
+        "tenant_id": 3,
+        "workspace_name": "Delta",
+        "show_plant_id": False,
+        "region_id": 9,
         "plant_id": 1,
         "plant_name": "Example solar plant",
         "timezone": "Europe/Istanbul",
@@ -276,8 +282,9 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
     source = context(tomorrow)
     source["plant_name"] = "Example  solar\nplant"
     message = rendered(source, language)
+    subject += " · Delta"
     assert message["subject"] == subject
-    assert message["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
+    assert message["attachment_name"] == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16.xlsx"
     assert f'aria-label="{subject}"' in message["html"]
 
 
@@ -292,9 +299,15 @@ def test_a_second_clock_of_the_day_names_its_edition_in_subject_and_file(
     afternoon = rendered(context(payload()), language, edition="14:00")
     assert afternoon["subject"] == single["subject"] + suffix
     assert morning["subject"] != afternoon["subject"]
-    assert morning["attachment_name"] == "pyracast-example-solar-plant-2026-11-16-0800.xlsx"
-    assert afternoon["attachment_name"] == "pyracast-example-solar-plant-2026-11-16-1400.xlsx"
-    assert single["attachment_name"] == "pyracast-example-solar-plant-2026-11-16.xlsx"
+    assert (
+        morning["attachment_name"]
+        == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16-0800.xlsx"
+    )
+    assert (
+        afternoon["attachment_name"]
+        == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16-1400.xlsx"
+    )
+    assert single["attachment_name"] == "pyracast-w3-delta-p9-example-solar-plant-2026-11-16.xlsx"
     assert afternoon["body"] == single["body"]
     assert "14:00" not in afternoon["body"]
     missing = rendered(context(empty(), today=empty()), language, edition="14:00")
@@ -471,15 +484,19 @@ def test_the_offset_is_written_in_hours_and_only_needed_minutes(
         ("İĞNE ŞÜÖÇ \u0131ğşüöç", "07:30", "pyracast-igne-suoc-igsuoc-2026-11-26-0730.xlsx"),
         ("  Plant / Ünit #2 — East  ", None, "pyracast-plant-unit-2-east-2026-11-26.xlsx"),
         ("太陽", None, "pyracast-plant-2026-11-26.xlsx"),
-        ("\u212a", None, "pyracast-plant-2026-11-26.xlsx"),
-        ("Stra\u00dfe \u212aelvin", None, "pyracast-stra-e-elvin-2026-11-26.xlsx"),
-        ("a" * 39 + " b", None, f"pyracast-{'a' * 39}-2026-11-26.xlsx"),
+        ("\u212a", None, "pyracast-k-2026-11-26.xlsx"),
+        ("Stra\u00dfe \u212aelvin", None, "pyracast-stra-e-kelvin-2026-11-26.xlsx"),
+        ("a" * 39 + " b", None, f"pyracast-{'a' * 24}-2026-11-26.xlsx"),
     ],
 )
 def test_the_file_name_is_a_lower_case_ascii_slug_of_the_plant(
     plant: str, edition: str | None, name: str
 ) -> None:
-    assert file_name(plant, date(2026, 11, 26), edition) == name
+    from pyracast.plants.report_identity import ReportIdentity
+
+    assert file_name(
+        ReportIdentity(3, "Delta", 9, plant), date(2026, 11, 26), edition
+    ) == name.replace("pyracast-", "pyracast-w3-delta-p9-")
 
 
 @pytest.mark.parametrize(
@@ -539,5 +556,113 @@ def test_a_half_cent_rounds_up_in_the_mail_as_the_file_displays_it(
     assert f"{without} MWh." in message["body"]
     book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
     summary = book.worksheets[0]
-    assert [summary.cell(11, column).value for column in (3, 4)] == [24.125, 30.125]
-    assert {summary.cell(11, column).number_format for column in (3, 4)} == {"#,##0.00"}
+    totals = [summary.cell(11, column).value for column in (3, 4)]
+    assert totals == [24.125, 30.125]
+    formats = {summary.cell(11, column).number_format for column in (3, 4)}
+    assert formats == {"#,##0.00"}
+
+
+def test_each_report_names_its_workspace_and_preserves_the_days_assumptions() -> None:
+    from typing import Any
+
+    for language, limit in [
+        ("en", "Grid export limit"),
+        ("tr", "Şebekeye veriş s\u0131n\u0131r\u0131"),
+    ]:
+        for kind in ("complete", "incomplete", "stale", "stopped", "absent"):
+            source = context(
+                empty() if kind == "absent" else payload(missing=kind == "incomplete"),
+                payload(total=0) if kind == "stopped" else None,
+                today=empty() if kind == "absent" else payload(),
+                status="estimated",
+            )
+            source.update(
+                tenant_id=3,
+                region_id=9,
+                workspace_name="=Delta\u202e",
+                plant_name="=Ova" + "Ş" * 40,
+            )
+            days = cast(list[dict[str, Any]], source["days"])
+            for index, day in enumerate(days):
+                day["assumed_state"] = (
+                    None
+                    if kind == "absent"
+                    else dict(
+                        stations_in_service=None,
+                        station_count=None,
+                        panels_mwp=100 if index else 48,
+                        whole_plant=bool(index),
+                        since=None,
+                    )
+                )
+                day["forecast_basis"] = (
+                    None
+                    if kind == "absent"
+                    else dict(
+                        panel_capacity_mwp=100 if index else 90,
+                        limit_mw=76 if index else 70,
+                        limit_kind="export_limit",
+                        measurement_basis="net_export",
+                        history_from="2026-01-01",
+                        history_through="2026-11-12",
+                        meter_days=23,
+                        simulated=False,
+                        configuration_assumed=None,
+                    )
+                )
+            result = rendered(source, language, stale=kind == "stale")
+            assert result["subject"].endswith(" · =Delta")
+            assert result["subject"].startswith("=Ova" + "Ş" * 23 + "…: ")
+            for part in ("body", "html"):
+                assert "=Delta" in result[part]
+                assert "=Ova" + "Ş" * 40 in result[part]
+                assert "(#" not in result[part]
+                assert "\u202e" not in result[part]
+            if kind == "absent":
+                assert "attachment_name" not in result
+                continue
+            assert (
+                result["attachment_name"]
+                == "pyracast-w3-delta-p9-ova" + "s" * 21 + "-2026-11-16.xlsx"
+            )
+            for text in [result["body"], workbook_text(result)]:
+                normalized = text.replace("\xa0", " ")
+                assert normalized.count("100 MWp") == 1
+                assert "48 MWp" in normalized
+                assert "90 MWp" in normalized
+                assert f"{limit}: 76 MW" in normalized
+                assert f"{limit}: 70 MW" in normalized
+
+
+@pytest.mark.parametrize(
+    ("first", "through"),
+    [(None, None), ("2026-11-15", None), ("2026-11-01", "2026-11-12")],
+)
+def test_a_shared_basis_omits_unrecorded_limits_and_history(
+    first: str | None, through: str | None
+) -> None:
+    source = context(payload())
+    for day in cast(list[dict[str, object]], source["days"]):
+        day["forecast_basis"] = dict(
+            panel_capacity_mwp=90,
+            limit_mw=None,
+            limit_kind=None,
+            measurement_basis="ac_generation",
+            history_from=first,
+            history_through=through,
+            meter_days=None,
+            simulated=False,
+            configuration_assumed=None,
+        )
+    message = rendered(source)
+    for text, count in [(message["body"], 2), (workbook_text(message), 1)]:
+        assert text.count("Meter point: Inverter output") == count
+        assert "Grid export limit" not in text
+        assert "Inverter capacity" not in text
+        assert "measured day" not in text
+        if through:
+            assert text.count("History used: 1 Nov 2026 \u2013 12 Nov 2026") == count
+            assert "History from" not in text
+        else:
+            assert text.count("History from: 15 Nov 2026") == (count if first else 0)
+            assert "History used" not in text

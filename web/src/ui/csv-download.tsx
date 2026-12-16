@@ -34,6 +34,7 @@ const POWER_COLUMNS = new Set<CsvColumn>([
     "power_without_full_outage_mw",
     "power_with_full_outage_mw",
     "export_limit_mw",
+    "power_limit_mw",
 ]);
 const DC_POWER_COLUMNS = new Set<CsvColumn>([
     "panels_in_service_mw",

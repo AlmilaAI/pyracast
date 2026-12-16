@@ -9,7 +9,7 @@ export type OutageScenario = Schemas["OutageScenarioOutput"];
 // The names of the figure without and with the outage scenario.
 export type ScenarioNames = { without: string; with: string };
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
-export type RetrospectiveValue = Schemas["RetrospectiveOutput"];
+export type RetrospectiveValue = Schemas["RetrospectiveValueOutput"];
 
 type ShownDay =
     | { kind: "issued"; result: ForecastResult }

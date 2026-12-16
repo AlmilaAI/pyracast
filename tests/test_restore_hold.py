@@ -615,9 +615,10 @@ def test_a_lift_gives_every_trashed_plant_its_warning_time_again(
         )
     ) == {due.pk: kept_until, warned.pk: kept_until, later.pk: None}
     warnings = OutboundMail.objects.filter(kind=OutboundMailKind.PURGE_WARNING)
-    assert sorted(
-        (int(row.context["subject_id"]), row.expires_at, row.status) for row in warnings
-    ) == [(due.pk, kept_until, "sent"), (warned.pk, kept_until, "sent")]
+    assert sorted(warnings.values_list("audit_event__region_id", "expires_at", "status")) == [
+        (due.pk, kept_until, "sent"),
+        (warned.pk, kept_until, "sent"),
+    ]
     client = Client()
     client.force_login(plant.system.member)
     bin_rows = client.get(f"/api/tenants/{plant.system.tenant.pk}/trash/regions/").json()["results"]

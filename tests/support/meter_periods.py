@@ -26,6 +26,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
+from tests.support.provisional_measurements import hourly_readings
 
 CODE = PROVIDER_PLANT.eic or ""
 OTHER_CODE = "40W000000000123R"
@@ -167,6 +168,8 @@ def snapshot_of(
     readings: list[dict[str, Any]] | None = None,
     attempt: int = 1,
 ) -> EpiasSnapshot:
+    if readings is None:
+        readings = hourly_readings(["1"] * 24, day) if complete else []
     return EpiasSnapshot.objects.create(
         job=job,
         attempt=attempt,
@@ -178,7 +181,7 @@ def snapshot_of(
         collected_at=at,
         available_at=at,
         raw_payload={},
-        readings=[] if readings is None else readings,
+        readings=readings,
         content_sha256="0" * 64,
         complete=complete,
     )

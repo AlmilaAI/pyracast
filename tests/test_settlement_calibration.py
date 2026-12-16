@@ -9,6 +9,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
 from pyracast.plants.measurements import (
     latest_measurement_day,
     production_identity_current,
@@ -49,8 +50,9 @@ def test_istanbul_snapshots_cover_a_london_local_day(monkeypatch: pytest.MonkeyP
     assert rows[0].starts_at == start
     assert rows[-1].ends_at == end
     first.delete()
-    stored_again(second, readings=second.readings[:3])
+    stored_again(second, readings=second.readings[:3], complete=False)
     assert latest_measurement_day(config, end, NOW, 0) == date(2026, 11, 7)
+    assert latest_measurement_day(config, end + timedelta(days=1), NOW, 0) == date(2026, 11, 7)
 
 
 def test_selection_keeps_quality_override_and_excludes_stale_identity(
@@ -223,8 +225,9 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     )
 
 
+@pytest.mark.parametrize("earlier_complete", [False, True])
 def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, earlier_complete: bool
 ) -> None:
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
@@ -240,7 +243,9 @@ def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
         name="Plant",
         connected_by=system.member,
     )
-    settlement(connection, config, day)
+    earlier = settlement(
+        connection, config, day, value=17, hours=range(24) if earlier_complete else range(1, 2)
+    )
     latest = settlement(connection, config, day, minute=1)
     valid = latest.readings[0]
     readings = [
@@ -261,8 +266,15 @@ def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
     ]
     stored_again(latest, readings=readings, complete=False)
     rows, ids = select_measurements(config, start, end, NOW)
+    if earlier_complete:
+        assert ids == [earlier.pk]
+        assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+            (start + timedelta(hours=hour), 17) for hour in range(24)
+        ]
+        rows, ids = select_measurements(config, start, end, NOW, policy=V3_MEASUREMENT_POLICY)
     assert ids == [latest.pk]
     assert len(rows) == 1
+    assert rows[0].starts_at == start
     assert rows[0].energy_mwh == 26
     config.measurement_basis = "ac_generation"
     assert select_measurements(config, start, end, NOW) == ([], [])

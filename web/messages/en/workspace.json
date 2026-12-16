@@ -1,7 +1,5 @@
 {
     "PlantOnboarding": {
-        "completePlantSetup": "Finish adding plant",
-        "addASolarPlant": "Add plant",
         "cancel": "Cancel",
         "save": "Save",
         "startOver": "Start over",
@@ -11,7 +9,6 @@
         "location": "Location",
         "coordinatePair": "{latitude}°, {longitude}°",
         "unableToSaveThisPlant": "The plant could not be saved.",
-        "plantName": "Plant name",
         "plantNameHint": "The name your team uses.",
         "latitude": "Latitude (°)",
         "longitude": "Longitude (°)",
@@ -20,11 +17,7 @@
         "submitPlantForApproval": "Send for approval",
         "continue": "Continue",
         "resubmitAfterSave": "After saving, choose Send for approval again on the plant page.",
-        "inBin": "{name} is in the recycle bin",
-        "inBinHelp": "Restore it to keep its saved data and history, or add a new plant at this location.",
         "inBinMore": "{count, plural, one {# more plant from this location is} other {# more plants from this location are}} in the recycle bin.",
-        "restore": "Restore {name}",
-        "restoring": "Restoring…",
         "addNewPlant": "Add a new plant here",
         "unableToRestore": "The plant could not be restored.",
         "openExisting": "Open existing plant",
@@ -276,7 +269,7 @@
         "acceptedApproved": "Connection pending. If it takes long, check the code or write to us: {contact}",
         "held": "Pyracast stopped this code's connection. To connect it again, write to us: {contact}",
         "removeConfirm": "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
-        "removeConfirmLabel": "Confirm removing EIC code"
+        "removeConfirmTitle": "Remove EIC code {code}?"
     },
     "PlantWorkspace": {
         "allPlants": "← All plants",
@@ -580,30 +573,29 @@
     },
     "RecycleBin": {
         "deletePlant": "Delete plant",
-        "deletePlantConfirmation": "Delete plant",
         "cancel": "Cancel",
         "moving": "Deleting…",
         "movePlantToRecycleBin": "Delete",
-        "recycleBin": "Recycle bin",
         "deletedPlants": "Deleted plants",
         "loadingDeletedPlants": "Loading deleted plants…",
         "deleted": "Deleted at",
-        "permanentDeletion": "Deleted permanently at",
+        "permanentDeletion": "Permanent deletion",
         "restoring": "Restoring…",
         "noDeletedPlants": "No deleted plants.",
         "confirmMove": "Delete {name}?",
-        "restored": "{name} restored.",
+        "restored": "{plant} in {workspace} restored.",
         "restore": "Restore {name}",
-        "deletionHelp": "The plant stays in the recycle bin for 30 days and is then deleted permanently; it gets no forecasts or forecast emails meanwhile.",
-        "retentionHelp": "Deleted plants and their saved data are kept for 30 days.",
+        "deletionHelp": "The plant stays in the bin for at least 30 days without forecasts or forecast emails. Settings, production history, outages, forecasts and email schedules are then deleted permanently. Registering the same location again restores none of them.",
+        "retentionHelp": "Each plant stays until the deletion time shown.",
         "blockers": {
-            "trash_retention_expired": "The 30-day restore period has ended.",
+            "trash_retention_expired": "The restore period has ended.",
             "location_already_exists": "Another plant now uses this location. Move or delete that plant first."
         },
-        "openPlant": "Open plant",
-        "movedToBin": "{name} is in the recycle bin.",
+        "movedToBin": "{plant} in {workspace} is in the recycle bin.",
         "undo": "Undo",
-        "dismiss": "Close"
+        "dismiss": "Close",
+        "restoreAction": "Restore",
+        "restoreHelp": "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them."
     },
     "WorkspaceMembers": {
         "title": "Members",
@@ -747,8 +739,12 @@
         "sending": "Sending…",
         "discardDraft": "Discard change request",
         "discarded": "Change request discarded.",
+        "returnSubject": "Return · {title}",
+        "otherChangeSubject": "Other change · {title}",
+        "returnProposalLabel": "Return",
+        "otherChangeProposalLabel": "Other change",
         "waitingForApproval": "Waiting for approval · View",
-        "waitingForApprovalOf": "Waiting for approval: view the change request for {subject}",
+        "waitingForApprovalOf": "Waiting for approval · View ({subject})",
         "linkedRequest": "Change request"
     },
     "CoordinateField": {
@@ -1006,6 +1002,8 @@
         "backInServiceOn": "Back in service on",
         "saveReturn": "Save return",
         "sendProposal": "Send proposal",
+        "unreachable": "Pyracast could not be reached. Check your connection and press “Still so” again.",
+        "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Return recorded.",
         "close": "Close",
         "returnFromTomorrow": "Recorded from today. You can report its return from tomorrow.",

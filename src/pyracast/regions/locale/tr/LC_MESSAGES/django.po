@@ -3978,9 +3978,6 @@ msgid_plural "All %(total)s days since %(first)s received."
 msgstr[0] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
 msgstr[1] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
 
-msgid "The 30-day restore period has ended."
-msgstr "30 günlük geri yükleme süresi doldu."
-
 msgid "The DC to AC ratio differs between the connections."
 msgstr "DC/AC oranı bağlantılar arasında farklı."
 
@@ -4381,6 +4378,9 @@ msgstr ""
 
 msgid "The response could not be read"
 msgstr "Yanıt okunamadı"
+
+msgid "The restore period has ended."
+msgstr "Geri yükleme süresi doldu."
 
 msgid "The review changed. Check the updated summary before confirming."
 msgstr "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin."

@@ -26,6 +26,7 @@ button {
     cursor: pointer;
 }
 button:disabled,
+summary[aria-disabled="true"],
 .support-strip > button[aria-disabled="true"] {
     cursor: not-allowed;
     opacity: 0.5;
@@ -706,17 +707,24 @@ details + .toolbar {
 }
 
 .outage-candidate {
+    min-width: 0;
+    overflow-wrap: anywhere;
     margin-top: var(--space-4);
     padding: var(--space-4);
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
 
+.outage-candidate > h4 {
+    margin: 0 0 var(--space-3);
+}
+
 .outage-candidate .section-heading {
     margin-bottom: var(--space-4);
 }
 
-.outage-candidate .pending-approval {
+.outage-candidate .pending-approval,
+.provenance .pending-approval {
     display: inline-flex;
     align-items: center;
     min-height: 44px;

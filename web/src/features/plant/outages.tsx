@@ -27,10 +27,16 @@ import {
     type OutageChange,
     type OutageEvent,
     type OutageRow,
-    type OutageScreen,
+    type OutageTarget,
     type Workflow,
 } from "./outage/model";
 import { staleVersion } from "./outage/change";
+import {
+    classifyReturnChange,
+    openLossPlacement,
+    type ReturnOutcome,
+    type Proposal,
+} from "./outage/loss-placement";
 import { LossQuestions } from "./loss-questions";
 import { OutageEditor, type Ceilings } from "./outage/outage-editor";
 
@@ -94,7 +100,14 @@ export function Outages({
     const [reconciled, setReconciled] = useState<Live>();
     const [reloads, setReloads] = useState(0);
     const [reviewId, setReviewId] = useState<number | null>(null);
-    const [answering, setAnswering] = useState(false);
+    const [lossActivity, setLossActivity] = useState({
+        busy: false,
+        ownsReadError: false,
+    });
+    const [returnOutcome, setReturnOutcome] = useState<ReturnOutcome | null>(
+        null,
+    );
+    const locked = lossActivity.busy || lossActivity.ownsReadError;
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
         { path: scope },
@@ -118,7 +131,7 @@ export function Outages({
         direct || propose
             ? {
                   ...controls,
-                  acts: controls.acts && reviewId === null && !answering,
+                  acts: controls.acts && reviewId === null && !locked,
               }
             : { ...controls, acts: false, offered: new Set<number>() };
     const { workflow } = screen;
@@ -128,10 +141,10 @@ export function Outages({
         const closed = shown.current;
         shown.current = workflow;
         const active = document.activeElement;
-        if (!closed || workflow || !section.current) return;
+        if (!closed || workflow || returnOutcome || !section.current) return;
         if (active && active !== document.body) return;
         returnFocus(section.current, closed);
-    }, [workflow]);
+    }, [workflow, returnOutcome]);
 
     async function reload() {
         setReloads((count) => count + 1);
@@ -153,14 +166,14 @@ export function Outages({
         if (next === screen || phase?.status !== "sending") return;
         setScreen(next);
         const { change, key } = phase.sent;
-        let status: OutageScreen["receipt"];
+        setReturnOutcome(null);
+        let proposal: Proposal | null;
         try {
             const { submitOutageChange } = await import("./outage/submit");
-            const proposal = await submitOutageChange(scope, change, {
+            proposal = await submitOutageChange(scope, change, {
                 key,
                 direct,
             });
-            status = proposal?.status ?? null;
         } catch (error) {
             const current =
                 change.action === "create"
@@ -175,7 +188,7 @@ export function Outages({
             });
             setScreen(failed);
             if (failed.workflow?.phase.status === "saved")
-                return () => finishSent(null);
+                return () => finishSent(change, null);
             if (!current) {
                 if (error instanceof UnconfirmedError) void reload();
                 throw error;
@@ -185,13 +198,18 @@ export function Outages({
             throw new DisplayError(t("staleEdit"));
         }
         apply({ type: "answered" });
-        return () => finishSent(status);
+        return () => finishSent(change, proposal);
     }
-    async function finishSent(receipt: OutageScreen["receipt"]) {
+    async function finishSent(change: OutageChange, proposal: Proposal | null) {
+        const outcome = classifyReturnChange(change, proposal);
         try {
             await reload();
         } finally {
-            apply({ type: "sent", receipt });
+            setReturnOutcome(outcome);
+            apply({
+                type: "sent",
+                receipt: outcome ? null : (proposal?.status ?? null),
+            });
         }
     }
     const lost = screen.attempt;
@@ -234,32 +252,39 @@ export function Outages({
         workflow?.kind === "resolve" || workflow?.kind === "cancel"
             ? workflow
             : null;
-    const card = (outage: OutageRow) => (
-        <OutageCard
-            key={outage.id}
-            outage={outage}
-            tenantId={scope.tenant_id}
-            pendingRequestId={outage.pending_request_id}
-            timezone={timezone}
-            direct={direct}
-            offered={derived.offered.has(outage.id)}
-            controls={derived}
-            hold={hold}
-            configurationChanged={
-                outage.status === "active" &&
-                !!configuration &&
-                outage.declared_configuration_id !== configuration.id
-            }
-            workflow={carded?.outage.id === outage.id ? carded : null}
-            onOpen={(kind) =>
-                apply({ type: "open", target: { kind, outage }, live })
-            }
-            onClose={() => apply({ type: "close" })}
-            onDiscard={() => apply({ type: "discard" })}
-            onSubmit={submit}
-            attempt={attempt}
-        />
-    );
+    function open(target: OutageTarget) {
+        if (!derived.acts) return;
+        setReturnOutcome(null);
+        apply({ type: "open", target, live });
+    }
+    const card = (outage: OutageRow) => {
+        const placement = openLossPlacement(outage, { propose, hasCard: true });
+        return (
+            <OutageCard
+                key={outage.id}
+                outage={outage}
+                tenantId={scope.tenant_id}
+                pendingLink={placement.card.link}
+                showResolveAction={placement.card.showResolveAction}
+                timezone={timezone}
+                direct={direct}
+                offered={derived.offered.has(outage.id)}
+                controls={derived}
+                hold={hold}
+                configurationChanged={
+                    outage.status === "active" &&
+                    !!configuration &&
+                    outage.declared_configuration_id !== configuration.id
+                }
+                workflow={carded?.outage.id === outage.id ? carded : null}
+                onOpen={(kind) => open({ kind, outage })}
+                onClose={() => apply({ type: "close" })}
+                onDiscard={() => apply({ type: "discard" })}
+                onSubmit={submit}
+                attempt={attempt}
+            />
+        );
+    };
     return (
         <section className="panel" ref={section}>
             <div className="section-heading">
@@ -272,13 +297,7 @@ export function Outages({
                         data-opens="create"
                         data-outage=""
                         disabled={!derived.acts}
-                        onClick={() =>
-                            apply({
-                                type: "open",
-                                target: { kind: "create" },
-                                live,
-                            })
-                        }
+                        onClick={() => open({ kind: "create" })}
                     >
                         {direct
                             ? t("reportOutage")
@@ -315,19 +334,23 @@ export function Outages({
                 <UnconfirmedNotice repeatable={false} />
             )}
             <LossQuestions
+                surface="outages"
                 resource={resource}
                 scope={scope}
                 timezone={timezone}
                 locked={!!workflow || !!lost || reviewId !== null}
                 onChanged={reload}
-                onEditing={setAnswering}
+                onActivity={setLossActivity}
+                returnOutcome={returnOutcome}
+                onReturnOutcome={setReturnOutcome}
+                onStart={() => apply({ type: "clearReceipt" })}
             />
             <OutageCandidates
                 scope={scope}
                 timezone={timezone}
                 direct={direct}
                 propose={propose}
-                locked={!!workflow || !!lost || answering}
+                locked={!!workflow || !!lost || locked}
                 outages={resource.data?.results}
                 ceilings={ceilings}
                 reviewId={reviewId}
@@ -335,7 +358,11 @@ export function Outages({
                 onChanged={onChanged}
                 onOutagesReload={resource.reload}
             />
-            <Resource resource={resource} loading={t("loadingOutages")}>
+            <Resource
+                resource={resource}
+                loading={t("loadingOutages")}
+                showRefreshError={!lossActivity.ownsReadError}
+            >
                 {(list) => {
                     // The card of the open resolution or cancellation stays among the listed outages while the
                     // workflow is open: also once its outage was cancelled, and from the workflow once it left the list.
@@ -351,7 +378,13 @@ export function Outages({
                     const gone =
                         carded &&
                         !list.results.some((outage) => outage.id === open)
-                            ? [{ ...carded.outage, pending_request_id: null }]
+                            ? [
+                                  {
+                                      ...carded.outage,
+                                      pending_request_id: null,
+                                      pending_return_request_id: null,
+                                  },
+                              ]
                             : [];
                     return (
                         <>

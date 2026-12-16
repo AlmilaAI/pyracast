@@ -66,7 +66,8 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     )
 
     with CaptureQueriesContext(connection) as queries:
-        assert process_notification(delivery.pk, SLOT)
+        delivered = process_notification(delivery.pk, SLOT)
+        assert delivered
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
     assert all('"plants_calibrationrun"' not in query["sql"] for query in queries)
@@ -83,13 +84,15 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     sheet = attached_sheet(message)
     if effect == "plant_stopped":
         assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
-        assert "Without full outage (MWh)" in sheet_text(sheet)
+        workbook_text = sheet_text(sheet)
+        assert "Without full outage (MWh)" in workbook_text
         assert sheet["C11"].value == 0
         assert sheet["D11"].value == 140
         return
     assert sheet["C11"].value == 140
     assert sheet["D11"].value is None
-    assert "full outage" not in message.body + sheet_text(sheet)
+    workbook_text = sheet_text(sheet)
+    assert "full outage" not in message.body + workbook_text
     assert ("The recorded outage is not included in this figure." in message.body) is (
         effect == "unknown"
     )
@@ -106,7 +109,8 @@ def test_failed_and_free_issues_leave_method_days_missing(
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70, mode="free")
     if today_available:
         issue(facts, TODAY, SLOT - timedelta(days=1), 80)
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.forecast_kind == "unavailable"
     assert delivery.snapshot_id is None
@@ -136,7 +140,8 @@ def test_email_shows_both_days_from_the_latest_update(
     update = MORNING
     today = issue(facts, TODAY, update - timedelta(days=1), 55)
     tomorrow = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
-    assert process_notification(selected.pk, selected.scheduled_for)
+    delivered = process_notification(selected.pk, selected.scheduled_for)
+    assert delivered
     selected.refresh_from_db()
     assert selected.method_issue_id == tomorrow.pk
     assert selected.today_issue_id == today.pk
@@ -207,7 +212,8 @@ def test_email_marks_an_earlier_issue_as_saved(
     system, _, delivery, facts = method_email
     morning_sends(system, delivery)
     selected = issue(facts, TOMORROW, SLOT - UPDATE_LEAD - earlier, 75)
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.method_issue_id == selected.pk
     assert_stale_message(delivery)
@@ -229,7 +235,8 @@ def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
 ) -> None:
     _system, _, delivery, facts = method_email
     selected = issue(facts, TOMORROW, MORNING, 75)
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.forecast_kind == "current"
     assert "Newer forecast data was not available." not in mail.outbox[0].body
@@ -246,7 +253,8 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     present = TOMORROW if missing == TODAY else TODAY
     update = MORNING - (timedelta(days=1) if present == TODAY else timedelta())
     selected = issue(facts, present, update, 75)
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     (message,) = mail.outbox
     subject = "no forecast for" if missing == TOMORROW else ": forecast for"
@@ -271,7 +279,8 @@ def test_email_without_either_day_has_no_figures_or_workbook(
     from tests.support.notification_report_data import report_delivery
 
     _, _, delivery = report_delivery(monkeypatch, with_snapshot=False)
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     (message,) = mail.outbox
     assert "This email contains no figures." in message.body
@@ -285,7 +294,8 @@ def test_email_without_figures_does_not_link_the_same_day_issue(
     _, _, delivery, facts = method_email
     today = issue(facts, TODAY, SLOT - timedelta(days=1), 0, polar_night=True)
 
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.method_issue_id is None
@@ -305,7 +315,8 @@ def test_email_with_day_ahead_figures_keeps_the_same_day_issue_link(
     today = issue(facts, TODAY, SLOT - timedelta(days=1), 0, polar_night=True)
     tomorrow = issue(facts, TOMORROW, MORNING, 75)
 
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.method_issue_id == tomorrow.pk
@@ -333,7 +344,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     system, plant, delivery, facts = method_email
     earlier = compose(delivery, SLOT).context
     assert earlier["open_losses"] == []
-    assert earlier["assumed_state"] is None
+    assert all(row["assumed_state"] is None for row in cast(list[dict[str, Any]], earlier["days"]))
     other, another = make_plant(monkeypatch, label="elsewhere")
     assert (other.region.latitude, other.region.longitude) == (
         system.region.latitude,
@@ -592,9 +603,8 @@ def test_rendered_mail_matrix_en_and_tr(
                         }
                     payload = {
                         **context,
-                        "days": [today, tomorrow],
+                        "days": [today, {**tomorrow, "assumed_state": state}],
                         "display_units": units.as_dict(),
-                        "assumed_state": state,
                     }
                     message = render_message(delivery, payload, prepared_at=SLOT, stale=False)
                     prefix = "Assumes: " if english else "Varsay\u0131m: "
@@ -648,7 +658,7 @@ def test_rendered_mail_matrix_en_and_tr(
             ):
                 message = render_message(
                     delivery,
-                    {**base, "open_losses": effects, "assumed_state": None},
+                    {**base, "open_losses": effects},
                     prepared_at=SLOT,
                     stale=False,
                 )

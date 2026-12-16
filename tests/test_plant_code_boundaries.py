@@ -1254,7 +1254,8 @@ def test_trash_restore_without_connection_and_with_open_proposal_only() -> None:
     assert not open_after_trash.exists()
     restore_region(Member(member), plant.region.tenant_id, plant.region.pk)
     open_after_restore = PlantCodeProposal.objects.open().filter(plant=plant)
-    assert not open_after_restore.exists()
+    restored = open_after_restore.get()
+    assert (restored.eic, restored.restored_from_id, restored.accepted_at) == (CODE_A, None, None)
 
 
 def test_proposing_connected_code_withdraws_visible_open_proposal_only() -> None:
