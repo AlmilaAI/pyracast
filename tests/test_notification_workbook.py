@@ -182,10 +182,13 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     assert sheet["A4"].number_format == top[0]
     assert sheet["A5"].value == f"{top[1]}: Europe/Berlin (UTC+1)"
     assert sheet["A6"].value == f"{top[2]}: MWh"
-    assert [sheet.cell(row, 1).value for row in (3, 7, 8)] == [None, None, headings[0]]
+    daily_heading = [sheet.cell(row, 1).value for row in (3, 7, 8)]
+    assert daily_heading == [None, None, headings[0]]
     assert sheet["A8"].font.b
-    assert [sheet.cell(9, column).value for column in (1, 2, 3)] == [top[3], None, label]
-    assert [sheet.cell(row, 1).value for row in (10, 11)] == [
+    daily_columns = [sheet.cell(9, column).value for column in (1, 2, 3)]
+    assert daily_columns == [top[3], None, label]
+    dates = [sheet.cell(row, 1).value for row in (10, 11)]
+    assert dates == [
         datetime(2026, 10, 26),
         datetime(2026, 10, 27),
     ]
@@ -193,16 +196,20 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     assert sheet["C10"].number_format == "#,##0.00"
     assert sheet["C10"].data_type == "n"
     assert sheet["A10"].number_format == day_format
-    assert [sheet.cell(row, 1).value for row in (12, 13, 14)] == [None, headings[1], None]
+    hourly_heading = [sheet.cell(row, 1).value for row in (12, 13, 14)]
+    assert hourly_heading == [None, headings[1], None]
     assert sheet["A13"].font.b
     assert sheet["A15"].value == datetime(2026, 10, 26)
     assert sheet["A15"].number_format == day_format
-    assert [sheet.cell(16, column).value for column in (1, 2, 3)] == [*columns, label]
-    assert [sheet.cell(row, 1).value for row in (17, 18)] == [
+    hourly_columns = [sheet.cell(16, column).value for column in (1, 2, 3)]
+    assert hourly_columns == [*columns, label]
+    starts = [sheet.cell(row, 1).value for row in (17, 18)]
+    assert starts == [
         datetime(2026, 10, 26, 11),
         datetime(2026, 10, 26, 12),
     ]
-    assert [sheet.cell(row, 1).value for row in (19, 20)] == [None, datetime(2026, 10, 27)]
+    next_heading = [sheet.cell(row, 1).value for row in (19, 20)]
+    assert next_heading == [None, datetime(2026, 10, 27)]
     assert sheet.max_row == 21
     assert _merged(sheet) == {
         "A1:C1",
@@ -235,24 +242,31 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
         intervals=(_interval(10, 2.0, 1.0), _interval(11, 3.0, None)),
     )
     sheet = _sheet(_report(_day(TODAY), affected))
-    assert [sheet.cell(9, column).value for column in (1, 3, 4)] == [
+    daily_columns = [sheet.cell(9, column).value for column in (1, 3, 4)]
+    assert daily_columns == [
         "Date",
         "Forecast (MWh)",
         "Without full outage (MWh)",
     ]
-    assert [sheet.cell(10, column).value for column in (3, 4)] == [12.5, 12.5]
-    assert [sheet.cell(11, column).value for column in (3, 4)] == [4.25, 12.5]
+    today_totals = [sheet.cell(10, column).value for column in (3, 4)]
+    assert today_totals == [12.5, 12.5]
+    tomorrow_totals = [sheet.cell(11, column).value for column in (3, 4)]
+    assert tomorrow_totals == [4.25, 12.5]
     assert sheet["A12"].value == "The Forecast column includes the recorded full outage."
-    assert [sheet.cell(row, 1).value for row in (13, 14)] == [None, "Hourly values"]
+    hourly_heading = [sheet.cell(row, 1).value for row in (13, 14)]
+    assert hourly_heading == [None, "Hourly values"]
     assert sheet["A19"].value == datetime(2026, 10, 27)
-    assert [sheet.cell(20, column).value for column in range(1, 5)] == [
+    hourly_columns = [sheet.cell(20, column).value for column in range(1, 5)]
+    assert hourly_columns == [
         "From",
         "To",
         "Forecast (MWh)",
         "Without full outage (MWh)",
     ]
-    assert [sheet.cell(row, 3).value for row in (21, 22)] == [1.0, None]
-    assert [sheet.cell(row, 4).value for row in (21, 22)] == [2.0, 3.0]
+    forecast = [sheet.cell(row, 3).value for row in (21, 22)]
+    assert forecast == [1.0, None]
+    without_outage = [sheet.cell(row, 4).value for row in (21, 22)]
+    assert without_outage == [2.0, 3.0]
     assert sheet.auto_filter.ref is None
     assert _widths(sheet) == [9, 9, 12, 12]
     assert sheet.row_dimensions[20].height == 70
@@ -275,10 +289,13 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
             "27 Ekim 2026 Sal\u0131: baz\u0131 saatlerin verisi eksik; günlük toplam verilmedi.",
         ],
     }[language]
-    assert [sheet.cell(row, 1).value for row in (12, 13, 14, 15)] == [*notes, None]
+    note_rows = [sheet.cell(row, 1).value for row in (12, 13, 14, 15)]
+    assert note_rows == [*notes, None]
     assert {"A12:C12", "A13:C13", "A14:C14"} <= _merged(sheet)
-    assert [_fill(sheet, row) for row in (12, 13, 14)] == [NOTE] * 3
-    assert all(sheet.cell(row, 1).alignment.wrap_text for row in (12, 13, 14))
+    note_fills = [_fill(sheet, row) for row in (12, 13, 14)]
+    assert note_fills == [NOTE] * 3
+    wrapped = all(sheet.cell(row, 1).alignment.wrap_text for row in (12, 13, 14))
+    assert wrapped
     assert sheet["D9"].value is None
     assert sheet["C10"].value == 12.5
     assert sheet["C11"].value is None
@@ -311,7 +328,8 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
         assert header.font.b
         assert header.font.color.rgb.endswith(WHITE)
         assert header.fill.fgColor.rgb.endswith(INK)
-    assert [_fill(sheet, row) for row in (8, 9, 11, 13, 15, 16)] == [
+    fills = [_fill(sheet, row) for row in (8, 9, 11, 13, 15, 16)]
+    assert fills == [
         WHITE,
         INK,
         TINT,
@@ -319,7 +337,8 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
         INK,
         INK,
     ]
-    assert _bordered(sheet) == []
+    borders = _bordered(sheet)
+    assert borders == []
     assert sheet["A17"].value == datetime(2026, 10, 26, 11)
     assert sheet["B17"].value == datetime(2026, 10, 26, 12)
     assert sheet["A17"].number_format == sheet["B17"].number_format == "hh:mm"
@@ -352,7 +371,8 @@ def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() 
     )
     sheet = _sheet(report, "tr")
     assert sheet["A17"].value == sheet["A18"].value == datetime(2026, 10, 25, 2)
-    assert [sheet.cell(row, column).number_format for row in (17, 18) for column in (1, 2)] == [
+    formats = [sheet.cell(row, column).number_format for row in (17, 18) for column in (1, 2)]
+    assert formats == [
         'hh:mm"\nUTC+2"',
         'hh:mm"\nUTC+1"',
         'hh:mm"\nUTC+1"',
@@ -377,7 +397,8 @@ def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_ex
         _day(day, intervals=_clock_change_rows(day, 10)), _day(day + timedelta(days=1))
     )
     sheet = _sheet(report)
-    assert [sheet.cell(row, 1).number_format for row in (17, 18)] == [f'hh:mm"\n{offset}"'] * 2
+    formats = [sheet.cell(row, 1).number_format for row in (17, 18)]
+    assert formats == [f'hh:mm"\n{offset}"'] * 2
 
 
 def _title_height(name: str, workspace: str = "Delta") -> float:
@@ -519,7 +540,8 @@ def test_the_sheet_is_42_characters_wide_in_every_variant(days: tuple[ReportDay,
     assert sum(_widths(sheet)) == 42
     assert len(_widths(sheet)) == sheet.max_column
     assert sheet.auto_filter.ref is None
-    assert "Date" not in [sheet.cell(row, 1).value for row in range(13, sheet.max_row + 1)]
+    labels = [sheet.cell(row, 1).value for row in range(13, sheet.max_row + 1)]
+    assert "Date" not in labels
 
 
 def test_each_day_has_its_dated_heading_and_header_and_the_days_alternate_fills() -> None:
@@ -532,22 +554,28 @@ def test_each_day_has_its_dated_heading_and_header_and_the_days_alternate_fills(
         )
     )
     for heading, day in ((16, TODAY), (21, TOMORROW), (26, DAY_THREE)):
-        assert sheet.cell(heading - 1, 1).value is None
-        assert sheet.cell(heading, 1).value == datetime.combine(day, datetime.min.time())
+        spacer = sheet.cell(heading - 1, 1)
+        assert spacer.value is None
+        day_cell = sheet.cell(heading, 1)
+        assert day_cell.value == datetime.combine(day, datetime.min.time())
         assert f"A{heading}:C{heading}" in _merged(sheet)
-        assert [sheet.cell(heading + 1, column).value for column in (1, 2, 3)] == [
+        columns = [sheet.cell(heading + 1, column).value for column in (1, 2, 3)]
+        assert columns == [
             "From",
             "To",
             "Forecast (MWh)",
         ]
-        assert _fill(sheet, heading) == _fill(sheet, heading + 1) == INK
-    assert [_fill(sheet, row) for row in (10, 11, 12)] == [WHITE, TINT, WHITE]
-    assert [_fill(sheet, row) for row in (18, 19, 23, 24, 28, 29)] == [WHITE] * 2 + [TINT] * 2 + [
-        WHITE
-    ] * 2
+        heading_fill = _fill(sheet, heading)
+        header_fill = _fill(sheet, heading + 1)
+        assert heading_fill == header_fill == INK
+    daily_fills = [_fill(sheet, row) for row in (10, 11, 12)]
+    assert daily_fills == [WHITE, TINT, WHITE]
+    hourly_fills = [_fill(sheet, row) for row in (18, 19, 23, 24, 28, 29)]
+    assert hourly_fills == [WHITE] * 2 + [TINT] * 2 + [WHITE] * 2
     assert sheet["C24"].value is None
     assert sheet["C24"].fill.fgColor.rgb.endswith(TINT)
-    assert _bordered(sheet) == []
+    borders = _bordered(sheet)
+    assert borders == []
     assert sheet.max_row == 29
 
 
@@ -559,13 +587,15 @@ def test_a_single_day_has_one_block() -> None:
         if sheet.cell(row, 1).value == datetime(2026, 10, 26)
     ]
     assert headings == [10, 14]
-    assert [sheet.cell(15, column).value for column in (1, 2, 3)] == [
+    columns = [sheet.cell(15, column).value for column in (1, 2, 3)]
+    assert columns == [
         "From",
         "To",
         "Forecast (MWh)",
     ]
     assert sheet.max_row == 18
-    assert [_fill(sheet, row) for row in (10, 16, 17, 18)] == [WHITE] * 4
+    fills = [_fill(sheet, row) for row in (10, 16, 17, 18)]
+    assert fills == [WHITE] * 4
 
 
 def test_the_report_title_keeps_both_identifiers_and_literal_names() -> None:

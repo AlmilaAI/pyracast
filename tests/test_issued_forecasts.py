@@ -136,12 +136,14 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     assert options[local_day(-2)][0].total_mwh is None
     assert options[local_day(1)][0].total_mwh == 24 * 76
     with django_assert_num_queries(1):
-        assert issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk}) == {
+        issues = issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk})
+        assert issues == {
             newest.pk: newest,
             live.pk: live,
         }
     with django_assert_num_queries(0):
-        assert issues_by_id(read.plant.pk, []) == {}
+        issues = issues_by_id(read.plant.pk, [])
+        assert issues == {}
 
 
 def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
@@ -161,9 +163,8 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         empty = chosen_days(plant, today, missing_day, now=now, production=lambda _: None)
         assert empty == dict.fromkeys((today, tomorrow, other_day, missing_day), Chosen(None, None))
     with django_assert_num_queries(1):
-        assert chosen_days(plant, today, today, now=now, production=lambda _: None) == {
-            today: Chosen(None, None)
-        }
+        today_only = chosen_days(plant, today, today, now=now, production=lambda _: None)
+        assert today_only == {today: Chosen(None, None)}
     data = {
         "plant": plant,
         "facts": facts,
@@ -335,11 +336,15 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
             }
 
     assert after_cutoff.issued_at >= after_cutoff.cutoff_at
-    assert selected(latest.issued_at - timedelta(seconds=1)) == {first: older, second: newer_second}
-    assert selected(latest.issued_at) == {first: latest, second: newer_second}
-    assert selected(late_slot, older_slot) == {first: older, second: original_second}
+    before_latest = selected(latest.issued_at - timedelta(seconds=1))
+    assert before_latest == {first: older, second: newer_second}
+    at_latest = selected(latest.issued_at)
+    assert at_latest == {first: latest, second: newer_second}
+    through_older_slot = selected(late_slot, older_slot)
+    assert through_older_slot == {first: older, second: original_second}
     expected = {first: after_cutoff, second: newer_second}
-    assert selected(retrospective.issued_at) == expected
+    with_retrospective = selected(retrospective.issued_at)
+    assert with_retrospective == expected
     PublishedSeries.objects.create(
         plant=plant,
         series=METHOD,
@@ -360,7 +365,8 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
         actor=system.admin,
         reason="Use the regional forecast",
     )
-    assert selected(retrospective.issued_at) == expected
+    after_switch = selected(retrospective.issued_at)
+    assert after_switch == expected
 
 
 @pytest.mark.parametrize("cutoff_offset", [timedelta(hours=-2), timedelta(days=2)])

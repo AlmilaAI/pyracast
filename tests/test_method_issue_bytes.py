@@ -58,7 +58,8 @@ def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, 
 def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     delivery = NotificationDelivery.objects.get(schedule__region_id=region_id, scheduled_for=when)
     with CaptureQueriesContext(connection) as queries:
-        assert process_notification(delivery.pk, when)
+        delivered = process_notification(delivery.pk, when)
+        assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.prepared_message is not None

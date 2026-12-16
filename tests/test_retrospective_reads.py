@@ -149,7 +149,8 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
     viewer = User.objects.create_user("forecast-viewer")
     Membership.objects.create(user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
     read.client.force_login(viewer)
-    assert [plant.forecast(offset, resolution) for plant, offset in requests] == admin
+    viewer_answers = [plant.forecast(offset, resolution) for plant, offset in requests]
+    assert viewer_answers == admin
 
     for (plant, offset), body in zip(requests, admin, strict=True):
         value = body["retrospective"]
@@ -182,7 +183,8 @@ def test_the_newest_update_defines_the_estimate_even_when_an_older_one_matches_p
     value = series_reads.forecast(-4)["retrospective"]
     assert value["energy_mwh"] == pytest.approx(22)
     assert [row["energy_mwh"] for row in value["intervals"]] == pytest.approx([22 / 24] * 24)
-    assert series_reads.forecast(-5)["retrospective"]["energy_mwh"] == pytest.approx(22)
+    previous = series_reads.forecast(-5)
+    assert previous["retrospective"]["energy_mwh"] == pytest.approx(22)
 
 
 def test_an_estimate_is_only_available_in_automatic(
@@ -221,8 +223,10 @@ def test_the_estimate_exposes_only_its_public_figures(
     issue = stored_days[-4]
     value = series_reads.forecast(-4)["retrospective"]
     assert set(value) == FIGURE
-    assert value["forecast_basis"].pop("limit_mw") == 76
-    assert value["forecast_basis"] == {
+    basis = value["forecast_basis"]
+    assert basis["limit_mw"] == 76
+    remaining_basis = {key: item for key, item in basis.items() if key != "limit_mw"}
+    assert remaining_basis == {
         "panel_capacity_mwp": 92,
         "limit_kind": "export_limit",
         "measurement_basis": "net_export",
@@ -240,7 +244,7 @@ def test_the_estimate_exposes_only_its_public_figures(
         (issue.slot_at, issue.issued_at), (UTC, ZoneInfo(series_reads.system.region.timezone))
     ):
         private_values.add(instant.astimezone(zone).isoformat())
-    _assert_public_value(value, private_values)
+    _assert_public_value({**value, "forecast_basis": remaining_basis}, private_values)
 
 
 def test_a_damaged_newest_estimate_is_omitted_and_identified_once(
@@ -312,7 +316,8 @@ def test_an_estimate_before_the_first_configuration_keeps_the_issued_forecast_mi
     assert estimate["retrospective"]["energy_mwh"] == pytest.approx(22)
 
     series_reads.retrospective(-3, LATE, damage=True)
-    assert series_reads.forecast(-3) == missing
+    after_damage = series_reads.forecast(-3)
+    assert after_damage == missing
 
 
 def test_a_missing_forecast_respects_the_cutoff_when_reading_readiness(

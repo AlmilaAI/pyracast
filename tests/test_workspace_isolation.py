@@ -685,65 +685,21 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
     # Cross-tenant admin and viewer cannot read or mutate workspace A's plant or console layout.
     for role in ("administrator", "viewer"):
         client = pair.clients[role]
-        assert (
-            client.get(
-                f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/"
-            ).status_code
-            == 403
-        )
-        assert (
-            client.put(
-                plant_a_url,
-                {
-                    "name": "Hijack",
-                    "production_start": "2025-10-23",
-                    "measurement_basis": "net_export",
-                    "expected_revision": 1,
-                },
-                content_type="application/json",
-            ).status_code
-            == 403
-        )
-        assert (
-            client.post(
-                f"{plant_a_url}capacity/",
-                {
-                    "operation": "correct",
-                    "revision": 1,
-                    "entry": 1,
-                    "first_day": "2025-10-23",
-                    "dc_capacity_mw": 10.0,
-                    "export_limit_mw": 8.0,
-                    "inverter_station_count": None,
-                },
-                content_type="application/json",
-            ).status_code
-            == 403
-        )
-        assert client.get(layout_a_url).status_code in (302, 403)
-        assert client.post(layout_a_url, {}).status_code in (302, 403)
-
-    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
-    viewer_b = pair.clients["viewer"]
-    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
-    assert listed.status_code == 200
-    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
-    assert (
-        viewer_b.put(
-            plant_b_url,
+        plants = client.get(f"/api/tenants/{pair.a.tenant_id}/regions/{pair.a.region_id}/plants/")
+        assert plants.status_code == 403
+        edit = client.put(
+            plant_a_url,
             {
-                "name": "Viewer edit",
+                "name": "Hijack",
                 "production_start": "2025-10-23",
                 "measurement_basis": "net_export",
                 "expected_revision": 1,
             },
             content_type="application/json",
-        ).status_code
-        == 403
-    )
-    assert (
-        viewer_b.post(
-            f"{plant_b_url}capacity/",
+        )
+        assert edit.status_code == 403
+        correction = client.post(
+            f"{plant_a_url}capacity/",
             {
                 "operation": "correct",
                 "revision": 1,
@@ -754,15 +710,51 @@ def test_layout_routes_enforce_tenant_and_role_boundaries(pair: WorkspacePair) -
                 "inverter_station_count": None,
             },
             content_type="application/json",
-        ).status_code
-        == 403
+        )
+        assert correction.status_code == 403
+        layout = client.get(layout_a_url)
+        assert layout.status_code in (302, 403)
+        submission = client.post(layout_a_url, {})
+        assert submission.status_code in (302, 403)
+
+    # Same-tenant viewer reads layout via GET /plants/, gets 403 on writes.
+    viewer_b = pair.clients["viewer"]
+    listed = viewer_b.get(f"/api/tenants/{pair.b.tenant_id}/regions/{pair.b.region_id}/plants/")
+    assert listed.status_code == 200
+    assert "arrays" in listed.json()["results"][0]["capacity"]["rows"][0]
+    edit = viewer_b.put(
+        plant_b_url,
+        {
+            "name": "Viewer edit",
+            "production_start": "2025-10-23",
+            "measurement_basis": "net_export",
+            "expected_revision": 1,
+        },
+        content_type="application/json",
     )
+    assert edit.status_code == 403
+    correction = viewer_b.post(
+        f"{plant_b_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": "2025-10-23",
+            "dc_capacity_mw": 10.0,
+            "export_limit_mw": 8.0,
+            "inverter_station_count": None,
+        },
+        content_type="application/json",
+    )
+    assert correction.status_code == 403
 
     # Same-tenant workspace admin gets 403/redirect on console layout route.
     admin_b = pair.clients["administrator"]
     layout_b_url = reverse("admin:workspace_plant_layout", args=(pair.b.region_id, 1))
-    assert admin_b.get(layout_b_url).status_code in (302, 403)
-    assert admin_b.post(layout_b_url, {}).status_code in (302, 403)
+    layout = admin_b.get(layout_b_url)
+    assert layout.status_code in (302, 403)
+    submission = admin_b.post(layout_b_url, {})
+    assert submission.status_code in (302, 403)
 
 
 def _creation_step(index: int) -> None:
@@ -800,7 +792,8 @@ def _pending_confirmation(
         monkeypatch.setattr(timezone, "now", lambda at=moment: at)
         if step == "a" or not alone:
             if step == "purge":
-                assert purge_expired(moment + timedelta(days=31))["plants"] == 1
+                purged = purge_expired(moment + timedelta(days=31))
+                assert purged["plants"] == 1
             else:
                 _creation_step(index)
                 system = make_system(label=step, approved=step == "former")
@@ -885,7 +878,8 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
         b.report_outage()
         b.schedule()
     elif index == 9:
-        assert decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        suspended = decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        assert suspended
     elif index == 10:
         b.approve(operator)
     elif index in (11, 13, 76):
@@ -893,7 +887,8 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     elif index in (12, 14):
         b.restore()
     elif index == 77:
-        assert purge_expired(timezone.now() + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        purged = purge_expired(timezone.now() + timedelta(days=31))
+        assert purged == {"plants": 1, "regions": 1}
 
 
 def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
@@ -974,7 +969,8 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
             assert north[key] != south[key], key
         assert set(south["weather_ids"]) < set(north["weather_ids"])
         trash_region(Member(member), b.region.tenant_id, b.region_id)
-        assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        purged = purge_expired(clock.now + timedelta(days=31))
+        assert purged == {"plants": 1, "regions": 1}
 
 
 def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
@@ -1004,7 +1000,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                 expected_version=matched["version"],
             )
             assert state["proposal"]["state"] == "accepted"
-            assert reconcile_production() == [matched["proposal"]["id"]]
+            reconciled = reconcile_production()
+            assert reconciled == [matched["proposal"]["id"]]
             state = b.code()
             assert state["connection"]["state"] == "connected"
             b.code(operation="remove", code=CODE, expected_version=state["version"])
@@ -1015,7 +1012,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
             if history == "former":
-                assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                purged = purge_expired(clock.now + timedelta(days=31))
+                assert purged["plants"] == 1
         if index == 4:
             a.confirm()
             if history == "connected":
@@ -1049,7 +1047,8 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
                         proposal_id=a.responses[2][1]["proposal"]["id"],
                     )
         if index == 3 and history in ("earlier", "later"):
-            assert b.code()["proposal"]["state"] == "found"
+            proposal = b.code()
+            assert proposal["proposal"]["state"] == "found"
         if index == 6 and history in ("owner", "connected"):
             neighbor = b.code()
             if history == "owner":
@@ -1290,7 +1289,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             b.approve(operator)
             attach(patch, b.plant, operator, clock.now, Meter(82, code=OTHER_CODE))
         attempts = [attempt for plant, attempt in market.calls if plant == a.plant.pk]
-        assert a.code() == matched
+        current = a.code()
+        assert current == matched
         a.code(
             409, operation="connect", proposal_id=proposal_id, expected_version=checking["version"]
         )
@@ -1302,9 +1302,10 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         for step in ("enabled", "suspended", "held", "bin", "restored", "released", "purged"):
             if together:
                 if step == "suspended":
-                    assert decide_review(
+                    suspended = decide_review(
                         operator, b.plant.region_id, "suspend", reason="Check readings"
                     )
+                    assert suspended
                 elif step == "held":
                     b.approve(operator)
                     detach(patch, b.plant, operator, clock.now)
@@ -1323,18 +1324,19 @@ def _switch_twin(together: bool) -> dict[str, Any]:
                     )
                 elif step == "purged":
                     b.bin()
-                    assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+                    purged = purge_expired(clock.now + timedelta(days=31))
+                    assert purged["plants"] == 1
                 if step not in ("released", "purged"):
-                    assert reconcile_production() == []
-            assert a.code() == accepted
-            assert (
-                a.code(
-                    operation="connect",
-                    proposal_id=proposal_id,
-                    expected_version=matched["version"],
-                )
-                == accepted
+                    reconciled = reconcile_production()
+                    assert reconciled == []
+            current = a.code()
+            assert current == accepted
+            repeated = a.code(
+                operation="connect",
+                proposal_id=proposal_id,
+                expected_version=matched["version"],
             )
+            assert repeated == accepted
             a.code(
                 409,
                 operation="withdraw",
@@ -1345,7 +1347,8 @@ def _switch_twin(together: bool) -> dict[str, Any]:
             snapshots.append(comparison_for(a, operator).snapshot())
         assert attempts == [attempt for plant, attempt in market.calls if plant == a.plant.pk]
         assert list(MethodIssue.objects.filter(plant=a.plant).order_by("pk").values()) == issues
-        assert _comparison_workbook(a, before) == workbook
+        exported = _comparison_workbook(a, before)
+        assert exported == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
         return {
             "records": snapshots,
@@ -1440,7 +1443,8 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     from pyracast.plants.training import run_calibration
 
     for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
-        assert run_calibration(run.pk)
+        completed = run_calibration(run.pk)
+        assert completed
     weather.reconcile()
     if load := weather.loads(b).first():
         weather.slice(load.pk)
@@ -1585,16 +1589,18 @@ def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
     before = b.forecast(-1)
     enrol_capacity(a.plant, a.system.admin, NOW)
     a.meter(-2)
-    assert b.forecast(-1) == before
+    after = b.forecast(-1)
+    assert after == before
     Membership.objects.filter(user=member, tenant=a.system.tenant).update(role=WorkspaceRole.VIEWER)
-    assert (
-        a.read("performance", **query)["days"][0]["plan_comparison"]["hours"][0]["savings"] is None
-    )
+    performance = a.read("performance", **query)
+    assert performance["days"][0]["plan_comparison"]["hours"][0]["savings"] is None
     other.delete()
-    assert client.get(b.path("performance/export"), query).status_code == 403
+    denied = client.get(b.path("performance/export"), query)
+    assert denied.status_code == 403
     operator, visit = operator_in_visit(a.system.tenant)
     headers = support_headers(operator, visit)
-    assert operator.get(a.path("performance/export"), query, headers=headers).status_code == 200
+    allowed = operator.get(a.path("performance/export"), query, headers=headers)
+    assert allowed.status_code == 200
     support.close(visit, SupportClosing.LEFT)
     for response in (
         operator.get(a.path("performance/export"), query, headers=headers),

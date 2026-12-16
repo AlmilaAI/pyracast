@@ -431,7 +431,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY cap.plant_id, s.number
                 """
             )
-            assert [(*item[:5], _jsonb(item[5])) for item in cursor.fetchall()] == [
+            stations = cursor.fetchall()
+            assert [(*item[:5], _jsonb(item[5])) for item in stations] == [
                 (fixed_plant.pk, number, "", None, "", {}) for number in (1, 2, 3)
             ]
 
@@ -470,7 +471,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY plant_id
                 """
             )
-            assert cursor.fetchall() == [
+            configurations = cursor.fetchall()
+            assert configurations == [
                 (live_one.pk, "tracking", None),
                 (live_two.pk, "tracking", None),
                 (fixed_plant.pk, "fixed", 5.0),
@@ -483,7 +485,8 @@ def test_layout_migration_backfills_shapes_and_reverses() -> None:
                  ORDER BY plant_id
                 """
             )
-            assert cursor.fetchall() == [
+            submissions = cursor.fetchall()
+            assert submissions == [
                 (reapproval_plant.pk, "tracking", None),
                 (pending_plant.pk, "fixed", 4.5),
             ]
@@ -851,7 +854,8 @@ def test_migrated_tracker_plant_produces_identical_forecasts_outage_caps_and_ema
         delivery_ids = enqueue_due(email_slot)
         assert len(delivery_ids) == 1
         mail.outbox.clear()
-        assert process_notification(delivery_ids[0], email_slot)
+        delivered = process_notification(delivery_ids[0], email_slot)
+        assert delivered
         assert len(mail.outbox) == 1
         assert mail.outbox[0].subject == BASELINE_EMAIL_SUBJECT + " · Tenant a"
         expected_body = (

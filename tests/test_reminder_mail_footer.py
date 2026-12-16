@@ -55,7 +55,8 @@ def delivery(language: str, times: tuple[str, ...] = ("10:00",)) -> Notification
 
 def sent(delivery: NotificationDelivery) -> EmailMultiAlternatives:
     with replying(lambda message: None) as messages:
-        assert jobs.process_notification(delivery.pk, SLOT)
+        delivered = jobs.process_notification(delivery.pk, SLOT)
+        assert delivered
     (message,) = messages
     assert isinstance(message, EmailMultiAlternatives)
     return message

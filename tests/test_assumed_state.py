@@ -183,7 +183,8 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         "since": None,
         "whole_plant": False,
     }
-    assert read.forecast(offset)["assumed_state"] == expected
+    forecast = read.forecast(offset)
+    assert forecast["assumed_state"] == expected
     from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
 
     for day, count, panels in ((10, 26, 121.16), (12, 27, 122.0)):
@@ -313,7 +314,8 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
     enrol_capacity(plant, system.admin, NOW - MINUTE, (Row(1, HISTORY_FROM, 76, 130.48, 28),))
     closed = loss(system, plant, NOW.date() - 3 * DAY, station=5, end=NOW.date() - DAY)
     latest = pinned(read.issue(1, issued_at=NOW - MINUTE), closed)
-    assert read.forecast(1)["assumed_state"]["whole_plant"] is True
+    before_stop = read.forecast(1)
+    assert before_stop["assumed_state"]["whole_plant"] is True
     stop = loss(system, plant, NOW.date())
     shown = read.forecast(1)
     assert shown["outage_scenario"]["status"] == "estimated"
@@ -329,7 +331,8 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         ).body
         assert prefix in text
         assert forbidden not in text
-    assert read.forecast(1, forecast_id=original.pk)["assumed_state"] == whole
+    original_forecast = read.forecast(1, forecast_id=original.pk)
+    assert original_forecast["assumed_state"] == whole
     records = [
         loss(system, plant, NOW.date() - 2 * DAY, panels=110),
         loss(system, plant, NOW.date() - DAY, panels=100),
@@ -354,7 +357,8 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         expected_revision=1,
         cancel=True,
     )
-    assert read.forecast(1)["assumed_state"] == before
+    after = read.forecast(1)
+    assert after["assumed_state"] == before
 
 
 def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
@@ -365,7 +369,8 @@ def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
     read = series_reads
     row = read.issue(1)
     caplog.clear()
-    assert read.forecast(1)["assumed_state"] is None
+    forecast = read.forecast(1)
+    assert forecast["assumed_state"] is None
     assert "forecast_read_fault" not in caplog.text
     record = loss(read.system, read.plant, NOW.date() - DAY, panels=75)
     pinned(row, record)

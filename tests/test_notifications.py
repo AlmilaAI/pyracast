@@ -77,10 +77,13 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
         stored_again(selected)
     requests, jobs = RequestAttempt.objects.count(), CollectionJob.objects.count()
     ids = enqueue_due(SLOT)
-    assert enqueue_due(SLOT) == ids
+    repeated_ids = enqueue_due(SLOT)
+    assert repeated_ids == ids
     future = issue(facts, TOMORROW, SLOT + timedelta(minutes=3), 80)
-    assert process_notification(ids[0], SLOT + timedelta(minutes=2))
-    assert not process_notification(ids[0], SLOT + timedelta(minutes=3))
+    delivered = process_notification(ids[0], SLOT + timedelta(minutes=2))
+    assert delivered
+    sent_again = process_notification(ids[0], SLOT + timedelta(minutes=3))
+    assert not sent_again
     delivery = NotificationDelivery.objects.get(pk=ids[0])
     assert delivery.method_issue_id == tomorrow.pk != future.pk
     assert delivery.snapshot_id is None
@@ -96,7 +99,8 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     sheet = attached_sheet(message)
     for day in (10, 11):
         row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, day))
-        assert sheet.cell(row, 3).value is None
+        total = sheet.cell(row, 3)
+        assert total.value is None
     assert sheet["A12"].value == "Tue 10 Nov 2026: data is missing for some hours; no daily total."
     assert len(message.alternatives) == len(message.attachments) == 1
     assert RequestAttempt.objects.count() == requests
@@ -113,7 +117,8 @@ def test_account_email_change_preserves_pinned_default_recipient(status: str) ->
     configured_by_id = delivery.schedule.configured_by_id
     assert configured_by_id is not None
     User.objects.filter(pk=configured_by_id).update(email="changed@example.com")
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.last_error == ""
@@ -137,7 +142,8 @@ def test_default_email_change_preserves_explicit_region_recipient() -> None:
     saved(system)
     delivery_id = enqueue_due(SLOT)[0]
     User.objects.filter(pk=system.member.pk).update(email="changed@example.com")
-    assert process_notification(delivery_id, SLOT)
+    delivered = process_notification(delivery_id, SLOT)
+    assert delivered
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert delivery.status == "sent"
     assert candidates(delivery) == ["region@example.com"]
@@ -242,12 +248,15 @@ def test_override_and_no_saved_forecast_are_explicit() -> None:
     delivery = NotificationDelivery.objects.get(pk=ids[0])
     assert delivery.status == "pending"
     assert candidates(delivery) == ["override@example.com"]
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
     assert not mail.outbox[0].attachments
     saved(system)
-    assert enqueue_due(SLOT) == ids
-    assert not process_notification(delivery.pk, SLOT)
+    repeated_ids = enqueue_due(SLOT)
+    assert repeated_ids == ids
+    sent_again = process_notification(delivery.pk, SLOT)
+    assert not sent_again
     assert not pending_notification_ids(SLOT)
 
 
@@ -337,19 +346,23 @@ def test_delivery_failure_and_retry_policy(mode: str, monkeypatch: pytest.Monkey
         raise TimeoutError
 
     with replying(fail) as accepted:
-        assert not process_notification(delivery.pk, SLOT)
+        delivered = process_notification(delivery.pk, SLOT)
+        assert not delivered
         delivery.refresh_from_db()
         assert (
             delivery.status
             == {"safe": "retry", "uncertain": "uncertain", "permanent": "failed"}[mode]
         )
         if mode == "safe":
-            assert not process_notification(delivery.pk, SLOT + timedelta(seconds=30))
+            early_retry = process_notification(delivery.pk, SLOT + timedelta(seconds=30))
+            assert not early_retry
             assert pending_notification_ids(delivery.available_at) == [delivery.pk]
-            assert not process_notification(delivery.pk, delivery.available_at)
+            retried = process_notification(delivery.pk, delivery.available_at)
+            assert not retried
             for attempt in range(3, 9):
                 delivery.refresh_from_db()
-                assert not process_notification(delivery.pk, delivery.available_at)
+                delivered = process_notification(delivery.pk, delivery.available_at)
+                assert not delivered
                 delivery.refresh_from_db()
                 assert delivery.attempts == attempt
             assert delivery.status == "failed"
@@ -366,10 +379,12 @@ def test_interrupted_transmission_never_retries_ambiguous_delivery() -> None:
         lease_token=uuid.uuid4(),
         lease_expires_at=SLOT + LEASE_DURATION,
     )
-    assert not process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert not delivered
     assert not pending_notification_ids(SLOT)
     assert pending_notification_ids(SLOT + LEASE_DURATION) == [delivery.pk]
-    assert not process_notification(delivery.pk, SLOT + LEASE_DURATION)
+    delivered = process_notification(delivery.pk, SLOT + LEASE_DURATION)
+    assert not delivered
     delivery.refresh_from_db()
     assert delivery.status == "uncertain"
 
@@ -414,13 +429,15 @@ def test_full_summary_preserves_units_and_escapes_html(monkeypatch: pytest.Monke
     facts = enroll_reminder(system, monkeypatch, name="<script>alert(1)</script>")
     issue(facts, TOMORROW, NOW, 75)
     delivery_id = enqueue_due(SLOT)[0]
-    assert process_notification(delivery_id, SLOT)
+    delivered = process_notification(delivery_id, SLOT)
+    assert delivered
     message = mail.outbox[0]
     assert "150.00 MWh" in message.body
     assert isinstance(message, EmailMultiAlternatives)
     sheet = attached_sheet(message)
     row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, 11))
-    assert sheet.cell(row, 3).value == 150
+    total = sheet.cell(row, 3)
+    assert total.value == 150
     html = message.alternatives[0][0]
     assert isinstance(html, str)
     assert "<script>" not in html
@@ -432,7 +449,8 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     system, schedule = configured()
     issue(enroll_reminder(system, monkeypatch), TOMORROW, NOW - timedelta(days=2), 50)
     ids = enqueue_due(SLOT)
-    assert process_notification(ids[0], SLOT)
+    delivered = process_notification(ids[0], SLOT)
+    assert delivered
     assert "Newer forecast data was not available." in mail.outbox[0].body
     next_slot = SLOT + timedelta(days=1)
     missed_ids = enqueue_due(local_day_bounds(TOMORROW, "Europe/Istanbul")[1])
@@ -448,7 +466,8 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
 
 def test_worker_drops_a_pending_reminder_once_its_local_day_ended() -> None:
     delivery = ready()
-    assert not process_notification(delivery.pk, local_day_bounds(TODAY, "Europe/Istanbul")[1])
+    delivered = process_notification(delivery.pk, local_day_bounds(TODAY, "Europe/Istanbul")[1])
+    assert not delivered
     delivery.refresh_from_db()
     assert delivery.last_error == "missed_schedule"
 
@@ -466,7 +485,8 @@ def test_scheduler_checks_binding_independently_of_configurer(change: str) -> No
         Region.objects.filter(pk=system.region.pk).update(status="suspended")
     else:
         Membership.objects.filter(user=system.member).delete()
-    assert len(enqueue_due(SLOT)) == (1 if change in {"inactive", "membership"} else 0)
+    queued_ids = enqueue_due(SLOT)
+    assert len(queued_ids) == (1 if change in {"inactive", "membership"} else 0)
 
 
 def test_scheduler_skips_dst_gap_and_future_slots() -> None:
@@ -476,7 +496,8 @@ def test_scheduler_skips_dst_gap_and_future_slots() -> None:
     schedule.times = ["02:30", "23:00"]
     schedule.effective_from = datetime(2027, 3, 14, 5, tzinfo=UTC)
     schedule.save()
-    assert not enqueue_due(datetime(2027, 3, 14, 15, tzinfo=UTC))
+    queued_ids = enqueue_due(datetime(2027, 3, 14, 15, tzinfo=UTC))
+    assert not queued_ids
 
 
 def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
@@ -520,7 +541,8 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
         now=SLOT,
     )
     assert not schedule.enabled
-    assert not enqueue_due(SLOT)
+    queued_ids = enqueue_due(SLOT)
+    assert not queued_ids
     configure_reminders(
         Member(system.member),
         system.tenant.pk,
@@ -575,23 +597,23 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
     Membership.objects.create(user=other, tenant=system.tenant)
     client = APIClient()
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
-    assert client.get(url).status_code == 401
+    anonymous = client.get(url)
+    assert anonymous.status_code == 401
     client.force_authenticate(other)
-    assert client.get(url).json()["enabled"]
-    assert (
-        client.put(
-            url,
-            {
-                "enabled": False,
-                "include_workspace_members": False,
-                "recipients": [],
-                "times": [],
-                "language": "en",
-            },
-            format="json",
-        ).status_code
-        == 403
+    current = client.get(url)
+    assert current.json()["enabled"]
+    denied = client.put(
+        url,
+        {
+            "enabled": False,
+            "include_workspace_members": False,
+            "recipients": [],
+            "times": [],
+            "language": "en",
+        },
+        format="json",
     )
+    assert denied.status_code == 403
     client.force_authenticate(system.member)
     response = client.put(
         url,
@@ -611,28 +633,22 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
     )
     assert response.status_code == 200
     assert response.json()["addresses"]["recipients"] == ["override@example.com"]
-    assert (
-        client.put(
-            url,
-            {
-                "enabled": True,
-                "include_workspace_members": False,
-                "recipients": ["override@example.com"],
-                "times": ["1:00"],
-                "language": "en",
-                "expected_revision": 2,
-            },
-            format="json",
-        ).status_code
-        == 400
+    invalid_time = client.put(
+        url,
+        {
+            "enabled": True,
+            "include_workspace_members": False,
+            "recipients": ["override@example.com"],
+            "times": ["1:00"],
+            "language": "en",
+            "expected_revision": 2,
+        },
+        format="json",
     )
+    assert invalid_time.status_code == 400
     other_tenant = Tenant.objects.create(name="Unrelated")
-    assert (
-        client.get(
-            f"/api/tenants/{other_tenant.pk}/regions/{system.region.pk}/reminders/"
-        ).status_code
-        == 403
-    )
+    foreign = client.get(f"/api/tenants/{other_tenant.pk}/regions/{system.region.pk}/reminders/")
+    assert foreign.status_code == 403
 
 
 def test_unsaved_reminder_schedule_defaults_to_request_language() -> None:
@@ -640,8 +656,10 @@ def test_unsaved_reminder_schedule_defaults_to_request_language() -> None:
     client = APIClient()
     client.force_authenticate(system.member)
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
-    assert client.get(url, HTTP_ACCEPT_LANGUAGE="tr").json()["language"] == "tr"
-    assert client.get(url, HTTP_ACCEPT_LANGUAGE="en").json()["language"] == "en"
+    turkish = client.get(url, HTTP_ACCEPT_LANGUAGE="tr")
+    assert turkish.json()["language"] == "tr"
+    english = client.get(url, HTTP_ACCEPT_LANGUAGE="en")
+    assert english.json()["language"] == "en"
     assert not ReminderSchedule.objects.exists()
 
 
@@ -666,9 +684,11 @@ def test_recipient_api_accepts_five_and_admin_limit_changes_apply_immediately() 
     assert response.json()["recipient_limit"] == 5
     assert response.json()["recipient_limit_exceeded"] is False
     data["recipients"], data["expected_revision"] = recipients, 2
-    assert client.put(url, member_bound(client, url, data), format="json").status_code == 400
+    refused = client.put(url, member_bound(client, url, data), format="json")
+    assert refused.status_code == 400
     NotificationSettings.objects.filter(pk=1).update(max_recipients=6)
-    assert client.put(url, member_bound(client, url, data), format="json").status_code == 200
+    accepted = client.put(url, member_bound(client, url, data), format="json")
+    assert accepted.status_code == 200
     NotificationSettings.objects.filter(pk=1).update(max_recipients=2)
     response = client.get(url)
     assert response.json()["addresses"]["recipients"] == recipients
@@ -747,7 +767,8 @@ def test_recipient_limit_reduction_blocks_whole_queued_list_without_truncation()
     paused = NotificationDelivery.objects.get(scheduled_for=SLOT + timedelta(days=1))
     assert (paused.status, paused.last_error) == ("skipped", "recipient_limit_exceeded")
     assert candidates(paused) == []
-    assert all(not process_notification(delivery_id, SLOT) for delivery_id in ids)
+    none_delivered = all(not process_notification(delivery_id, SLOT) for delivery_id in ids)
+    assert none_delivered
     assert set(NotificationDelivery.objects.values_list("status", "last_error")) == {
         ("skipped", "recipient_limit_exceeded")
     }
@@ -782,7 +803,8 @@ def test_recipient_change_keeps_the_queued_row_for_still_permitted_recipients() 
     saved(system)
     ids = enqueue_due(SLOT)
     reconfigure(system, ["b@example.com", "c@example.com"])
-    assert process_notification(ids[0], SLOT + timedelta(seconds=2))
+    delivered = process_notification(ids[0], SLOT + timedelta(seconds=2))
+    assert delivered
     assert mail.outbox[0].bcc == ["b@example.com"]
     assert candidates(NotificationDelivery.objects.get(pk=ids[0])) == ["b@example.com"]
 
@@ -794,7 +816,8 @@ def test_unchanged_resave_keeps_the_queued_email() -> None:
     resaved = reconfigure(system, ["default@example.com"])
     assert resaved.pk == schedule.pk
     assert resaved.effective_from == NOW
-    assert process_notification(key, SLOT + timedelta(seconds=2))
+    delivered = process_notification(key, SLOT + timedelta(seconds=2))
+    assert delivered
     assert mail.outbox[0].bcc == ["default@example.com"]
 
 
@@ -804,14 +827,16 @@ def test_unchanged_save_records_a_new_member_pin_and_keeps_a_due_slot() -> None:
     saved(system)
     joined = User.objects.create(username="joined", email="joined@example.com")
     member = Membership.objects.create(user=joined, tenant=system.tenant)
-    assert ties(reconfigure(system, [joined.email])) == {}
+    unverified = reconfigure(system, [joined.email])
+    assert ties(unverified) == {}
     EmailAddress.objects.create(user=joined, email=joined.email, primary=True, verified=True)
     resaved = reconfigure(system, ["joined@example.com"])
     stored = ReminderSchedule.objects.get(pk=schedule.pk)
     assert (resaved.effective_from, stored.effective_from) == (NOW, NOW)
     assert ties(stored) == {"joined@example.com": [member.pk]}
     (key,) = enqueue_due(SLOT + timedelta(seconds=2))
-    assert process_notification(key, SLOT + timedelta(seconds=3))
+    delivered = process_notification(key, SLOT + timedelta(seconds=3))
+    assert delivered
     assert mail.outbox[0].bcc == ["joined@example.com"]
 
 
@@ -822,7 +847,8 @@ def test_retry_row_survives_a_recipient_addition() -> None:
     key = enqueue_due(SLOT)[0]
     NotificationDelivery.objects.filter(pk=key).update(status="retry", attempts=1)
     reconfigure(system, ["a@example.com", "b@example.com"])
-    assert process_notification(key, SLOT + timedelta(seconds=2))
+    delivered = process_notification(key, SLOT + timedelta(seconds=2))
+    assert delivered
     assert mail.outbox[0].bcc == ["a@example.com"]
 
 
@@ -847,7 +873,8 @@ def test_queued_delivery_records_recipient_problem_found_by_the_worker(
         reconfigure(system, ["c@example.com"])
     else:
         store(schedule, ["a@example.com", "not-an-address"])
-    assert not process_notification(key, SLOT + timedelta(seconds=2))
+    delivered = process_notification(key, SLOT + timedelta(seconds=2))
+    assert not delivered
     delivery = NotificationDelivery.objects.get(pk=key)
     assert (delivery.status, delivery.last_error) == ("skipped", code)
     assert delivery_health(SLOT, timedelta(minutes=5)).counts["paused_notifications"] == 1
@@ -911,7 +938,8 @@ def test_removed_time_cancels_with_settings_change_code(change: str, status: str
         reconfigure(system, ["default@example.com"], times=("11:00",))
     else:
         reconfigure(system, ["default@example.com"], enabled=False)
-    assert not process_notification(key, SLOT + timedelta(seconds=2))
+    delivered = process_notification(key, SLOT + timedelta(seconds=2))
+    assert not delivered
     delivery = NotificationDelivery.objects.get(pk=key)
     assert (delivery.status, delivery.last_error) == ("cancelled", "cancelled_by_settings_change")
     assert not mail.outbox
@@ -946,7 +974,8 @@ def test_multiple_recipients_share_one_private_message_and_delivery_outcome(outc
             raise TimeoutError
 
     with replying(reply) as accepted:
-        assert process_notification(delivery_id, SLOT) is (outcome == "sent")
+        delivered = process_notification(delivery_id, SLOT)
+        assert delivered is (outcome == "sent")
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert candidates(delivery) == addresses
     assert delivery.status == outcome
@@ -962,11 +991,13 @@ def test_multiple_recipients_share_one_private_message_and_delivery_outcome(outc
 
 def test_account_email_change_does_not_extend_already_pinned_slot() -> None:
     delivery = ready()
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     configured_by_id = delivery.schedule.configured_by_id
     assert configured_by_id is not None
     User.objects.filter(pk=configured_by_id).update(email="changed@example.com")
-    assert enqueue_due(SLOT + timedelta(minutes=1)) == [delivery.pk]
+    queued_ids = enqueue_due(SLOT + timedelta(minutes=1))
+    assert queued_ids == [delivery.pk]
     assert NotificationDelivery.objects.count() == 1
     assert len(mail.outbox) == 1
 
@@ -1244,7 +1275,8 @@ def test_email_changes_do_not_expand_current_recipient_cap() -> None:
     assert NotificationDelivery.objects.filter(
         scheduled_for=SLOT + timedelta(days=1), schedule=current
     ).exists()
-    assert all(process_notification(delivery_id, SLOT) for delivery_id in ids)
+    all_delivered = all(process_notification(delivery_id, SLOT) for delivery_id in ids)
+    assert all_delivered
     assert len(mail.outbox) == 1
     assert mail.outbox[0].bcc == ["default@example.com"]
     assert reminder_schedule_payload(current, NOW)["recipient_count"] == 1

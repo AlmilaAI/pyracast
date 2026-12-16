@@ -62,7 +62,8 @@ def test_an_equal_name_in_another_workspace_leaves_the_entire_message_unchanged(
     other = second_workspace(system, name=system.tenant.name)
     Membership.objects.create(tenant=other.tenant, user=system.member)
     Plant.objects.create(region=other.region, name=plant.name)
-    assert prepared_message(delivery.pk) == alone
+    together = prepared_message(delivery.pk)
+    assert together == alone
     _assert_mail_names(alone, plant="Electrical plant", subject="Electrical plant")
 
 
@@ -76,7 +77,8 @@ def test_a_binned_plant_cannot_make_an_active_name_ambiguous(
     distinct = prepared_message(delivery.pk)
     Plant.objects.filter(pk=other.pk).update(name=plant.name)
     trash_region(Member(system.member), system.tenant.pk, other.region_id)
-    assert prepared_message(delivery.pk) == distinct
+    after_deletion = prepared_message(delivery.pk)
+    assert after_deletion == distinct
     _assert_mail_names(distinct, plant="Electrical plant", subject="Electrical plant")
 
 
@@ -235,7 +237,8 @@ def test_the_sent_workbook_lists_the_daylight_hours_of_both_days_under_the_total
     issue(facts, TODAY, SLOT - timedelta(days=1), 55)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 75)
     prepare_without_wait(delivery, SLOT)
-    assert process_notification(delivery.pk, SLOT)
+    delivered = process_notification(delivery.pk, SLOT)
+    assert delivered
     (message,) = mail.outbox
     book = load_workbook(BytesIO(cast(bytes, message.attachments[0][1])))
     (sheet,) = book.worksheets

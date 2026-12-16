@@ -24,7 +24,8 @@ def test_forecast_basis_uses_the_issue_window_after_corrections(series_reads: Se
     stored_again(
         historical, diagnostics={"configuration_assumed": True, "method": {"meter_days": 23}}
     )
-    assert read.forecast(-2)["forecast_basis"] is None
+    missing = read.forecast(-2)
+    assert missing["forecast_basis"] is None
     for offset, row in [(1, issued), (2, partial), (-3, historical)]:
         answer = read.forecast(offset)
         if offset < 0:
@@ -53,7 +54,8 @@ def test_forecast_basis_uses_the_issue_window_after_corrections(series_reads: Se
     before = read.forecast(1)["forecast_basis"]
     enrol_capacity(read.plant, read.system.admin, NOW)
     read.meter(-2)
-    assert read.forecast(1)["forecast_basis"] == before
+    after = read.forecast(1)
+    assert after["forecast_basis"] == before
     with CaptureQueriesContext(connection) as queries:
         days = days_by_date(read)
     assert len(queries) <= 39
@@ -92,17 +94,20 @@ def test_only_consistent_evidence_describes_the_selected_issue(series_reads: Ser
     assert basis.limit_kind is None
     assert basis.limit_mw is None
     hour["limit_mw"] = 0
-    assert safe_forecast_basis(issue) is None
+    basis = safe_forecast_basis(issue)
+    assert basis is None
     hour["limit_mw"] = 85
     hour["configuration"]["measurement_basis"] = MeasurementBasis.AC_GENERATION
-    assert safe_forecast_basis(issue) is None
+    basis = safe_forecast_basis(issue)
+    assert basis is None
     issue.configuration.measurement_basis = MeasurementBasis.AC_GENERATION
     basis = safe_forecast_basis(issue)
     assert basis
     assert basis.limit_kind == "inverter_capacity"
     assert basis.limit_mw == 85
     issue.inputs["site"]["timezone"] = "UTC"
-    assert safe_forecast_basis(issue) is None
+    basis = safe_forecast_basis(issue)
+    assert basis is None
     issue.inputs["site"]["timezone"] = issue.configuration.timezone
     issue.facts.history_from = issue.target_date
     basis = safe_forecast_basis(issue)
@@ -110,8 +115,11 @@ def test_only_consistent_evidence_describes_the_selected_issue(series_reads: Ser
     assert basis.history_from == issue.target_date
     assert basis.history_through is None
     issue.facts.history_from += timedelta(days=1)
-    assert safe_forecast_basis(issue) is None
+    basis = safe_forecast_basis(issue)
+    assert basis is None
     issue.payloads = {}
-    assert safe_forecast_basis(issue) is None
+    basis = safe_forecast_basis(issue)
+    assert basis is None
     issue.configuration = None
-    assert safe_forecast_basis(issue) is None
+    basis = safe_forecast_basis(issue)
+    assert basis is None

@@ -472,7 +472,8 @@ def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     start = _next_id_above_every_sequence()
     a = workspace_objects(monkeypatch, canary=f"canary-a-{uuid4().hex}")
     for member in (a.screens.admin, a.screens.viewer):
-        assert client_for(member).get("/api/session/").status_code == 200
+        session = client_for(member).get("/api/session/")
+        assert session.status_code == 200
     stop = _next_id_above_every_sequence()
     a_rows = frozenset(set(database_fingerprint()) - before)
     return WorkspacePair(a, b, clients, visit, range(start, stop), a_rows)
@@ -2076,7 +2077,8 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     )
     drain(clock)
     assert MethodIssue.objects.filter(plant=plant, origin="retrospective", status="issued").exists()
-    assert decide_review(operator, region.pk, "suspend", reason="Check readings")
+    suspended = decide_review(operator, region.pk, "suspend", reason="Check readings")
+    assert suspended
     approve_region(operator, region.pk, None, clock.now, verified_market_code=False)
     trash_region(access, system.tenant.pk, region.pk)
     restore_region(access, system.tenant.pk, region.pk)
@@ -2326,7 +2328,8 @@ def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
     for _ in range(150):
-        assert not dispatch_cycle(actors, clock.now)
+        errors = dispatch_cycle(actors, clock.now)
+        assert not errors
         work = 0
         for queue in broker.queues.values():
             while not queue.empty():
@@ -2338,7 +2341,8 @@ def drain(clock: Clock) -> None:
                 queue.task_done()
                 work += 1
         if not work:
-            assert reserve(clock.now) is None
+            reservation = reserve(clock.now)
+            assert reservation is None
             account = MarketAccount.objects.get(pk=1)
             assert account.reserved_until is None
             assert account.lease_token is None

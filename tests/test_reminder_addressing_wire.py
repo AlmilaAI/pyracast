@@ -266,7 +266,8 @@ def test_an_address_that_is_not_plain_is_refused_at_its_field_by_the_preview_and
     assert not ReminderSchedule.objects.exists()
     assert not AuditEvent.objects.filter(action="reminder_schedule_updated").exists()
     serializer = ReminderInput(data=body_of(system, recipients=[address]))
-    assert not serializer.is_valid()
+    valid = serializer.is_valid()
+    assert not valid
     assert list(serializer.errors) == ["recipients"]
     assert error_codes(serializer.errors["recipients"]) == {validate_email.code}
 
@@ -298,7 +299,8 @@ def test_a_role_entry_naming_an_address_that_is_not_plain_is_refused_at_its_fiel
         serializer = ReminderInput(
             data=body_of(system, recipients=["ops@example.com"], **{name: entry})
         )
-        assert not serializer.is_valid()
+        valid = serializer.is_valid()
+        assert not valid
         assert list(serializer.errors) == [name]
         assert list(serializer.errors[name]) == [0]
         assert list(serializer.errors[name][0]) == ["address"]
@@ -650,7 +652,8 @@ def test_a_member_address_that_is_not_plain_skips_the_delivery_before_any_transp
 ) -> None:
     system = workspace()
     person(system, address)
-    assert request(system).status_code == 200
+    response = request(system)
+    assert response.status_code == 200
 
     with smtp_wire() as script:
         over_smtp = send_on()
@@ -670,7 +673,8 @@ def test_a_member_address_that_is_not_plain_skips_a_delivery_sending_it_only_in_
 ) -> None:
     system = workspace()
     person(system, address)
-    assert request(system, hide_recipients=True).status_code == 200
+    response = request(system, hide_recipients=True)
+    assert response.status_code == 200
 
     with smtp_wire() as script:
         delivery_id = send_on()
@@ -733,12 +737,14 @@ def test_a_member_address_the_validator_refuses_skips_a_list_holding_its_mailbox
     )
     assert saved.status_code == 200, saved.content
 
-    assert skipped_send(0, system) == ([] if include else ["ops@example.com"])
+    recipients = skipped_send(0, system)
+    assert recipients == ([] if include else ["ops@example.com"])
     over_gmail = send_on(1)
 
     assert gmail_requests == []
     assert skipped_as_invalid(over_gmail)
-    assert answer(system)["state"] == "invalid_recipient"
+    schedule = answer(system)
+    assert schedule["state"] == "invalid_recipient"
 
 
 def stored_mode(system: System) -> tuple[int, bool]:
@@ -761,12 +767,14 @@ def test_a_hidden_member_moving_to_an_address_that_is_not_plain_skips_the_list_u
     )
     assert saved.status_code == 200, saved.content
     moved(holder, STRASSE_ACE)
-    assert sent_headers(0) == ([], [], [STRASSE_ACE])
+    headers = sent_headers(0)
+    assert headers == ([], [], [STRASSE_ACE])
     before = stored_mode(system)
 
     moved(holder, STRASSE_CAPITAL)
 
-    assert skipped_send(1, system) == [STRASSE_ACE]
+    recipients = skipped_send(1, system)
+    assert recipients == [STRASSE_ACE]
     shown = answer(system)
     assert shown["state"] == "invalid_recipient"
     assert [
@@ -776,7 +784,8 @@ def test_a_hidden_member_moving_to_an_address_that_is_not_plain_skips_the_list_u
     assert stored_mode(system) == before
     assert before[1:] == (False,)
     moved(holder, STRASSE_ACE)
-    assert sent_headers(2) == ([], [], [STRASSE_ACE])
+    headers = sent_headers(2)
+    assert headers == ([], [], [STRASSE_ACE])
     added = answer(system)["addresses"]["added"]
     assert [(row["address"], row["role"], row["placement"]) for row in added] == [
         (STRASSE_ACE, "bcc", "bcc")
@@ -815,13 +824,15 @@ def test_an_account_address_that_is_not_plain_skips_only_a_list_that_reads_peopl
             [],
             ["outside@example.com"],
         ]
-        assert answer(system)["state"] == "sending"
+        schedule = answer(system)
+        assert schedule["state"] == "sending"
         assert invalid_recipient_region_ids() == set()
     else:
         assert (script.transactions, gmail_requests) == ([], [])
         assert skipped_as_invalid(delivery_id)
         assert skipped_as_invalid(over_gmail)
-        assert answer(system)["state"] == "invalid_recipient"
+        schedule = answer(system)
+        assert schedule["state"] == "invalid_recipient"
         assert invalid_recipient_region_ids() == {system.region.pk}
 
 
@@ -831,7 +842,8 @@ def test_a_member_holding_a_quoted_local_part_skips_the_list_until_they_hold_a_p
 ):
     system = workspace()
     holder = person(system, QUOTED_SPACE)
-    assert request(system).status_code == 200
+    response = request(system)
+    assert response.status_code == 200
     typed = request(
         system,
         recipients=[ESCAPED_SPACE],
@@ -840,10 +852,12 @@ def test_a_member_holding_a_quoted_local_part_skips_the_list_until_they_hold_a_p
     assert field_errors(typed) == {"recipients": INVALID, "address_roles.0.address": INVALID}
     moved(holder, ESCAPED_SPACE)
 
-    assert skipped_send(0, system) == []
+    recipients = skipped_send(0, system)
+    assert recipients == []
 
     moved(holder, "new@example.com")
-    assert sent_headers(1) == ([ADMIN], ["new@example.com"], [ADMIN, "new@example.com"])
+    headers = sent_headers(1)
+    assert headers == ([ADMIN], ["new@example.com"], [ADMIN, "new@example.com"])
 
 
 @pytestdb
@@ -854,7 +868,8 @@ def test_a_member_holding_an_address_literal_skips_the_list_until_they_hold_a_pl
     system = workspace()
     holder = person(system, LITERAL)
     body: dict[str, Any] = {"include_workspace_members": include}
-    assert request(system, **body, recipients=["outside@example.com"]).status_code == 200
+    response = request(system, **body, recipients=["outside@example.com"])
+    assert response.status_code == 200
     chosen(ReminderSchedule.objects.get(region=system.region), holder, BCC)
     typed = request(
         system,
@@ -864,10 +879,12 @@ def test_a_member_holding_an_address_literal_skips_the_list_until_they_hold_a_pl
     )
     assert field_errors(typed) == {"recipients": INVALID, "address_roles.0.address": INVALID}
 
-    assert skipped_send(0, system) == ([] if include else ["outside@example.com"])
+    recipients = skipped_send(0, system)
+    assert recipients == ([] if include else ["outside@example.com"])
 
     moved(holder, "ops@example.com")
-    assert sent_headers(1) == (
+    headers = sent_headers(1)
+    assert headers == (
         ([ADMIN], [], [ADMIN, "outside@example.com", "ops@example.com"])
         if include
         else ([], [], ["outside@example.com"])
@@ -885,9 +902,11 @@ def test_a_member_with_a_verified_address_that_is_not_plain_skips_the_list(
 ) -> None:
     system = workspace()
     person(system, primary, also=other)
-    assert request(system).status_code == 200
+    response = request(system)
+    assert response.status_code == 200
 
-    assert skipped_send(0, system) == ([ADMIN, primary] if primary.isascii() else [])
+    recipients = skipped_send(0, system)
+    assert recipients == ([ADMIN, primary] if primary.isascii() else [])
 
 
 @pytestdb
@@ -901,9 +920,11 @@ def test_a_member_whose_only_verified_address_is_the_other_spelling_skips_the_li
 ) -> None:
     system = workspace()
     person(system, primary, also=other, primary_verified=False)
-    assert request(system).status_code == 200
+    response = request(system)
+    assert response.status_code == 200
 
-    assert skipped_send(0, system) == [ADMIN]
+    recipients = skipped_send(0, system)
+    assert recipients == [ADMIN]
     over_gmail = send_on(1)
 
     assert gmail_requests == []
@@ -952,11 +973,13 @@ def test_a_typed_row_that_is_not_plain_passes_no_choice_to_its_plain_look_alike(
 @pytestdb
 def test_a_typed_row_stored_by_other_means_that_is_not_plain_skips_the_send() -> None:
     system = workspace()
-    assert request(system).status_code == 200
+    response = request(system)
+    assert response.status_code == 200
     store(ReminderSchedule.objects.get(region=system.region), [PARENTHESES])
     ReminderRecipient.objects.update(role=TO)
 
-    assert skipped_send(0, system) == []
+    recipients = skipped_send(0, system)
+    assert recipients == []
 
 
 def mixed_request() -> dict[str, Any]:
@@ -977,7 +1000,8 @@ def test_a_recipient_that_is_not_plain_is_refused_before_the_role_entries_are_ch
     serializer = ReminderInput(
         data=body_of(system, include_workspace_members=False) | mixed_request()
     )
-    assert not serializer.is_valid()
+    valid = serializer.is_valid()
+    assert not valid
     assert list(serializer.errors) == ["recipients"]
     assert [error.code for error in serializer.errors["recipients"]] == [validate_email.code]
 
@@ -1069,9 +1093,11 @@ def test_a_composed_copy_header_other_than_the_placement_stops_the_send_at_the_t
     monkeypatch.setattr(jobs, "build_message", composed_with_another_copy)
     with smtp_wire() as script:
         if transport == "smtp":
-            assert not process_notification(delivery_id, SLOT)
+            delivered = process_notification(delivery_id, SLOT)
+            assert not delivered
     if transport == "gmail":
-        assert not process_notification(delivery_id, SLOT)
+        delivered = process_notification(delivery_id, SLOT)
+        assert not delivered
 
     assert (script.transactions, gmail_requests) == ([], [])
     assert skipped_as_invalid(delivery_id)

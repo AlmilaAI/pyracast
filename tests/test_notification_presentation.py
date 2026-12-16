@@ -556,8 +556,10 @@ def test_a_half_cent_rounds_up_in_the_mail_as_the_file_displays_it(
     assert f"{without} MWh." in message["body"]
     book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
     summary = book.worksheets[0]
-    assert [summary.cell(11, column).value for column in (3, 4)] == [24.125, 30.125]
-    assert {summary.cell(11, column).number_format for column in (3, 4)} == {"#,##0.00"}
+    totals = [summary.cell(11, column).value for column in (3, 4)]
+    assert totals == [24.125, 30.125]
+    formats = {summary.cell(11, column).number_format for column in (3, 4)}
+    assert formats == {"#,##0.00"}
 
 
 def test_each_report_names_its_workspace_and_preserves_the_days_assumptions() -> None:

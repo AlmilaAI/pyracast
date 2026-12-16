@@ -140,7 +140,8 @@ def _normalized_issue(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[s
 
 def _sent_email(when: datetime, region_id: int) -> dict[str, Any]:
     delivery = NotificationDelivery.objects.get(schedule__region_id=region_id, scheduled_for=when)
-    assert process_notification(delivery.pk, when)
+    delivered = process_notification(delivery.pk, when)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     message = mail.outbox[-1]
