@@ -1,10 +1,17 @@
-import { serveImport } from "./support/plant-screens";
+import {
+    now,
+    openPlant,
+    serveImport,
+    serveProduction,
+    signIn,
+} from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import {
     accountWith,
+    answer,
     mockApi,
     paged,
     plant,
@@ -1420,19 +1427,18 @@ for (const language of ["en", "tr"] as const) {
         test(`production source clears a failed update after recovery for the ${role} in ${language}`, async ({
             page,
         }) => {
-            const state = await productionApi(page, viewer);
             const turkish = language === "tr";
-            state.account.current = accountWith({
-                language_preference: language,
-            });
-            await page.route("**/api/session/", (route) =>
-                route.fulfill({
-                    json: {
-                        ...sessionIdentity(state.account.current),
-                        language,
-                    },
-                }),
-            );
+            await page.clock.setFixedTime(now);
+            await signIn(page, { language, role: viewer ? "viewer" : "admin" });
+            await serveProduction(page, [
+                {
+                    can_edit: !viewer,
+                    edit_unavailable_reason: viewer
+                        ? "workspace_readonly"
+                        : null,
+                    can_propose: viewer,
+                },
+            ]);
             const details = page.locator(".production-source");
             const failure = details.getByText(
                 turkish
@@ -1444,41 +1450,36 @@ for (const language of ["en", "tr"] as const) {
                 turkish ? "Bağlı" : "Connected",
                 { exact: true },
             );
-            async function openHistory() {
-                await page.goto("/app/");
-                await page
-                    .getByRole("button", {
-                        name: /East array|Antalya solar park/,
-                    })
-                    .click();
-                await page
-                    .getByRole("button", {
-                        name: turkish ? "Üretim" : "Production",
-                        exact: true,
-                    })
-                    .click();
-            }
+            const openHistory = () =>
+                openPlant(page, turkish ? "Üretim" : "Production");
             const { promise: pending, resolve: release } =
                 Promise.withResolvers<void>();
-            await page.route(
-                "**/production-source/",
-                async (route) => {
-                    await pending;
-                    await route.fallback();
-                },
-                { times: 1 },
-            );
-            state.connected = false;
+            const source = answer("ProductionSourceOutput", {
+                connected: false,
+                update_failed: false,
+            });
+            await page.route("**/production-source/", async (route) => {
+                await pending;
+                await route.fulfill({ json: source });
+            });
             await openHistory();
             const loading = details.getByRole("status");
             const disconnected = details.getByText(
                 turkish ? "Bağlı değil" : "Not connected",
                 { exact: true },
             );
+            const history = page.getByRole("table", {
+                name: turkish
+                    ? "Gerçekleşen üretim değerleri"
+                    : "Actual production values",
+            });
             async function expectFits(status: typeof loading) {
                 for (const width of [390, 1280]) {
                     await page.setViewportSize({ width, height: 844 });
                     await expect(status).toBeVisible();
+                    await expect(history).toContainText(
+                        turkish ? "1 Girilen" : "1 Entered",
+                    );
                     expect(
                         await page.evaluate(
                             () => document.documentElement.scrollWidth,
@@ -1493,9 +1494,38 @@ for (const language of ["en", "tr"] as const) {
             release();
             await expectFits(disconnected);
             await expect(failure).toHaveCount(0);
-            state.connected = true;
+            await expect(history).toBeVisible();
+            await expect(
+                page.getByText(
+                    turkish ? /Bu gündeki hiçbir değer/ : /Nothing on this day/,
+                ),
+            ).toHaveCount(0);
+            await history
+                .getByRole("button", {
+                    name: turkish
+                        ? /^08:00.+aralığını düzenle$/
+                        : /^Edit 08:00/,
+                })
+                .click();
+            const save = turkish ? "Kaydet" : "Save";
+            const propose = turkish
+                ? "Değişiklik talebine ekle"
+                : "Add to change request";
+            await expect(
+                history.getByRole("button", {
+                    name: viewer ? propose : save,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(
+                history.getByRole("button", {
+                    name: viewer ? save : propose,
+                    exact: true,
+                }),
+            ).toHaveCount(0);
+            source.connected = true;
             for (const failed of [false, true, false]) {
-                state.updateFailed = failed;
+                source.update_failed = failed;
                 await openHistory();
                 await expect(connected).toBeVisible();
                 if (failed) await expect(failure).toBeVisible();
