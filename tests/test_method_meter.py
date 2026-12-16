@@ -968,10 +968,8 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     interval(config, PAIR_START + HOUR, 2, duration=HOUR)
     prepared = prepare(site, SLOT, {}, meter_known_by=SLOT)
-    assert (
-        prepared.manifest["meter_evidence_id_cutoff"]
-        == EpiasMeterEvidence.objects.get(connection=first).pk
-    )
+    cutoff = EpiasMeterEvidence.objects.get(connection=first).pk
+    assert prepared.manifest["meter_evidence_id_cutoff"] == cutoff
     expected = (MeterHour(PAIR_START, 1.0), MeterHour(PAIR_START + HOUR, 2.0))
     assert prepared.inputs.meter == expected
     day = prepared.inputs.target_days[0]
@@ -987,6 +985,14 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
     )
     attach(monkeypatch, plant, system.admin, SLOT, Meter(12, code=OTHER_CODE))
     assert not prepare(site, SLOT, {}, meter_known_by=SLOT).inputs.meter
+    pinned = prepare(
+        site,
+        SLOT,
+        {},
+        meter_known_by=SLOT,
+        meter_evidence_id_cutoff=cutoff,
+    )
+    assert pinned.inputs.meter == expected
     replay = prepare_recorded_issue(issued)
     assert replay.inputs.meter == expected
     assert recorded_inputs_match(issued, replay)

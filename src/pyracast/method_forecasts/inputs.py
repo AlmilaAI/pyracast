@@ -37,7 +37,9 @@ from pyracast.plants.measurement_policy import (
 )
 from pyracast.plants.measurements import (
     MeterHourPolicy,
-    latest_meter_evidence_id,
+    meter_configuration_snapshot,
+    meter_configurations_at,
+    select_configuration_meter,
     select_plant_meter,
 )
 from pyracast.plants.models import (
@@ -286,12 +288,16 @@ def prepare(
     )
     revision_ids = sorted(row.revision_id for row in outages)
     plant = _plant_in_service(site, outages)
-    if snapshot_ids is None:
-        meter_evidence_id_cutoff = latest_meter_evidence_id(
-            site.facts.plant_id, known_by=window.cutoff
+    if snapshot_ids is None and meter_evidence_id_cutoff is None:
+        configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
+            site.facts.plant, window.cutoff
         )
-    rows, dropped = select_plant_meter(
-        site.facts.plant,
+    else:
+        configurations = meter_configurations_at(
+            site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
+        )
+    rows, dropped = select_configuration_meter(
+        configurations,
         window.start,
         window.end,
         window.cutoff,

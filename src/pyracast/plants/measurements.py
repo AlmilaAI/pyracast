@@ -95,15 +95,6 @@ class ProductionMeasurements:
     other_basis_heads: tuple[ProductionObservation, ...] = ()
 
 
-def latest_meter_evidence_id(plant_id: int, *, known_by: datetime) -> int | None:
-    return (
-        EpiasMeterEvidence.objects.filter(connection__plant_id=plant_id, known_at__lte=known_by)
-        .order_by("-pk")
-        .values_list("pk", flat=True)
-        .first()
-    )
-
-
 def unbound_observation_floors(
     plant_ids: Collection[int], cutoff: datetime, *, evidence_id_cutoff: int | None = None
 ) -> dict[int, datetime]:
@@ -382,7 +373,7 @@ def select_production_measurements(
         return ProductionMeasurements(all_heads, MeasurementSelection([], [], []))
     run = configuration.code_run
     basis = configuration.measurement_basis
-    floor = unbound_observation_floor(plant.pk, cutoff)
+    floor = unbound_observation_floor(plant.pk, cutoff) if run else None
     scoped_heads = list(
         observation_heads(cutoff=cutoff)
         .filter(
@@ -475,7 +466,7 @@ def _select_sources(
             active_basis,
             active_run,
             cutoff,
-            unbound_floor=unbound_observation_floor(plant_id, cutoff),
+            unbound_floor=unbound_observation_floor(plant_id, cutoff) if active_run else None,
             start=start,
             end=end,
             observation_id_cutoff=observation_id_cutoff,
@@ -735,6 +726,21 @@ class MeterHourPolicy(StrEnum):
     COMPLETE_PAIRS = "whole_utc_hours_and_complete_pairs_v2"
 
 
+def meter_configuration_snapshot(
+    plant: Plant, cutoff: datetime
+) -> tuple[Sequence[PlantConfiguration], int | None]:
+    # Read the configurations and their evidence watermark in one database snapshot.
+    latest = EpiasMeterEvidence.objects.filter(
+        connection__plant=plant, known_at__lte=cutoff
+    ).order_by("-pk")
+    configurations = list(
+        PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff)
+        .annotate(evidence_id=Subquery(latest.values("pk")[:1]))
+        .order_by("revision")
+    )
+    return configurations, configurations[-1].evidence_id if configurations else None
+
+
 def meter_configurations_at(
     plant: Plant,
     cutoff: datetime,
@@ -833,7 +839,9 @@ def select_configuration_meter(
         cutoff,
         unbound_floor=unbound_observation_floor(
             plant_id, cutoff, evidence_id_cutoff=evidence_id_cutoff
-        ),
+        )
+        if active_run
+        else None,
         start=start,
         end=end,
     )
