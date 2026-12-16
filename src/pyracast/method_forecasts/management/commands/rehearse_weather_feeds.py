@@ -14,7 +14,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointRepairAllowance,
     WeatherPointSpend,
 )
-from pyracast.hosted_weather.plan import DAY, HistoryItem
+from pyracast.hosted_weather.plan import DAY, HistoryItem, candidate_days
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.operator_commands import operator
@@ -30,7 +30,6 @@ from ...weather_feed_planning import feed_plan
 from ...weather_feeds import active_feeds, point_fields
 from ...weather_history_progress import history_budget
 from ...weather_history_spending import month_start
-from ...weather_items import candidate_days
 
 
 def _possible_days(plant: Plant, gap: set[date], now: datetime) -> list[date]:
