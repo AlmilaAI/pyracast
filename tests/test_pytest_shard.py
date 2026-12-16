@@ -1098,6 +1098,8 @@ def test_twelve_parts_assign_every_collected_module_exactly_once(tmp_path: Path)
             "-p",
             "scripts.pytest_inventory",
             "--collect-only",
+            # Cold collection needlessly rewrites every test assertion for failure reports.
+            "--assert=plain",
             "-n",
             "0",
             "--no-cov",
