@@ -1482,18 +1482,22 @@ def _meter_twin(together: bool) -> dict[str, Any]:
     from pyracast.hosted_weather.models import WeatherHistoryHold
     from pyracast.metering.code_state import plant_code_state
     from pyracast.metering.models import (
+        EpiasCollectionJob,
         EpiasConnectionRevision,
         EpiasMeterEvidence,
         OfficialScheduleMapping,
     )
     from pyracast.metering.official_schedules import configure_official_schedule
     from pyracast.metering.operations import resolve_settlement_contradiction
+    from pyracast.metering.settlement_directory import deliver_settlement_directory
+    from pyracast.orchestration.onboarding import reconcile_production
     from pyracast.plants.measurements import select_measurements
     from pyracast.regions.models import Region
     from tests.support.meter_periods import Meter
+    from tests.support.metering import run_admitted_epias_job
     from tests.support.official_schedule_jobs import UNIT, JobProvider
     from tests.support.trash_operations import remaining_purge_work
-    from tests.support.workspace_isolation import changed_market
+    from tests.support.workspace_isolation import archived_realtime, changed_market
 
     call_command("flush", verbosity=0, interactive=False)
     WeatherHistoryHold.objects.get_or_create(pk=1)
@@ -1509,10 +1513,21 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather(FIRST_DAY, MORNING.date() + timedelta(days=6))
         weather_calls = weather_attempts(patch, clock)
-        a, operator, _ = _run_history("alone", clock)
+        _, operator = verified_admin()
+        a = applicant("North", CODE, FIRST_DAY)
+        drain(clock)
+        a.confirm()
+        a.approve(operator)
+        a.schedule()
+        assert reconcile_production()
+        archived_realtime(a.plant, clock.now, 71)
+        drain(clock)
+        for instant in (MORNING, MORNING + timedelta(minutes=20), clock.now + timedelta(days=2)):
+            clock.advance(instant - clock.now)
+            drain(clock)
         _creation_step(100)
         if together:
-            b = applicant("South", OTHER_CODE, MORNING.date() - timedelta(days=4))
+            b = applicant("South", OTHER_CODE, clock.now.date() - timedelta(days=1))
             drain(clock)
             b.approve(operator)
             for meter in (
@@ -1529,10 +1544,19 @@ def _meter_twin(together: bool) -> dict[str, Any]:
                 units=(UNIT,),
                 client=JobProvider(),
             )
-        for settlement in (31, None, 31, None):
-            link = attach(patch, a.plant, operator, clock.now, Meter(72, settlement))
-        clock.advance(timedelta(days=1, hours=17))
+        attach(patch, a.plant, operator, clock.now, Meter(72, 31))
+        link = attach(patch, a.plant, operator, clock.now, Meter(72))
+        archived_realtime(a.plant, clock.now, 72)
         drain(clock)
+        clock.advance(timedelta(days=1, hours=17))
+        batch_work = reserve(clock.now)
+        assert batch_work is not None
+        assert batch_work[0] == "refresh_settlement_directory"
+        deliver_settlement_directory(batch_work[1])
+        for job in EpiasCollectionJob.objects.filter(
+            connection=link, source_kind="settlement_injection", status="pending"
+        ):
+            assert run_admitted_epias_job(job.pk, now=clock.now)
         assert not weather_calls
         [batch] = [batch for batch in market.settlement_downloads if batch.at == clock.now]
         assert set(batch.plants) == ({a.plant.pk, b.plant.pk} if together else {a.plant.pk})
@@ -1555,7 +1579,9 @@ def _meter_twin(together: bool) -> dict[str, Any]:
                 provider_plant_id=83,
                 settlement_plant_id=22,
             )
-            drain(clock)
+            lookup = PlantCodeProposal.objects.open().get(plant=b.plant)
+            assert reserve(clock.now) == ("look_up_eic", lookup.pk)
+            run_eic_lookup(lookup.pk)
             assert not alarms.exists()
             assert EpiasMeterEvidence.objects.filter(
                 connection__plant=b.plant, resolves__isnull=False, settlement_plant_id=22
@@ -1564,7 +1590,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
             b.bin()
             b.restore()
             b.bin()
-            patch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 4)
+            patch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 12)
             due = clock.now + timedelta(days=31)
             work = remaining_purge_work()
             assert purge_expired(due)["plants"] == 0

@@ -2081,6 +2081,27 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     return plant, system.member
 
 
+def archived_realtime(plant: Plant, now: datetime, identity: int) -> None:
+    from tests.support.meter_periods import snapshot_of
+    from tests.support.provisional_measurements import hourly_readings
+
+    jobs = EpiasCollectionJob.objects.filter(
+        plant=plant,
+        source_kind="realtime_generation",
+        status="pending",
+        target_date__lt=now.date() - timedelta(days=1),
+    )
+    assert jobs.exists()
+    for job in jobs:
+        assert job.provider_plant["id"] == identity
+        start = datetime.combine(job.target_date, time.min, TIMEZONE)
+        values: list[str | None] = [
+            str(round(_sun(start + timedelta(hours=h)) * 60, 3)) for h in range(24)
+        ]
+        snapshot_of(job, job.target_date, now, readings=hourly_readings(values, job.target_date))
+    jobs.update(status="succeeded", attempts=1)
+
+
 def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
     rows = []
     for key in sorted(
