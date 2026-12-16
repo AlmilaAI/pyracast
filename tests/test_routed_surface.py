@@ -157,6 +157,8 @@ CONSOLE_ROUTES = sorted(
         "admin/provider-accounts/<int:account_id>/key/",
         "admin/r/<path:content_type_id>/<path:object_id>/",
         "admin/settings/",
+        "admin/settings/weather/",
+        "admin/settings/weather/runs/<int:run_id>/withdraw/",
         "admin/workspaces/",
         "admin/workspaces/new/",
         "admin/workspaces/<int:tenant_id>/",

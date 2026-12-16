@@ -5,19 +5,18 @@ from zoneinfo import ZoneInfo
 from django.db.models import Q
 
 from pyracast.local_time import local_slot
-from pyracast.plants.issued_forecasts import issued_days
-from pyracast.plants.models import ImpactMailStatus, MethodIssue
+from pyracast.plants.models import ImpactMailStatus, WithdrawalIssueImpact
 
 from .eligibility import revision_can_notify
 from .models import NotificationDelivery, ReminderSchedule
 from .models import NotificationDeliveryStatus as Status
-from .reminder_slot import published_days, slot_days
+from .reminder_slot import published_days, slot_days, upcoming_slot_issues
 
 OPEN = (Status.PENDING, Status.RETRY, Status.SENDING, Status.UNCERTAIN)
 DAY = timedelta(days=1)
 
 
-def _pending(row: MethodIssue, now: datetime) -> bool:
+def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
     region = row.plant.region
     if (
         not region.approved_revision
@@ -34,7 +33,7 @@ def _pending(row: MethodIssue, now: datetime) -> bool:
     ):
         if row.target_date in slot_days(delivery):
             selected = published_days(delivery, row.plant_id, now).get(row.target_date)
-            if selected and selected.issue == row:
+            if selected and selected.issue.pk == row.recorded_issue_id:
                 return True
     if schedule.enabled:
         for day in (row.target_date - DAY, row.target_date):
@@ -47,19 +46,17 @@ def _pending(row: MethodIssue, now: datetime) -> bool:
                     or deliveries.filter(scheduled_for=slot).exists()
                 ):
                     continue
-                selected = issued_days(
-                    row.plant_id, day, day + DAY, known_by=now, slot_until=slot
-                ).get(row.target_date)
-                if selected and selected.issue == row:
+                selected = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)
+                if selected and selected.issue.pk == row.recorded_issue_id:
                     return True
     return False
 
 
 def live_issue_mail_statuses(
-    issues: Sequence[MethodIssue], now: datetime
+    impacts: Sequence[WithdrawalIssueImpact], now: datetime
 ) -> dict[int, ImpactMailStatus]:
     result: dict[int, ImpactMailStatus] = {}
-    ids = {issue.pk for issue in issues}
+    ids = {row.recorded_issue_id for row in impacts}
     links = NotificationDelivery.objects.filter(
         Q(method_issue_id__in=ids) | Q(today_issue_id__in=ids), status__in=(*OPEN, Status.SENT)
     )
@@ -70,9 +67,9 @@ def live_issue_mail_statuses(
                     result[pk] = ImpactMailStatus.SENT
                 else:
                     result.setdefault(pk, ImpactMailStatus.PENDING)
-    for issue in issues:
-        if issue.pk not in result:
-            result[issue.pk] = (
-                ImpactMailStatus.PENDING if _pending(issue, now) else ImpactMailStatus.NONE
+    for row in impacts:
+        if row.recorded_issue_id not in result:
+            result[row.recorded_issue_id] = (
+                ImpactMailStatus.PENDING if _pending(row, now) else ImpactMailStatus.NONE
             )
     return result

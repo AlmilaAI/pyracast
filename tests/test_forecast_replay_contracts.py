@@ -4,11 +4,13 @@ from decimal import Decimal
 import pytest
 from django.conf import LazySettings
 
+from pyracast.accounts.authorization import Platform
 from pyracast.hosted_weather.contracts import evidence_values
 from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
 from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.retrospective_runtime import compute_retrospective
+from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal, withdraw_hosted_run
 from tests.support.forecast_replay import READ_AT, replay_plant
 from tests.support.invariants import stored_again
 from tests.support.method_issues import LIVE_SLOT, capacity_of
@@ -76,13 +78,6 @@ def test_replay_never_widens_a_forged_weather_pin(
 def test_mixed_cutoff_batch_replay_respects_withdrawal_knowledge_time(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from pyracast.orchestration.weather_withdrawal import (
-        preview_run_withdrawal,
-        withdraw_hosted_run,
-    )
-
-    from pyracast.accounts.authorization import Platform
-
     replay = replay_plant(monkeypatch, settings)
     replay.register()
     replay.morning()

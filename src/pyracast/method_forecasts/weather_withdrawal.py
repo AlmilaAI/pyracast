@@ -52,7 +52,9 @@ from .retrospective import latest_inputs
 from .weather_authority import lock_weather_operator
 from .weather_feeds import active_feeds
 
-type MailStatuses = Callable[[Sequence[MethodIssue], datetime], dict[int, ImpactMailStatus]]
+type MailStatuses = Callable[
+    [Sequence[WithdrawalIssueImpact], datetime], dict[int, ImpactMailStatus]
+]
 
 
 @dataclass(frozen=True)
@@ -128,15 +130,12 @@ def _impacts(
         .order_by("pk")
     )
     impacts = []
-    live = []
     for issue in rows:
         current = issue.origin == MethodIssueOrigin.LIVE
         if current and issue.target_date < local_day(now, issue.plant.region.timezone):
             continue
         if not (usage := _usage(issue, run)):
             continue
-        if current:
-            live.append(issue)
         impacts.append(
             WithdrawalIssueImpact(
                 withdrawal_id=run.pk,
@@ -149,10 +148,10 @@ def _impacts(
                 mail_status=ImpactMailStatus.NONE,
             )
         )
+    live = [row for row in impacts if row.issue_origin == MethodIssueOrigin.LIVE]
     statuses = mail_statuses(live, now)
-    for row in impacts:
-        if row.issue_origin == MethodIssueOrigin.LIVE:
-            row.mail_status = statuses[row.recorded_issue_id]
+    for row in live:
+        row.mail_status = statuses[row.recorded_issue_id]
     return tuple(impacts)
 
 

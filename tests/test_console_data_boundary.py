@@ -76,6 +76,7 @@ from tests.support.console_records import console_records as console_records
 from tests.support.domain import NOW, seed_binding
 from tests.support.notifications import freeze
 from tests.support.passkeys import PasskeyDevice
+from tests.support.retrospective import held_run
 from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -121,6 +122,8 @@ PAGES = (
     ("workspace_plants", (), 200),
     ("workspace_operations", (), 200),
     ("workspace_settings", (), 200),
+    ("workspace_weather_runs", (), 200),
+    ("workspace_weather_withdraw", ("run_id",), 200),
     ("workspace_plant", ("region_id",), 200),
     ("workspace_plant_code_holder", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
@@ -183,6 +186,7 @@ def console_pages(
 ) -> list[tuple[str, int]]:
     system = records.system
     arguments = {
+        "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "region_id": system.region.pk,
         "pending_region_id": pending_region_id,
         "entry": 1,
