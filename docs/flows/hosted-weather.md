@@ -50,11 +50,11 @@ Open-Meteo is the only source. See [IRRADIANCE.md](../IRRADIANCE.md) for units a
   selection. Fixed slots remain final, including incompatible ones.
 
 ## Point feeds
-- Approved, supported ordinary sites open paid point feeds immediately or upon quiet discovery
-  after qualification. Entry covers 365 preceding local days and named runs through opening.
-  Later approvals share feeds and may add [earlier days](weather-extensions.md). Internal workspaces
-  read only held runs, including mornings. Moves, reclassification, suspension, trash and purge
-  preserve coverage. Imports and readings cannot change purchases.
+- For supported ordinary sites, approval or later quiet discovery opens a paid feed
+  at the rounded location. Entry covers the preceding 365 local days and named runs published
+  through opening. Later approvals share it and may add [earlier days](weather-extensions.md).
+  Internal workspaces may read only held runs, including mornings. Moves and reclassification
+  leave feeds running. Suspension, trash, purge, imports and readings cannot change coverage or purchases.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.
