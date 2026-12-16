@@ -88,8 +88,16 @@ def entries(edition: DirectoryEdition, eic: str) -> tuple[EpiasPlant, ...]:
 
 
 @transaction.atomic
-def request_directory_refresh(scopes: Iterable[DirectoryScope], now: datetime) -> None:
+def request_directory_refresh(
+    scopes: Iterable[DirectoryScope],
+    now: datetime,
+    *,
+    observed: dict[DirectoryScope, DirectoryEdition] | None = None,
+) -> None:
+    current = lock_directory_heads_for_share() if observed is not None else {}
     for scope in sorted(set(scopes)):
+        if observed is not None and current.get(scope) != observed.get(scope):
+            continue
         refreshes = DirectoryRefresh.objects.filter(scope=scope)
         if refreshes.filter(
             status=DirectoryRefreshStatus.FAILED, finished_at__gt=now - FAILED_REFRESH_COOLDOWN

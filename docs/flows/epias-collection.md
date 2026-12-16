@@ -14,7 +14,8 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   after five minutes. Newly listed codes also receive a settlement check. Incomplete answers decide nothing.
 - Activation checks both current editions under lock. Nightly checks can add a missing settlement ID.
   Changed identities require private platform review while existing service continues.
-  An operator's choice applies only to the verified identity.
+  Reconnects need unique matches unless an operator verifies a choice.
+  Manual reviews use both directories.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing or invalid credentials pause it. A 429

@@ -1031,7 +1031,7 @@ def test_reconnect_offers_a_choice_if_settlement_becomes_ambiguous(market: Marke
     market.settlement.append(row(93, CODE))
     request_directory_refresh([DirectoryScope.SETTLEMENT], market.now)
     market.cycle()
-    choice.refresh_from_db()
+    choice = PlantCodeProposal.objects.open().get(pk=choice.pk)
     assert choice.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
     assert [entry["id"] for entry in choice.manual_candidates] == [71, 91, 93]
     assert workspace_code_state(plant).proposal.state == "none"
@@ -1078,7 +1078,7 @@ def test_withdrawn_manual_choice_is_rechecked_once_per_change(market: Market, ab
     market.realtime[0] = row(71, CODE, "Renamed")
     request_directory_refresh([DirectoryScope.REALTIME], market.now)
     market.cycle()
-    choice.refresh_from_db()
+    choice = PlantCodeProposal.objects.open().get(pk=choice.pk)
     assert choice.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
     assert not choice.operator_verified
 

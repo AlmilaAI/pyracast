@@ -45,7 +45,7 @@ from pyracast.metering.code_state import (
     stopped_by_pyracast,
     workspace_code_state,
 )
-from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_models import DirectoryEdition, DirectoryScope
 from pyracast.metering.market_directory import (
     edition_is_fresh_for_positive,
     entries,
@@ -146,8 +146,8 @@ class DirectoryMatches:
     realtime: tuple[EpiasPlant, ...]
     settlement: tuple[EpiasPlant, ...] = ()
 
-    def confirms(self, proposal: PlantCodeProposal, *, selected: bool) -> bool:
-        if not selected and (len(self.realtime) != 1 or len(self.settlement) > 1):
+    def confirms(self, proposal: PlantCodeProposal) -> bool:
+        if not proposal.operator_verified and (len(self.realtime) != 1 or len(self.settlement) > 1):
             return False
         if not any(
             row.id == proposal.provider_plant_id and row.name == proposal.epias_name
@@ -445,7 +445,7 @@ def connect_proposal(
 ) -> PlantCodeState:
     version = _require_expected_version(expected_version)
     is_platform = isinstance(access, Platform)
-    stale: tuple[DirectoryScope, ...] = ()
+    stale: StaleEvidence | None = None
     with transaction.atomic():
         plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
         if is_platform:
@@ -495,8 +495,8 @@ def connect_proposal(
                     raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
                 case ChangedEvidence():
                     raise StalePlantCodeError(state)
-                case StaleEvidence(scopes):
-                    stale = scopes
+                case StaleEvidence() as evidence:
+                    stale = evidence
         else:
             if state.proposal.state != "found":
                 raise StalePlantCodeError(state)
@@ -507,7 +507,9 @@ def connect_proposal(
         if not stale:
             record_support_change(access)
             return _state_for(access, plant)
-    transaction.on_commit(lambda: request_directory_refresh(stale, timezone.now()))
+    transaction.on_commit(
+        lambda: request_directory_refresh(stale.scopes, timezone.now(), observed=stale.heads)
+    )
     raise DomainError(ErrorCode.MARKET_EVIDENCE_STALE)
 
 
@@ -574,6 +576,7 @@ def _record_acceptance(
 @dataclass(frozen=True)
 class StaleEvidence:
     scopes: tuple[DirectoryScope, ...]
+    heads: dict[DirectoryScope, DirectoryEdition]
 
 
 class HeldElsewhere: ...
@@ -602,10 +605,10 @@ def _activate_if_available(
         if not edition_is_fresh_for_positive(heads.get(scope), now)
     )
     if stale:
-        return StaleEvidence(stale)
+        return StaleEvidence(stale, heads)
     rt, st = heads[DirectoryScope.REALTIME], heads[DirectoryScope.SETTLEMENT]
     matches = DirectoryMatches(entries(rt, proposal.eic), entries(st, proposal.eic))
-    if not matches.confirms(proposal, selected=proposal.operator_verified):
+    if not matches.confirms(proposal):
         return ChangedEvidence()
     try:
         with transaction.atomic():

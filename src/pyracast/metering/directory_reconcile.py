@@ -127,6 +127,7 @@ def _requires_settlement() -> Q:
             & Q(_rt=True, _ambiguous=False)
         )
         | Q(verification__isnull=True, operator_verified=True, _rt=True)
+        | Q(verification__isnull=True, manual_only=True)
     )
 
 
@@ -161,6 +162,14 @@ def _actionable(heads: Heads) -> QuerySet[PlantCodeProposal]:
 
 def _needs_decision() -> Q:
     return Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
+
+
+def _needs_recheck(heads: Heads) -> Q:
+    return (
+        ~Q(outcome=LookupOutcome.PENDING)
+        & _different(heads)
+        & (Q(manual_only=False) | Q(proposed_by__isnull=False))
+    )
 
 
 def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
@@ -202,7 +211,7 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
         ):
             demand.add(RT)
         settlement_checks = rows.filter(
-            _needs_decision() | (Q(manual_only=False) & _different(fresh)),
+            _needs_decision() | _needs_recheck(fresh),
             _requires_settlement(),
         )
         if ST not in fresh:
@@ -214,7 +223,7 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
         ):
             demand.add(ST)
     if demand:
-        request_directory_refresh(demand, now)
+        request_directory_refresh(demand, now, observed=heads)
 
 
 def _fair[M: models.Model](rows: QuerySet[M], limit: int, order: str) -> list[M]:
@@ -232,7 +241,7 @@ def _fair[M: models.Model](rows: QuerySet[M], limit: int, order: str) -> list[M]
 def _recheck_manual_choice(
     proposal: PlantCodeProposal, matches: DirectoryMatches, now: datetime
 ) -> None:
-    if matches.confirms(proposal, selected=True):
+    if not proposal.manual_error and matches.confirms(proposal):
         proposal.save(update_fields=("realtime_edition", "settlement_edition"))
         return
     proposal.operator_verified = False
@@ -273,11 +282,13 @@ def _record_match(
     )
     if not selected and not edition_proves_absence(rt, now, requested):
         return
-    checked = selected and (
-        selecting or len(realtime) == 1 or (intent is None and proposal.operator_verified)
+    manual_review = intent is None and proposal.manual_only
+    needs_settlement = manual_review or (
+        selected
+        and (selecting or len(realtime) == 1 or (intent is None and proposal.operator_verified))
     )
-    st = heads.get(ST) if checked else None
-    if checked and st is None:
+    st = heads.get(ST) if needs_settlement else None
+    if needs_settlement and st is None:
         return
     settlement = entries(st, proposal.eic) if st else ()
     if (
@@ -291,13 +302,13 @@ def _record_match(
     matches = DirectoryMatches(realtime, settlement)
     proposal.realtime_edition = rt
     proposal.settlement_edition = st
-    if intent is None and proposal.manual_only:
+    if manual_review:
         _recheck_manual_choice(proposal, matches, now)
         return
     proposal.save(update_fields=("realtime_edition", "settlement_edition"))
     if intent is None:
         if proposal.operator_verified:
-            if matches.confirms(proposal, selected=True):
+            if matches.confirms(proposal):
                 return
         elif automatic_result(matches) == AutomaticResult(
             LookupOutcome(proposal.outcome),
@@ -515,14 +526,7 @@ def reconcile_market_directory(now: datetime) -> None:
         automatic = (
             available.filter(verification__isnull=True)
             .exclude(pk__in=_proposal_errors.active(now))
-            .filter(
-                Q(outcome=LookupOutcome.PENDING, manual_only=False)
-                | (
-                    ~Q(outcome=LookupOutcome.PENDING)
-                    & _different(fresh)
-                    & (Q(manual_only=False) | Q(proposed_by__isnull=False))
-                )
-            )
+            .filter(Q(outcome=LookupOutcome.PENDING, manual_only=False) | _needs_recheck(fresh))
         )
         failed += _batch(
             _fair(automatic, LOCAL_PROPOSAL_BATCH, "requested_at"),
