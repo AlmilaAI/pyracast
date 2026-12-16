@@ -14,7 +14,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointRepairAllowance,
     WeatherPointSpend,
 )
-from pyracast.hosted_weather.plan import DAY, HistoryItem
+from pyracast.hosted_weather.plan import DAY, HistoryItem, candidate_days
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.operator_commands import operator
@@ -26,11 +26,11 @@ from ...assemble import canonical_json
 from ...inputs import latest_facts_in_cell
 from ...models import RetrospectiveUnit
 from ...retrospective_reconcile import WAITING
+from ...weather_extension_estimate import estimate_point_weather
 from ...weather_feed_planning import feed_plan
 from ...weather_feeds import active_feeds, point_fields
 from ...weather_history_progress import history_budget
 from ...weather_history_spending import month_start
-from ...weather_items import candidate_days
 
 
 def _possible_days(plant: Plant, gap: set[date], now: datetime) -> list[date]:
@@ -121,9 +121,17 @@ def rehearsal(now: datetime) -> dict[str, object]:
             stops.append(f"entry limit at feed {feed.pk}")
         if repairs > repair_room:
             stops.append(f"monthly repair limit at feed {feed.pk}")
+        extension = estimate_point_weather(point, now)
         points.append(
             {
                 "feed_id": feed.pk,
+                "extension_summary": {
+                    "marginal_calls": extension.marginal_calls,
+                    "admissible_calls": extension.admissible_calls,
+                    "deferred_calls": extension.deferred_calls,
+                    "days_unverified_floor": extension.days_unverified_floor,
+                    "eta_status": extension.eta_status,
+                },
                 "latitude": str(feed.latitude),
                 "longitude": str(feed.longitude),
                 "mode": feed.mode,

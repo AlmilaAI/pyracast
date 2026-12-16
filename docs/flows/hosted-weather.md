@@ -1,19 +1,18 @@
 # Hosted weather
 
-Open-Meteo is the only weather source: `src/pyracast/openmeteo/` calls it and `src/pyracast/hosted_weather/`
-stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
+Open-Meteo is the only source. See [IRRADIANCE.md](../IRRADIANCE.md) for units and missing values.
 
 ## Access and requests
-- Outside debug mode a valid `PYRACAST_OPENMETEO_API_KEY` is required; a system check refuses to start
-  without it. Only debug without a key uses the free hosts, and paid readers never use runs stored that way.
+- Outside debug mode startup requires `PYRACAST_OPENMETEO_API_KEY`. Only keyless debug uses free hosts.
+  Paid readers never use free runs.
 - Requests follow [ARCHITECTURE.md](../ARCHITECTURE.md#external-providers). The key travels only in the query
   string and is scrubbed from client logs; an answer that echoes it is refused.
-- Open-Meteo bills one call per 10 variables and two weeks of hours
-  ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
+- Split requests above [one call](https://open-meteo.com/en/pricing) (10 variables, two weeks).
+  The client refuses heavier requests.
 
 ## Which weather is held
-- Validate the site. Derive its zone at six decimals and request point at hundredths.
-  Both steps round ties away from zero and discard the sign of zero.
+- Validate the site. Derive zones at six decimals and request points at hundredths. Round ties
+  away from zero and discard negative zero.
 - Reuse requires the same request point, access mode and versioned contract. The contract covers the
   product, model and applicable domains, endpoint, initialisation or lead, UTC interval, variables,
   units and time conventions, cell selection, elevation treatment and processing generation. Nearby
@@ -32,14 +31,18 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
   Repairs use the request point and returned height. Forecasts use the actual site and altitude,
   keeping any additional gaps. Fixed leads retain their partial hours in private history.
+- Within a point, mode, contract, model, kind and UTC cycle, inserts compare adjacent initialisations
+  and versions under a series lock. Only valid cells and heights with matching stored requests qualify.
+  Each movement or height change commits with the run. Late arrivals add comparisons. Neither reviews
+  nor changes affect pairing, publication or spending.
 
 ## Shared purchases
 - History and morning buyers lock the consumer, then shared limits or feedback, then the item and attempt.
-  Each item permits one active claim. A second morning buyer waits within its request budget.
-  History skips busy items. The HTTP request hook rechecks authority, need, time and claim before
-  sending. No database lock spans transport.
+  One active claim per item. Morning buyers wait within budget. History skips busy items.
+  The HTTP hook rechecks authority, need, time and claim before sending. No database lock spans transport.
 - Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
-  Unarmed expiry refunds each debit once. Armed crashes retain the charge.
+  Cancellation or expiry before arming refunds each debit once. After arming, a crash can leave
+  a charged call whose transmission is unknown.
   Expiry permits replacement. The monthly cap reserves a fifth for live work.
 - Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
   or changing past availability. A late named reply competing with a newer acquisition must preserve
@@ -47,11 +50,11 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   selection. Fixed slots remain final, including incompatible ones.
 
 ## Point feeds
-- An approved ordinary site with a supported layout opens a paid point feed immediately or
-  on quiet discovery after qualification. Its entry covers the preceding 365 local days and
-  named runs published through opening. Later approvals share it. Suspension, trash, purge,
-  imports and meter readings cannot change purchases. Internal workspaces only read held runs,
-  including mornings. Moves and reclassification leave feeds running.
+- Approved, supported ordinary sites open paid point feeds immediately or upon quiet discovery
+  after qualification. Entry covers 365 preceding local days and named runs through opening.
+  Later approvals share feeds and may add [earlier days](weather-extensions.md). Internal workspaces
+  read only held runs, including mornings. Moves, reclassification, suspension, trash and purge
+  preserve coverage. Imports and readings cannot change purchases.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.

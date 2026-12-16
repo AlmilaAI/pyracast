@@ -1,9 +1,10 @@
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -17,10 +18,19 @@ from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     HostedRunRecheck,
     RecheckCause,
+    WeatherExtensionDay,
+    WeatherExtensionDayStatus,
     WeatherFeed,
     WeatherFeedStatus,
+    WeatherPointSpend,
 )
-from pyracast.hosted_weather.plan import forward_boundary
+from pyracast.hosted_weather.plan import (
+    DAY,
+    FIXED_PURCHASE_KINDS,
+    NAMED_RUN_LOOKBACK,
+    SINGLE_RUNS_FROM,
+    forward_boundary,
+)
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.hosted_weather.selection import active_contracts
 from pyracast.hosted_weather.store import reconcile_pending_availability
@@ -31,6 +41,8 @@ from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES
 
 from .background_admission import quiet_for_planning
+from .weather_extension_discovery import discover_weather_extensions
+from .weather_extension_planning import refresh_extension_progress
 from .weather_feed_planning import refresh_progress
 from .weather_feeds import (
     active_feeds,
@@ -87,18 +99,43 @@ def _served_candidates(batch: list[int]) -> set[int]:
 
 
 def _pending(now: datetime) -> QuerySet[WeatherFeed]:
-    rechecks = HostedRunRecheck.objects.filter(
+    # A fixed UTC day also serves the following local day in the qualified zone.
+    rechecks = HostedRunRecheck.objects.alias(day=TruncDate("first_hour", tzinfo=UTC)).filter(
         active_contracts(Mode.PAID, ""),
+        Q(kind__in=FIXED_PURCHASE_KINDS, day__gte=OuterRef("entry_first_day") - DAY)
+        | Q(
+            kind="single_run",
+            first_hour__gte=SINGLE_RUNS_FROM,
+            day__gte=OuterRef("entry_first_day") - NAMED_RUN_LOOKBACK,
+        ),
         latitude=OuterRef("latitude"),
         longitude=OuterRef("longitude"),
         mode=Mode.PAID,
         due_at__lte=now,
     )
+    unsettled = WeatherExtensionDay.objects.filter(
+        latitude=OuterRef("latitude"), longitude=OuterRef("longitude"), mode=OuterRef("mode")
+    ).exclude(
+        status__in=(WeatherExtensionDayStatus.RESOLVED, WeatherExtensionDayStatus.PERMANENT_GAP)
+    )
+    extensions = WeatherPointSpend.objects.filter(
+        Q(extension_next_work_at__lte=now)
+        | Q(extension_limit_reached=True)
+        | Q(extension_monthly_blocked_month__isnull=False)
+        | Q(extension_repair_limit_month__isnull=False)
+        | Exists(unsettled),
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        extension_revision__gt=0,
+        extension_complete_at__isnull=True,
+    )
     return (
         active_feeds()
         .exclude(holding(WeatherFeedStatus.COLLECTING, now))
         .filter(
-            Q(entry_complete_at__isnull=True)
+            Exists(extensions)
+            | Q(entry_complete_at__isnull=True)
             | Q(recent_entry_complete_at__isnull=True)
             | Q(entry_limit_reached=True)
             | Q(pending_attempt_token__isnull=False)
@@ -128,13 +165,27 @@ def _open(plant_id: int, now: datetime) -> None:
     plant = lock_history_plant(*scope, plant_id, nowait=True)
     if plant and qualifying_feed_site(plant, now) and quiet_for_planning(max(now, timezone.now())):
         region = plant.region
-        ensure_weather_feed(region.latitude, region.longitude, region.timezone, now, nowait=True)
+        ensure_weather_feed(
+            region.latitude,
+            region.longitude,
+            region.timezone,
+            now,
+            nowait=True,
+            defer_entry_count=True,
+        )
 
 
 @transaction.atomic
 def _rollover(pk: int, now: datetime) -> None:
     old = WeatherFeed.objects.get(pk=pk)
-    ensure_weather_feed(float(old.latitude), float(old.longitude), old.timezone, now, nowait=True)
+    ensure_weather_feed(
+        float(old.latitude),
+        float(old.longitude),
+        old.timezone,
+        now,
+        nowait=True,
+        defer_entry_count=True,
+    )
 
 
 @transaction.atomic
@@ -158,6 +209,7 @@ def _close(pk: int, now: datetime) -> int | None:
         feed.dispatched_at = None
     refresh_progress(feed, now)
     feed.save()
+    refresh_extension_progress(feed, now)
     return None
 
 
@@ -232,6 +284,10 @@ def reconcile_weather_feeds(now: datetime) -> None:
     if not quiet_for_planning(max(now, timezone.now())):
         return
     failures = 0
+    try:
+        discover_weather_extensions(now)
+    except ItemsFailedError as error:
+        failures += error.count
     for rotation, rows, step in (
         (
             _rollovers,

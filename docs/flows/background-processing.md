@@ -17,7 +17,11 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   even behind a hold or limit.
 - Background loads (production file imports, weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
-- `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks ordinary imports first,
+- Earlier weather runs at tier 3 after ordinary background work and before internal tasks. The dispatcher rotates points by
+  their last earlier-history turn. A worker checks live demand and ordinary weather again at
+  claim, reservation and send. A new priority can cancel an unsent call and refund both debits.
+  See [earlier weather](weather-extensions.md) for spending and recovery.
+- `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks ordinary imports first at tier −1,
   reserves a single unit and counts its live lease or dispatch against the same background limit.
   Reading and writing use separate claims. Review holds no worker. Imports never direct weather purchases.
   Preparation is requested once on completion or

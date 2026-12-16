@@ -669,6 +669,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ):
         rows = after.pop(table)
         assert rows == [], table
+    floors = after.pop("hosted_weather_weatherarchivefloor")
+    assert len(floors) == 8
+    assert {(r["kind"], r["status"]) for r in floors} == {
+        ("fixed_24h", "unverified"),
+        ("single_run", "verified"),
+    }
     weather_history_settings = after.pop("hosted_weather_weatherhistorysettings")
     assert weather_history_settings == [
         {
@@ -689,6 +695,9 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         }
     ]
     for table in (
+        "weatherdiscoverycursor",
+        "weatherextensionday",
+        "weatherextensionspan",
         "weatherhistoryallowance",
         "weatherfeed",
         "weatherpointspend",
@@ -699,6 +708,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "weatherlivefeedback",
         "hostedrunevidence",
         "hostedrunavailability",
+        "weathergridchange",
+        "weathergriddisposition",
     ):
         rows = after.pop(f"hosted_weather_{table}")
         assert rows == [], table

@@ -563,6 +563,7 @@ def test_reconcile_idle_statement_count_is_scale_invariant(
                 label=f"idle-{counter}",
             )
         WeatherFeed.objects.update(
+            entry_remaining_items=0,
             recent_entry_complete_at=QUIET_NOW,
             entry_complete_at=QUIET_NOW,
             forward_cursor=QUIET_NOW,

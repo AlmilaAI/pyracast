@@ -27,6 +27,7 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    grid_review,
     layout_views,
     pages,
     passkeys,
@@ -142,6 +143,12 @@ class PlatformAdminSite(admin.AdminSite):
     def get_urls(self) -> list[URLPattern | URLResolver]:
         console = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
+            ("weather-grid/", partial(grid_review.index, site=self), "workspace_weather_grid"),
+            (
+                "weather-grid/<int:change_id>/",
+                partial(grid_review.detail, site=self),
+                "workspace_weather_grid_change",
+            ),
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             ("language/", access.language, "workspace_language"),

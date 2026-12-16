@@ -1,6 +1,9 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import httpx
+from django.contrib.auth.models import User
 from django.db import transaction
 
 from pyracast.hosted_weather.coordination import (
@@ -13,11 +16,15 @@ from pyracast.hosted_weather.coordination import (
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     AttemptPurpose,
+    HostedRun,
+    WeatherGridChange,
+    WeatherGridDisposition,
     WeatherLiveFeedback,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.hosted_weather.store import store_series
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
@@ -72,6 +79,44 @@ def series(
     )
 
 
+def grid_run(
+    start: datetime,
+    *,
+    fetched_at: datetime,
+    member: str = "icon_global",
+    cell_latitude: float = 39,
+    elevation_m: float = 1000,
+    point: tuple[float | Decimal, float | Decimal] = (39, 35),
+    version: int = 1,
+) -> HostedRun:
+    item = HistoryItem(Model(member), "single_run", start, HourWindow(start, start + 3 * DAY))
+    location = Point(float(point[0]), float(point[1]))
+    reply = series(item, fetched_at, point=location)
+    cell = replace(reply.cell, latitude=cell_latitude, elevation_m=elevation_m)
+    assert (
+        store_series(
+            item, replace(reply, cell=cell), location, version=version, clock=lambda: fetched_at
+        )
+        == "stored"
+    )
+    return HostedRun.objects.get(
+        first_hour=start,
+        model=member,
+        version=version,
+        latitude=str(point[0]),
+        longitude=str(point[1]),
+        mode="paid",
+        kind="single_run",
+    )
+
+
+def grid_change() -> WeatherGridChange:
+    first = START + timedelta(hours=6)
+    grid_run(first, fetched_at=AT)
+    after = grid_run(first + DAY, fetched_at=LATER, cell_latitude=39.1)
+    return WeatherGridChange.objects.get(after_id=after.pk)
+
+
 def platform_observations(point: Point) -> None:
     first = purchase(NAMED, AT, point=point)
     assert expire_weather_claim(first.pk, clock=lambda: LATER)
@@ -93,3 +138,19 @@ def platform_observations(point: Point) -> None:
     )
     assert expire_weather_claim(lost.pk, clock=lambda: LATER)
     WeatherLiveFeedback.objects.create(slot_at=AT, mode="paid", blocked_until=LATER)
+
+    actor = User.objects.create(username="grid-operator", is_staff=True, is_superuser=True)
+    for offset, latitude in enumerate((point.latitude, point.latitude + 0.1, point.latitude)):
+        stored = grid_run(
+            START + timedelta(hours=6) + offset * DAY,
+            fetched_at=AT,
+            point=(point.latitude, point.longitude),
+            cell_latitude=latitude,
+        )
+        if offset == 1:
+            WeatherGridDisposition.objects.create(
+                change=WeatherGridChange.objects.get(after_id=stored.pk),
+                actor=actor,
+                reason="history_checked",
+                reviewed_at=LATER,
+            )

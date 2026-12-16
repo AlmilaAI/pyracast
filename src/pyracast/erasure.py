@@ -20,6 +20,8 @@ from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 from psycopg.errors import DeadlockDetected, LockNotAvailable
 
+from pyracast.accounts.anonymization import anonymized
+from pyracast.accounts.anonymization import is_erased as is_erased
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.management.operator import OPERATOR_LOCK
@@ -102,25 +104,6 @@ class Erasure:
     # Addresses of the account that another account held verified when erasure began.
     addresses_left_out: int = 0
     staff: bool = False
-
-
-def anonymized(account_id: int) -> dict[str, Any]:
-    """The account fields erasure leaves; with an unusable password they mark it as erased.
-    Platform flags stay, so the account's past acts stay shown as Pyracast support."""
-    return {
-        "username": f"erased-{account_id}",
-        "email": "",
-        "first_name": "",
-        "last_name": "",
-        "is_active": False,
-        "last_login": None,
-    }
-
-
-def is_erased(account: User) -> bool:
-    return not account.has_usable_password() and all(
-        getattr(account, field) == value for field, value in anonymized(account.pk).items()
-    )
 
 
 def _locked(

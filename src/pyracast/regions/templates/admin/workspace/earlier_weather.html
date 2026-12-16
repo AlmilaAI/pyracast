@@ -1,0 +1,18 @@
+{% load i18n %}
+<div class="row-meta">
+  <p><strong>{% translate "Earlier weather history" %}</strong></p>
+  <p>{% blocktranslate with wanted=estimate.days_wanted usable=estimate.days_usable held=estimate.days_already_held bought=estimate.days_bought left=estimate.days_left %}{{ usable }} of {{ wanted }} days usable · {{ held }} already held · {{ bought }} bought · {{ left }} left{% endblocktranslate %}</p>
+  <p>{% blocktranslate with failed=estimate.days_failed gaps=estimate.days_permanent_gap repairs=estimate.repairs %}{{ failed }} failed days · {{ gaps }} permanent gaps · {{ repairs }} repairs{% endblocktranslate %}</p>
+  <p>{% blocktranslate with needed=estimate.marginal_calls allowed=estimate.admissible_calls deferred=estimate.deferred_calls %}{{ needed }} calls needed · {{ allowed }} within limits · {{ deferred }} deferred{% endblocktranslate %}</p>
+  {% if estimate.days_unverified_floor %}<p>{% blocktranslate with days=estimate.days_unverified_floor %}{{ days }} days waiting for archive verification{% endblocktranslate %}</p>{% endif %}
+  {% if estimate.days_below_floor %}<p>{% blocktranslate with days=estimate.days_below_floor %}{{ days }} days outside the archive{% endblocktranslate %}</p>{% endif %}
+  {% if estimate.eta_status == "stopped" %}<p>{% translate "Earlier history stopped" %}</p>
+  {% elif estimate.eta_status == "monthly_wait" %}<p>{% translate "Waiting for monthly allowance" %}</p>
+  {% elif estimate.eta_status == "lifetime_exhausted" %}<p>{% translate "Initial limit reached" %}</p>
+  {% elif estimate.eta_status == "scheduled" %}<p>{% translate "Collecting earlier history" %}</p>
+  {% elif estimate.eta_status == "permanent_gap" %}<p>{% translate "Some earlier days cannot be collected." %}</p>
+  {% elif estimate.eta_status == "zero" %}<p>{% translate "Earlier history ready" %}</p>
+  {% endif %}
+  {% if estimate.estimated_days_to_finish == None %}<p>{% translate "Completion time unavailable" %}</p>
+  {% elif estimate.estimated_days_to_finish %}<p>{% blocktranslate with days=estimate.estimated_days_to_finish %}About {{ days }} days to finish{% endblocktranslate %}</p>{% endif %}
+</div>

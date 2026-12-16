@@ -1,9 +1,33 @@
+from decimal import Decimal
+from typing import TypedDict
+
+from django.db.models import QuerySet
+
 from pyracast.accounts.models import Tenant
+from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import (
     WeatherFeed,
+    WeatherPoint,
 )
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
+
+
+class PointFields(TypedDict):
+    latitude: Decimal
+    longitude: Decimal
+    mode: str
+
+
+def point_fields(feed: WeatherPoint) -> PointFields:
+    return PointFields(latitude=feed.latitude, longitude=feed.longitude, mode=feed.mode)
+
+
+def active_feeds() -> QuerySet[WeatherFeed]:
+    return WeatherFeed.objects.filter(
+        mode=Mode.PAID, contract_sha256=feed_contract_sha256(Mode.PAID)
+    )
 
 
 def lock_history_plant(
@@ -12,7 +36,7 @@ def lock_history_plant(
     tenant = (
         Tenant.objects.select_for_update(no_key=True, nowait=nowait).filter(pk=tenant_id).first()
     )
-    if tenant is None:
+    if tenant is None or tenant.is_internal:
         return None
     region = (
         Region.objects.select_for_update(nowait=nowait)
@@ -32,6 +56,7 @@ def lock_history_plant(
 
 PENDING_FIELDS = (
     "pending_attempt_token",
+    "pending_attempt_is_extension",
     "pending_attempt_bucket",
     "pending_attempt_trial",
     "pending_attempt_recheck",
@@ -41,6 +66,7 @@ PENDING_FIELDS = (
 
 def clear_pending(feed: WeatherFeed) -> None:
     feed.pending_attempt_token = None
+    feed.pending_attempt_is_extension = False
     feed.pending_attempt_bucket = ""
     feed.pending_attempt_trial = False
     feed.pending_attempt_recheck = False

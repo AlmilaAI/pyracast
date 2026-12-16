@@ -62,6 +62,11 @@ from pyracast.method_forecasts.operator import (
 )
 from pyracast.method_forecasts.readiness import ForecastWaitCode, plant_forecast_reasons
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
+from pyracast.method_forecasts.weather_extension_preview import (
+    confirm_move,
+    initial_requests,
+    verify_extension_preview,
+)
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
 from pyracast.plants.approval import (
@@ -127,6 +132,7 @@ from pyracast.platform_admin.read_models import (
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     approval_estimate,
+    move_estimate,
     preparation_context,
     weather_history_notices,
 )
@@ -487,6 +493,12 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     seen=seen,
                     credential_revision=form.cleaned_data["credential_revision"],
                     on_approved=open_feeds_for_approval,
+                    on_before_approve=lambda rows: verify_extension_preview(
+                        form.cleaned_data["weather_preview_token"],
+                        None
+                        if locked_region.tenant.is_internal
+                        else initial_requests(rows, timezone.now(), lock=True),
+                    ),
                     verified_market_code=verified,
                 )
         except Region.DoesNotExist as missing:
@@ -910,6 +922,16 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if approvable and not stale_review and (binding or has_declaration)
         else None
     )
+    if quote:
+        if page.action_form.is_bound:
+            page.action_form.data = dict(
+                page.action_form.data.items(), weather_preview_token=quote.token
+            )
+        else:
+            page.action_form.initial["weather_preview_token"] = quote.token
+    for location in review["location_changes"]:
+        change = RegionLocationChangeRequest.objects.get(pk=location["id"])
+        location["weather"] = move_estimate(shown, change, now)
     loaded_regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
     regime_view_rows: list[dict[str, Any]] = []
     if loaded_regime is not None:
@@ -1145,12 +1167,6 @@ DECISION_NOTICES = {
 }
 
 
-LOCATION_DECISIONS = {
-    "approve_location": approve_location_change,
-    "reject_location": reject_location_change,
-}
-
-
 def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
     action = form.cleaned_data["action"]
     if action in ReviewDecision.values:
@@ -1160,7 +1176,20 @@ def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
     change = RegionLocationChangeRequest.objects.get(
         active_region("region__"), pk=form.cleaned_data["location_change_id"], region_id=region_id
     )
-    return LOCATION_DECISIONS[action](
+    if action == "approve_location":
+        return approve_location_change(
+            actor,
+            change.pk,
+            expected_revision=form.cleaned_data["expected_revision"],
+            expected_status=form.cleaned_data["expected_status"],
+            reason=form.cleaned_data["decision_reason"],
+            on_before_approve=lambda current: (
+                None
+                if current.region.tenant.is_internal
+                else confirm_move(form.cleaned_data["weather_preview_token"], current)
+            ),
+        ).changed
+    return reject_location_change(
         actor,
         change.pk,
         expected_revision=form.cleaned_data["expected_revision"],

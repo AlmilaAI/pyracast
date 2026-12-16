@@ -1,0 +1,269 @@
+from dataclasses import dataclass
+from datetime import date, datetime
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import (
+    ArchiveFloorStatus,
+    ChargeBucket,
+    WeatherArchiveFloor,
+    WeatherExtensionDay,
+    WeatherExtensionDayStatus,
+    WeatherExtensionStatus,
+    WeatherFeed,
+    WeatherFeedStatus,
+    WeatherHistorySettings,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
+    monthly_history_limit,
+)
+from pyracast.hosted_weather.plan import (
+    DAY,
+    HistoryItem,
+    candidate_days,
+    interval_plan,
+    ordinary_start,
+)
+from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.series import Point
+
+from .weather_extension_budget import ordinary_commitments
+from .weather_extension_discovery import Span, admitted_spans
+from .weather_feed_planning import Work, classify_purchase
+from .weather_feeds import point_fields
+from .weather_history_spending import allowance_used, month_start, next_month_start
+
+type Floors = dict[tuple[str, str], WeatherArchiveFloor]
+
+
+def archive_floors(mode: str, *, lock: bool = False) -> Floors:
+    rows = WeatherArchiveFloor.objects.filter(mode=mode).order_by("model", "kind")
+    if lock:
+        rows = rows.select_for_update()
+    return {(row.model, row.kind): row for row in rows}
+
+
+def required_items(
+    feed: WeatherFeed, spans: tuple[Span, ...], now: datetime
+) -> dict[HistoryItem, tuple[date, ...]]:
+    zone = ZoneInfo(feed.timezone)
+    required: dict[HistoryItem, set[date]] = {}
+    for first, end in spans:
+        for item in interval_plan(first, end, zone, now):
+            if item.window.start < ordinary_start(feed.entry_first_day, zone, item.kind):
+                required.setdefault(item, set()).update(
+                    day for day in candidate_days(item, zone) if first <= day < end
+                )
+    return {item: tuple(sorted(days)) for item, days in required.items()}
+
+
+def _held(
+    feed: WeatherFeed, required: dict[HistoryItem, tuple[date, ...]], now: datetime
+) -> dict[HistoryItem, HeldItem]:
+    return evaluate_held_weather(
+        Point(float(feed.latitude), float(feed.longitude)),
+        Mode(feed.mode),
+        required,
+        cutoff=now,
+        zone=feed.timezone,
+    )
+
+
+@dataclass(frozen=True)
+class ExtensionPlan:
+    held: dict[HistoryItem, HeldItem]
+    work: tuple[Work, ...]
+    unverified: set[date]
+    excluded: set[date]
+    gaps: set[date]
+    pending: set[date]
+
+
+def extension_plan(
+    feed: WeatherFeed, spans: tuple[Span, ...], now: datetime, floors: Floors
+) -> ExtensionPlan:
+    held = _held(feed, required_items(feed, spans, now), now)
+    unknown: set[date] = set()
+    excluded: set[date] = set()
+    gaps: set[date] = set()
+    pending: set[date] = set()
+    work = []
+    for item, status in held.items():
+        if status.ready:
+            continue
+        missing = {day for day, selection in status.days.items() if not selection.selected}
+        floor = floors.get((item.model, item.kind))
+        purchase = classify_purchase(feed, item, status, 4, now)
+        if status.awaiting_publication:
+            pending.update(missing)
+        elif not purchase:
+            gaps.update(missing)
+        elif not floor or floor.status != ArchiveFloorStatus.VERIFIED or not floor.floor_utc:
+            unknown.update(missing)
+        elif item.window.start.date() < floor.floor_utc:
+            excluded.update(missing)
+        else:
+            work.append(purchase)
+    return ExtensionPlan(held, tuple(work), unknown, excluded, gaps, pending)
+
+
+def extension_purchase(
+    feed: WeatherFeed,
+    spend: WeatherPointSpend,
+    item: HistoryItem,
+    now: datetime,
+    floors: Floors,
+    *,
+    own: UUID | None = None,
+) -> Work | None:
+    floor = floors.get((item.model, item.kind))
+    if (
+        spend.extension_status != WeatherExtensionStatus.ACTIVE
+        or not floor
+        or not floor.floor_utc
+        or item.window.start.date() < floor.floor_utc
+    ):
+        return None
+    zone = ZoneInfo(feed.timezone)
+    if item.window.start >= ordinary_start(feed.entry_first_day, zone, item.kind):
+        return None
+    spans = admitted_spans(point_fields(feed))
+    days = tuple(
+        day for day in candidate_days(item, zone) if any(first <= day < end for first, end in spans)
+    )
+    if not days or item not in interval_plan(days[0], days[-1] + DAY, zone, now):
+        return None
+    status = _held(feed, {item: days}, now)[item]
+    work = classify_purchase(feed, item, status, 4, now, own)
+    return work if work and work.due and work.due <= now else None
+
+
+def extension_delivery_items(feed: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:
+    point = point_fields(feed)
+    spend = WeatherPointSpend.objects.get(**point)
+    plan = extension_plan(feed, admitted_spans(point), now, archive_floors(feed.mode))
+    ready = [
+        w
+        for w in plan.work
+        if w.due
+        and w.due <= now
+        and not (
+            spend.extension_limit_reached
+            if w.bucket == ChargeBucket.ENTRY
+            else spend.extension_repair_limit_month == month_start(now)
+        )
+    ]
+    ready.sort(key=lambda w: w.item.window.start, reverse=True)
+    return tuple(w.item for w in sorted(ready, key=lambda w: w.priority))
+
+
+def reconcile_days(feed: WeatherFeed, plan: ExtensionPlan, now: datetime) -> None:
+    observations: dict[tuple[str, str, datetime], HeldItem] = {
+        (item.model, item.kind, item.window.start): status for item, status in plan.held.items()
+    }
+    rows = WeatherExtensionDay.objects.filter(**point_fields(feed)).order_by(
+        "model", "kind", "first_hour", "day"
+    )
+    for row in rows:
+        status = observations.get((row.model, row.kind, row.first_hour))
+        if not status or row.day not in status.days:
+            continue
+        selection = status.days[row.day]
+        contract = contract_sha256(feed.mode, row.model, row.kind)
+        if selection.selected:
+            if (
+                row.resolved_run_id == selection.selected.id
+                and row.resolved_contract_sha256 == contract
+            ):
+                continue
+            row.status = WeatherExtensionDayStatus.RESOLVED
+            row.resolved_run_id = selection.selected.id
+            row.resolved_contract_sha256 = contract
+            row.resolved_at = now
+        elif status.slot_blocked or (status.versions and not selection.repairable):
+            if row.status == WeatherExtensionDayStatus.PERMANENT_GAP:
+                continue
+            row.status = WeatherExtensionDayStatus.PERMANENT_GAP
+            row.resolved_run_id = None
+            row.resolved_contract_sha256 = ""
+            row.resolved_at = None
+        elif row.status == WeatherExtensionDayStatus.AWAITING_PUBLICATION and status.versions:
+            row.status = WeatherExtensionDayStatus.UNUSABLE_STORED
+        else:
+            continue
+        rows.filter(pk=row.pk, last_attempt_id=row.last_attempt_id).update(
+            status=row.status,
+            resolved_run_id=row.resolved_run_id,
+            resolved_at=row.resolved_at,
+            resolved_contract_sha256=row.resolved_contract_sha256,
+        )
+
+
+def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
+    point = point_fields(feed)
+    spend = (
+        WeatherPointSpend.objects.select_for_update()
+        .filter(**point, extension_revision__gt=0)
+        .first()
+    )
+    if not spend:
+        return
+    plan = extension_plan(feed, admitted_spans(point), now, archive_floors(feed.mode))
+    settings = WeatherHistorySettings.objects.get(pk=1)
+    ordinary = ordinary_commitments(feed, now, settings)
+    month = month_start(now)
+    used = (
+        WeatherPointRepairAllowance.objects.filter(**point, month=month)
+        .values_list("calls", flat=True)
+        .first()
+        or 0
+    )
+    has_entry = any(w.bucket == ChargeBucket.ENTRY for w in plan.work)
+    has_repair = any(w.bucket == ChargeBucket.REPAIR for w in plan.work)
+    spend.extension_limit_reached = (
+        has_entry and spend.entry_calls + ordinary.local_entry >= settings.calls_per_point_entry
+    )
+    spend.extension_repair_limit_month = (
+        month
+        if has_repair and used + ordinary.local_repairs >= settings.calls_per_point_repair_month
+        else None
+    )
+    spend.extension_monthly_blocked_month = (
+        month
+        if plan.work
+        and allowance_used(now) + ordinary.total >= monthly_history_limit(settings.calls_per_month)
+        else None
+    )
+    spend.extension_complete_at = (
+        None
+        if plan.work or plan.unverified or plan.pending
+        else (spend.extension_complete_at or now)
+    )
+    wake = [
+        status.publication_at
+        for status in plan.held.values()
+        if status.awaiting_publication and not status.ready and status.publication_at
+    ]
+    for work in plan.work:
+        if work.bucket == ChargeBucket.ENTRY and spend.extension_limit_reached:
+            continue
+        wait = spend.extension_monthly_blocked_month or (
+            work.bucket == ChargeBucket.REPAIR and spend.extension_repair_limit_month
+        )
+        wake.append(
+            max(
+                work.due or now,
+                next_month_start(now) if wait else now,
+                spend.extension_next_attempt_at or now,
+                spend.extension_next_trial_at or now,
+            )
+        )
+    stopped = (
+        feed.status == WeatherFeedStatus.STOPPED
+        or spend.extension_status == WeatherExtensionStatus.STOPPED
+    )
+    spend.extension_next_work_at = None if stopped else min(wake, default=None)
+    spend.save()
+    reconcile_days(feed, plan, now)

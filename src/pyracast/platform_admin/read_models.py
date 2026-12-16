@@ -3,14 +3,12 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, TypedDict
 from zoneinfo import ZoneInfo
 
-from django.contrib.postgres.expressions import ArraySubquery
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
-from django.db.models.functions import JSONObject
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
@@ -43,7 +41,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
-from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.grid_cells import grid_review_summary
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastWaitCode,
@@ -240,52 +238,6 @@ def workspace_regions(
     ).order_by("-created_at", "-pk")
 
 
-class GridChange(TypedDict):
-    model: str
-    instant: str
-    height_only: bool
-
-
-def grid_changes_by_region(window: Window) -> dict[int, tuple[str, ...]]:
-    changes = grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude")).order_by(
-        "-first_hour", "model", "mode", "kind"
-    )
-    details = changes.values(
-        detail=JSONObject(
-            model=F("model"),
-            instant=F("first_hour"),
-            height_only=Q(
-                cell_latitude=F("previous_latitude"), cell_longitude=F("previous_longitude")
-            ),
-        )
-    )
-    rows = (
-        Region.objects.active()
-        .filter(
-            Exists(Plant.objects.filter(region_id=OuterRef("pk"))), status=RegionStatus.APPROVED
-        )
-        .annotate(grid_changes=ArraySubquery(details))
-        .values_list("pk", "grid_changes")
-    )
-    return {
-        region_id: tuple(
-            dict.fromkeys(grid_change_reason(change) for change in cast(list[GridChange], changes))
-        )
-        for region_id, changes in rows
-        if changes
-    }
-
-
-def grid_change_reason(change: GridChange) -> str:
-    run = date_format(datetime.fromisoformat(change["instant"]).astimezone(UTC), "j M Y, H:i")
-    message = (
-        _("%(model)s: height changed on the run of %(run)s UTC")
-        if change["height_only"]
-        else _("%(model)s: grid cell changed on the run of %(run)s UTC")
-    )
-    return message % {"model": change["model"], "run": run}
-
-
 def late_weather_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return {
         region_id: (
@@ -460,7 +412,6 @@ def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
-    "weather_grid_cell_changed": grid_changes_by_region,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
 }
 
@@ -1269,6 +1220,7 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
             presented(key, count) for key, count in health.internal_counts.items() if count
         ],
         "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
+        "grid_summary": grid_review_summary(),
         "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",
