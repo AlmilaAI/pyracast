@@ -1199,7 +1199,9 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
         assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
 
 
-def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
+def _run_history(
+    history: str, clock: Clock, publications: Market | None = None
+) -> tuple[Applicant, User, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
@@ -1214,7 +1216,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant(
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
-                MORNING.date() - timedelta(days=4),
+                MORNING.date() - timedelta(days=25 if publications else 4),
             )
         if index == 1 and history == "former":
             b.approve(operator)
@@ -1257,8 +1259,14 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
         if index == 2880:
             age = timedelta(hours=1, minutes=17)
             _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
+        if publications is not None and index in (6, 8, 35, 55):
+            from tests.support.workspace_isolation import collect_meter_editions
+
+            collect_meter_editions(publications, index, a, b if history == "connected" else None)
         drain(clock)
         assert not OfficialScheduleJob.objects.exists()
+        if publications is not None and index == 55:
+            assert _issued_manifest(a.plant, clock)["meter_snapshot_ids"]
         if index >= 2:
             current = a.code()
             if index in (2, 3, 6, 77):
@@ -1299,11 +1307,11 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
-def _twin(history: str) -> dict[str, Any]:
+def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
-    market = Market(clock)
+    market = Market(clock, settlement_directory={}) if publications else Market(clock)
     with (
         pytest.MonkeyPatch.context() as patch,
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
@@ -1317,7 +1325,7 @@ def _twin(history: str) -> dict[str, Any]:
         else:
             held_weather()
         observations = observation_digests()
-        a, operator, reviews = _run_history(history, clock)
+        a, operator, reviews = _run_history(history, clock, market if publications else None)
         assert {table for table, _ in observations} >= {
             "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
@@ -1363,6 +1371,9 @@ def _twin(history: str) -> dict[str, Any]:
         return {
             "code": a.responses,
             "calls": _attempts(a, market, history),
+            "editions": [canonical.response(body) for body in market.production_responses]
+            if publications
+            else [],
             "weather": weather_calls,
             "responses": {
                 path: body if path == "code/" else canonical.response(body)
@@ -1755,3 +1766,27 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         )
         raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
     assert alone == together
+
+
+def test_meter_replacements_and_neighbor_corrections_leave_private_results_unchanged(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _twin("alone", publications=True)
+    together = _twin("connected", publications=True)
+    assert alone.keys() == together.keys()
+    for key, expected in alone.items():
+        assert together[key] == expected, key
+    calls = alone["calls"]["market"]
+    settlement = [c for c in calls if c.endpoint == "injection-quantity"]
+    assert {c.identity for c in settlement} == {701}
+    assert {c.outcome for c in settlement} >= {"complete", "partial", "empty"}
+    assert max(c.page for c in settlement) > 1
+    assert any(c.kind == "refresh_settlement_directory" for c in alone["calls"]["directory"])
+    assert any(c.endpoint == "realtime-generation" and c.identity == 71 for c in calls)
+    assert len(alone["editions"]) == 4
+    for response, expected_total in zip(alone["editions"], (36, 36, 36, 54), strict=True):
+        (day,) = json.loads(response)["days"]
+        assert day["complete"]
+        assert day["total_mwh"] == expected_total
