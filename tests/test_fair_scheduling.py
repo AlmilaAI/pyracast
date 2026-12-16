@@ -299,7 +299,7 @@ def test_an_expired_daily_plan_advances_only_the_history_turn(
     from pyracast.accounts.models import ServiceCursor
 
     system, plant = make_plant(monkeypatch)
-    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: JobProvider())
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     job = OfficialScheduleJob.objects.create(
         mapping=manual_mapping(system, plant), target_date=TODAY, available_at=NOW, retry_until=NOW
     )
