@@ -114,7 +114,9 @@ export function SettingsSection({
                             editable={editable}
                             timezone={timezone}
                         />
-                        {editable && <PlantCode scope={scope} />}
+                        {editable && (
+                            <PlantCode scope={scope} plantName={plant.name} />
+                        )}
                         {plant.parameters && (
                             <CapacityList
                                 {...commonProps}

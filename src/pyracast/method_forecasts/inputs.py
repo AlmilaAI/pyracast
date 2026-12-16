@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -28,7 +28,7 @@ from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, sele
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.capacity import Row, capacity_rows, history_start
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
@@ -195,9 +195,13 @@ class MeterWindow:
     cutoff: datetime
 
 
-def meter_window(site: WeatherSite, meter_known_by: datetime | None) -> MeterWindow:
+def meter_window(
+    site: WeatherSite, meter_known_by: datetime | None, *, rows: Sequence[Row] | None = None
+) -> MeterWindow:
     zone = site.plant.timezone
-    start, _ = local_day_bounds(history_start(site.facts.history_from, site.capacity), zone)
+    start, _ = local_day_bounds(
+        history_start(site.facts.history_from, site.capacity, rows=rows), zone
+    )
     slot_start, slot_end = local_day_bounds(slot_day(site.slot, zone), zone)
     if meter_known_by is None:
         return MeterWindow(start, slot_end, site.slot)

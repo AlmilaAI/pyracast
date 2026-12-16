@@ -1,7 +1,8 @@
 "use client";
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { DecisionTarget } from "../decision-target";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, liftedInPlace } from "@/lib/api/errors";
@@ -89,7 +90,15 @@ function conflictState(error: unknown): PlantCodeOutput | null {
     return current as PlantCodeOutput;
 }
 
-export function PlantCode({ scope }: { scope: PlantScope }) {
+export function PlantCode({
+    scope,
+    plantName,
+}: {
+    scope: PlantScope;
+    plantName: string;
+}) {
+    const removeTitleId = useId();
+    const removeDescId = useId();
     const t = useTranslations("PlantCode");
     const common = useTranslations("Common");
     const announce = useAnnounce();
@@ -321,6 +330,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
         onClick: () => void,
         focus?: FocusTarget,
         className = "button secondary",
+        description?: string,
     ) {
         return (
             <button
@@ -328,6 +338,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                 className={className}
                 disabled={submitting}
                 data-focus={focus}
+                aria-describedby={description}
                 onClick={onClick}
             >
                 {label}
@@ -520,11 +531,16 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
             <div
                 className={`notice ${styles.confirm}`}
                 role="region"
-                aria-label={t("removeConfirmLabel")}
+                aria-labelledby={removeTitleId}
+                aria-describedby={removeDescId}
             >
-                <p data-focus="confirm" tabIndex={-1}>
-                    {t("removeConfirm")}
-                </p>
+                <h3 id={removeTitleId} data-focus="confirm" tabIndex={-1}>
+                    {t("removeConfirmTitle", { code: effectiveMode.code })}
+                </h3>
+                <div id={removeDescId}>
+                    <DecisionTarget name={plantName} region={scope.region_id} />
+                    <p>{t("removeConfirm")}</p>
+                </div>
                 <div className="button-group">
                     {actionButton(t("cancel"), () => cancelMode("remove"))}
                     {actionButton(
@@ -537,6 +553,7 @@ export function PlantCode({ scope }: { scope: PlantScope }) {
                             }),
                         undefined,
                         "button danger",
+                        removeDescId,
                     )}
                 </div>
             </div>,

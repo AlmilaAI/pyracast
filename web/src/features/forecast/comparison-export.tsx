@@ -4,6 +4,8 @@ import type { PlantScope } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
+import { useExportPlant } from "@/ui/export-plant";
+import { exportStem } from "@/lib/identity";
 import type { components } from "@/lib/schema";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
@@ -25,6 +27,7 @@ export function ComparisonExport({
 }) {
     const t = useTranslations("ForecastPerformance");
     const language = useLocale();
+    const plant = useExportPlant();
     const [state, setState] = useState<
         | { status: "idle" | "preparing" | "started" }
         | { status: "failed"; message: string }
@@ -58,7 +61,7 @@ export function ComparisonExport({
             link.href = object;
             link.download =
                 filenamePattern.exec(disposition ?? "")?.[2] ??
-                `pyracast-${data.start_date}-${data.end_date}-${t("file")}.xlsx`;
+                `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`;
             document.body.append(link);
             link.click();
             link.remove();
