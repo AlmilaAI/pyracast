@@ -2,15 +2,17 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db.models import Case, F, OuterRef, Q, QuerySet, When
+from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, Subquery, When
 from django.utils import timezone
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.hosted_weather.models import (
+    WeatherExtensionStatus,
     WeatherFeed,
     WeatherFeedStatus,
     WeatherHistorySettings,
+    WeatherPointSpend,
     monthly_history_limit,
 )
 from pyracast.metering.jobs import due_background_epias_jobs
@@ -30,8 +32,9 @@ from pyracast.update_clock import in_update_window
 from .background_admission import BackgroundKind, quiet
 from .models import RetrospectiveUnit, UnitStatus
 from .retrospective import due_units
+from .weather_extension_budget import extension_turn_available
 from .weather_feeds import active_feeds
-from .weather_history_spending import allowance_used, history_hold, hold_blocks
+from .weather_history_spending import allowance_used, history_hold, hold_blocks, month_start
 
 
 def _current_issue() -> Case:
@@ -46,6 +49,7 @@ class Candidate:
     tier: int
     issued: bool
     served_at: datetime | None
+    extension: bool = False
 
     def rank(self) -> tuple[int, bool, bool, datetime | None, int, bool]:
         return (
@@ -82,6 +86,30 @@ def _weather_candidate(now: datetime) -> Candidate | None:
         return None
     return Candidate(
         BackgroundKind.WEATHER, row.pk, row.pk, row.next_work_tier, False, row.last_served_at
+    )
+
+
+def _ready_weather_extensions(now: datetime) -> QuerySet[WeatherFeed]:
+    spend = WeatherPointSpend.objects.filter(
+        Q(extension_next_attempt_at__isnull=True) | Q(extension_next_attempt_at__lte=now),
+        Q(extension_next_trial_at__isnull=True) | Q(extension_next_trial_at__lte=now),
+        Q(extension_monthly_blocked_month__isnull=True)
+        | Q(extension_monthly_blocked_month__lt=month_start(now)),
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        extension_status=WeatherExtensionStatus.ACTIVE,
+        extension_next_work_at__lte=now,
+    )
+    return (
+        active_feeds()
+        .filter(
+            Q(status=WeatherFeedStatus.ACTIVE) | claimable(WeatherFeedStatus.COLLECTING, now),
+            Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+            Exists(spend),
+        )
+        .annotate(extension_served=Subquery(spend.values("extension_last_served_at")))
+        .order_by(F("extension_served").asc(nulls_first=True), "pk")
     )
 
 
@@ -156,6 +184,18 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
     yield from sorted((job for job in preparation if job is not None), key=Candidate.rank)
     if past_day := _past_day_candidate(now):
         yield past_day
+    if preparation[0] is None:
+        row = _ready_weather_extensions(now).first()
+        if row and extension_turn_available(now):
+            yield Candidate(
+                BackgroundKind.WEATHER,
+                row.pk,
+                row.pk,
+                3,
+                False,
+                getattr(row, "extension_served", None),
+                extension=True,
+            )
 
 
 def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
@@ -172,13 +212,17 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
         ],
     ] = {
         BackgroundKind.PRODUCTION_IMPORT: _ready_production_imports,
-        BackgroundKind.WEATHER: _ready_weather,
+        BackgroundKind.WEATHER: _ready_weather_extensions
+        if candidate.extension
+        else _ready_weather,
         BackgroundKind.PRODUCTION: due_background_epias_jobs,
         BackgroundKind.PAST_DAY: due_units,
     }
     rows = due[candidate.kind](now).filter(pk=candidate.job_id)
     row = rows.select_for_update(of=("self",)).first()
     if row is None:
+        return False
+    if candidate.extension and not extension_turn_available(timezone.now()):
         return False
     if not quiet(timezone.now()):
         return False
@@ -208,6 +252,7 @@ def has_background_candidates() -> bool:
         weather.order_by()
         .values("pk")
         .union(
+            _ready_weather_extensions(timezone.now()).order_by().values("pk"),
             imports.order_by().values("pk"),
             production.order_by().values("pk"),
             units.order_by().values("pk"),

@@ -18,6 +18,7 @@ from pyracast.hosted_weather.models import (
     RecheckCause,
     WeatherFeed,
     WeatherFeedStatus,
+    WeatherPointSpend,
 )
 from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal_sql
@@ -30,6 +31,8 @@ from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES
 
 from .background_admission import quiet_for_planning
+from .weather_extension_discovery import discover_weather_extensions
+from .weather_extension_planning import refresh_extension_progress
 from .weather_feed_planning import refresh_progress
 from .weather_feeds import (
     active_feeds,
@@ -92,11 +95,19 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
         mode=Mode.PAID,
         due_at__lte=now,
     )
+    extensions = WeatherPointSpend.objects.filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        extension_revision__gt=0,
+        extension_complete_at__isnull=True,
+    )
     return (
         active_feeds()
         .exclude(holding(WeatherFeedStatus.COLLECTING, now))
         .filter(
-            Q(entry_complete_at__isnull=True)
+            Exists(extensions)
+            | Q(entry_complete_at__isnull=True)
             | Q(recent_entry_complete_at__isnull=True)
             | Q(entry_limit_reached=True)
             | Q(pending_attempt_token__isnull=False)
@@ -156,6 +167,7 @@ def _close(pk: int, now: datetime) -> int | None:
         feed.dispatched_at = None
     refresh_progress(feed, now)
     feed.save()
+    refresh_extension_progress(feed, now)
     return None
 
 
@@ -214,6 +226,7 @@ _progress_checks = _Rotation()
 def reconcile_weather_feeds(now: datetime) -> None:
     if not quiet_for_planning(max(now, timezone.now())):
         return
+    discover_weather_extensions(now)
     failures = 0
     for rotation, rows, step in (
         (

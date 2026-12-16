@@ -49,6 +49,7 @@ from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .background_admission import quiet_for_planning
 from .inputs import facts_in_cell_queryset, latest_facts_in_cell, recorded_in_cell
+from .weather_extension_discovery import admit_plant
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     history_capacity,
@@ -346,7 +347,7 @@ def store_facts(
                     % {"date": date_format(record.production_start, "j F Y")},
                     field="history_from",
                 )
-            return PlantMethodFacts.objects.create(
+            facts = PlantMethodFacts.objects.create(
                 plant=plant,
                 revision=revision + 1,
                 altitude_m=altitude_m,
@@ -359,6 +360,8 @@ def store_facts(
                 actor=actor,
                 reason=reason,
             )
+            admit_plant(plant, recorded_at)
+            return facts
     except (Tenant.DoesNotExist, Region.DoesNotExist, Plant.DoesNotExist) as missing:
         raise DomainError(ErrorCode.NOT_FOUND, _("The plant is no longer active.")) from missing
     except OperationalError as error:

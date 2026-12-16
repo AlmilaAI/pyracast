@@ -94,6 +94,19 @@ msgid_plural "%(counter)s visits"
 msgstr[0] "%(counter)s ziyaret"
 msgstr[1] "%(counter)s ziyaret"
 
+#, python-format
+msgid "%(days)s days outside the archive"
+msgstr "%(days)s gün arşiv kapsamı dışında"
+
+#, python-format
+msgid "%(days)s days waiting for archive verification"
+msgstr "%(days)s gün arşiv doğrulaması bekliyor"
+
+#, python-format
+msgid "%(failed)s failed days · %(gaps)s permanent gaps · %(repairs)s repairs"
+msgstr ""
+"%(failed)s başarısız gün · %(gaps)s kalıcı boşluk · %(repairs)s onarım"
+
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
 
@@ -124,6 +137,13 @@ msgstr "Çalışma alanının adı zaten %(name)s."
 msgid "%(name)s is the new workspace name."
 msgstr "Çalışma alanının adı %(name)s olarak değiştirildi."
 
+#, python-format
+msgid ""
+"%(needed)s calls needed · %(allowed)s within limits · %(deferred)s deferred"
+msgstr ""
+"%(needed)s çağrı gerekiyor · %(allowed)s sınır içinde · %(deferred)s "
+"ertelendi"
+
 msgid "%(provider)s · %(identity)s · key revision %(revision)s"
 msgstr "%(provider)s · %(identity)s · anahtar revizyonu %(revision)s"
 
@@ -140,6 +160,14 @@ msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
 msgid "%(remaining)s calls are left this month; the rest loads from %(date)s."
 msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yüklenir."
+
+#, python-format
+msgid ""
+"%(usable)s of %(wanted)s days usable · %(held)s already held · %(bought)s "
+"bought · %(left)s left"
+msgstr ""
+"%(wanted)s günün %(usable)s kadarı kullanılabilir · %(held)s zaten mevcut · "
+"%(bought)s alındı · %(left)s kaldı"
 
 msgid "(%(count)s already saved)"
 msgstr "(%(count)s zaten kayıtlı)"
@@ -208,6 +236,10 @@ msgid ""
 msgstr ""
 "API anahtarı değiştirildi. Hesabın santralleri günlük istek bütçesi içinde "
 "otomatik olarak yeniden doğrulanır."
+
+#, python-format
+msgid "About %(days)s days to finish"
+msgstr "Tamamlanmasına yaklaşık %(days)s gün kaldı"
 
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
@@ -397,6 +429,14 @@ msgstr "Bu tarihten bir sonraki doğrulanmış döneme kadar geçerlidir."
 
 msgid "Applies to %(first)s – %(last)s."
 msgstr "%(first)s – %(last)s için geçerli."
+
+#, python-format
+msgid ""
+"Approval after the move opens weather collection here with about %(calls)s "
+"initial calls."
+msgstr ""
+"Taşınma sonrası onay, burada yaklaşık %(calls)s ilk çağrı ile hava verisi "
+"toplamayı başlatır."
 
 msgid "Approve location change"
 msgstr "Konum değişikliğini onayla"
@@ -840,6 +880,9 @@ msgstr "Kod tutucu"
 msgid "Collecting"
 msgstr "Toplanıyor"
 
+msgid "Collecting earlier history"
+msgstr "Daha eski geçmiş toplanıyor"
+
 msgid "Collection"
 msgstr "Veri toplama"
 
@@ -860,6 +903,9 @@ msgstr "Arşivleme durumu"
 
 msgid "Complete the plant's technical details before sending it for approval."
 msgstr "Santrali onaya göndermeden önce teknik bilgilerini tamamlayın."
+
+msgid "Completion time unavailable"
+msgstr "Tamamlanma süresi hesaplanamıyor"
 
 msgid "Confirm"
 msgstr "Onayla"
@@ -1202,6 +1248,29 @@ msgstr ""
 
 msgid "Each array must have a share above 0."
 msgstr "Her dizinin payı 0'dan büyük olmalıdır."
+
+msgid "Earlier history is waiting for archive verification."
+msgstr "Daha eski geçmiş arşiv doğrulaması bekliyor."
+
+msgid "Earlier history ready"
+msgstr "Daha eski geçmiş hazır"
+
+msgid "Earlier history stopped"
+msgstr "Daha eski geçmiş durduruldu"
+
+msgid "Earlier weather history"
+msgstr "Daha eski hava verisi geçmişi"
+
+msgid "Earlier weather history for this point will try again."
+msgstr "Bu nokta için daha eski hava verisi geçmişi yeniden denenecek."
+
+#, python-format
+msgid ""
+"Earlier weather history needs %(calls)s additional calls (%(admissible)s "
+"within limits)."
+msgstr ""
+"Daha eski hava verisi geçmişi için %(calls)s ek çağrı gerekiyor "
+"(%(admissible)s sınır içinde)."
 
 msgid "Edit forecast details"
 msgstr "Tahmin bilgilerini düzenle"
@@ -3422,6 +3491,9 @@ msgctxt "production lookup"
 msgid "Retry"
 msgstr "Yeniden dene"
 
+msgid "Retry earlier history"
+msgstr "Daha eski geçmişi yeniden dene"
+
 msgid "Retry point"
 msgstr "Noktayı yeniden dene"
 
@@ -3623,6 +3695,9 @@ msgstr "Kayıtlı bağlantı"
 msgid "Saved day"
 msgstr "Arşivlenmiş gün"
 
+msgid "Saved weather history at the current location is kept."
+msgstr "Mevcut konumdaki kayıtlı hava verisi geçmişi korunur."
+
 msgid ""
 "Saving a changed setup creates a new pending revision that must be validated"
 " and approved again. Saving the same setup changes nothing."
@@ -3816,6 +3891,12 @@ msgstr "Solcast kaynak kimliği"
 
 msgid "Solcast setup for this plant"
 msgstr "Bu santral için Solcast kurulumu"
+
+msgid "Some earlier days are on hold."
+msgstr "Bazı eski günler beklemede."
+
+msgid "Some earlier days cannot be collected."
+msgstr "Bazı eski günler için veri alınamıyor."
 
 msgid "Some hours could not be calculated"
 msgstr "Bazı saatler hesaplanamadı"
@@ -4971,6 +5052,9 @@ msgstr "Bekliyor"
 msgid "Waiting for approval."
 msgstr "Onay bekleniyor."
 
+msgid "Waiting for monthly allowance"
+msgstr "Aylık sınırın yenilenmesi bekleniyor"
+
 msgid "Waiting for plant approval."
 msgstr "Santral onayı bekleniyor."
 
@@ -5005,6 +5089,11 @@ msgid "Weather collection for this point will try again."
 msgstr "Bu nokta için hava verisi toplama yeniden denenecek."
 
 msgid ""
+"Weather collection is already active at the requested location (0 additional"
+" calls)."
+msgstr "İstenen konumda hava verisi toplama zaten etkin (0 ek çağrı)."
+
+msgid ""
 "Weather collection is already active for this location (0 additional initial"
 " calls)."
 msgstr ""
@@ -5037,6 +5126,13 @@ msgstr "Hava geçmişi"
 
 msgid "Weather history could not be processed"
 msgstr "Hava geçmişi işlenemedi"
+
+msgid ""
+"Weather history requirements changed after this page opened. Reload this "
+"page to review the updated estimate before confirming."
+msgstr ""
+"Bu sayfa açıldıktan sonra hava verisi geçmişi gereksinimleri değişti. "
+"Onaylamadan önce güncel tahmini görmek için sayfayı yenileyin."
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"

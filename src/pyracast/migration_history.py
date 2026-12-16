@@ -43,6 +43,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("hosted_weather", "0005_hosted_weather_contracts_and_availability"),
     ("hosted_weather", "0006_weather_acquisition_coordination"),
     ("hosted_weather", "0007_weather_feeds"),
+    ("hosted_weather", "0012_weather_extensions"),
     ("incidents", "0001_initial"),
     ("incidents", "0002_incident_kind_choices"),
     ("incidents", "0003_schema_naming_convention"),

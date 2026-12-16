@@ -105,6 +105,30 @@ def feed_entry_plan(
     )
 
 
+def ordinary_start(first_day: date, zone: ZoneInfo, kind: str) -> datetime:
+    first = _first_run_day(first_day) if kind == "single_run" else _first_fixed_day(first_day, zone)
+    return datetime.combine(first, time.min, UTC)
+
+
+def interval_plan(
+    first_day: date, end_day: date, zone: ZoneInfo, as_of: datetime
+) -> tuple[HistoryItem, ...]:
+    if first_day >= end_day or as_of.utcoffset() is None:
+        raise ValueError("A nonempty interval and an aware cutoff are required.")
+    end = datetime.combine(end_day, time.min, zone).astimezone(UTC)
+    horizon = min(history_horizon(as_of), datetime.combine(end_day, time.min, UTC))
+    return tuple(
+        item
+        for item in history_plan(first_day, zone, horizon)
+        if (
+            item.window.start < end
+            if item.run_time is None
+            else run_published_at(item.model, item.run_time) <= as_of
+            and any(first_day <= day < end_day for day in candidate_days(item, zone))
+        )
+    )
+
+
 def forward_published_items(
     after_published: datetime, until: datetime
 ) -> tuple[tuple[datetime, HistoryItem], ...]:

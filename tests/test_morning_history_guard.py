@@ -358,7 +358,12 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
 
     member, _, _, _, plant = _make_tracker_site(label=f"short-{meter_days}")
     _seed_weather_history(39.0, 35.0, START, TODAY - DAY)
-    assert WeatherFeed.objects.update(entry_complete_at=now, recent_entry_complete_at=now) == 1
+    assert (
+        WeatherFeed.objects.update(
+            entry_complete_at=now, entry_remaining_items=0, recent_entry_complete_at=now
+        )
+        == 1
+    )
     if meter_days:
         _seed_meter_days(plant, member, TODAY - timedelta(days=meter_days), TODAY - DAY)
 

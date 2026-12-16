@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import cached_property
 
@@ -21,6 +21,7 @@ from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from .weather_history_eligibility import (
     HistorySite,
     history_site,
+    initial_history_start,
     memoized_manual_days,
     meter_evidence,
 )
@@ -152,11 +153,18 @@ def quote_scope(scope: WeatherScope, now: datetime) -> WeatherHistoryQuote:
 
 
 def quote_weather_history(
-    plant: Plant, now: datetime, *, approval: PlantSubmission | PlantConfiguration | None = None
+    plant: Plant,
+    now: datetime,
+    *,
+    first_floor: date | None = None,
+    approval: PlantSubmission | PlantConfiguration | None = None,
 ) -> WeatherHistoryQuote:
-    site = history_site(plant, now, approval=approval)
+    site = history_site(plant, now, approval=approval, first_floor=first_floor)
     if site is None:
         return WeatherHistoryQuote()
+    if first_floor is None:
+        # Standalone quotes cover ordinary entry. Earlier demand has its own estimator.
+        site = replace(site, first=max(site.first, initial_history_start(plant, now, site.zone)))
     evidence = meter_evidence(plant, site, now)
     days = (
         memoized_manual_days(plant, site, evidence, now, remember=approval is None)

@@ -21,6 +21,10 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 
 ## Changing settings and workspaces
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
+- Approval and location review show the initial calls and any additional earlier weather at
+  the requested point. Reload the review if the signed estimate no longer covers the work.
+  Preparation shows earlier days separately. Settings shows shared stops and allows a platform
+  administrator to retry [earlier history](weather-extensions.md) independently.
 - Creating or renaming a workspace, changing a platform limit and retrying weather access or a stopped point write the
   admin history. Settings shows only points needing attention. A stale retry cannot clear a later stop.
   Plant pages show local coverage. Plant changes leave [audit events](audit-trail.md).

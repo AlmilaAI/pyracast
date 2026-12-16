@@ -1,6 +1,4 @@
 from datetime import datetime
-from decimal import Decimal
-from typing import TypedDict
 from zoneinfo import ZoneInfo
 
 from django.db.models import Case, OuterRef, QuerySet, Subquery, Value, When
@@ -10,7 +8,6 @@ from pyracast.hosted_weather.models import (
     WeatherFeed,
     WeatherFeedStatus,
     WeatherHistorySettings,
-    WeatherPoint,
     WeatherPointSpend,
 )
 from pyracast.hosted_weather.plan import forward_boundary
@@ -20,28 +17,17 @@ from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.update_clock import qualified_zone
 
+from .weather_extension_discovery import admit_plant
+from .weather_feed_planning import count_remaining_entry
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     history_capacity,
     method_served_at_approved_location,
 )
 from .weather_history_spending import month_start
-
-
-class PointFields(TypedDict):
-    latitude: Decimal
-    longitude: Decimal
-    mode: str
-
-
-def point_fields(feed: WeatherPoint) -> PointFields:
-    return PointFields(latitude=feed.latitude, longitude=feed.longitude, mode=feed.mode)
-
-
-def active_feeds() -> QuerySet[WeatherFeed]:
-    return WeatherFeed.objects.filter(
-        mode=Mode.PAID, contract_sha256=feed_contract_sha256(Mode.PAID)
-    )
+from .weather_history_state import PointFields as PointFields
+from .weather_history_state import active_feeds as active_feeds
+from .weather_history_state import point_fields as point_fields
 
 
 def current_point_feeds() -> QuerySet[WeatherFeed]:
@@ -108,6 +94,7 @@ def _carry(feed: WeatherFeed, previous: WeatherFeed, now: datetime) -> None:
         feed.next_work_at = max(wake, feed.next_trial_at or wake, feed.next_attempt_at or wake)
     if previous.pending_attempt_token:
         feed.pending_attempt_token = previous.pending_attempt_token
+        feed.pending_attempt_is_extension = previous.pending_attempt_is_extension
         feed.pending_attempt_bucket = previous.pending_attempt_bucket
         feed.pending_attempt_recheck = previous.pending_attempt_recheck
         feed.pending_attempt_trial = previous.pending_attempt_trial
@@ -137,6 +124,7 @@ def ensure_weather_feed(
             spend.entry_calls >= WeatherHistorySettings.objects.get(pk=1).calls_per_point_entry
         )
         _carry(fresh, older[-1], now)
+    fresh.entry_remaining_items = count_remaining_entry(fresh, now)
     WeatherFeed.objects.bulk_create([fresh], ignore_conflicts=True)
     WeatherPointSpend.objects.bulk_create([WeatherPointSpend(**point)], ignore_conflicts=True)
     return current.get()
@@ -145,3 +133,5 @@ def ensure_weather_feed(
 def open_feeds_for_approval(region: Region, plants: tuple[Plant, ...], now: datetime) -> None:
     if any(qualifying_feed_site(plant, now) for plant in plants):
         ensure_weather_feed(region.latitude, region.longitude, region.timezone, now)
+        for plant in plants:
+            admit_plant(plant, now)

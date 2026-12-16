@@ -336,6 +336,7 @@ class ProviderSetupForm(forms.Form):
 
 
 class BindingActionForm(forms.Form):
+    weather_preview_token = forms.CharField(required=False, widget=forms.HiddenInput)
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     binding_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
     credential_revision = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
@@ -440,6 +441,7 @@ class WeatherFeedRetryForm(WeatherAccessRetryForm):
 
 
 class ReviewDecisionForm(forms.Form):
+    weather_preview_token = forms.CharField(required=False, widget=forms.HiddenInput)
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_status = forms.ChoiceField(choices=RegionStatus.choices, widget=forms.HiddenInput)
     location_change_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
