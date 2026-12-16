@@ -819,6 +819,7 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.contrib.admin.models import LogEntry
+    from django.contrib.contenttypes.models import ContentType
     from django.test import Client
 
     from pyracast.epias import EpiasError
@@ -875,10 +876,20 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     assert reopen in page
     assert stop not in page
     assert member.post(check).status_code in (302, 403)
+    refused = stale.post(check)
+    assert refused.status_code == 403
+    assert "X-Console-Confirmation" in refused.headers
+    assert OfficialIncident.objects.get(pk=incident.pk).last_recheck_requested_at is None
+    audit = LogEntry.objects.filter(
+        content_type=ContentType.objects.get_for_model(incident), object_id=str(incident.pk)
+    )
+    assert not audit.exists()
     assert not OfficialRequest.objects.filter(purpose="recheck").exists()
     assert client.post(check).status_code == 302
     assert client.post(check).status_code == 302
     assert OfficialRequest.objects.filter(purpose="recheck").count() == 1
+    assert OfficialIncident.objects.get(pk=incident.pk).last_recheck_requested_at is not None
+    assert audit.get().user_id == actor.pk
     assert client.post(reopen, data).status_code == 302
     assert OfficialResource.objects.get().state == "stopped"
     assert client.post(reopen, data | {"expected_revision": 2}).status_code == 302
