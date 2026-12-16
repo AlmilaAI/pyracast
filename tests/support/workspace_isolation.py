@@ -76,8 +76,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -2368,9 +2368,16 @@ def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketRepl
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
+    background = dict(phases(actors, clock.now))["background"]
+    work: list[str] = []
     for _ in range(150):
-        assert not dispatch_cycle(actors, clock.now)
-        work = 0
+        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
+        outcome = background() if work == [METERING.actor] else None
+        if outcome is not None:
+            assert not outcome.error
+        if outcome is None or not outcome.published:
+            assert not dispatch_cycle(actors, clock.now)
+        work.clear()
         for queue in broker.queues.values():
             while not queue.empty():
                 message = Message.decode(queue.get_nowait())
@@ -2379,7 +2386,7 @@ def drain(clock: Clock) -> None:
                 else:
                     actors[message.actor_name](*message.args)
                 queue.task_done()
-                work += 1
+                work.append(message.actor_name)
         if not work:
             assert reserve(clock.now) is None
             account = MarketAccount.objects.get(pk=1)
