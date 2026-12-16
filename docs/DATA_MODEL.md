@@ -748,6 +748,14 @@ erDiagram
         integer actor_id FK "nullable; references auth_user.id"
         bigint plant_id FK "references plants_plant.id"
     }
+    plants_plantfactsvalidity {
+        bigint id PK
+        timestamp_with_time_zone confirmed_at
+        bigint facts_id FK "references plants_plantmethodfacts.id"
+        bigint plant_id FK "references plants_plant.id"
+        bigint source_run_id FK "references hosted_weather_hostedrun.id"
+        bigint withdrawal_id FK "references hosted_weather_hostedrunwithdrawal.run_id"
+    }
     plants_plantmethodfacts {
         bigint id PK
         integer revision
@@ -761,6 +769,9 @@ erDiagram
         double_precision longitude
         varchar_6 origin
         bigint source_run_id FK "nullable; references hosted_weather_hostedrun.id"
+        timestamp_with_time_zone effective_from "nullable"
+        bigint reassessed_for_withdrawal_id FK "nullable; references hosted_weather_hostedrunwithdrawal.run_id"
+        bigint site_location_change_id FK "nullable; references regions_regionlocationchangerequest.id"
     }
     plants_plantproductionplan {
         bigint id PK
@@ -923,6 +934,17 @@ erDiagram
         integer actor_id FK "references auth_user.id"
         bigint plant_id FK "references plants_plant.id"
     }
+    plants_withdrawalissueimpact {
+        bigint id PK
+        bigint recorded_issue_id
+        varchar_13 issue_origin
+        date target_date
+        timestamp_with_time_zone slot_at
+        varchar_8 mail_status
+        varchar_16 usage_kind
+        bigint plant_id FK "references plants_plant.id"
+        bigint withdrawal_id FK "references hosted_weather_hostedrunwithdrawal.run_id"
+    }
     auth_user ||--o{ plants_balancegroupmembership : "recorded_by_id"
     auth_user |o--o{ plants_balancegroupmembership : "revoked_by_id"
     accounts_tenant ||--o{ plants_balancegroupmembership : "tenant_id"
@@ -963,9 +985,15 @@ erDiagram
     plants_plantregimerow ||--o{ plants_plantconsumptionsite : "regime_row_id"
     auth_user |o--o{ plants_plantevent : "actor_id"
     plants_plant ||--o{ plants_plantevent : "plant_id"
+    plants_plantmethodfacts ||--o{ plants_plantfactsvalidity : "facts_id"
+    plants_plant ||--o{ plants_plantfactsvalidity : "plant_id"
+    hosted_weather_hostedrun ||--o{ plants_plantfactsvalidity : "source_run_id"
+    hosted_weather_hostedrunwithdrawal ||--o{ plants_plantfactsvalidity : "withdrawal_id"
     auth_user |o--o{ plants_plantmethodfacts : "actor_id"
     plants_plant ||--o{ plants_plantmethodfacts : "plant_id"
     hosted_weather_hostedrun |o--o{ plants_plantmethodfacts : "source_run_id"
+    hosted_weather_hostedrunwithdrawal |o--o{ plants_plantmethodfacts : "reassessed_for_withdrawal_id"
+    regions_regionlocationchangerequest |o--o{ plants_plantmethodfacts : "site_location_change_id"
     plants_plant ||--o{ plants_plantproductionplan : "plant_id"
     auth_user |o--o{ plants_plantproductionplan : "recorded_by_id"
     auth_user |o--o{ plants_plantproductionplanhour : "cost_recorded_by_id"
@@ -992,6 +1020,8 @@ erDiagram
     plants_productionimport |o--o{ plants_productionobservation : "production_import_id"
     auth_user ||--o{ plants_publishedseries : "actor_id"
     plants_plant ||--o{ plants_publishedseries : "plant_id"
+    plants_plant ||--o{ plants_withdrawalissueimpact : "plant_id"
+    hosted_weather_hostedrunwithdrawal ||--o{ plants_withdrawalissueimpact : "withdrawal_id"
 ```
 
 ### Constraints and indexes
@@ -1172,13 +1202,22 @@ erDiagram
 
 - `plantevent_action_chk`: `CHECK ("action" IN ('capacity_changed', 'submission_saved', 'configuration_created', 'plant_renamed', 'observations_imported', 'production_imported', 'production_changed', 'epias_connected', 'epias_disconnected', 'calibration_requested', 'calibration_scheduled', 'calibration_completed', 'calibration_activated', 'calibration_automatically_activated', 'calibration_reset', 'calibration_automation_enabled', 'calibration_automation_disabled', 'calibration_automatic_skipped', 'outage_history_rechecked', 'plan_link_started', 'plan_link_reverified', 'plan_link_ended', 'plan_link_revoked', 'plan_basis_confirmed', 'plant_code_proposed', 'plant_code_proposal_withdrawn', 'plant_code_changed', 'plant_code_removed', 'regime_changed', 'regime_evidence_recorded'))`
 
+#### `plants_plantfactsvalidity`
+
+- `plantfactsvalidity_distinct_run_chk`: `CHECK (NOT ("source_run_id" = ("withdrawal_id")))`
+- `plantfactsvalidity_facts_withdrawal_uniq`: `UNIQUE ("facts_id", "withdrawal_id")`
+- `plantfactsvalidity_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantfactsvalidity_update()`
+- `plantfactsvalidity_scope_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_facts_validity()`
+
 #### `plants_plantmethodfacts`
 
 - `plantmethodfacts_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
 - `plantmethodfacts_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_plantmethodfacts_update()`
 - `plantmethodfacts_origin_chk`: `CHECK ("origin" IN ('person', 'system'))`
 - `plantmethodfacts_revision_uniq`: `UNIQUE ("plant_id", "revision")`
+- `plantmethodfacts_site_scope_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_method_facts_site()`
 - `plantmethodfacts_source_chk`: `CHECK ((("actor_id" IS NULL AND "origin" = 'system' AND "reason" = '' AND "source_run_id" IS NOT NULL) OR ("actor_id" IS NOT NULL AND "origin" = 'person' AND "source_run_id" IS NULL AND NOT ("reason"::text ~  E'^\\s*$'))))`
+- `plantmethodfacts_withdrawal_scope_chk`: `CHECK ((("effective_from" IS NULL AND "reassessed_for_withdrawal_id" IS NULL) OR ("effective_from" IS NOT NULL AND "origin" = 'system' AND "reassessed_for_withdrawal_id" IS NOT NULL AND NOT ("source_run_id" = ("reassessed_for_withdrawal_id") AND "source_run_id" IS NOT NULL AND "reassessed_for_withdrawal_id" IS NOT NULL))))`
 - column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
 
 #### `plants_plantproductionplan`
@@ -1309,6 +1348,15 @@ erDiagram
 
 - `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
 - `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2', 'open-blend-v3', 'open-blend-v4'))`
+
+#### `plants_withdrawalissueimpact`
+
+- `withdrawalissueimpact_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_withdrawalissueimpact_update()`
+- `withdrawalissueimpact_issue_chk`: `CHECK ("recorded_issue_id" > 0)`
+- `withdrawalissueimpact_issue_origin_chk`: `CHECK ("issue_origin" IN ('live', 'retrospective'))`
+- `withdrawalissueimpact_mail_status_chk`: `CHECK ("mail_status" IN ('sent', 'pending', 'none'))`
+- `withdrawalissueimpact_usage_kind_chk`: `CHECK ("usage_kind" IN ('target_weather', 'history_weather', 'facts_source', 'multiple'))`
+- `withdrawalissueimpact_withdrawal_issue_uniq`: `UNIQUE ("withdrawal_id", "recorded_issue_id")`
 
 ## incidents (`pyracast.incidents`)
 
@@ -2129,6 +2177,13 @@ erDiagram
         timestamp_with_time_zone recovery_observed_at "nullable"
         timestamp_with_time_zone retry_after_until "nullable"
     }
+    hosted_weather_hostedrunwithdrawal {
+        bigint run_id PK, FK "references hosted_weather_hostedrun.id"
+        timestamp_with_time_zone withdrawn_at
+        varchar_500 reason
+        varchar_32 replacement_state
+        integer actor_id FK "references auth_user.id"
+    }
     hosted_weather_weatheracquisitionconflict {
         bigint attempt_id PK, FK "references hosted_weather_weatherpurchaseattempt.id"
         varchar_24 conflict_kind
@@ -2252,6 +2307,8 @@ erDiagram
     }
     hosted_weather_hostedrun ||--o| hosted_weather_hostedrunavailability : "run_id"
     hosted_weather_hostedrun ||--o| hosted_weather_hostedrunevidence : "run_id"
+    hosted_weather_hostedrun ||--o| hosted_weather_hostedrunwithdrawal : "run_id"
+    auth_user ||--o{ hosted_weather_hostedrunwithdrawal : "actor_id"
     hosted_weather_weatherpurchaseattempt ||--o| hosted_weather_weatheracquisitionconflict : "attempt_id"
     hosted_weather_hostedrunrecheck ||--o{ hosted_weather_weatherpurchaseattempt : "item_id"
     hosted_weather_hostedrun |o--o{ hosted_weather_weatherpurchaseattempt : "stored_run_id"
@@ -2304,7 +2361,7 @@ erDiagram
 
 #### `hosted_weather_hostedrunrecheck`
 
-- `hostedrunrecheck_cause_chk`: `CHECK ("cause" IN ('', 'mature_confirmed_absence', 'mature_unusable_stored', 'young_deferral', 'legacy_ambiguous_recheck'))`
+- `hostedrunrecheck_cause_chk`: `CHECK ("cause" IN ('', 'withdrawn_repair', 'mature_confirmed_absence', 'mature_unusable_stored', 'young_deferral', 'legacy_ambiguous_recheck'))`
 - `hostedrunrecheck_claim_chk`: `CHECK ((("active_claim_expires_at" IS NULL AND "active_claim_token" IS NULL) OR ("active_claim_expires_at" IS NOT NULL AND "active_claim_token" IS NOT NULL)))`
 - `hostedrunrecheck_contract_sha256_chk`: `CHECK ("contract_sha256"::text ~ '^[0-9a-f]{64}$')`
 - `hostedrunrecheck_cycle_chk`: `CHECK ((("kind" = 'single_run' AND MOD(EXTRACT(EPOCH FROM "first_hour"), 21600) = 0) OR (NOT ("kind" = 'single_run') AND MOD(EXTRACT(EPOCH FROM "first_hour"), 86400) = 0)))`
@@ -2312,7 +2369,7 @@ erDiagram
 - `hostedrunrecheck_generation_chk`: `CHECK (("last_attempted_version" >= 1 AND "next_generation" >= 1))`
 - `hostedrunrecheck_key_uniq`: `UNIQUE ("latitude", "longitude", "mode", "model", "kind", "first_hour", "contract_sha256")`
 - `hostedrunrecheck_kind_chk`: `CHECK ("kind" IN ('single_run', 'fixed_24h', 'fixed_48h'))`
-- `hostedrunrecheck_last_validated_outcome_chk`: `CHECK ("last_validated_outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
+- `hostedrunrecheck_last_validated_outcome_chk`: `CHECK ("last_validated_outcome" IN ('', 'withdrawn_repeat', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
 - `hostedrunrecheck_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
 - `hostedrunrecheck_model_chk`: `CHECK ("model" IN ('icon_global', 'ecmwf_ifs025', 'ecmwf_aifs025_single', 'gfs_global'))`
 - `hostedrunrecheck_point_chk`: `CHECK (("latitude" BETWEEN  -90 AND 90 AND "longitude" BETWEEN  -180 AND 180))`
@@ -2320,6 +2377,13 @@ erDiagram
 - column check (name generated by PostgreSQL): `CHECK ("last_attempted_version" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("last_validated_generation" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("next_generation" >= 0)`
+
+#### `hosted_weather_hostedrunwithdrawal`
+
+- `hostedrunwithdrawal_immutable`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_hostedrunwithdrawal_change()`
+- `hostedrunwithdrawal_reason_chk`: `CHECK (NOT ("reason"::text ~  E'^\\s*$'))`
+- `hostedrunwithdrawal_replacement_state_chk`: `CHECK ("replacement_state" IN ('repair_queued', 'covered_by_other_version', 'explicit_gap_fixed_lead', 'explicit_gap_archive_boundary', 'explicit_gap_no_feed'))`
+- `hostedrunwithdrawal_time_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_withdrawal_time()`
 
 #### `hosted_weather_weatheracquisitionconflict`
 
@@ -2414,9 +2478,9 @@ erDiagram
 - `weatherpurchaseattempt_item_gen_uniq`: `UNIQUE ("item_id", "generation")`
 - `weatherpurchaseattempt_lifecycle`: `TRIGGER BEFORE DELETE OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_weather_acquisition()`
 - `weatherpurchaseattempt_one_active_uniq`: `UNIQUE INDEX ("item_id") WHERE "status" IN ('reserved', 'armed')`
-- `weatherpurchaseattempt_outcome_chk`: `CHECK ("outcome" IN ('', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
+- `weatherpurchaseattempt_outcome_chk`: `CHECK ("outcome" IN ('', 'withdrawn_repeat', 'stored_usable', 'stored_unusable', 'reused_equal', 'slot_blocked', 'withheld_conflict', 'fixed_conflict_retained', 'explicit_empty', 'verified_absence', 'unsupported_request', 'malformed_response', 'access_refused', 'rate_limited', 'transient_failure'))`
 - `weatherpurchaseattempt_purpose_chk`: `CHECK ("purpose" IN ('initial', 'repair', 'recheck', 'fallback'))`
-- `weatherpurchaseattempt_quality_decision_chk`: `CHECK ("quality_decision" IN ('', 'admitted', 'reused_equal', 'strict_coverage_gain', 'withheld_conflict', 'fixed_conflict_retained', 'slot_blocked'))`
+- `weatherpurchaseattempt_quality_decision_chk`: `CHECK ("quality_decision" IN ('', 'withdrawn_repeat', 'admitted', 'reused_equal', 'strict_coverage_gain', 'withheld_conflict', 'fixed_conflict_retained', 'slot_blocked'))`
 - `weatherpurchaseattempt_refund_chk`: `CHECK ((("charge_refunded_at" IS NOT NULL AND "debit_month" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) OR (NOT ("debit_month" IS NOT NULL AND "status" IN ('cancelled_unsent', 'abandoned_unsent')) AND "charge_refunded_at" IS NULL)))`
 - `weatherpurchaseattempt_refusal_chk`: `CHECK ((("outcome" = 'unsupported_request' AND NOT ("refusal_reason_class" = '')) OR (NOT ("outcome" = 'unsupported_request') AND "refusal_reason_class" = '')))`
 - `weatherpurchaseattempt_refusal_reason_class_chk`: `CHECK ("refusal_reason_class" IN ('', 'non_400_refusal', 'missing_error_payload', 'endpoint_unverified', 'literal_mismatch', 'domain_mismatch', 'run_mismatch'))`
@@ -2483,6 +2547,7 @@ erDiagram
         bigint plant_id FK "references plants_plant.id"
         bigint capacity_id FK "references plants_plantcapacity.id"
         varchar_9 origin
+        bigint withdrawal_id FK "nullable; references hosted_weather_hostedrunwithdrawal.run_id"
     }
     method_forecasts_retrospectiveunit {
         bigint id PK
@@ -2508,6 +2573,7 @@ erDiagram
     plants_plantmethodfacts ||--o{ method_forecasts_retrospectiverequest : "facts_id"
     plants_plant ||--o{ method_forecasts_retrospectiverequest : "plant_id"
     plants_plantcapacity ||--o{ method_forecasts_retrospectiverequest : "capacity_id"
+    hosted_weather_hostedrunwithdrawal |o--o{ method_forecasts_retrospectiverequest : "withdrawal_id"
     method_forecasts_retrospectiverequest ||--o{ method_forecasts_retrospectiveunit : "request_id"
 ```
 
@@ -2549,6 +2615,7 @@ erDiagram
 - `retrospectiverequest_origin_chk`: `CHECK ("origin" IN ('manual', 'automatic'))`
 - `retrospectiverequest_status_chk`: `CHECK ("status" IN ('open', 'finished'))`
 - `retrospectiverequest_times_chk`: `CHECK ((jsonb_typeof("times") = 'array' AND NOT (jsonb_path_exists("times", 'strict $[*] ? (@.type() != "string" || !(@ like_regex "^([01][0-9]|2[0-3]):[0-5][0-9]$"))'::jsonpath, '{}', true))))`
+- `retrospectiverequest_withdrawal_origin_chk`: `CHECK (("withdrawal_id" IS NULL OR "origin" = 'manual'))`
 
 #### `method_forecasts_retrospectiveunit`
 

@@ -93,6 +93,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantConsumptionSite,
     PlantEvent,
+    PlantFactsValidity,
     PlantMethodFacts,
     PlantProductionPlan,
     PlantProductionPlanHour,
@@ -104,6 +105,7 @@ from pyracast.plants.models import (
     ProductionImportJob,
     ProductionObservation,
     PublishedSeries,
+    WithdrawalIssueImpact,
 )
 from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
@@ -393,12 +395,14 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
+    _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
     _delete(RetrospectiveRequest.objects.filter(plant=plant), budget)
     _delete(PublishedSeries.objects.filter(plant=plant), budget)
+    _delete(PlantFactsValidity.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
     _detach(
         CalibrationRun.objects.filter(plant=plant, comparison_activation__isnull=False),

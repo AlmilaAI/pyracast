@@ -97,6 +97,8 @@ def test_method_facts_origin_migration_preserves_rows_keeps_default_and_stays_im
     source_run_id = after.pop("source_run_id")
     assert origin == "person"
     assert source_run_id is None
+    for key in ("site_location_change_id", "effective_from", "reassessed_for_withdrawal_id"):
+        assert after.pop(key) is None
     assert after == before
     assert {"plantmethodfacts_origin_chk", "plantmethodfacts_source_chk"} <= checks(
         "plants_plantmethodfacts"

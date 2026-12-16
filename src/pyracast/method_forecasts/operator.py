@@ -41,14 +41,19 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import local_day
 from pyracast.plants.layout import layout_filters, with_latest_capacity_id
-from pyracast.plants.models import MethodFactsOrigin, Plant, PlantMethodFacts
+from pyracast.plants.models import MethodFactsOrigin, Plant, PlantFactsValidity, PlantMethodFacts
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .background_admission import quiet_for_planning
-from .inputs import facts_in_cell_queryset, latest_facts_in_cell, recorded_in_cell
+from .inputs import (
+    current_site_location_change_id,
+    latest_site_facts,
+    site_epoch_facts_queryset,
+    valid_site_facts_queryset,
+)
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     history_capacity,
@@ -162,9 +167,10 @@ def _usable_for_altitude(point: Point, run: RunSummary) -> bool:
 
 
 def _select_facts_source(
-    point: Point, *, as_of: datetime, mode: Mode | None
+    point: Point, *, as_of: datetime, mode: Mode | None, exclude: int | None = None
 ) -> tuple[int, float] | None:
-    rows = summaries(at_point(_facts_sources(as_of, mode), point))
+    candidates = at_point(_facts_sources(as_of, mode), point)
+    rows = summaries(candidates.exclude(pk=exclude) if exclude is not None else candidates)
     for row in rows.iterator(chunk_size=32):
         if metadata_valid(
             row.cell_latitude, row.cell_longitude, row.elevation_m
@@ -198,13 +204,9 @@ def proposed_facts(
     region = plant.region
     last = latest_recorded_facts(plant)
     current = (
-        None
-        if last is None
-        else last
-        if recorded_in_cell(last, region.latitude, region.longitude)
-        else latest_facts_in_cell(
-            plant.pk, region.latitude, region.longitude, max_revision=last.revision
-        )
+        latest_site_facts(plant.pk, region, as_of=as_of, max_revision=last.revision)
+        if last
+        else None
     )
     if current is not None:
         return ProposedFacts(
@@ -212,7 +214,7 @@ def proposed_facts(
             current.altitude_m,
             current.history_from,
             True,
-            current.source_run_id,
+            active_facts_source(current, as_of),
             current,
         )
     source = _select_facts_source(
@@ -265,14 +267,15 @@ def facts_provenance(plant: Plant, region: Region, details: ProposedFacts) -> Fa
     current = details.current_facts
     altitude: ValueOrigin | None = None
     if current is not None:
-        cell_revisions = [
+        site_revisions = [
             row
             for row in revisions
             if row.revision <= current.revision
-            and recorded_in_cell(row, region.latitude, region.longitude)
+            and row.site_location_change_id == current.site_location_change_id
+            and (row.latitude, row.longitude) == (region.latitude, region.longitude)
         ]
-        origin_rev = _value_origin_revision(cell_revisions, lambda row: row.altitude_m)
-        altitude = _revision_origin(origin_rev, initial=origin_rev.pk == cell_revisions[0].pk)
+        origin_rev = _value_origin_revision(site_revisions, lambda row: row.altitude_m)
+        altitude = _revision_origin(origin_rev, initial=origin_rev.pk == site_revisions[0].pk)
     active = current or revisions[-1]
     if details.history_from != active.history_from:
         return FactsProvenance(altitude, "system")
@@ -348,6 +351,7 @@ def store_facts(
                 )
             return PlantMethodFacts.objects.create(
                 plant=plant,
+                site_location_change_id=current_site_location_change_id(region.pk),
                 revision=revision + 1,
                 altitude_m=altitude_m,
                 latitude=region.latitude,
@@ -385,9 +389,7 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
         latitude=OuterRef("cell_latitude"),
         longitude=OuterRef("cell_longitude"),
     )
-    in_cell_facts = facts_in_cell_queryset(
-        OuterRef("cell_latitude"), OuterRef("cell_longitude")
-    ).filter(plant_id=OuterRef("pk"))
+    site_facts = valid_site_facts_queryset().filter(plant_id=OuterRef("pk"))
     latest_revision = (
         PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"))
         .order_by("-revision")
@@ -403,7 +405,7 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
             approved_at_current_revision("region__"),
             layout_filters().computable,
             Exists(held_run),
-            ~Exists(in_cell_facts),
+            ~Exists(site_facts),
             region__timezone__in=QUALIFIED_ZONES,
             current_configuration__region_revision=F("region__revision"),
         )
@@ -419,6 +421,47 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
         )
     )
     return [_FactsCandidate(*row, mode) for row in rows]
+
+
+def active_facts_source(facts: PlantMethodFacts, at: datetime) -> int | None:
+    if facts.source_run_id is None:
+        return None
+    return (
+        facts.validities.filter(confirmed_at__lte=at)
+        .order_by("-confirmed_at", "-pk")
+        .values_list("source_run_id", flat=True)
+        .first()
+        or facts.source_run_id
+    )
+
+
+def reassess_system_facts(
+    facts: PlantMethodFacts, source_id: int, altitude: float, at: datetime
+) -> PlantMethodFacts | None:
+    withdrawn_id = active_facts_source(facts, at)
+    if altitude == facts.altitude_m:
+        PlantFactsValidity.objects.create(
+            plant_id=facts.plant_id,
+            facts=facts,
+            withdrawal_id=withdrawn_id,
+            source_run_id=source_id,
+            confirmed_at=at,
+        )
+        return None
+    return PlantMethodFacts.objects.create(
+        plant_id=facts.plant_id,
+        latitude=facts.latitude,
+        longitude=facts.longitude,
+        revision=facts.revision + 1,
+        site_location_change_id=facts.site_location_change_id,
+        history_from=facts.history_from,
+        altitude_m=altitude,
+        origin=MethodFactsOrigin.SYSTEM,
+        source_run_id=source_id,
+        reassessed_for_withdrawal_id=withdrawn_id,
+        effective_from=at,
+        recorded_at=at,
+    )
 
 
 def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantMethodFacts | None:
@@ -459,8 +502,14 @@ def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantM
                 raise ValueError("Hosted run elevation is outside the valid altitude range.")
             if not record.production_start <= proposal.history_from <= today:
                 raise ValueError("Derived history start is outside the allowed date bounds.")
+            existing = site_epoch_facts_queryset().filter(plant=plant).order_by("-revision").first()
+            if existing:
+                return reassess_system_facts(
+                    existing, proposal.source_run_id, proposal.altitude_m, recorded_at
+                )
             return PlantMethodFacts.objects.create(
                 plant=plant,
+                site_location_change_id=current_site_location_change_id(region.pk),
                 revision=revision + 1,
                 altitude_m=proposal.altitude_m,
                 latitude=region.latitude,

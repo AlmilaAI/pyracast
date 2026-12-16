@@ -16,6 +16,7 @@ from django.utils.translation import gettext_lazy
 from pyracast.accounts.authorization import (
     WorkspaceAccess,
     authorize_change,
+    lock_platform_operator,
     require_platform_admin,
 )
 from pyracast.accounts.event_mail import enqueue_review_mail
@@ -36,7 +37,13 @@ from pyracast.plants.operations import activate_submitted_plants
 from pyracast.plants.parameters import declaration, without_negative_zero
 from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
 from pyracast.regions.audit import record_audit
-from pyracast.regions.models import AuditAction, Region, RegionStatus
+from pyracast.regions.models import (
+    AuditAction,
+    LocationChangeStatus,
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+)
 from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
 
 DECLARED_FIELDS = frozenset(CONFIGURATION_PARAMETERS)
@@ -300,6 +307,48 @@ def review_reason(reason: str) -> str:
     return reason
 
 
+def _review_decision(
+    actor: User,
+    region: Region,
+    target: RegionStatus,
+    action: AuditAction,
+    details: dict[str, object],
+) -> None:
+    set_review_status(region, target)
+    event = record_audit(
+        actor=actor, region=region, action=action, revision=region.revision, details=details
+    )
+    enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now())
+
+
+@transaction.atomic
+def mark_location_error(
+    actor: User,
+    region_id: int,
+    *,
+    reason: str,
+    seen: ReviewSnapshot,
+    location_change_id: int | None = None,
+) -> bool:
+    require_platform_admin(actor)
+    locked = lock_platform_operator(actor.pk)
+    if locked is None:
+        raise ConflictError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
+    region = Region.objects.active().select_for_update().get(pk=region_id)
+    _require_seen(region, seen)
+    if region.status != RegionStatus.APPROVED or (
+        location_change_id is not None
+        and not RegionLocationChangeRequest.objects.filter(
+            pk=location_change_id, region=region, status=LocationChangeStatus.PENDING
+        ).exists()
+    ):
+        raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
+    details: dict[str, object] = {"reason": review_reason(reason), "cause": "location_error"}
+    details["request_id"] = location_change_id
+    _review_decision(locked, region, RegionStatus.SUSPENDED, AuditAction.REGION_SUSPENDED, details)
+    return True
+
+
 def decide_review(
     actor: User,
     region_id: int,
@@ -318,15 +367,7 @@ def decide_review(
         if region.status == target:
             return False
         _require_seen(region, seen)
-        set_review_status(region, target)
-        event = record_audit(
-            actor=actor,
-            region=region,
-            action=action,
-            revision=region.revision,
-            details={"reason": reason},
-        )
-        enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now())
+        _review_decision(actor, region, target, action, {"reason": reason})
     return True
 
 

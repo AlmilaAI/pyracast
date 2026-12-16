@@ -221,8 +221,10 @@ def test_a_store_that_locks_after_lease_expiry_leaves_the_job_for_reclaim(
     morning_version(morning, before_return=approach_expiry)
     lock = runtime.Scope.lock
 
-    def lock_after_expiry(scope: runtime.Scope) -> MethodSlotJob | None:
-        job = lock(scope)
+    def lock_after_expiry(
+        scope: runtime.Scope, verify: tuple[runtime.Lease, runtime.CheckAttempt] | None = None
+    ) -> MethodSlotJob | None:
+        job = lock(scope, verify)
         if job is not None and job.status == "running":
             morning.now = expiry + TICK
         return job

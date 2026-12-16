@@ -15,9 +15,10 @@ import httpx
 import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
@@ -2715,3 +2716,164 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: datetime) -> Plant:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.method_forecasts.inputs import current_site_location_change_id
+    from pyracast.method_forecasts.retrospective import latest_facts
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+    from pyracast.plants.models import PlantMethodFacts
+    from pyracast.regions.operations import correct_location
+    from tests.support.method_issues import HISTORY_FROM, neutral_plant
+    from tests.support.retrospective import held_issue
+
+    with patch.context() as neighbour:
+        system, plant = neutral_plant(neighbour, label="Neighbour")
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    old = enroll(system, plant, patch, at=now - timedelta(days=2))
+    access = Platform(system.admin)
+    for coordinate in (39.004, 40, 39):
+        region = plant.region
+        if coordinate == 40:
+            mark_location_error(
+                system.admin,
+                region.pk,
+                reason="Wrong point",
+                seen=ReviewSnapshot(region.status, region.revision),
+            )
+        correct_location(
+            access, region.pk, expected_revision=region.revision, latitude=coordinate, longitude=35
+        )
+        approve_region(system.admin, region.pk, None, now, verified_market_code=False)
+        plant.refresh_from_db()
+        assert latest_facts(plant, now) is None
+    trash_region(access, system.tenant.pk, plant.region_id)
+    restore_region(access, system.tenant.pk, plant.region_id)
+    plant.refresh_from_db()
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=old.revision + 1,
+        source_run=run,
+        altitude_m=run.elevation_m,
+        history_from=HISTORY_FROM,
+        origin="system",
+        latitude=39,
+        longitude=35,
+        recorded_at=now,
+        site_location_change_id=current_site_location_change_id(plant.region_id),
+    )
+    held_issue(facts, issued_at=now)
+    return plant
+
+
+def _replace_and_purge(plant: Plant, operator: User, run: HostedRun, now: datetime) -> None:
+    from pyracast.method_forecasts.retrospective import latest_facts, start_withdrawal_replacement
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    facts = latest_facts(plant, now)
+    assert facts
+    assert plant.withdrawal_impacts.filter(withdrawal_id=run.pk).exists()
+    request = start_withdrawal_replacement(
+        operator,
+        run.pk,
+        plant.region_id,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(plant).pk,
+        now=now,
+    )
+    unit = request.units.get()
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert unit.outcome == "replaced", unit.reason
+    _purge_withdrawal_site(plant, operator, now)
+
+
+def _purge_withdrawal_site(plant: Plant, operator: User, now: datetime) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.plants.models import PlantFactsValidity, PlantMethodFacts, WithdrawalIssueImpact
+    from pyracast.trash import RETENTION, purge_expired
+
+    trash_region(Platform(operator), plant.region.tenant_id, plant.region_id)
+    for _ in range(5):
+        purge_expired(now + RETENTION + timedelta(seconds=1))
+        if not Plant.objects.filter(pk=plant.pk).exists():
+            break
+    assert not Plant.objects.filter(pk=plant.pk).exists()
+    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+    assert not WithdrawalIssueImpact.objects.filter(plant=plant).exists()
+    assert not PlantFactsValidity.objects.filter(plant=plant).exists()
+
+
+def withdrawal_twin(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, *, peer: bool
+) -> dict[str, object]:
+    from django.core.management import call_command
+
+    from pyracast.accounts.authorization import Platform
+    from pyracast.forecast_method.contract import Member as WeatherMember
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.hosted_weather.models import HostedRunWithdrawal, WeatherPointSpend
+    from pyracast.method_forecasts.status import export_inputs
+    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
+    from tests.support.method_email import prepared_message
+    from tests.support.morning import MINUTE, REFERENCE, TOMORROW, build_morning, morning_version
+    from tests.support.retrospective import SLOT, held_run
+
+    call_command("flush", verbosity=0, interactive=False)
+    with monkeypatch.context() as patch:
+        scenario = build_morning(patch, settings)
+        morning_version(scenario)
+        scenario.cycle(REFERENCE)
+        issue = scenario.rows().get(target_date=TOMORROW)
+        run = HostedRun.objects.get(pk=next(iter(issue.inputs["target_runs"].values()))["id"])
+        original = list(scenario.rows().values())
+        at = REFERENCE + 20 * MINUTE
+        scenario.cycle(at)
+        delivery = NotificationDelivery.objects.get(scheduled_for=at)
+        before = prepared_message(delivery.pk, at)
+        CollectionJob.objects.filter(status="pending", binding=scenario.system.binding).update(
+            status="succeeded"
+        )
+        scenario.now = now = REFERENCE + timedelta(hours=5)
+        region = scenario.plant.region
+        with transaction.atomic():
+            ensure_weather_feed(region.latitude, region.longitude, region.timezone, now)
+        for model in (WeatherMember.ICON_GLOBAL, WeatherMember.GFS):
+            held_run(
+                SLOT.replace(hour=0, minute=0),
+                fetched_at=now,
+                member=model,
+                elevation_m=run.elevation_m,
+            )
+        neighbour = _withdrawal_neighbour(patch, run, now) if peer else None
+        access = Platform(scenario.system.admin)
+        preview = preview_run_withdrawal(access, run.pk, now=now)
+        decision = withdraw_hosted_run(
+            access, run.pk, reason="Fault", preview_token=preview.token, now=now
+        )
+        if neighbour:
+            _replace_and_purge(neighbour, access.user, run, now)
+        assert HostedRunWithdrawal.objects.get(pk=run.pk) == decision
+        assert list(scenario.rows().values()) == original
+        assert prepared_message(delivery.pk, at) == before
+        replay = export_inputs(scenario.plant, REFERENCE)
+        assert replay["digests_equal"]
+        spending = list(WeatherPointSpend.objects.order_by("pk").values())
+        assert spending
+        _purge_withdrawal_site(scenario.plant, access.user, now)
+        assert HostedRunWithdrawal.objects.get(pk=run.pk) == decision
+        assert HostedRun.objects.get(pk=run.pk).sha256 == run.sha256
+        assert list(WeatherPointSpend.objects.order_by("pk").values()) == spending
+        return {
+            "inputs": issue.inputs,
+            "replay": replay,
+            "mail_and_workbook": before,
+            "repair": decision.replacement_state,
+            "purchases": len(scenario.received),
+        }

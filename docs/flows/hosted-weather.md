@@ -12,13 +12,11 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
 
 ## Which weather is held
-- Validate the site and derive its zone at six decimal places. Round that location to hundredths for
-  the request point. Both steps round ties away from zero and discard the sign of zero.
-- Reuse requires the same request point, access mode and versioned contract. The contract covers the
-  product, model and applicable domains, endpoint, initialisation or lead, UTC interval, variables,
-  units and time conventions, cell selection, elevation treatment and processing generation. Nearby
-  sites and matching returned cells alone confer no access. A multi-domain response carries no claim
-  about the domain of individual hours.
+- Derive the zone at six decimals and the request point at hundredths. Round ties away from zero
+  and discard zero signs.
+- Reuse requires the same request point, access mode and versioned contract. Contracts pin product,
+  model, domains, endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
+  Multi-domain responses cannot identify individual hours’ domains.
 - Immutable runs keep their numerical digests. Separate immutable evidence binds the returned cell,
   height, receipt and contract to that digest. Altitude comes from the first compatible run in the
   configured mode, by availability then ID, with valid metadata and a daylight hour holding all
@@ -26,7 +24,9 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
   then records availability no earlier than receipt. Dispatch recovers missing publications.
   An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
-  Existing runs retain their recorded requests, original compatibility and historical request times.
+  Platform administrators can withdraw an observation after reviewing affected forecasts and mail.
+  Issued forecasts, frozen mail and replay survive. Recheck dependent automatic altitudes before reuse.
+  A named gap allows one budgeted repair. Repeated withdrawn values and fixed leads stay gaps.
 - Per-variable bit masks record finite values. For each named run and required local day, choose
   the newest available version covering every daylight hour with all three radiation components
   and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
@@ -41,7 +41,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
   Unarmed expiry refunds each debit once. Armed crashes retain the charge.
   Expiry permits replacement. The monthly cap reserves a fifth for live work.
-- Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
+- Platform evidence survives consumer loss. Equal eligible answers confirm freshness without duplicating a version
   or changing past availability. A late named reply competing with a newer acquisition must preserve
   all known values and grid provenance and add usable daylight hours. Other conflicts stay outside
   selection. Fixed slots remain final, including incompatible ones.

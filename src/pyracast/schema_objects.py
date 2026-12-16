@@ -1042,6 +1042,93 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "Recorded forecast checks",
         ("method_forecasts", "0004_morning_checks"),
     ),
+    RowTrigger(
+        "plantmethodfacts_site_scope_guard",
+        "plants_plantmethodfacts",
+        "BEFORE INSERT",
+        "guard_method_facts_site",
+        """
+        BEGIN
+            IF NEW.site_location_change_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM regions_regionlocationchangerequest c
+                JOIN plants_plant p ON p.region_id = c.region_id
+                WHERE c.id = NEW.site_location_change_id AND p.id = NEW.plant_id
+                  AND c.status = 'approved' AND c.latitude = NEW.latitude
+                  AND c.longitude = NEW.longitude
+            ) THEN
+                RAISE EXCEPTION 'Invalid site for facts' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    _immutable(
+        "plants_plantfactsvalidity",
+        "Site confirmations",
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    _immutable(
+        "plants_withdrawalissueimpact",
+        "Withdrawal impacts",
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    RowTrigger(
+        "plantfactsvalidity_scope_guard",
+        "plants_plantfactsvalidity",
+        "BEFORE INSERT",
+        "guard_facts_validity",
+        """
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM plants_plantmethodfacts f
+                JOIN hosted_weather_hostedrunwithdrawal w ON w.run_id = NEW.withdrawal_id
+                JOIN hosted_weather_hostedrunavailability a ON a.run_id = NEW.source_run_id
+                WHERE f.id = NEW.facts_id AND f.plant_id = NEW.plant_id AND f.origin = 'system'
+                  AND NEW.confirmed_at >= GREATEST(w.withdrawn_at, a.available_at, f.recorded_at)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM hosted_weather_hostedrunwithdrawal prior
+                      WHERE prior.run_id = NEW.source_run_id
+                        AND prior.withdrawn_at <= NEW.confirmed_at
+                  )
+            ) THEN
+                RAISE EXCEPTION 'Invalid site confirmation' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    RowTrigger(
+        "hostedrunwithdrawal_immutable",
+        "hosted_weather_hostedrunwithdrawal",
+        "BEFORE DELETE OR UPDATE",
+        "refuse_hostedrunwithdrawal_change",
+        """
+        BEGIN
+            RAISE EXCEPTION 'Weather withdrawals are immutable' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0008_weather_withdrawals"),
+    ),
+    RowTrigger(
+        "hostedrunwithdrawal_time_guard",
+        "hosted_weather_hostedrunwithdrawal",
+        "BEFORE INSERT",
+        "guard_withdrawal_time",
+        """
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM hosted_weather_hostedrunavailability
+                WHERE run_id = NEW.run_id AND available_at > NEW.withdrawn_at
+            ) THEN
+                RAISE EXCEPTION 'Withdrawal predates availability' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0008_weather_withdrawals"),
+    ),
     _immutable(
         "plants_plantmethodfacts",
         "Recorded plant method facts",

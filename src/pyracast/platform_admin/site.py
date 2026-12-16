@@ -33,6 +33,7 @@ from pyracast.platform_admin import (
     plant_review,
     provider_accounts,
     tenant_views,
+    weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
 from pyracast.platform_admin.forms import ConfirmationForm
@@ -144,6 +145,16 @@ class PlatformAdminSite(admin.AdminSite):
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
+            (
+                "settings/weather/",
+                partial(weather_withdrawal.observations, site=self),
+                "workspace_weather_runs",
+            ),
+            (
+                "settings/weather/runs/<int:run_id>/withdraw/",
+                partial(weather_withdrawal.withdraw, site=self),
+                "workspace_weather_withdraw",
+            ),
             ("language/", access.language, "workspace_language"),
             ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),

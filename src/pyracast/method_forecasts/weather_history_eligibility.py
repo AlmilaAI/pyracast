@@ -39,7 +39,7 @@ from pyracast.plants.observations import manual_observation_scope, observation_h
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import qualified_zone
 
-from .inputs import latest_facts_in_cell
+from .inputs import latest_site_facts
 
 DAY = timedelta(days=1)
 ANNUAL_WINDOW = 365 * DAY
@@ -139,7 +139,7 @@ def history_site(
     revision, rows = capacity
     approved = max(region.approved_at or now, plant.created_at).astimezone(zone).date()
     first = max(approved - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
-    facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
+    facts = latest_site_facts(plant.pk, region)
     if facts is not None:
         first = max(first, facts.history_from)
     code_run = (

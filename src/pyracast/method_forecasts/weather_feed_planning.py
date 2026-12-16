@@ -145,7 +145,12 @@ def _classify(
             if not eligible(status, end):
                 return None
             due = max(due, end)
-        if receipt and receipt.recovery_observed_at and receipt.recovery_observed_at >= start:
+        if (
+            receipt
+            and receipt.cause != RecheckCause.WITHDRAWN_REPAIR
+            and receipt.recovery_observed_at
+            and receipt.recovery_observed_at >= start
+        ):
             due = max(due, end)
     return Work(item, bucket, status.next_version, due, priority)
 

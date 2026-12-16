@@ -23,7 +23,7 @@ from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import Plant
 
 from ...assemble import canonical_json
-from ...inputs import latest_facts_in_cell
+from ...inputs import latest_site_facts
 from ...models import RetrospectiveUnit
 from ...retrospective_reconcile import WAITING
 from ...weather_feed_planning import feed_plan
@@ -34,7 +34,7 @@ from ...weather_history_spending import month_start
 
 def _possible_days(plant: Plant, gap: set[date], now: datetime) -> list[date]:
     region = plant.region
-    facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
+    facts = latest_site_facts(plant.pk, region)
     configuration = plant.current_configuration
     if not facts or not configuration or not gap:
         return []

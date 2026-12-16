@@ -45,6 +45,7 @@
   </section>
   <section class="panel panel--narrow" id="weather-history" tabindex="-1" aria-labelledby="weather-history-title">
     <div class="panel-head"><h2 id="weather-history-title">{% translate "Weather history" %}</h2></div>
+    <p><a href="{% url 'admin:workspace_weather_runs' %}">{% translate "Weather observations and withdrawals" %}</a></p>
     {% if weather_history_notices %}<div class="notices">{% include "admin/workspace/notices.html" with notices=weather_history_notices only %}</div>{% endif %}
     <p class="row-meta">{% blocktranslate with used=weather_calls_used limit=weather_month_limit %}Used this month: {{ used }} of {{ limit }}{% endblocktranslate %}</p>
     <form method="post" class="form">

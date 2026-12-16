@@ -19,6 +19,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
 from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
@@ -42,8 +43,9 @@ from .background_admission import (
     may_claim_background,
     unit_in_flight,
 )
-from .inputs import WeatherSite, prepare
+from .inputs import WeatherSite, prepare, valid_site_facts_queryset
 from .models import (
+    RequestOrigin,
     RequestStatus,
     RetrospectiveRefusalReason,
     RetrospectiveRequest,
@@ -52,7 +54,12 @@ from .models import (
     UnitStatus,
 )
 from .plan_replay import verified_plan_replays
-from .retrospective import finish_if_complete, first_day_with_history, latest_inputs
+from .retrospective import (
+    classify_withdrawal_slots,
+    finish_if_complete,
+    first_day_with_history,
+    latest_inputs,
+)
 from .retrospective_freshness import (
     Slot,
     SlotAssessment,
@@ -194,13 +201,19 @@ def _key_held(unit: RetrospectiveUnit) -> bool:
 def _replacement(unit: RetrospectiveUnit, now: datetime) -> SlotAssessment | None:
     request = unit.request
     plant = request.plant
-    inputs = latest_inputs(plant, now)
+    inputs = latest_inputs(plant, now, automatic=request.origin == RequestOrigin.AUTOMATIC)
     if inputs is None:
         return None
     facts, capacity = inputs
     if (facts.pk, capacity.pk) != (request.facts_id, request.capacity_id):
         return None
-    return classify_slot(plant, facts, capacity, Slot(unit.target_date, unit.slot_at), now)
+    slot = Slot(unit.target_date, unit.slot_at)
+    if request.withdrawal_id is not None:
+        work = classify_withdrawal_slots(
+            plant, facts, capacity, (slot,), now, request.withdrawal_id
+        )
+        return work[0] if work else None
+    return classify_slot(plant, facts, capacity, slot, now)
 
 
 def _done(
@@ -390,7 +403,24 @@ def _finish(
             unit.attempts -= 1
             _retry(unit, now)
         elif isinstance(result, RetrospectiveResult):
-            if not creating:
+            if (
+                result.reason is None
+                and result.rows
+                and (
+                    HostedRunWithdrawal.objects.filter(
+                        run_id__in=result.rows[0].inputs.get("weather_ids", ()),
+                        withdrawn_at__lte=now,
+                    ).exists()
+                    or not valid_site_facts_queryset(now).filter(pk=unit.request.facts_id).exists()
+                )
+            ):
+                _done(
+                    unit,
+                    now,
+                    UnitOutcome.NOT_COMPUTED,
+                    RetrospectiveRefusalReason.SUPERSEDED_INPUTS,
+                )
+            elif not creating:
                 _finish_replacement(unit, lease, now, result)
             elif result.reason is None:
                 MethodIssue.objects.bulk_create(result.rows)

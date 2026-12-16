@@ -1,6 +1,7 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
+from hashlib import sha256
 from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -25,13 +26,14 @@ from pyracast.plants.models import (
     Plant,
     PlantCapacity,
     PlantMethodFacts,
+    WithdrawalIssueImpact,
     active_plant,
 )
 from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY
-from .inputs import latest_facts_in_cell
+from .inputs import automatic_retrospective_facts_queryset, latest_site_facts
 from .models import (
     MethodSlotJob,
     RequestOrigin,
@@ -45,6 +47,7 @@ from .models import (
 from .retrospective_freshness import Slot as Slot
 from .retrospective_freshness import SlotAssessment, SlotState, classify_slots
 from .runtime import lock_plant_for_forecast
+from .weather_authority import lock_weather_operator
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -71,9 +74,7 @@ class Selection:
 
 
 def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
-    return latest_facts_in_cell(
-        plant.pk, plant.region.latitude, plant.region.longitude, as_of=as_of
-    )
+    return latest_site_facts(plant.pk, plant.region, as_of=as_of)
 
 
 def day_ahead_slot(day: date) -> Slot:
@@ -240,6 +241,87 @@ def finish_if_complete(request: RetrospectiveRequest, now: datetime) -> None:
         request.save(update_fields=("status", "finished_at"))
 
 
+def classify_withdrawal_slots(
+    plant: Plant,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    slots: tuple[Slot, ...],
+    now: datetime,
+    withdrawal_id: int,
+) -> tuple[SlotAssessment, ...]:
+    impacts = WithdrawalIssueImpact.objects.filter(
+        plant=plant,
+        withdrawal_id=withdrawal_id,
+        issue_origin=MethodIssueOrigin.RETROSPECTIVE,
+        withdrawal__withdrawn_at__lte=now,
+    )
+    listed = set(impacts.values_list("recorded_issue_id", flat=True))
+    result = []
+    for assessment in classify_slots(plant, facts, capacity, slots, now):
+        if assessment.source_issue_id not in listed:
+            continue
+        if assessment.state == SlotState.CURRENT:
+            key = sha256(f"{withdrawal_id}:{assessment.replacement_key}".encode()).hexdigest()
+            assessment = replace(assessment, state=SlotState.STALE, replacement_key=key)
+        result.append(assessment)
+    return tuple(result)
+
+
+@transaction.atomic
+def start_withdrawal_replacement(
+    actor: User,
+    withdrawal_id: int,
+    region_id: int,
+    *,
+    expected_facts: int,
+    expected_capacity: int,
+    now: datetime,
+) -> RetrospectiveRequest:
+    actor = lock_weather_operator(actor, now)
+    identity = (
+        Plant.objects.active()
+        .filter(region_id=region_id)
+        .values_list("region__tenant_id", "pk")
+        .first()
+    )
+    if not identity:
+        raise DomainError(ErrorCode.NOT_FOUND, status=404)
+    plant = lock_plant_for_forecast(identity[0], region_id, identity[1])
+    if not plant or not update_start(plant.region) or not (inputs := latest_inputs(plant, now)):
+        raise ConflictError(ErrorCode.CONFLICT)
+    facts, capacity = inputs
+    if (facts.pk, capacity.pk) != (expected_facts, expected_capacity):
+        raise ConflictError(ErrorCode.CONFLICT)
+    if RetrospectiveRequest.objects.filter(plant=plant, status=RequestStatus.OPEN).exists():
+        raise _open_request_conflict()
+    rows = plant.withdrawal_impacts.filter(
+        withdrawal_id=withdrawal_id, issue_origin=MethodIssueOrigin.RETROSPECTIVE
+    )
+    slots = tuple(
+        Slot(day, at)
+        for day, at in rows.order_by("-target_date", "-slot_at").values_list(
+            "target_date", "slot_at"
+        )
+    )
+    work = classify_withdrawal_slots(plant, facts, capacity, slots, now, withdrawal_id)[:MAX_UNITS]
+    if not work:
+        raise ConflictError(ErrorCode.CONFLICT)
+    zone = ZoneInfo(plant.region.timezone)
+    request = RetrospectiveRequest(
+        plant=plant,
+        actor=actor,
+        facts=facts,
+        capacity=capacity,
+        withdrawal_id=withdrawal_id,
+        origin=RequestOrigin.MANUAL,
+        first_day=work[-1].slot.target_date,
+        last_day=work[0].slot.target_date,
+        times=sorted({a.slot.slot_at.astimezone(zone).strftime("%H:%M") for a in work}),
+        created_at=now,
+    )
+    return create_locked_request(request, work)
+
+
 def start_retrospective(
     actor: User,
     region_id: int,
@@ -397,9 +479,18 @@ def selection_plant(region_id: int) -> Plant | None:
     )
 
 
-def latest_inputs(plant: Plant, now: datetime) -> tuple[PlantMethodFacts, PlantCapacity] | None:
+def latest_inputs(
+    plant: Plant, now: datetime, *, automatic: bool = False
+) -> tuple[PlantMethodFacts, PlantCapacity] | None:
     capacity = latest_capacity(plant.pk, as_of=now)
-    facts = latest_facts(plant, now)
+    facts = (
+        automatic_retrospective_facts_queryset(now)
+        .filter(plant=plant)
+        .order_by("-revision")
+        .first()
+        if automatic
+        else latest_facts(plant, now)
+    )
     return (facts, capacity) if capacity is not None and facts is not None else None
 
 

@@ -7,6 +7,8 @@ from pyracast.hosted_weather.selection import HeldItem
 
 def eligible(held: HeldItem, before: datetime) -> bool:
     receipt = held.coordination
+    if held.withdrawn_at:
+        return bool(receipt and receipt.cause == RecheckCause.WITHDRAWN_REPAIR and receipt.due_at)
     if held.invalid_fetched_at is not None:
         if not receipt or not receipt.due_at:
             return False

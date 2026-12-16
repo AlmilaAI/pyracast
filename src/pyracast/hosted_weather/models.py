@@ -1,5 +1,6 @@
 from typing import ClassVar
 
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.functions import Cast, Mod
@@ -422,7 +423,36 @@ class WeatherFeed(WeatherPoint):
         )
 
 
+class WithdrawalReplacementState(models.TextChoices):
+    REPAIR_QUEUED = "repair_queued"
+    COVERED = "covered_by_other_version"
+    FIXED = "explicit_gap_fixed_lead"
+    ARCHIVE = "explicit_gap_archive_boundary"
+    NO_FEED = "explicit_gap_no_feed"
+
+
+class HostedRunWithdrawal(models.Model):
+    run = models.OneToOneField(
+        HostedRun, primary_key=True, on_delete=models.PROTECT, related_name="withdrawal"
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="hosted_run_withdrawals"
+    )
+    withdrawn_at = models.DateTimeField(db_index=True)
+    reason = models.CharField(max_length=500)
+    replacement_state = models.CharField(max_length=32, choices=WithdrawalReplacementState)
+
+    class Meta:
+        constraints = (
+            choices_check("replacement_state", WithdrawalReplacementState),
+            models.CheckConstraint(
+                condition=~models.Q(reason__regex=r"^\s*$"), name="hostedrunwithdrawal_reason_chk"
+            ),
+        )
+
+
 class RecheckCause(models.TextChoices):
+    WITHDRAWN_REPAIR = "withdrawn_repair"
     MATURE_CONFIRMED_ABSENCE = "mature_confirmed_absence"
     MATURE_UNUSABLE_STORED = "mature_unusable_stored"
     YOUNG_DEFERRAL = "young_deferral"
@@ -430,6 +460,7 @@ class RecheckCause(models.TextChoices):
 
 
 class AttemptOutcome(models.TextChoices):
+    WITHDRAWN_REPEAT = "withdrawn_repeat"
     STORED_USABLE = "stored_usable"
     STORED_UNUSABLE = "stored_unusable"
     REUSED_EQUAL = "reused_equal"
@@ -472,6 +503,7 @@ class ConflictKind(models.TextChoices):
 
 
 class QualityDecision(models.TextChoices):
+    WITHDRAWN_REPEAT = "withdrawn_repeat"
     ADMITTED = "admitted"
     REUSED_EQUAL = "reused_equal"
     STRICT_COVERAGE_GAIN = "strict_coverage_gain"

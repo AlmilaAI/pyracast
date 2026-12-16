@@ -214,6 +214,15 @@ class Fetches:
         self.block_requests(blocked_until)
         self.blocked = True
 
+    def _can_purchase(self, held: HeldItem) -> bool:
+        receipt = held.coordination
+        # A withdrawal repair is charged to history. A live check can join its claim.
+        return held.buyable(self.check_at) or bool(
+            receipt
+            and receipt.cause == RecheckCause.WITHDRAWN_REPAIR
+            and receipt.active_claim_token
+        )
+
     def _gate(
         self,
         held: HeldItem,
@@ -233,7 +242,7 @@ class Fetches:
             and receipt.due_at > now
         ):
             return Observation(RunOutcome.REFUSED)
-        if not held.buyable(self.check_at):
+        if not self._can_purchase(held):
             return Observation()
         if self.elapsed() >= LAST_REQUEST_START:
             return Observation(RunOutcome.TRANSIENT, yielded=True)
@@ -298,6 +307,7 @@ class Fetches:
         ):
             return Observation(RunOutcome.TRANSIENT, yielded=True)
         fault = {
+            AttemptOutcome.WITHDRAWN_REPEAT: RunOutcome.REFUSED,
             AttemptOutcome.EXPLICIT_EMPTY: RunOutcome.EMPTY,
             AttemptOutcome.VERIFIED_ABSENCE: RunOutcome.REFUSED,
             AttemptOutcome.UNSUPPORTED_REQUEST: RunOutcome.REFUSED,
@@ -383,7 +393,7 @@ class Fetches:
             result = Observation(RunOutcome.KEY_REFUSED)
         elif self.blocked:
             result = Observation(RunOutcome.BLOCKED)
-        elif self.paid_check and held.buyable(self.check_at):
+        elif self.paid_check and self._can_purchase(held):
             result = self._purchase(item, days)
             if result.lost:
                 raise LeaseLostError

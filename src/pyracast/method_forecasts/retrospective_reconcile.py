@@ -12,7 +12,6 @@ from psycopg.errors import LockNotAvailable
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.db import violated_constraint
 from pyracast.forecasts.timing import update_start
-from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.incidents.models import IncidentRevision
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.layout import method_serves_rows
@@ -31,7 +30,7 @@ from pyracast.update_clock import QUALIFIED_ZONES
 from . import retrospective
 from .assemble import horizons
 from .background_admission import quiet_for_planning
-from .inputs import facts_in_cell_queryset
+from .inputs import automatic_retrospective_facts_queryset
 from .models import (
     RequestOrigin,
     RequestStatus,
@@ -61,11 +60,8 @@ def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
         plant_id=OuterRef("plant_id"), recorded_at__lte=now
     ).order_by("-revision")
     facts = (
-        facts_in_cell_queryset(
-            coordinate_decimal_sql(OuterRef("plant__region__latitude")),
-            coordinate_decimal_sql(OuterRef("plant__region__longitude")),
-        )
-        .filter(plant_id=OuterRef("plant_id"), recorded_at__lte=now)
+        automatic_retrospective_facts_queryset(now)
+        .filter(plant_id=OuterRef("plant_id"))
         .order_by("-revision")
     )
     revisions = IncidentRevision.objects.filter(
@@ -127,7 +123,7 @@ def _sweep(plant: Plant, request_id: int, now: datetime) -> bool:
     request = RetrospectiveRequest.objects.select_for_update(nowait=True).get(pk=request_id)
     assessments: dict[Slot, SlotAssessment] = {}
     slots = tuple(Slot(unit.target_date, unit.slot_at) for unit in waiting)
-    inputs = retrospective.latest_inputs(plant, now)
+    inputs = retrospective.latest_inputs(plant, now, automatic=True)
     if inputs and update_start(plant.region) and plant.current_configuration_id:
         assessments = {a.slot: a for a in classify_slots(plant, *inputs, slots, now)}
     changes: dict[tuple[UnitOutcome, str], list[int]] = {}
@@ -182,7 +178,7 @@ def _plan(plant: Plant, now: datetime) -> None:
     ):
         return
     configuration = plant.current_configuration
-    inputs = retrospective.latest_inputs(plant, now)
+    inputs = retrospective.latest_inputs(plant, now, automatic=True)
     if inputs is None or configuration is None:
         return
     facts, capacity = inputs

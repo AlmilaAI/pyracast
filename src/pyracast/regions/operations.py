@@ -15,6 +15,7 @@ from pyracast.accounts.authorization import (
     Platform,
     WorkspaceAccess,
     authorize_change,
+    lock_platform_operator,
     require_platform_admin,
 )
 from pyracast.accounts.models import Tenant, WorkspaceRole
@@ -210,6 +211,30 @@ def request_location_change(
     longitude: float,
     reason: str = "",
 ) -> RegionLocationChangeRequest:
+    return _request_location_change(
+        access,
+        region_id,
+        tenant_id,
+        expected_revision=expected_revision,
+        latitude=latitude,
+        longitude=longitude,
+        reason=reason,
+        correction=False,
+    )
+
+
+def _request_location_change(
+    access: WorkspaceAccess,
+    region_id: int,
+    tenant_id: int,
+    *,
+    expected_revision: int,
+    latitude: float,
+    longitude: float,
+    correction: bool,
+    expected_status: str | None = None,
+    reason: str = "",
+) -> RegionLocationChangeRequest:
     timezone = validate_location(latitude, longitude)
     latitude, longitude = canonical_coordinate(latitude), canonical_coordinate(longitude)
     if len(reason) > 1000:
@@ -217,16 +242,20 @@ def request_location_change(
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        _require_unsuspended(region)
+        if expected_status and region.status != expected_status:
+            raise ConflictError(ErrorCode.CONFLICT)
+        if not correction:
+            _require_unsuspended(region)
         if region.revision != expected_revision:
             raise ConflictError(ErrorCode.REGION_REVISION_CHANGED)
         desired = (latitude, longitude, timezone, reason.strip())
         pending = RegionLocationChangeRequest.objects.filter(
             region=region, status=LocationChangeStatus.PENDING
         ).first()
-        if pending is not None:
+        if pending is not None and not (correction and region.status == RegionStatus.SUSPENDED):
             if (
-                pending.base_revision == expected_revision
+                not correction
+                and pending.base_revision == expected_revision
                 and (pending.latitude, pending.longitude, pending.timezone, pending.reason)
                 == desired
             ):
@@ -235,6 +264,17 @@ def request_location_change(
         if (region.latitude, region.longitude, region.timezone) == desired[:3]:
             raise DomainError(ErrorCode.LOCATION_UNCHANGED)
         _require_free_target(tenant_id, latitude, longitude, region)
+        if pending is not None:
+            if (pending.latitude, pending.longitude, pending.timezone) == desired[:3]:
+                return pending
+            _close(actor, pending, LocationChangeStatus.REJECTED, "")
+            record_audit(
+                actor=actor,
+                region=region,
+                action=AuditAction.LOCATION_CHANGE_REJECTED,
+                revision=region.revision,
+                details={"request_id": pending.pk, "superseded_by_correction": True},
+            )
         change = RegionLocationChangeRequest.objects.create(
             region=region,
             requested_by=actor,
@@ -264,19 +304,19 @@ def correct_location(
     latitude: float,
     longitude: float,
     reason: str = "",
+    expected_status: str | None = None,
 ) -> RegionLocationChangeRequest:
     require_platform_admin(access.user)
     with transaction.atomic():
         tenant_id = Region.objects.active().values_list("tenant_id", flat=True).get(pk=region_id)
-        Tenant.objects.select_for_update().get(pk=tenant_id)
-        if RegionLocationChangeRequest.objects.filter(
-            region_id=region_id, status=LocationChangeStatus.PENDING
-        ).exists():
-            raise ConflictError(ErrorCode.LOCATION_CHANGE_ALREADY_PENDING)
-        change = request_location_change(
+        if not isinstance(access, Platform) or lock_platform_operator(access.user.pk) is None:
+            raise ConflictError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
+        change = _request_location_change(
             access,
             region_id,
             tenant_id,
+            correction=True,
+            expected_status=expected_status,
             expected_revision=expected_revision,
             latitude=latitude,
             longitude=longitude,

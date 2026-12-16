@@ -75,6 +75,7 @@ from pyracast.plants.approval import (
     decide_review,
     declarations,
     fingerprint_of,
+    mark_location_error,
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
@@ -108,6 +109,7 @@ from pyracast.platform_admin.forms import (
     EpiasConnectionForm,
     EpiasProposeForm,
     EpiasVersionForm,
+    LocationCorrectionForm,
     ProviderSetupForm,
     RegimeEvidenceForm,
     ReviewDecisionForm,
@@ -136,7 +138,11 @@ from pyracast.regions.models import (
     RegionStatus,
     active_region,
 )
-from pyracast.regions.operations import approve_location_change, reject_location_change
+from pyracast.regions.operations import (
+    approve_location_change,
+    correct_location,
+    reject_location_change,
+)
 from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
 
 if TYPE_CHECKING:
@@ -1093,6 +1099,20 @@ def code_holder(
 
 
 def _apply_action(request: HttpRequest, page: PlantPage, action: str) -> Notice | None:
+    if action == "correct_location":
+        correction = LocationCorrectionForm(request.POST)
+        if not correction.is_valid() or page.region.status != "suspended":
+            return (messages.ERROR, _("Check the highlighted values and try again."))
+        try:
+            correct_location(
+                Platform(_actor(request)),
+                page.region.pk,
+                **correction.cleaned_data,
+                expected_status="suspended",
+            )
+        except ValidationError as refusal:
+            return (messages.ERROR, " ".join(refusal.messages))
+        return (messages.SUCCESS, _("Location corrected. Plant returned to review."))
     operation = ACTIONS.get(action, unknown)
     if action not in CONNECTION_ACTIONS:
         return operation(request, page)
@@ -1125,6 +1145,10 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
 
 
 DECISION_NOTICES = {
+    "mark_location_error": (
+        gettext_lazy("Plant suspended for a location error."),
+        gettext_lazy("This plant is already suspended."),
+    ),
     "reject": (
         gettext_lazy("Plant not approved."),
         gettext_lazy("This plant is already marked not approved."),
@@ -1152,6 +1176,14 @@ LOCATION_DECISIONS = {
 
 def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
     action = form.cleaned_data["action"]
+    if action == "mark_location_error":
+        return mark_location_error(
+            actor,
+            region_id,
+            reason=form.cleaned_data["decision_reason"],
+            seen=form.seen(),
+            location_change_id=form.cleaned_data["location_change_id"],
+        )
     if action in ReviewDecision.values:
         return decide_review(
             actor, region_id, action, reason=form.cleaned_data["decision_reason"], seen=form.seen()

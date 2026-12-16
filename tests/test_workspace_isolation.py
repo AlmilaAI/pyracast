@@ -1499,7 +1499,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
 
 
 def test_site_recheck_and_weather_withdrawal_preserve_workspace_isolation_and_inverse_purge(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
 ) -> None:
     from tests.support.workspace_isolation import withdrawal_twin
 

@@ -439,13 +439,27 @@ class WeatherFeedRetryForm(WeatherAccessRetryForm):
     feed_id = forms.IntegerField(min_value=1, max_value=2**63 - 1)
 
 
+class LocationCorrectionForm(forms.Form):
+    expected_revision = forms.IntegerField(min_value=1)
+    latitude = forms.FloatField(min_value=-90, max_value=90)
+    longitude = forms.FloatField(min_value=-180, max_value=180)
+    reason = forms.CharField(max_length=500)
+
+
 class ReviewDecisionForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_status = forms.ChoiceField(choices=RegionStatus.choices, widget=forms.HiddenInput)
     location_change_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
     action = forms.ChoiceField(
         choices=tuple(
-            (name, name) for name in ("reject", "suspend", "approve_location", "reject_location")
+            (name, name)
+            for name in (
+                "reject",
+                "suspend",
+                "approve_location",
+                "reject_location",
+                "mark_location_error",
+            )
         ),
         widget=forms.HiddenInput,
     )

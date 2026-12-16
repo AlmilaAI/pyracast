@@ -9,7 +9,7 @@ from pyracast.plants.morning_work import available_slots, issuable_plant
 from pyracast.update_clock import morning_of
 
 from .assemble import morning_day_over
-from .inputs import latest_facts_in_cell, recorded_in_cell
+from .inputs import latest_site_facts, site_epoch_facts_queryset
 from .models import MethodSlotJob, SlotStatus
 
 WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
@@ -24,10 +24,18 @@ def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
     region = facts.plant.region
     start = update_start(region)
     reference = morning_of(now)
+    enrolled = facts.recorded_at
+    if facts.effective_from:
+        enrolled = (
+            site_epoch_facts_queryset()
+            .filter(plant_id=facts.plant_id)
+            .order_by("revision")
+            .values_list("recorded_at", flat=True)[0]
+        )
     if (
         start is None
-        or not recorded_in_cell(facts, region.latitude, region.longitude)
-        or reference < max(facts.recorded_at, start)
+        or (facts.latitude, facts.longitude) != (region.latitude, region.longitude)
+        or reference < max(enrolled, start)
         or morning_day_over(reference, region.timezone, now)
     ):
         return None
@@ -39,9 +47,7 @@ def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
     plant = Plant.objects.active().select_related("region").filter(pk=plant_id).first()
     if plant is None:
         return None
-    facts = latest_facts_in_cell(
-        plant.pk, plant.region.latitude, plant.region.longitude, as_of=morning_of(now)
-    )
+    facts = latest_site_facts(plant.pk, plant.region, as_of=morning_of(now), withdrawal_as_of=now)
     if facts is None:
         return None
     facts.plant = plant

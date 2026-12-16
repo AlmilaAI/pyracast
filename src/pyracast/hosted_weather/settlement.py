@@ -13,6 +13,7 @@ from .coordination import Clock, lock_attempt, lock_feedback, release_claim
 from .models import (
     AttemptOutcome,
     AttemptStatus,
+    RecheckCause,
     WeatherHistoryHold,
     WeatherLiveFeedback,
     WeatherPurchaseAttempt,
@@ -125,7 +126,7 @@ def settle_acquisition_attempt(
         else:
             record = response.requests[-1]
             attempt.received_at = record.received_at
-            if usable is not None:
+            if usable is not None or attempt.item.cause == RecheckCause.WITHDRAWN_REPAIR:
                 observe(attempt, now, usable=usable, fetched_at=record.fetched_at)
     attempt.status = AttemptStatus.SETTLED
     attempt.settled_at = now

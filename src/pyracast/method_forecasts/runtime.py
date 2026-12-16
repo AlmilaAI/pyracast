@@ -8,6 +8,7 @@ from typing import TypedDict, cast
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Exists, Subquery
 from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
@@ -18,6 +19,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.forecasts.timing import update_start
+from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import capacity_rows, latest_capacity
@@ -65,10 +67,11 @@ from .fetching import (
 from .inputs import (
     WeatherSite,
     history_refusal,
-    latest_facts_in_cell,
+    latest_site_facts,
     prepare,
-    recorded_in_cell,
+    site_epoch_facts_queryset,
     undated_plant_facts,
+    valid_site_facts_queryset,
     visible_weather_snapshot,
 )
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
@@ -107,7 +110,7 @@ def refusal(
         reason := layout_refusal(capacity_rows(capacity), configuration.measurement_basis)
     ) is not None:
         return reason
-    if not recorded_in_cell(facts, region.latitude, region.longitude):
+    if (facts.latitude, facts.longitude) != (region.latitude, region.longitude):
         return MethodIssueStatus.FACTS_INCOMPLETE
     return None
 
@@ -119,11 +122,34 @@ class Scope:
     region_id: int
     tenant_id: int
 
-    def lock(self) -> MethodSlotJob | None:
+    def lock(self, verify: tuple[Lease, CheckAttempt] | None = None) -> MethodSlotJob | None:
         plant = lock_plant_for_forecast(self.tenant_id, self.region_id, self.plant_id)
         if plant is None:
             return None
-        job = MethodSlotJob.objects.select_for_update().get(pk=self.job_id)
+        jobs = MethodSlotJob.objects.select_for_update()
+        if verify:
+            lease, attempt = verify
+            now = timezone.now()
+            current_facts = (
+                valid_site_facts_queryset(lease.job.slot_at, withdrawal_as_of=now)
+                .filter(plant=plant)
+                .order_by("-revision")
+            )
+            verified = jobs.annotate(
+                current_facts_id=Subquery(current_facts.values("pk")[:1]),
+                withdrawn=Exists(
+                    HostedRunWithdrawal.objects.filter(
+                        run_id__in=attempt.weather_ids, withdrawn_at__lte=now
+                    )
+                ),
+            ).get(pk=self.job_id)
+            if owns(verified, lease.token, SlotStatus.RUNNING, now) and (
+                verified.withdrawn or verified.current_facts_id != lease.facts.pk
+            ):
+                raise WeatherChangedError(current_facts.first())
+            verified.plant = plant
+            return verified
+        job = jobs.get(pk=self.job_id)
         job.plant = plant
         return job
 
@@ -145,8 +171,8 @@ class Lease:
         current = self.current()
         return current[0].lease_expires_at if current else None
 
-    def current(self) -> tuple[MethodSlotJob, datetime] | None:
-        job = self.scope.lock()
+    def current(self, attempt: CheckAttempt | None = None) -> tuple[MethodSlotJob, datetime] | None:
+        job = self.scope.lock((self, attempt) if attempt else None)
         now = timezone.now()
         if job is None or not owns(job, self.token, SlotStatus.RUNNING, now):
             return None
@@ -302,6 +328,26 @@ def _exhaust(
         _schedule_check(job, following, SlotPhase.CATCH_UP)
 
 
+def _await_weather(job: MethodSlotJob, now: datetime) -> None:
+    window = window_checks(job.slot_at)
+    job.check_retry = None
+    if following := next_check((*window, *catch_up_checks(job.slot_at)), now):
+        _schedule_check(
+            job, following, SlotPhase.WINDOW if following in window else SlotPhase.CATCH_UP
+        )
+    else:
+        _end(job, SlotStatus.STALE, now, "waiting_for_weather")
+
+
+def _withdrawn(ids: list[int] | tuple[int, ...], now: datetime) -> bool:
+    return HostedRunWithdrawal.objects.filter(run_id__in=ids, withdrawn_at__lte=now).exists()
+
+
+class WeatherChangedError(Exception):
+    def __init__(self, facts: PlantMethodFacts | None) -> None:
+        self.facts = facts
+
+
 def _claim(scope: Scope) -> Lease | None:
     with transaction.atomic():
         job = scope.lock()
@@ -341,15 +387,22 @@ def _claim(scope: Scope) -> Lease | None:
         if configuration is not None and configuration.region_revision != region.revision:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        facts = latest_facts_in_cell(
-            job.plant_id, region.latitude, region.longitude, as_of=job.slot_at
-        ) or (
-            PlantMethodFacts.objects.filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
-            .order_by("-revision")
-            .first()
-        )
+        facts = latest_site_facts(job.plant_id, region, as_of=job.slot_at, withdrawal_as_of=now)
         if facts is None:
+            if (
+                site_epoch_facts_queryset()
+                .filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
+                .exists()
+            ):
+                _await_weather(job, now)
+            elif PlantMethodFacts.objects.filter(
+                plant_id=job.plant_id, recorded_at__lte=job.slot_at
+            ).exists():
+                _end(job, SlotStatus.STALE, now, "region_changed")
             return None
+        if job.check_retry and _withdrawn(job.check_retry["weather_ids"], now):
+            job.check_retry = None
+            job.save(update_fields=("check_retry",))
         capacity = latest_capacity(job.plant_id, as_of=job.slot_at)
         if capacity is None:
             _end(job, SlotStatus.FAILED, now, MethodIssueStatus.FACTS_INCOMPLETE)
@@ -430,7 +483,7 @@ def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None
     if not rows:
         return
     with transaction.atomic():
-        if current := lease.current():
+        if current := lease.current(attempt):
             job, _ = current
             MethodIssue.objects.bulk_create(rows)
             job.check_retry = attempt.record()
@@ -520,7 +573,7 @@ def _finish(
     attempt: CheckAttempt,
 ) -> None:
     with transaction.atomic():
-        current = lease.current()
+        current = lease.current(attempt)
         if current is None:
             return
         job, now = current
@@ -624,6 +677,31 @@ def _site(
 
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
+    refreshed = False
+    while True:
+        try:
+            _deliver_check(lease, elapsed)
+            return
+        except WeatherChangedError as changed:
+            with transaction.atomic():
+                if not (current := lease.current()):
+                    return
+                job, now = current
+                job.check_retry = None
+                if changed.facts is None:
+                    job.attempts -= 1
+                    _await_weather(job, now)
+                    return
+                if refreshed:
+                    _retry_check(job, next_retry_at(now, job.attempts), "weather_withdrawn")
+                    return
+                job.save(update_fields=("check_retry",))
+                changed.facts.plant = job.plant
+                lease = replace(lease, job=job, facts=changed.facts, paid_check=False)
+                refreshed = True
+
+
+def _deliver_check(lease: Lease, elapsed: Callable[[], float]) -> None:
     job = lease.job
     progress = Progress(_held_issues(job))
     site = _site(job, lease.facts, lease.capacity, Mode.PAID, lease.configuration)

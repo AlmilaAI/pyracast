@@ -1087,6 +1087,8 @@ def test_a_workspace_lock_through_a_person_subquery_is_no_evidence_of_a_person_l
 def weather_lock_order() -> Iterator[list[list[int]]]:
     transactions: list[list[int]] = []
     levels = {
+        "auth_user": 0,
+        "hosted_weather_hostedrun": 3,
         **dict.fromkeys(
             (
                 "accounts_tenant",
@@ -1121,9 +1123,9 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
         if connection.connection.info.transaction_status is TransactionStatus.IDLE:
             locks = []
         if (
-            "FOR UPDATE" in sql
+            ("FOR UPDATE" in sql or "FOR NO KEY UPDATE" in sql)
             and (table := re.search(r'FROM "(\w+)"', sql))
-            and (level := levels.get(table[1]))
+            and (level := levels.get(table[1])) is not None
         ):
             if not locks:
                 transactions.append(locks)
@@ -1178,7 +1180,7 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {
         (1, 2, 3),
         (2, 3),
-        (1, 2),
+        (0, 1, 2),
         (3,),
     }
 
@@ -1265,7 +1267,7 @@ def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
     with weather_lock_order() as transactions:
         change = set_weather_history_limits(Platform(weather.admin), 2, 3, 4, expected=(1, 2, 2))
     assert change.changed
-    assert any(locks[:3] == [1, 1, 1] and locks[-1] == 2 for locks in transactions)
+    assert any(locks[:4] == [0, 1, 1, 1] and locks[-1] == 2 for locks in transactions)
     feed.refresh_from_db()
     assert not feed.entry_limit_reached
     assert feed.repair_limit_month is None
@@ -1274,15 +1276,14 @@ def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
 
 
 def test_withdrawal_and_site_validity_obey_weather_lock_order(weather: WeatherScenario) -> None:
-    from pyracast.orchestration.weather_withdrawal import (
-        preview_run_withdrawal,
-        withdraw_hosted_run,
-    )
-
     from pyracast.accounts.authorization import Platform
     from pyracast.hosted_weather.models import HostedRun
     from pyracast.method_forecasts.operator import reconcile_method_facts
     from pyracast.openmeteo.series import Model
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
     from tests.support.weather_loads import DAY, TODAY, WeatherKey, midnight, seed_held
 
     plant = weather.plant()
@@ -1297,3 +1298,4 @@ def test_withdrawal_and_site_validity_obey_weather_lock_order(weather: WeatherSc
             access, run.pk, reason="Bad sensor", preview_token=preview.token, now=now
         )
     assert any(1 in row and 3 in row for row in locks)
+    assert any(0 in row and 1 in row and 3 in row for row in locks)

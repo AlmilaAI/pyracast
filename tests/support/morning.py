@@ -203,6 +203,10 @@ class Morning:
 
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    return build_morning(monkeypatch, settings)
+
+
+def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")

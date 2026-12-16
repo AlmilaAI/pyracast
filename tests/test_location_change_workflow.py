@@ -560,6 +560,7 @@ def test_known_location_error_suspends_immediately_while_planned_move_keeps_serv
         expected_revision=region.revision,
         **TARGET,
     )
+    region.refresh_from_db()
     revision = region.revision
     assert revision_can_notify(region.pk, revision)
     mark_location_error(
@@ -597,3 +598,65 @@ def test_known_location_error_suspends_immediately_while_planned_move_keeps_serv
     assert (region.status, region.approved_revision) == ("pending", None)
     assert region.latitude == (41.5 if approve_request else 39)
     assert change.status == ("approved" if approve_request else "rejected")
+
+
+def test_suspended_correction_approves_the_matching_request_once() -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.errors import ConflictError
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+
+    system = make_system(approved=True)
+    region = system.region
+    region.refresh_from_db()
+    member = Member(system.member)
+    request = request_location_change(
+        member, region.pk, system.tenant.pk, expected_revision=region.revision, **TARGET
+    )
+    assert (
+        request_location_change(
+            member, region.pk, system.tenant.pk, expected_revision=region.revision, **TARGET
+        )
+        == request
+    )
+    seen = ReviewSnapshot(region.status, region.revision)
+    with pytest.raises(ConflictError):
+        mark_location_error(
+            system.admin, region.pk, reason="Fault", seen=seen, location_change_id=request.pk + 1
+        )
+    access = Platform(system.admin)
+    with pytest.raises(ConflictError):
+        operations.correct_location(
+            access,
+            region.pk,
+            expected_revision=region.revision,
+            expected_status="suspended",
+            **TARGET,
+        )
+    mark_location_error(system.admin, region.pk, reason="Fault", seen=seen)
+    accepted = operations.correct_location(
+        access, region.pk, expected_revision=region.revision, expected_status="suspended", **TARGET
+    )
+    request.refresh_from_db()
+    assert accepted == request
+    assert request.status == "approved"
+    assert RegionLocationChangeRequest.objects.filter(region=region).count() == 1
+
+
+def test_location_error_requires_current_platform_authority() -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.errors import ConflictError
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+
+    system = make_system(approved=True)
+    region = system.region
+    region.refresh_from_db()
+    seen = ReviewSnapshot(region.status, region.revision)
+    User.objects.filter(pk=system.admin.pk).update(is_active=False)
+    with pytest.raises(ConflictError):
+        mark_location_error(system.admin, region.pk, reason="Fault", seen=seen)
+    with pytest.raises(ConflictError):
+        operations.correct_location(
+            Platform(system.admin), region.pk, expected_revision=region.revision, **TARGET
+        )
+    region.refresh_from_db()
+    assert region.status == "approved"

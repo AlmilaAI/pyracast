@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import User
 
-from pyracast.event_details import INTEGER, OPTIONAL_INTEGER, TEXT, DetailShape, shaped
+from pyracast.event_details import BOOLEAN, INTEGER, OPTIONAL_INTEGER, TEXT, DetailShape, shaped
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 
 if TYPE_CHECKING:
@@ -57,11 +57,24 @@ def record_audit(
     provider_account: ProviderAccount | None = None,
     details: Mapping[str, object] | None = None,
 ) -> AuditEvent:
+    shapes = AUDIT_DETAILS
+    if (
+        action == AuditAction.REGION_SUSPENDED
+        and details
+        and details.get("cause") == "location_error"
+    ):
+        shapes = {action: {**REVIEW_REASON, "cause": TEXT, "request_id": OPTIONAL_INTEGER}}
+    elif (
+        action == AuditAction.LOCATION_CHANGE_REJECTED
+        and details
+        and details.get("superseded_by_correction") is True
+    ):
+        shapes = {action: {**LOCATION_REQUEST, "superseded_by_correction": BOOLEAN}}
     return AuditEvent.objects.create(
         actor=actor,
         region=region,
         provider_account=provider_account,
         action=action,
         revision=revision,
-        details=shaped("audit", action, details or {}, AUDIT_DETAILS),
+        details=shaped("audit", action, details or {}, shapes),
     )

@@ -142,6 +142,7 @@ ERASED = frozenset(
     }
 )
 KEPT = {
+    "hosted_weather.HostedRunWithdrawal.actor": HISTORY,
     "admin.LogEntry.user": "a console change names the changed record, never the account",
     "accounts.WorkspaceInvitation.created_by": "a sent invitation names its invitee; "
     "it expires with the invitation retention",

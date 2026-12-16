@@ -607,6 +607,9 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         rows = after.pop(table)
         assert rows == [], table
     [facts] = after.pop("plants_plantmethodfacts")
+    assert facts["site_location_change_id"] is None
+    assert facts["reassessed_for_withdrawal_id"] is None
+    assert facts["effective_from"] is None
     assert (facts["plant_id"], facts["revision"], facts["actor_id"]) == (
         plant_id,
         1,
@@ -644,6 +647,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     for table in (
         "plants_plantcapacitystation",
         "plants_methodissue",
+        "plants_plantfactsvalidity",
+        "plants_withdrawalissueimpact",
         "method_forecasts_methodslotjob",
         "method_forecasts_methodcheck",
         "method_forecasts_retrospectiveunit",
@@ -697,6 +702,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "weatherlivefeedback",
         "hostedrunevidence",
         "hostedrunavailability",
+        "hostedrunwithdrawal",
     ):
         rows = after.pop(f"hosted_weather_{table}")
         assert rows == [], table

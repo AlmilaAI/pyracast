@@ -38,7 +38,7 @@ def physical_runs(item: HostedRunRecheck, *, compare_values: bool = False) -> li
             kind=item.kind,
             first_hour=item.first_hour,
         )
-        .select_related("evidence")
+        .select_related("evidence", "withdrawal")
         .defer("request", *(() if compare_values else VALUE_ARRAYS))
         .order_by("-version")
     )
@@ -159,6 +159,10 @@ def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -
     matching = [row for row in rows if compatible(row, item)]
     for row in matching:
         if candidate.sha256 == row.sha256 and _same_grid(candidate, row):
+            if hasattr(row, "withdrawal"):
+                attempt.quality_decision = QualityDecision.WITHDRAWN_REPEAT
+                attempt.outcome = AttemptOutcome.WITHDRAWN_REPEAT
+                return False
             attempt.stored_run = row
             attempt.quality_decision = QualityDecision.REUSED_EQUAL
             attempt.outcome = AttemptOutcome.REUSED_EQUAL
@@ -179,7 +183,7 @@ def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -
                 generation__gt=attempt.generation, stored_run__isnull=False
             ).values_list("stored_run_id", flat=True)
         )
-        incumbents = [r for r in matching if r.pk in newer]
+        incumbents = [r for r in matching if r.pk in newer and not hasattr(r, "withdrawal")]
     if any(not _strict_gain(candidate, row) for row in incumbents):
         _retain(attempt, candidate, ConflictKind.UNORDERED_NAMED_CONFLICT)
         attempt.quality_decision = QualityDecision.WITHHELD_CONFLICT
