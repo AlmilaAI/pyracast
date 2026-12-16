@@ -335,8 +335,10 @@ def test_invariant_migrations_repair_the_named_rows_and_reverse() -> None:
     )
     backfilled = dict(Plant.objects.filter(pk=plant_id).values().get())
     assert backfilled["calibration_preparation_due_at"] is not None
-    assert backfilled.pop("parameters_revision") == 1
-    assert backfilled.pop("last_background_served_at") is None
+    parameters_revision = backfilled.pop("parameters_revision")
+    assert parameters_revision == 1
+    last_background_served_at = backfilled.pop("last_background_served_at")
+    assert last_background_served_at is None
     assert {**backfilled, "calibration_preparation_due_at": None} == {
         **stored_plant,
         "calibration_preparation_due_at": None,

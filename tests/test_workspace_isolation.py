@@ -1070,7 +1070,7 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
-def _histories(history: str) -> tuple[dict[str, Any], ...]:
+def _histories(history: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
@@ -1126,7 +1126,7 @@ def _histories(history: str) -> tuple[dict[str, Any], ...]:
             }
 
         if history != "established":
-            return (snapshot(),)
+            return None, snapshot()
         with copied_history(market):
             alone = snapshot()
         return alone, snapshot(together=True)
@@ -1220,7 +1220,8 @@ def solo_run() -> Callable[[], dict[str, Any]]:
     # Build the reference under the same per-test clock, network guard and workbook fixture.
     @cache
     def alone() -> dict[str, Any]:
-        (result,) = _histories("alone")
+        reference, result = _histories("alone")
+        assert reference is None
         return result
 
     return alone
@@ -1237,7 +1238,8 @@ def test_private_results_survive_neighboring_plant_histories(
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     baseline = solo_run()
-    (together,) = _histories(history)
+    reference, together = _histories(history)
+    assert reference is None
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
@@ -1251,6 +1253,7 @@ def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     alone, together = _histories("established")
+    assert alone is not None
     assert alone.keys() == together.keys()
     for key, expected in alone.items():
         assert expected == together[key], key

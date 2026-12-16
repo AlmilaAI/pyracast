@@ -3559,7 +3559,8 @@ def _live_applicant(monkeypatch: pytest.MonkeyPatch) -> CodeApplicant:
 
 def _restore_again(a: CodeApplicant) -> PlantCodeProposal:
     _bin_applicant(a)
-    assert not PlantCodeProposal.objects.open().filter(plant=a.plant).exists()
+    has_open_proposal = PlantCodeProposal.objects.open().filter(plant=a.plant).exists()
+    assert not has_open_proposal
     assert not EicVerification.objects.filter(lookup__plant=a.plant).exists()
     _restore_applicant(a)
     return PlantCodeProposal.objects.open().get(plant=a.plant)
@@ -3729,7 +3730,8 @@ def test_uninterrupted_double_bin_preserves_valid_carry_and_known_settlement(
     second = _restore_again(a)
     assert second.eic == CODE_B
     run_eic_lookup(first.pk, client=MarketStub(realtime=()).client())
-    assert PlantCodeProposal.objects.open().get(plant=a.plant).pk == second.pk
+    current = PlantCodeProposal.objects.open().get(plant=a.plant)
+    assert current.pk == second.pk
     final = (
         MarketStub(settlement=(EpiasPlant(999, CODE_B, PLANT_B.name, "B"),))
         if stage == "conflict"
@@ -3769,7 +3771,8 @@ def test_existing_connection_states_preserve_intent_and_restrictions_across_rest
     events.update(details={})
     EpiasConnection.objects.filter(plant=a.plant).update(reconnect_required=False)
     _restore_applicant(a)
-    assert not PlantCodeProposal.objects.open().filter(plant=a.plant).exists()
+    has_open_proposal = PlantCodeProposal.objects.open().filter(plant=a.plant).exists()
+    assert not has_open_proposal
     assert a.match()["proposal"]["state"] == "found"
 
 
@@ -3838,7 +3841,8 @@ def test_restoring_an_operator_stop_never_uses_a_reconnect_check_as_consent(
         )
     _bin_applicant(a)
     _restore_applicant(a)
-    assert not PlantCodeProposal.objects.open().filter(plant=a.plant).exists()
+    has_open_proposal = PlantCodeProposal.objects.open().filter(plant=a.plant).exists()
+    assert not has_open_proposal
     assert not EicVerification.objects.filter(lookup__plant=a.plant).exists()
     assert a.post("propose", a.state()).status_code == 400
     assert not EpiasConnection.objects.get(plant=a.plant).enabled
