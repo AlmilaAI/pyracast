@@ -113,7 +113,7 @@ class _Transaction:
             latest = len(names) - 1 - names[::-1].index(name)
             if verb == "rollback":
                 # PostgreSQL releases every row lock taken after the savepoint rolled back to.
-                _name, self.held_persons, self.workspace = self.savepoints[latest]
+                _, self.held_persons, self.workspace = self.savepoints[latest]
                 latest += 1
             del self.savepoints[latest:]
 
