@@ -244,6 +244,8 @@ def test_equal_recheck_reuses_edition_while_correction_reversion_and_conflict_be
 def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projection_or_config_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.metering.official_schedule_status import schedule_collection
+
     system, plant, provider, job = _job(monkeypatch, 0)
     provider.values[841] = 2000
     assert not run_official_schedule_job(job.pk, now=NOW)
@@ -252,11 +254,13 @@ def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projectio
     report = delivery_health(NOW + 2 * DAY)
     assert report.alarms["official_schedule_capacity_refused"] == 1
     assert report.counts["official_schedule_incidents"] == 0
+    assert schedule_collection(plant, TODAY + 2 * DAY, None).refusal == "capacity_refused"
     provider.values[841] = 4
     enqueue_official_schedule_jobs(NOW + 2 * DAY)
     later = OfficialScheduleJob.objects.get(target_date=TODAY + 2 * DAY)
     assert run_official_schedule_job(later.pk, now=NOW + 2 * DAY)
     assert delivery_health(NOW + 2 * DAY + HOUR).counts["official_schedule_capacity_refused"] == 0
+    assert schedule_collection(plant, TODAY + 2 * DAY, None).refusal == ""
 
 
 def test_incident_durability_gap_separation_credential_recovery_and_check_again(
@@ -671,8 +675,9 @@ def test_single_unit_live_shape_links_official_edition_and_input(
         OfficialInput.objects.filter(pk=link.pk).update(uevcb_id=999)
 
 
-def test_a_lost_permit_releases_the_request_before_its_lease_expires(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("expired", [False, True])
+def test_a_lost_or_expired_permit_releases_the_request(
+    monkeypatch: pytest.MonkeyPatch, expired: bool
 ) -> None:
     from pyracast.metering.official_acquisition import Scope, demand
 
@@ -683,8 +688,10 @@ def test_a_lost_permit_releases_the_request_before_its_lease_expires(
     def lose_permit(*args: Any, **kwargs: Any) -> dict[str, object]:
         request = demand(scope, NOW, "daily")
         assert request.status == "running"
-        MarketAccount.objects.update(lease_expires_at=NOW)
-        retry = demand(scope, NOW, "daily")
+        assert request.lease_expires_at
+        if not expired:
+            MarketAccount.objects.update(lease_expires_at=NOW)
+        retry = demand(scope, request.lease_expires_at if expired else NOW, "daily")
         assert retry.pk == request.pk
         assert retry.status == "pending"
         return send(*args, **kwargs)
@@ -722,3 +729,306 @@ def test_malformed_unit_days_are_quarantined_before_any_edition_is_shared(
     assert OfficialAttempt.objects.get(request__product="plan").quarantine_payload == {
         "error": code
     }
+
+
+@pytest.mark.parametrize("recheck", [False, True])
+@pytest.mark.parametrize("status", [404, 503])
+def test_a_failed_catalogue_bounds_the_dependent_plan(
+    monkeypatch: pytest.MonkeyPatch, recheck: bool, status: int
+) -> None:
+    system, _, provider, job = _job(monkeypatch, 1)
+    if recheck:
+        provider.failure = "schema"
+        assert not run_official_schedule_job(job.pk, now=NOW)
+        incident = OfficialIncident.objects.get()
+        assert recheck_official_incident(incident.pk, actor=system.admin, now=NOW + DAY)
+    assert revoke_official_schedule(job.mapping_id, actor=system.admin)
+    at = NOW + DAY
+    if not recheck:
+        seed_official_requests(at)
+    row = OfficialRequest.objects.get(product="plan", status="pending", available_at=at)
+    provider.refusals["units_by_org"] = refused("units_by_org", status)
+    provider.calls.clear()
+    for _ in range(6):
+        if row.retry_until and row.retry_until <= at:
+            catalogue = OfficialRequest.objects.get(
+                product="units_by_org", target_date=row.target_date
+            )
+            assert not run_official_publication(catalogue.pk, client=provider, now=at)
+        assert not run_official_publication(row.pk, client=provider, now=at)
+        row.refresh_from_db()
+        if row.status != "pending" or recheck:
+            break
+        at = row.available_at
+    assert row.status == "failed"
+    assert row.finished_at
+    assert row.last_call_status == str(status)
+    assert not run_official_publication(row.pk, client=provider, now=at + DAY)
+    assert len(provider.calls) == (1 if recheck or status == 404 else 6)
+    assert OfficialIncident.objects.get(product="units_by_org").occurrence_count == 1
+    assert OfficialIncident.objects.filter(product="plan", status="open").count() == int(recheck)
+
+
+@pytest.mark.parametrize("status", [400, 503])
+def test_console_refusal_can_be_corrected_without_an_alarm(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    system, _ = make_plant(monkeypatch)
+    provider = JobProvider()
+    form = ScheduleCatalogForm({"effective_date": TODAY, "organization_id": 31})
+    provider.refusals["units_by_org"] = refused("units_by_org", status)
+    with pytest.raises(EpiasError, match="epias_request_failed"):
+        form.lookup(actor=system.admin, client=provider)
+    assert delivery_health(NOW).counts["official_schedule_incidents"] == 0
+    assert not OfficialRequest.objects.filter(status="pending").exists()
+    provider.refusals.clear()
+    assert form.lookup(actor=system.admin, client=provider).units[0].id == 841
+    assert form.lookup(actor=system.admin, client=provider).units[0].id == 841
+    assert provider.calls == [("units_by_org", TODAY)] * 2
+
+
+def test_a_stale_catalogue_failure_cannot_settle_the_dependent_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, provider, job = _job(monkeypatch, 0)
+    assert revoke_official_schedule(job.mapping_id, actor=system.admin)
+    seed_official_requests(NOW + DAY)
+    request = OfficialRequest.objects.get(product="plan", target_date=TODAY + DAY)
+
+    def lost(*args: Any, **kwargs: Any) -> None:
+        MarketAccount.objects.update(lease_expires_at=NOW)
+        raise refused("units_by_org", 404)
+
+    monkeypatch.setattr(provider, "schedule_units", lost)
+    assert not run_official_publication(request.pk, now=NOW + DAY, client=provider)
+    request.refresh_from_db()
+    assert (request.status, request.available_at, request.last_error) == ("pending", NOW + DAY, "")
+    assert not OfficialIncident.objects.exists()
+
+
+def test_a_discovery_retry_repairs_a_terminal_catalogue_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import ScheduleDiscoveryJob
+    from pyracast.metering.official_schedule_discovery import (
+        enqueue_discovery,
+        run_official_schedule_discovery,
+    )
+
+    system, plant = make_plant(monkeypatch)
+    connect(plant, system.admin)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    enqueue_discovery(NOW)
+    job = ScheduleDiscoveryJob.objects.get()
+    provider.catalog_error = EpiasError("invalid_epias_schema", received=True, retryable=True)
+    assert not run_official_schedule_discovery(job.pk, now=NOW)
+    incident = OfficialIncident.objects.get(status="open")
+    job.refresh_from_db()
+    assert job.status == "pending"
+    provider.catalog_error = None
+    assert run_official_schedule_discovery(job.pk, now=job.available_at)
+    incident.refresh_from_db()
+    assert incident.status == "resolved"
+    assert provider.discovery_days == [TODAY, TODAY]
+
+
+def test_manual_save_and_discovery_can_repair_a_failed_catalogue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    meter = connect(plant, system.admin)
+    provider = JobProvider()
+    provider.refusals["plant_list"] = refused("plant_list", 404)
+    with pytest.raises(EpiasError, match="epias_request_failed"):
+        discover_official_schedule_mapping(meter.pk, meter.revision, now=NOW, client=provider)
+    incident = OfficialIncident.objects.get()
+    provider.refusals.clear()
+    assert discover_official_schedule_mapping(meter.pk, meter.revision, now=NOW, client=provider)
+    incident.refresh_from_db()
+    assert incident.status == "resolved"
+    assert provider.calls.count(("plant_list", TODAY)) == 2
+    provider.refusals["units_by_org"] = refused("units_by_org", 404)
+    with pytest.raises(EpiasError, match="epias_request_failed"):
+        configure_official_schedule(
+            plant.pk,
+            actor=system.admin,
+            starts_on=TODAY,
+            ends_before=None,
+            units=(UNIT,),
+            client=provider,
+        )
+    provider.refusals.clear()
+    assert configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY,
+        ends_before=None,
+        units=(UNIT,),
+        client=provider,
+    )
+    assert provider.calls.count(("units_by_org", TODAY)) == 2
+
+
+@pytest.mark.parametrize("action", ["retry", "backfill"])
+def test_operator_repair_after_a_terminal_shared_failure(
+    monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    from pyracast.metering.official_schedule_scheduler import queue_official_schedule_backfill
+
+    system, plant, provider, job = _job(monkeypatch, 0)
+    provider.error = refused("plan", 404)
+    monkeypatch.setattr(provider, "first_kgup", JobProvider.first_kgup.__get__(provider))
+    at = NOW + 365 * DAY + 7 * HOUR + timedelta(minutes=30)
+    assert not run_official_schedule_job(job.pk, now=at)
+    job.refresh_from_db()
+    assert (job.status, job.automatic_returns) == ("failed", 0)
+    incident = OfficialIncident.objects.get()
+    provider.error = None
+    if action == "retry":
+        assert retry_missed_official_schedules(system.admin, plant.pk, now=at) == 1
+    else:
+        assert queue_official_schedule_backfill(system.admin, plant.pk, TODAY, TODAY, now=at) == 1
+    incident.refresh_from_db()
+    assert incident.status == "open"
+    assert run_official_schedule_job(job.pk, now=at)
+    assert provider.requests == [TODAY, TODAY]
+    incident.refresh_from_db()
+    assert incident.status == "resolved"
+
+
+def test_newer_publication_retries_the_current_mapping_without_another_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering import official_schedules
+    from pyracast.metering.official_publications import OfficialPublications
+
+    _, _, provider, job = _job(monkeypatch, 0)
+    original = official_schedules.read_official_schedule
+
+    def corrected(*args: Any) -> official_schedules.ScheduleRead:
+        read = original(*args)
+        publications = args[2]
+        assert isinstance(publications, OfficialPublications)
+        provider.values[841] = 5
+        publications.acquisition.refresh = True
+        original(*args)
+        return read
+
+    with monkeypatch.context() as patch:
+        patch.setattr(official_schedules, "read_official_schedule", corrected)
+        assert not run_official_schedule_job(job.pk, now=NOW)
+    assert not OfficialScheduleSnapshot.objects.exists()
+    job.refresh_from_db()
+    assert job.status == "pending"
+    assert run_official_schedule_job(job.pk, now=job.available_at)
+    assert OfficialInput.objects.get().edition.edition_number == 2
+    assert provider.sent == [841, 841]
+
+
+def test_stop_during_retryable_failure_suppresses_all_ordinary_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.official_acquisition import Scope, demand
+
+    system, _, _, job = _job(monkeypatch, 0)
+    assert revoke_official_schedule(job.mapping_id, actor=system.admin)
+    resource = OfficialResource.objects.get()
+    row = OfficialRequest.objects.get(resource=resource)
+    provider = JobProvider()
+    OfficialScheduleJob.objects.filter(pk=job.pk).update(status="superseded")
+
+    def stop() -> None:
+        stop_official_resource(
+            resource.pk, actor=system.admin, expected_revision=1, reason="Retired"
+        )
+
+    provider.before_reply = stop
+    provider.error = refused("plan", 503)
+    assert not run_official_publication(row.pk, now=NOW, client=provider)
+    row.refresh_from_db()
+    assert row.status == "superseded"
+    seed_official_requests(NOW + DAY)
+    with pytest.raises(EpiasError, match="market_request_cancelled"):
+        demand(Scope.plan(resource, TODAY + DAY), NOW + DAY, "daily")
+    assert not OfficialRequest.objects.filter(resource=resource, status="pending").exists()
+    assert provider.requests == [TODAY]
+
+
+@pytest.mark.parametrize("outcome", ["pending", "failed"])
+def test_private_job_honours_the_shared_outcome(
+    monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    _, _, provider, job = _job(monkeypatch, 1)
+    OfficialScheduleJob.objects.filter(pk=job.pk).update(available_at=NOW + timedelta(minutes=1))
+    provider.failure = "503" if outcome == "pending" else "schema"
+    request = OfficialRequest.objects.get(product="plan")
+    assert not run_official_publication(request.pk, now=NOW, client=provider)
+    request.refresh_from_db()
+    assert provider.sent == [999]
+    assert request.status == outcome
+    assert not run_official_schedule_job(job.pk, now=NOW + timedelta(minutes=1))
+    job.refresh_from_db()
+    assert provider.sent == [999]
+    assert job.status == "pending"
+    if outcome == "pending":
+        assert job.available_at >= request.available_at
+        assert (job.last_error, job.last_call_status) == ("epias_provider_failure", "503")
+    else:
+        assert job.last_error == "epias_response_changed"
+        assert job.response_changed_at
+        assert job.automatic_returns == 1
+
+
+@pytest.mark.parametrize("path", ["restore", "approval", "scheduler"])
+def test_returning_subscription_immediately_restores_the_open_alarm(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.plants.approval import approve_region
+    from pyracast.regions.models import Region
+    from pyracast.trash import restore_region, trash_region
+
+    system, _, provider, job = _job(monkeypatch, 1)
+    provider.failure = "schema"
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    resource = OfficialResource.objects.get()
+    if path == "restore":
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    else:
+        OfficialSubscription.objects.all().delete()
+        Region.objects.filter(pk=system.region.pk).update(status="pending")
+    stop_official_resource(resource.pk, actor=system.admin, expected_revision=1, reason="Pause")
+    assert delivery_health(NOW).counts["stopped_official_schedule_incidents"] == 1
+    if path == "restore":
+        restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    elif path == "approval":
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
+    else:
+        seed_official_requests(NOW)
+    resource.refresh_from_db()
+    assert (resource.state, resource.reopen_origin) == ("active", "subscriber")
+    assert OfficialSubscription.objects.get(resource=resource).active
+    report = delivery_health(NOW)
+    assert report.alarms["official_schedule_incidents"] == 1
+    assert report.counts["stopped_official_schedule_incidents"] == 0
+
+
+def test_only_due_public_work_blocks_retrospective_computation() -> None:
+    from pyracast.method_forecasts.retrospective_throttle import live_work_open
+
+    row = OfficialRequest.objects.create(
+        product="plant_list",
+        purpose="catalogue",
+        scope_key="a" * 64,
+        target_date=TODAY,
+        available_at=NOW,
+        provider_pause_until=NOW + HOUR,
+    )
+    assert not live_work_open(NOW)
+    assert not run_official_publication(row.pk, client=JobProvider(), now=NOW)
+    assert live_work_open(NOW + HOUR)
+    row.refresh_from_db()
+    assert row.attempts == 0

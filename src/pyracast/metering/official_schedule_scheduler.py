@@ -348,6 +348,7 @@ def retry_missed_official_schedules(actor: User, plant_id: int, *, now: datetime
     return jobs.filter(pk__in=locked).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
+        repair_requested=True,
         recheck_requested_at=Case(
             When(last_error=EpiasJobError.COHERENCE_UNPROVEN, then=Value(now)),
             default=F("recheck_requested_at"),
@@ -435,6 +436,7 @@ def queue_official_schedule_backfill(
     reset = existing.filter(pk__in=retry).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
+        repair_requested=True,
         recheck_requested_at=Case(
             When(last_error=EpiasJobError.COHERENCE_UNPROVEN, then=Value(now)),
             default=F("recheck_requested_at"),
@@ -452,6 +454,8 @@ def queue_official_schedule_backfill(
             mapping, first, last, now, limit=HISTORY_DAYS, preferred_dates=dates[mapping.pk]
         )
     ]
+    for job in new:
+        job.repair_requested = True
     OfficialScheduleJob.objects.bulk_create(new, ignore_conflicts=True)
     return reset + len(new)
 

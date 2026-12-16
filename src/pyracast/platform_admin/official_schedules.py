@@ -17,7 +17,6 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 from django.views.decorators.http import require_http_methods, require_POST
 
-from pyracast.accounts.security import CONSOLE_PROOF, has_mfa_evidence
 from pyracast.eic import EIC_PATTERN
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.metering import official_schedules as schedule_operations
@@ -604,8 +603,6 @@ def control_official_unit(request: HttpRequest, resource_id: int, *, stop: bool)
 
 @require_POST
 def check_official_incident(request: HttpRequest, incident_id: int) -> HttpResponse:
-    if not has_mfa_evidence(request, within=CONSOLE_PROOF):
-        return HttpResponse(status=403)
     try:
         queued = recheck_official_incident(incident_id, actor=cast(User, request.user))
     except ObjectDoesNotExist as error:

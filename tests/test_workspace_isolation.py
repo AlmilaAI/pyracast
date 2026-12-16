@@ -1127,7 +1127,13 @@ def _twin(history: str) -> dict[str, Any]:
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
-    calls = [item for plant, item in market.calls if plant == a.plant.pk]
+    catalogue = "power-plant-list-by-organization-id"
+    shared = [item for _, item in market.calls if item.endpoint == catalogue]
+    assert len(shared) == 1
+    assert shared[0].status == 200
+    calls = [
+        item for plant, item in market.calls if plant == a.plant.pk and item.endpoint != catalogue
+    ]
     assert market.sign_ins
     assert calls
     (failure,) = [item for item in calls if item.status == 503]

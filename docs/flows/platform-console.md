@@ -7,9 +7,12 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - Only an active staff superuser with a live second factor enters, checked on every request, so a demotion
   applies on the next click ([proof windows](../ARCHITECTURE.md#authentication-and-sessions)).
 - Operations shows official unit collections, subscribers and open incidents. A platform administrator
-  can request another check of one incident, including on a stopped unit. Stopping requires zero
+  can recheck an incident with a current console proof, even on a stopped unit. An expired proof
+  prompts for confirmation without starting the recheck. Stopping requires zero
   subscribers. Stop and reopen require fresh confirmation, a reason and the displayed revision.
   The console logs each action. A returning subscriber reopens collection automatically.
+- Plant schedules show an active capacity refusal first. A consistency warning applies only
+  to a failed day without a stored plan on its current mapping.
 - Mount every view through `pyracast.platform_admin.site.PlatformAdminSite`: it adds the proof check for
   reading and the reauthentication for writes. Operations behind a view recheck the role, not the factor.
 - The console has no sign-in form. The app's admin flag in `src/pyracast/api/session.py` must follow the

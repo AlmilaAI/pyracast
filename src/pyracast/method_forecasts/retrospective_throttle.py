@@ -11,6 +11,7 @@ from pyracast.metering.market_priority import (
     delivery_days_open,
     due_epias_jobs,
     eligible_meter_jobs,
+    provider_pause_ended,
 )
 from pyracast.metering.models import (
     EpiasJobStatus,
@@ -45,7 +46,9 @@ def _official_schedule_work(now: datetime) -> bool:
     return (
         OfficialScheduleJob.objects.filter(published, delivery_days_open(now)).exists()
         or ScheduleDiscoveryJob.objects.filter(published).exists()
-        or OfficialRequest.objects.filter(status="pending", available_at__lte=now).exists()
+        or OfficialRequest.objects.filter(
+            provider_pause_ended(now), status="pending", available_at__lte=now
+        ).exists()
         or actionable_discovery(now)
         or actionable_official_collection(now)
     )

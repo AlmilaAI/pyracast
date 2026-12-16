@@ -51,6 +51,7 @@ class DiscoveryLease:
     connection_id: int
     revision: int
     token: UUID
+    repair: bool
 
 
 def _revisions() -> QuerySet[EpiasConnectionRevision]:
@@ -158,7 +159,9 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | 
         take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
         job.lease_token = token
         job.save()
-        return DiscoveryLease(job.pk, revision.pk, revision.connection_id, revision.revision, token)
+        return DiscoveryLease(
+            job.pk, revision.pk, revision.connection_id, revision.revision, token, job.attempts > 1
+        )
     return None
 
 
@@ -267,6 +270,7 @@ def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None)
                         lease.token,
                         clock,
                         lambda checked_at: _leased_job(lease, checked_at) is not None,
+                        repair=lease.repair,
                     ),
                 )
                 is not None

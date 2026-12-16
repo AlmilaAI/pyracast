@@ -1176,8 +1176,6 @@ def provider_request_rows(requests: tuple[BindingRequests, ...]) -> list[dict[st
 
 
 def _official_operations(selected: Check | None, now: datetime, query: QueryDict) -> dict[str, Any]:
-    if selected and selected.scope != "official_schedules":
-        return {}
     incidents = (
         listed(selected, Window(now, DISPATCH_LAG))
         if selected
@@ -1186,7 +1184,11 @@ def _official_operations(selected: Check | None, now: datetime, query: QueryDict
     outstanding = OfficialRequest.objects.filter(
         scope_key=OuterRef("scope_key"), status__in=("pending", "running")
     )
-    incidents = incidents.annotate(rechecking=Exists(outstanding)).order_by("-last_seen_at", "-pk")
+    incidents = (
+        incidents.select_related("last_attempt__request")
+        .annotate(rechecking=Exists(outstanding))
+        .order_by("-last_seen_at", "-pk")
+    )
     resources = (
         OfficialResource.objects.select_related("stopped_by", "reopened_by")
         .annotate(

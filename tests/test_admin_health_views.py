@@ -884,3 +884,42 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     assert client.post(reopen, data | {"expected_revision": 2}).status_code == 302
     assert OfficialResource.objects.get().state == "active"
     assert OfficialIncident.objects.get().status == "open"
+
+
+def test_operations_identifies_catalogue_scopes_and_explains_empty_lists() -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasError
+    from pyracast.metering.official_acquisition import Acquisition
+    from pyracast.metering.official_publications import OfficialPublications
+    from tests.support.official_schedule_jobs import refused
+
+    client, _ = verified_admin()
+    url = "/admin/operations/"
+    empty = client.get(url, headers={"Accept-Language": "en"}).content.decode()
+    assert "No open plan incidents." in empty
+    assert "No units enrolled." in empty
+    provider = JobProvider()
+    provider.refusals["units_by_org"] = refused("units_by_org", 404)
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError):
+        publications.schedule_units(12345, TODAY)
+    for language, label in (("en", "Units by organization"), ("tr", "Kuruluşa göre birimler")):
+        page = client.get(url, headers={"Accept-Language": language}).content.decode()
+        assert f"{label} · 12345" in page
+        assert "units_by_org" not in page
+
+
+def test_incident_check_with_expired_proof_offers_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from pyracast.accounts.security import CONSOLE_PROOF
+
+    client, _ = verified_admin(confirmed=False)
+    expired = time.time() + CONSOLE_PROOF.seconds() + 1
+    monkeypatch.setattr(time, "time", lambda: expired)
+    response = client.post(reverse("admin:workspace_check_official_incident", args=(1,)))
+    assert response.status_code == 403
+    assert "X-Console-Confirmation" in response.headers
+    assert b"Confirm with your authenticator" in response.content

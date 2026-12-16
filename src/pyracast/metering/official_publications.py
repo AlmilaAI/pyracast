@@ -55,7 +55,8 @@ class OfficialPublications:
             payload = self._catalogue(scope, deadline)
             return Evidence(payload, self.acquisition.clock.now(), (publication_digest(payload),))
 
-        edition = self.acquisition.acquire(scope, "catalogue", read)
+        purpose = self.purpose if self.purpose in ("console", "recheck") else "catalogue"
+        edition = self.acquisition.acquire(scope, purpose, read)
         if edition is None:
             raise EpiasError("invalid_epias_schema")
         return list(edition.payload)

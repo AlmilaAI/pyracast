@@ -32,6 +32,7 @@ from pyracast.metering.official_schedule_scheduler import (
     mapping_change_holds,
     settled_collection_jobs,
 )
+from pyracast.metering.status import regions_with_capacity_refused_official_schedules
 from pyracast.plants.models import MeasurementBasis, Plant
 
 if TYPE_CHECKING:
@@ -123,7 +124,7 @@ def needs_mapping_review(
 def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
     today = now.astimezone(TIMEZONE).date()
     discovery = official_schedule_discovery_status(plant.pk, now=now)
-    collection = schedule_collection(plant, today, discovery)
+    collection = schedule_collection(plant, today, discovery, include_refusal=False)
     facts = schedule_collection_facts(plant, today)
     return ScheduleSteps(
         needs_mapping_review(collection, facts),
@@ -133,7 +134,11 @@ def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
 
 
 def schedule_collection(
-    plant: Plant, today: date, discovery: ScheduleDiscoveryJob | None
+    plant: Plant,
+    today: date,
+    discovery: ScheduleDiscoveryJob | None,
+    *,
+    include_refusal: bool = True,
 ) -> OfficialScheduleCollection:
     mappings = eligible_collection_mappings().filter(plant=plant, starts_on__lte=today)
     held = mapping_change_holds().filter(connection_revision_id=OuterRef("connection_revision_id"))
@@ -177,13 +182,27 @@ def schedule_collection(
         status = "historical"
     else:
         status = "disconnected"
-    jobs = OfficialScheduleJob.objects.filter(
-        mapping__in=preferred_schedule_mappings(mappings, OuterRef("target_date")),
-        mapping__plant=plant,
-        last_error__in=("capacity_refused", "coherence_unproven"),
+    return OfficialScheduleCollection(
+        status, history_available, _refusal(plant) if include_refusal else ""
     )
-    refusal = jobs.order_by("-target_date").values_list("last_error", flat=True).first()
-    return OfficialScheduleCollection(status, history_available, refusal or "")
+
+
+def _refusal(plant: Plant) -> str:
+    if regions_with_capacity_refused_official_schedules().filter(mapping__plant=plant).exists():
+        return "capacity_refused"
+    projected = OfficialScheduleSnapshot.objects.filter(
+        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
+    )
+    withheld = OfficialScheduleJob.objects.filter(
+        ~Exists(projected),
+        mapping__in=preferred_schedule_mappings(
+            eligible_collection_mappings(), OuterRef("target_date")
+        ),
+        mapping__plant=plant,
+        status=EpiasJobStatus.FAILED,
+        last_error="coherence_unproven",
+    )
+    return "coherence_unproven" if withheld.exists() else ""
 
 
 class StoredDayScope(TypedDict):

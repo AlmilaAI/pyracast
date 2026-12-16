@@ -1,5 +1,5 @@
-from datetime import datetime, timedelta
-from uuid import uuid4
+from datetime import datetime
+from uuid import UUID, uuid4
 
 from django.db import transaction
 from django.utils import timezone
@@ -8,10 +8,18 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasError
 from pyracast.metering.client import get_epias_client
-from pyracast.metering.market_admission import finish_permit, grant, may_claim, request_scope
-from pyracast.metering.market_priority import FIRST_PLAN_TIME, PUBLICATION
+from pyracast.metering.market_admission import (
+    finish_permit,
+    grant,
+    may_claim,
+    owns_permit,
+    refused_call,
+    request_scope,
+)
+from pyracast.metering.market_priority import FIRST_PLAN_TIME, PUBLICATION, provider_pause_ended
 from pyracast.metering.official_acquisition import (
     IDENTITY,
+    PUBLIC_ERRORS,
     Acquisition,
     Scope,
     demand,
@@ -40,9 +48,30 @@ def seed_official_requests(now: datetime) -> None:
         demand(Scope.plan(resource, local.date()), now, "daily")
 
 
+@transaction.atomic
+def _catalogue_failure(
+    row: OfficialRequest, token: UUID, now: datetime, error: EpiasError, retry_at: datetime | None
+) -> None:
+    # The catalogue owns the attempt, bounded retries and incident. A dependent unit
+    # can wait for that opportunity but must never open a second retry loop.
+    if not owns_permit(token, now, lock=True):
+        return
+    call, status = refused_call(error)
+    OfficialRequest.objects.filter(pk=row.pk, status="pending").update(
+        last_call=call,
+        last_call_status=status,
+        last_error=str(error) if str(error) in PUBLIC_ERRORS else "epias_request_failed",
+        dispatched_at=None,
+        available_at=retry_at or now,
+        status="pending" if retry_at else "failed",
+        finished_at=None if retry_at else now,
+    )
+
+
 def _collect(
-    row: OfficialRequest, provider: EpiasClient, acquisition: Acquisition, deadline: float
+    row: OfficialRequest, provider: EpiasClient, token: UUID, clock: Clock, deadline: float
 ) -> bool:
+    acquisition = Acquisition(clock, token, refresh=row.purpose == "recheck")
     publications = OfficialPublications(provider, acquisition, row.purpose)
     if row.resource is None:
         publications.catalogue(Scope(row.product, row.target_date, row.scope_params), deadline)
@@ -56,6 +85,8 @@ def _collect(
                 raise EpiasError(IDENTITY, retryable=False)
 
             acquisition.acquire(Scope.plan(row.resource, row.target_date), row.purpose, missing)
+        else:
+            _catalogue_failure(row, token, clock.now(), error, acquisition.retry_at)
         raise
     return publications.plan(identity, row.target_date, deadline) is not None
 
@@ -69,7 +100,10 @@ def run_official_publication(
         if not may_claim(PUBLICATION, request_id, clock.now()):
             return False
         row = OfficialRequest.objects.filter(
-            pk=request_id, status="pending", available_at__lte=clock.now()
+            provider_pause_ended(clock.now()),
+            pk=request_id,
+            status="pending",
+            available_at__lte=clock.now(),
         ).first()
         if not row:
             return False
@@ -83,24 +117,17 @@ def run_official_publication(
         )
 
     failure = None
-    acquisition = Acquisition(clock, token, refresh=row.purpose == "recheck")
     try:
         with request_scope(token, clock, current):
             return _collect(
                 row,
                 client or get_epias_client(),
-                acquisition,
+                token,
+                clock,
                 clock.started + LAST_REQUEST_START.total_seconds(),
             )
     except EpiasError as error:
         failure = error
-        # Catalogue failure must not leave a dependent daily request first in every dispatch.
-        OfficialRequest.objects.filter(
-            pk=row.pk, status="pending", available_at__lte=clock.now(), attempts=row.attempts
-        ).update(
-            available_at=acquisition.retry_at or clock.now() + timedelta(minutes=30),
-            dispatched_at=None,
-        )
         return False
     finally:
         finish_permit(token, clock.now(), failure)

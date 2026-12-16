@@ -305,7 +305,9 @@ def configure_official_schedule(
         )
 
     with manual_request(actor.pk, current=still_current) as (token, clock):
-        provider = OfficialPublications(client or get_epias_client(), Acquisition(clock, token))
+        provider = OfficialPublications(
+            client or get_epias_client(), Acquisition(clock, token, repair=True), "console"
+        )
         confirmed = _verify_units(provider, units, starts_on, deadline)
         _verify_manual_plant_catalogue(provider, checked_code, units, starts_on, deadline)
     ordered = tuple(sorted(units))
@@ -500,9 +502,9 @@ def discover_official_schedule_mapping(
         deadline = monotonic() + DISCOVERY_SECONDS
     provider = OfficialPublications(
         client or get_epias_client(),
-        Acquisition(publication.clock, publication.token)
+        Acquisition(publication.clock, publication.token, repair=publication.repair)
         if publication
-        else Acquisition(Clock(now), refresh=refresh),
+        else Acquisition(Clock(now), refresh=refresh, repair=True),
     )
     pms_id, identities = _pms_identity(provider, source.eic, day, deadline)
     units = _discover_units(provider, identities, day, deadline)
@@ -951,7 +953,7 @@ def _publish_schedule(
         ).exists()
         for edition in read.editions
     ):
-        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
+        raise EpiasError("official_edition_superseded", retryable=True)
     if days and not coherence(days).proven:
         raise EpiasError("coherence_unproven", retryable=False)
     configuration = current.plant.current_configuration

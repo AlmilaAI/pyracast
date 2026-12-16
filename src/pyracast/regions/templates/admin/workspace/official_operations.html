@@ -3,10 +3,25 @@
   <h2 id="official_schedules-title">{% translate "Official schedules (KGÜP)" %}</h2>
   {% for incident in official_incidents %}
     <article class="notice">
-      <h3>{{ incident.get_kind_display }} · {{ incident.resource.uevcb_eic|default:incident.product }} · {{ incident.target_date|date:"Y-m-d" }}</h3>
+      <h3>
+        {{ incident.get_kind_display }} ·
+        {% if incident.resource %}
+          {{ incident.resource.uevcb_eic }}
+        {% else %}
+          {% with scope=incident.last_attempt.request.scope_params %}
+            {{ incident.get_product_display }}{% if scope.organization_id %} · {{ scope.organization_id|unlocalize }}{% elif scope.pms_plant_id %} · {{ scope.pms_plant_id|unlocalize }}{% endif %}
+          {% endwith %}
+        {% endif %}
+        · {{ incident.target_date|date:"Y-m-d" }}
+      </h3>
+      {% with ids=incident.last_attempt.request.scope_params.organization_ids %}
+        {% if ids %}
+          <details><summary>{% translate "Organization IDs" %}</summary>{{ ids|join:", " }}</details>
+        {% endif %}
+      {% endwith %}
       <p>{{ incident.opened_at|date:"j M Y H:i" }} – {{ incident.last_seen_at|date:"j M Y H:i" }} · ×{{ incident.occurrence_count }} · <span class="code">{{ incident.last_error }}</span></p>
       {% if incident.resource.state == "stopped" %}
-        <p>{{ incident.resource.get_state_display }} · {{ incident.resource.stopped_by }} · {{ incident.resource.stopped_at }} · #{{ incident.resource.revision }} · {{ incident.resource.stop_reason }}</p>
+        <p>{{ incident.resource.get_state_display }} · {{ incident.resource.stopped_by }} · {{ incident.resource.stopped_at|date:"j M Y H:i" }} · #{{ incident.resource.revision }} · {{ incident.resource.stop_reason }}</p>
       {% endif %}
       {% if not incident.rechecking and not incident.last_recheck_requested_at or not incident.rechecking and incident.last_recheck_requested_at <= recheck_before %}
         <form action="{% url 'admin:workspace_check_official_incident' incident.pk %}" method="post">
@@ -16,6 +31,8 @@
         <p>{% translate "A recheck was already requested recently for this incident." %}</p>
       {% endif %}
     </article>
+  {% empty %}
+    <p class="empty">{% translate "No open plan incidents." %}</p>
   {% endfor %}
   {% include "admin/workspace/work_pager.html" with page=official_incidents links=official_incidents_links label=_("Open incidents") %}
   {% for unit in official_units %}
@@ -23,9 +40,9 @@
       <h3>{{ unit.uevcb_eic }} · {{ unit.get_state_display }} · #{{ unit.revision }}</h3>
       <p>{% translate "Latest publication" %} · {{ unit.latest_day|date:"Y-m-d"|default:"—" }} · {% translate "Open incidents" %} · {{ unit.incident_count }}</p>
       {% if unit.state == "stopped" %}
-        <p>{{ unit.stopped_by }} · {{ unit.stopped_at }} · {{ unit.stop_reason }}</p>
+        <p>{{ unit.stopped_by }} · {{ unit.stopped_at|date:"j M Y H:i" }} · {{ unit.stop_reason }}</p>
       {% elif unit.reopened_at %}
-        <p>{{ unit.get_reopen_origin_display }} · {{ unit.reopened_at }}{% if unit.reopened_by %} · {{ unit.reopened_by }} · {{ unit.reopen_reason }}{% endif %}</p>
+        <p>{{ unit.get_reopen_origin_display }} · {{ unit.reopened_at|date:"j M Y H:i" }}{% if unit.reopened_by %} · {{ unit.reopened_by }} · {{ unit.reopen_reason }}{% endif %}</p>
       {% endif %}
       {% if unit.active_plant_count %}
         <p>{% blocktranslate count count=unit.active_plant_count %}In use by {{ count }} plant{% plural %}In use by {{ count }} plants{% endblocktranslate %}</p>
@@ -42,11 +59,13 @@
         <form class="form" method="post" action="{{ target }}">
           {% csrf_token %}
           <input type="hidden" name="expected_revision" value="{{ unit.revision|unlocalize }}">
-          <label>{{ reason }}<input name="reason" maxlength="500" required></label>
+          <label class="field">{{ reason }}<input name="reason" maxlength="500" required></label>
           <button type="submit" class="btn">{{ action }}</button>
         </form>
       {% endif %}
     </article>
+  {% empty %}
+    <p class="empty">{% translate "No units enrolled." %}</p>
   {% endfor %}
   {% include "admin/workspace/work_pager.html" with page=official_units links=official_units_links label=_("Unit collection") %}
 </section>

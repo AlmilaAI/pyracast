@@ -1330,6 +1330,7 @@ def test_manual_daily_read_collects_on_normal_unrelated_duplicate_and_ambiguous_
     provider = PlantCatalogueStub()
     provider.physical[TODAY] = listed
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
     if case.startswith("ambiguous"):
         revision = EpiasConnectionRevision.objects.get(connection=connection)
         discovery = ScheduleDiscoveryJob.objects.create(

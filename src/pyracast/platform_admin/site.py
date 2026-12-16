@@ -20,6 +20,7 @@ from pyracast.accounts.authorization import has_platform_admin_session
 from pyracast.accounts.security import (
     CONFIRMATION,
     CONSOLE_PROOF,
+    ProofWindow,
     has_mfa_evidence,
     holds_passkey,
     latest_passkey_confirmation,
@@ -95,19 +96,19 @@ class PlatformAdminSite(admin.AdminSite):
         return redirect(sign_in(target or "/admin/"))
 
     def admin_view[V: Callable[..., Any]](
-        self, view: V, cacheable: bool = False, *, needs_confirmation: bool = True
+        self, view: V, cacheable: bool = False, *, write_proof: ProofWindow | None = CONFIRMATION
     ) -> V:
         # Django and every ModelAdmin build their console routes through here too, so a request
         # reaches a view only with a recent enough proof by the authenticator.
         view = contained(view)
-        if needs_confirmation:
-            view = self._confirmed(view)
+        if write_proof is not None:
+            view = self._confirmed(view, write_proof)
         return super().admin_view(view, cacheable)
 
-    def _confirmed[V: Callable[..., Any]](self, view: V) -> V:
+    def _confirmed[V: Callable[..., Any]](self, view: V, write_proof: ProofWindow) -> V:
         def confirmed(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
             reading = request.method in SAFE_METHODS
-            if has_mfa_evidence(request, within=CONSOLE_PROOF if reading else CONFIRMATION):
+            if has_mfa_evidence(request, within=CONSOLE_PROOF if reading else write_proof):
                 return view(request, *args, **kwargs)
             destination = console_destination(
                 request, request.get_full_path() if reading else request.headers.get("Referer")
@@ -263,35 +264,35 @@ class PlatformAdminSite(admin.AdminSite):
             path("logout/", access.logout, name="logout"),
             path(
                 "confirm/",
-                self.admin_view(partial(access.confirm, site=self), needs_confirmation=False),
+                self.admin_view(partial(access.confirm, site=self), write_proof=None),
                 name="workspace_confirm",
             ),
             path(
                 f"{WORKSPACE}open/",
                 self.admin_view(
                     partial(tenant_views.workspace_support_open, site=self),
-                    needs_confirmation=False,
+                    write_proof=None,
                 ),
                 name="workspace_support_open",
             ),
             path(
                 "passkeys/new/",
-                self.admin_view(partial(passkeys.new, site=self), needs_confirmation=False),
+                self.admin_view(partial(passkeys.new, site=self), write_proof=None),
                 name="workspace_passkey_new",
             ),
             path(
                 "passkeys/new/verify/",
-                self.admin_view(partial(passkeys.verify, site=self), needs_confirmation=False),
+                self.admin_view(partial(passkeys.verify, site=self), write_proof=None),
                 name="workspace_passkey_verify",
             ),
             path(
                 "passkeys/<int:authenticator_id>/removal/",
-                self.admin_view(partial(passkeys.removal, site=self), needs_confirmation=False),
+                self.admin_view(partial(passkeys.removal, site=self), write_proof=None),
                 name="workspace_passkey_removal",
             ),
             path(
                 "operations/incidents/<int:incident_id>/check/",
-                self.admin_view(check_official_incident, needs_confirmation=False),
+                self.admin_view(check_official_incident, write_proof=CONSOLE_PROOF),
                 name="workspace_check_official_incident",
             ),
             *[path(route, self.admin_view(view), name=name) for route, view, name in console],

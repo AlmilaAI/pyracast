@@ -150,6 +150,9 @@ PAGES = (
 )
 POST_ONLY = {
     "workspace_language",
+    "workspace_check_official_incident",
+    "workspace_stop_official_unit",
+    "workspace_reopen_official_unit",
     "logout",
     "workspace_decision",
     "workspace_support_open",

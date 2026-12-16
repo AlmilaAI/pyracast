@@ -709,6 +709,14 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "metering_officialschedulemapping",
         "metering_officialschedulesnapshot",
         "metering_officialscheduleunit",
+        "metering_officialattempt",
+        "metering_officialedition",
+        "metering_officialincident",
+        "metering_officialinput",
+        "metering_officialreceipt",
+        "metering_officialrequest",
+        "metering_officialresource",
+        "metering_officialsubscription",
         *RECIPIENT_TABLES,
     ):
         rows = after.pop(table)

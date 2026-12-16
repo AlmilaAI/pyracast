@@ -1906,6 +1906,7 @@ erDiagram
         varchar_20 last_call
         varchar_12 last_call_status
         timestamp_with_time_zone response_changed_at "nullable"
+        boolean repair_requested
         timestamp_with_time_zone capacity_refused_at "nullable"
         bigint capacity_refused_capacity_id FK "nullable; references plants_plantcapacity.id"
         bigint capacity_refused_configuration_id FK "nullable; references plants_plantconfiguration.id"
@@ -2203,7 +2204,7 @@ erDiagram
 - `officialrequest_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `officialrequest_open_scope_uniq`: `UNIQUE INDEX ("scope_key") WHERE "status" IN ('pending', 'running', 'awaiting_publication')`
 - `officialrequest_product_chk`: `CHECK ("product" IN ('plant_list', 'units_by_plant', 'organization_list', 'units_by_org', 'unit_check', 'plan'))`
-- `officialrequest_purpose_chk`: `CHECK ("purpose" IN ('daily', 'catalogue', 'recheck', 'history', 'repair'))`
+- `officialrequest_purpose_chk`: `CHECK ("purpose" IN ('daily', 'catalogue', 'recheck', 'history', 'repair', 'console'))`
 - `officialrequest_res_idx`: `INDEX ("resource_id", "target_date")`
 - `officialrequest_resource_chk`: `CHECK ((("product" = 'plan' AND "resource_id" IS NOT NULL) OR (NOT ("product" = 'plan') AND "resource_id" IS NULL)))`
 - `officialrequest_scope_params_chk`: `CHECK (jsonb_typeof("scope_params") = 'object')`

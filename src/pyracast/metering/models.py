@@ -373,6 +373,7 @@ class OfficialScheduleJob(models.Model):
     last_call_status = models.CharField(max_length=12, blank=True, default="", db_default="")
     attempts = models.PositiveSmallIntegerField(default=0)
     automatic_returns = models.PositiveSmallIntegerField(default=0)
+    repair_requested = models.BooleanField(default=False)
     capacity_refused_at = models.DateTimeField(null=True)
     capacity_refused_configuration = models.ForeignKey(
         "plants.PlantConfiguration", null=True, on_delete=models.PROTECT, related_name="+"

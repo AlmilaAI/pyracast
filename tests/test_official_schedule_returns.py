@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
 from pyracast.accounts.models import OutboundMail
+from pyracast.background.clock import Clock
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
@@ -415,8 +416,12 @@ def _spend_returns(job: OfficialScheduleJob) -> None:
     "identity_matches", [True, False], ids=["identity_matches", "identity_changed"]
 )
 def test_rechecking_a_saved_day_verifies_its_identity_under_a_mapping_hold(
-    setup: tuple[System, Plant, JobProvider], returned: bool, identity_matches: bool
+    setup: tuple[System, Plant, JobProvider],
+    returned: bool,
+    identity_matches: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
     system, plant, provider = setup
     day = TODAY - DAY
     mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
@@ -453,7 +458,7 @@ def test_rechecking_a_saved_day_verifies_its_identity_under_a_mapping_hold(
     )
     assert provider.discovery_days == [day, day]
     snapshots = OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day)
-    assert snapshots.filter(retrieved_at__gte=now).exists() is identity_matches
+    assert snapshots.filter(retrieved_at=now).exists() is identity_matches
 
 
 @pytest.mark.parametrize(

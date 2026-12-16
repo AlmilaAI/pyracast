@@ -208,6 +208,7 @@ def _begin(
     if (
         locked.status != "pending"
         or locked.available_at > now
+        or (locked.provider_pause_until and locked.provider_pause_until > now)
         or (resource and resource.state == "stopped" and locked.purpose != "recheck")
     ):
         raise _cancelled()
@@ -308,6 +309,8 @@ def _store(
 
 
 def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
+    if row.purpose == "recheck":
+        return False
     deadline = row.retry_until
     if deadline and now >= deadline:
         row.retry_until = None
@@ -320,7 +323,7 @@ def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
             final = row.retry_until - timedelta(minutes=1)
             if now < final < at and (row.provider_pause_until or now) <= final:
                 at = final
-    elif row.automatic_returns < len(RETURN_PAUSES) and row.purpose not in ("repair", "recheck"):
+    elif row.automatic_returns < len(RETURN_PAUSES) and row.purpose != "repair":
         at = job_retry_at(
             now, 0, row.provider_pause_until, minimum=RETURN_PAUSES[row.automatic_returns]
         )
@@ -349,11 +352,12 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
     row.last_error = attempt.error_code = code
     row.status = "failed"
     attempt.status = "failed"
-    if isinstance(error, EpiasCredentialsError) or limited:
+    if row.purpose == "console":
+        # A console query has no scheduled consumer. Only its caller needs the refusal.
+        row.status = "superseded"
+    elif isinstance(error, EpiasCredentialsError) or limited:
         row.attempts -= 1
-        row.available_at = (
-            now if isinstance(error, EpiasCredentialsError) else row.provider_pause_until or now
-        )
+        row.available_at = row.provider_pause_until or now
         row.status = "pending"
     elif code in (
         "market_request_cancelled",
@@ -452,9 +456,10 @@ class Acquisition:
         request = demand(scope, now, purpose, refresh=self.refresh, repair=self.repair)
         if request.status == "succeeded":
             return request.result_edition
-        if request.status != "pending" or request.available_at > now:
+        ready = max(request.available_at, request.provider_pause_until or request.available_at)
+        if request.status != "pending" or ready > now:
             if request.status == "pending":
-                self.retry_at = request.available_at
+                self.retry_at = max(self.retry_at or ready, ready)
             if request.last_error == "unpublished_data":
                 return None
             raise EpiasError(

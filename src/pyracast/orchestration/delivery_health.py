@@ -8,7 +8,7 @@ from operator import or_
 from typing import Any, Literal
 
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value, When
-from django.db.models.functions import Coalesce, Greatest, Least
+from django.db.models.functions import Coalesce, Greatest, JSONObject, Least
 from django.db.models.lookups import LessThan
 
 from pyracast.accounts.models import OutboundMail, OutboundMailStatus
@@ -484,27 +484,27 @@ def listed(item: Check, window: Window) -> QuerySet[Any]:
 
 
 def _counts(window: Window) -> dict[str, int]:
-    counts: dict[str, int] = {}
+    queries = []
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
-        counts |= (
+        totals = {
+            item.key: Count(
+                Case(When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))),
+                distinct=item.per_account,
+            )
+            for item, condition in conditions.items()
+        }
+        queries.append(
             table()
             .filter(reduce(or_, conditions.values()))
-            .annotate(
-                **{
-                    f"matched_{item.key}": Case(
-                        When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))
-                    )
-                    for item, condition in conditions.items()
-                }
-            )
-            .aggregate(
-                **{
-                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
-                    for item in conditions
-                }
-            )
+            .order_by()
+            .values(group=Value(1))
+            .annotate(totals=JSONObject(**totals))
+            .values_list("totals", flat=True)
         )
+    counts: dict[str, int] = {}
+    for result in queries[0].union(*queries[1:], all=True):
+        counts.update(result)
     return {item.key: counts[item.key] for item in CHECKS}
 
 

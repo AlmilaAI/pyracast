@@ -2326,6 +2326,9 @@ msgstr ""
 "%(date)s için inverter istasyonu sayısı girilmemiş. Önce Kurulu güç bölümüne"
 " girin."
 
+msgid "No open plan incidents."
+msgstr "Açık plan sorunu yok."
+
 msgid "No other plant holds this EIC code."
 msgstr "Bu EIC kodunu tutan başka santral yok."
 
@@ -2424,6 +2427,9 @@ msgstr "Kayıtlı teknik bilgi veya müşteri başvurusu yok."
 
 msgid "No technical details"
 msgstr "Teknik bilgi yok"
+
+msgid "No units enrolled."
+msgstr "Kayıtlı birim yok."
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
@@ -2641,6 +2647,12 @@ msgstr "İşlemler"
 msgid "Organization ID"
 msgstr "Kuruluş kimliği"
 
+msgid "Organization IDs"
+msgstr "Kuruluş numaraları"
+
+msgid "Organization list"
+msgstr "Kuruluş listesi"
+
 msgid "Other calculations"
 msgstr "Diğer hesaplamalar"
 
@@ -2771,6 +2783,9 @@ msgstr "Aşama"
 msgid "Placement"
 msgstr "Yerleşim"
 
+msgid "Plan"
+msgstr "Plan"
+
 msgid "Plan date"
 msgstr "Plan tarihi"
 
@@ -2821,6 +2836,9 @@ msgstr "Santral olayları"
 
 msgid "Plant in recycle bin"
 msgstr "Santral geri dönüşüm kutusunda"
+
+msgid "Plant list"
+msgstr "Santral listesi"
 
 msgid "Plant meter: %(basis)s."
 msgstr "Santral sayacı: %(basis)s."
@@ -4926,11 +4944,20 @@ msgstr "Belirsiz"
 msgid "Unit"
 msgstr "Birim"
 
+msgid "Unit check"
+msgstr "Birim kontrolü"
+
 msgid "Unit collection"
 msgstr "Birim toplama"
 
 msgid "Unit identity unresolved"
 msgstr "Birim kimliği çözülemedi"
+
+msgid "Units by organization"
+msgstr "Kuruluşa göre birimler"
+
+msgid "Units by plant"
+msgstr "Santrale göre birimler"
 
 msgid "Unknown"
 msgstr "Bilinmiyor"

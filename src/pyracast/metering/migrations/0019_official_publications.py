@@ -9,9 +9,8 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 from django.utils import timezone
 
-import pyracast.db
 from pyracast import schema_objects
-from pyracast.db import fire_deferred_checks, stored_rows
+from pyracast.db import JsonType, fire_deferred_checks, stored_rows
 
 
 def enroll_existing_official_mappings(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -140,11 +139,11 @@ class Migration(migrations.Migration):
                     "product",
                     models.CharField(
                         choices=[
-                            ("plant_list", "Plant List"),
-                            ("units_by_plant", "Units By Plant"),
-                            ("organization_list", "Organization List"),
-                            ("units_by_org", "Units By Org"),
-                            ("unit_check", "Unit Check"),
+                            ("plant_list", "Plant list"),
+                            ("units_by_plant", "Units by plant"),
+                            ("organization_list", "Organization list"),
+                            ("units_by_org", "Units by organization"),
+                            ("unit_check", "Unit check"),
                             ("plan", "Plan"),
                         ],
                         max_length=24,
@@ -192,11 +191,11 @@ class Migration(migrations.Migration):
                     "product",
                     models.CharField(
                         choices=[
-                            ("plant_list", "Plant List"),
-                            ("units_by_plant", "Units By Plant"),
-                            ("organization_list", "Organization List"),
-                            ("units_by_org", "Units By Org"),
-                            ("unit_check", "Unit Check"),
+                            ("plant_list", "Plant list"),
+                            ("units_by_plant", "Units by plant"),
+                            ("organization_list", "Organization list"),
+                            ("units_by_org", "Units by organization"),
+                            ("unit_check", "Unit check"),
                             ("plan", "Plan"),
                         ],
                         max_length=24,
@@ -291,11 +290,11 @@ class Migration(migrations.Migration):
                     "product",
                     models.CharField(
                         choices=[
-                            ("plant_list", "Plant List"),
-                            ("units_by_plant", "Units By Plant"),
-                            ("organization_list", "Organization List"),
-                            ("units_by_org", "Units By Org"),
-                            ("unit_check", "Unit Check"),
+                            ("plant_list", "Plant list"),
+                            ("units_by_plant", "Units by plant"),
+                            ("organization_list", "Organization list"),
+                            ("units_by_org", "Units by organization"),
+                            ("unit_check", "Unit check"),
                             ("plan", "Plan"),
                         ],
                         max_length=24,
@@ -316,6 +315,7 @@ class Migration(migrations.Migration):
                             ("recheck", "Recheck"),
                             ("history", "History"),
                             ("repair", "Repair"),
+                            ("console", "Console"),
                         ],
                         max_length=16,
                     ),
@@ -432,6 +432,11 @@ class Migration(migrations.Migration):
         migrations.RemoveConstraint(
             model_name="officialschedulejob",
             name="officialschedulejob_last_error_chk",
+        ),
+        migrations.AddField(
+            model_name="officialschedulejob",
+            name="repair_requested",
+            field=models.BooleanField(default=False),
         ),
         migrations.AddField(
             model_name="officialschedulejob",
@@ -825,7 +830,7 @@ class Migration(migrations.Migration):
             model_name="officialattempt",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    django.db.models.lookups.Exact(pyracast.db.JsonType("page_digests"), "array")
+                    django.db.models.lookups.Exact(JsonType("page_digests"), "array")
                 ),
                 name="officialattempt_page_digests_chk",
             ),
@@ -1040,7 +1045,10 @@ class Migration(migrations.Migration):
             model_name="officialrequest",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    ("purpose__in", ["daily", "catalogue", "recheck", "history", "repair"])
+                    (
+                        "purpose__in",
+                        ["daily", "catalogue", "recheck", "history", "repair", "console"],
+                    )
                 ),
                 name="officialrequest_purpose_chk",
             ),
@@ -1087,7 +1095,7 @@ class Migration(migrations.Migration):
             model_name="officialrequest",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    django.db.models.lookups.Exact(pyracast.db.JsonType("scope_params"), "object")
+                    django.db.models.lookups.Exact(JsonType("scope_params"), "object")
                 ),
                 name="officialrequest_scope_params_chk",
             ),
@@ -1216,9 +1224,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="officialincident",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    django.db.models.lookups.Exact(pyracast.db.JsonType("details"), "object")
-                ),
+                condition=models.Q(django.db.models.lookups.Exact(JsonType("details"), "object")),
                 name="officialincident_details_chk",
             ),
         ),
@@ -1309,7 +1315,7 @@ class Migration(migrations.Migration):
             model_name="officialedition",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    django.db.models.lookups.Exact(pyracast.db.JsonType("page_digests"), "array")
+                    django.db.models.lookups.Exact(JsonType("page_digests"), "array")
                 ),
                 name="officialedition_page_digests_chk",
             ),
@@ -1317,9 +1323,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="officialedition",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    django.db.models.lookups.Exact(pyracast.db.JsonType("payload"), "array")
-                ),
+                condition=models.Q(django.db.models.lookups.Exact(JsonType("payload"), "array")),
                 name="officialedition_payload_chk",
             ),
         ),

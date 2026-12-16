@@ -25,12 +25,12 @@ class OfficialReopenOrigin(models.TextChoices):
 
 
 class OfficialProduct(models.TextChoices):
-    PLANT_LIST = "plant_list"
-    UNITS_BY_PLANT = "units_by_plant"
-    ORGANIZATION_LIST = "organization_list"
-    UNITS_BY_ORG = "units_by_org"
-    UNIT_CHECK = "unit_check"
-    PLAN = "plan"
+    PLANT_LIST = "plant_list", _("Plant list")
+    UNITS_BY_PLANT = "units_by_plant", _("Units by plant")
+    ORGANIZATION_LIST = "organization_list", _("Organization list")
+    UNITS_BY_ORG = "units_by_org", _("Units by organization")
+    UNIT_CHECK = "unit_check", _("Unit check")
+    PLAN = "plan", _("Plan")
 
 
 class OfficialPurpose(models.TextChoices):
@@ -39,6 +39,7 @@ class OfficialPurpose(models.TextChoices):
     RECHECK = "recheck"
     HISTORY = "history"
     REPAIR = "repair"
+    CONSOLE = "console"
 
 
 class AttemptStatus(models.TextChoices):

@@ -26,6 +26,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_scheduler import DAY
 from pyracast.metering.official_schedules import official_schedule_hours, revoke_official_schedule
+from pyracast.plants.capacity import current_capacity
 from pyracast.plants.models import MeasurementBasis
 from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
@@ -668,9 +669,14 @@ def test_only_the_plant_console_explains_a_withheld_total(
     provider = JobProvider()
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
     mapping = manual_mapping(system, plant)
-    OfficialScheduleJob.objects.create(
+    job = OfficialScheduleJob(
         mapping=mapping, target_date=TODAY, status="failed", last_error=reason, available_at=NOW
     )
+    if reason == "capacity_refused":
+        job.capacity_refused_at = NOW
+        job.capacity_refused_configuration = plant.current_configuration
+        job.capacity_refused_capacity = current_capacity(plant.pk)
+    job.save()
     client, _ = verified_admin()
     path = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     for language, text in (("en", english), ("tr", turkish)):
@@ -678,3 +684,43 @@ def test_only_the_plant_console_explains_a_withheld_total(
     member = Client()
     member.force_login(system.member)
     assert member.get(path).status_code in (302, 403)
+
+
+def test_only_active_refusals_are_shown_with_capacity_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    older = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - DAY,
+        status="failed",
+        last_error="capacity_refused",
+        available_at=NOW,
+        capacity_refused_at=NOW,
+        capacity_refused_configuration=plant.current_configuration,
+        capacity_refused_capacity=current_capacity(plant.pk),
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        status="failed",
+        last_error="coherence_unproven",
+        available_at=NOW,
+    )
+
+    def refusal() -> str:
+        return official_schedule_status.schedule_collection(plant, TODAY, None).refusal
+
+    assert refusal() == "capacity_refused"
+    OfficialScheduleJob.objects.filter(pk=older.pk).update(
+        capacity_refused_at=None,
+        capacity_refused_configuration=None,
+        capacity_refused_capacity=None,
+    )
+    assert refusal() == "coherence_unproven"
+    stored_snapshot(mapping, TODAY, NOW)
+    assert refusal() == ""

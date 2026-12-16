@@ -340,7 +340,10 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
         lambda checked_at: _lease_row(lease, checked_at) is not None,
         refresh=lease.job.recheck_requested_at is not None and lease.job.attempts == 1,
         repair=bool(
-            lease.job.automatic_returns or lease.job.attempts > 1 or lease.job.response_changed_at
+            lease.job.repair_requested
+            or lease.job.automatic_returns
+            or lease.job.attempts > 1
+            or lease.job.response_changed_at
         ),
         purpose="repair"
         if lease.job.recheck_requested_at

@@ -288,6 +288,10 @@ def test_empty_availability_and_unusable_results_remain_distinct(
     [
         (None, "invalid_epias_schema"),
         ([{"id": UNIT}, {"id": UNIT}], "ambiguous_epias_schedule_identity"),
+        (
+            [{"id": UNIT, "eic": "40W000000000841Z"}, {"id": UNIT, "eic": None}],
+            "ambiguous_epias_schedule_identity",
+        ),
         ([{"id": 0}], "invalid_epias_schedule_identity"),
     ],
 )

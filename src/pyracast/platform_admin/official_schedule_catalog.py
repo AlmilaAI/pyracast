@@ -55,7 +55,9 @@ def _read_catalog(
     client: EpiasClient | None,
 ) -> ScheduleCatalog:
     with manual_request(actor_id) as (token, clock):
-        provider = OfficialPublications(client or get_epias_client(), Acquisition(clock, token))
+        provider = OfficialPublications(
+            client or get_epias_client(), Acquisition(clock, token, repair=True), "console"
+        )
         units = provider.schedule_units(
             organization_id, effective_date, deadline=monotonic() + CATALOG_SECONDS
         )
