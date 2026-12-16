@@ -19,7 +19,7 @@ from pyracast.accounts.authorization import (
     require_platform_admin,
 )
 from pyracast.accounts.event_mail import enqueue_review_mail
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
@@ -196,6 +196,14 @@ def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool)
 type ApprovalHook = Callable[[Region, tuple[Plant, ...], datetime], None]
 
 
+def lock_approval_region(region_id: int) -> Region:
+    tenant_id = Region.objects.active().values_list("tenant_id", flat=True).get(pk=region_id)
+    tenant = Tenant.objects.select_for_update(no_key=True).get(pk=tenant_id)
+    region = Region.objects.active().select_for_update().get(pk=region_id, tenant=tenant)
+    region.tenant = tenant
+    return region
+
+
 def approve_region(
     actor: User,
     region_id: int,
@@ -211,7 +219,7 @@ def approve_region(
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     with transaction.atomic():
-        region = Region.objects.active().select_for_update().get(pk=region_id)
+        region = lock_approval_region(region_id)
         if seen is not None and seen.revision != region.revision:
             raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
@@ -261,7 +269,7 @@ def approve_region(
         if on_approved is not None and records:
             activated = tuple(
                 Plant.objects.filter(region=region)
-                .select_related("current_configuration", "region")
+                .select_related("current_configuration", "region__tenant")
                 .order_by("pk")
             )
             on_approved(region, activated, now)

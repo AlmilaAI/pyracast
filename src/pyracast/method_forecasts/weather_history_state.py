@@ -9,11 +9,10 @@ from pyracast.regions.models import Region
 def lock_history_plant(
     tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
 ) -> Plant | None:
-    if (
-        not Tenant.objects.select_for_update(no_key=True, nowait=nowait)
-        .filter(pk=tenant_id)
-        .exists()
-    ):
+    tenant = (
+        Tenant.objects.select_for_update(no_key=True, nowait=nowait).filter(pk=tenant_id).first()
+    )
+    if tenant is None:
         return None
     region = (
         Region.objects.select_for_update(nowait=nowait)
@@ -22,6 +21,7 @@ def lock_history_plant(
     )
     if region is None:
         return None
+    region.tenant = tenant
     plant = (
         Plant.objects.select_for_update(nowait=nowait).filter(pk=plant_id, region=region).first()
     )

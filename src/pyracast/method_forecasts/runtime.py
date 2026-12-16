@@ -80,10 +80,16 @@ logger = logging.getLogger(__name__)
 def lock_plant_for_forecast(
     tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
 ) -> Plant | None:
-    Tenant.objects.select_for_update(nowait=nowait).get(pk=tenant_id)
-    region = Region.objects.active().select_for_update(nowait=nowait).filter(pk=region_id).first()
+    tenant = Tenant.objects.select_for_update(nowait=nowait).get(pk=tenant_id)
+    region = (
+        Region.objects.active()
+        .select_for_update(nowait=nowait)
+        .filter(pk=region_id, tenant=tenant)
+        .first()
+    )
     if region is None:
         return None
+    region.tenant = tenant
     plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id, region=region)
     plant.region = region
     return plant

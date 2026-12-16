@@ -75,6 +75,7 @@ from pyracast.plants.approval import (
     decide_review,
     declarations,
     fingerprint_of,
+    lock_approval_region,
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
@@ -462,7 +463,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
         )
         try:
             with transaction.atomic():
-                locked_region = Region.objects.active().select_for_update().get(pk=page.region.pk)
+                locked_region = lock_approval_region(page.region.pk)
                 locked_binding = SiteBinding.objects.filter(
                     region=locked_region, region_revision=locked_region.revision
                 ).first()
