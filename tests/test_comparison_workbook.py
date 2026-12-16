@@ -36,6 +36,7 @@ from pyracast.plants.models import (
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.method_issues import FACTS, enrol_capacity
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import acquisition
@@ -981,6 +982,26 @@ def test_workbook_applies_comparison_request_validation(
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_request"
     assert "Content-Disposition" not in response.headers
+
+
+@pytest.mark.django_db(transaction=True)
+def test_forecast_basis_sheet_keeps_the_recorded_panel_capacity(series_reads: SeriesReads) -> None:
+    read = series_reads
+    issue = read.issue(-2)
+    assert issue.payloads
+    issue.payloads["60"]["configuration"]["dc_capacity_mw"] = 89.5
+    stored_again(issue)
+    read.meter(-2)
+    day = issue.target_date.isoformat()
+    response = read.client.get(
+        read.path("performance/export"),
+        {"start_date": day, "end_date": day},
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    sheet = load_workbook(BytesIO(response.content))["Forecast basis"]
+    assert sheet["A8"].value == datetime.combine(issue.target_date, time.min)
+    assert sheet["E8"].value == 89.5
 
 
 @pytest.mark.django_db(transaction=True)
