@@ -27,6 +27,7 @@ from scripts.pytest_shard import (
     selected_nodes,
     validate_shards,
 )
+from tests.support.workflows import ci_jobs
 
 
 @pytest.fixture(autouse=True)
@@ -183,15 +184,16 @@ def write_shard(
     index: int,
     nodes: list[str],
     *,
+    count: int = 2,
     results: dict[str, object] | None = None,
     durations: Path | None = None,
 ) -> Path:
     output = root / f"python-part-{index}"
     output.mkdir(parents=True)
-    selected = selected_nodes(nodes, index, 2, durations=durations or root / DURATIONS)
+    selected = selected_nodes(nodes, index, count, durations=durations or root / DURATIONS)
     manifest = {
         "index": index,
-        "count": 2,
+        "count": count,
         "identity": run_identity(),
         "collected": nodes,
         "selected": selected,
@@ -1069,6 +1071,62 @@ def test_the_suite_distributes_by_work_stealing_with_a_per_test_bound() -> None:
     assert "--dist=worksteal" in shlex.split(shard_options)
 
 
+def collection_environment(project: Path) -> dict[str, str]:
+    environment = isolated_pytest_environment(project)
+    for key in (
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        "PYTEST_ADDOPTS",
+        "PYTEST_PLUGINS",
+        "PYTEST_TIMEOUT",
+    ):
+        environment.pop(key, None)
+    return environment
+
+
+def test_twelve_parts_assign_every_collected_module_exactly_once(tmp_path: Path) -> None:
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
+    assert part_count == 12
+    project = Path(__file__).resolve().parents[1]
+    inventory = tmp_path / "inventory.json"
+    environment = collection_environment(project)
+    environment["PYRACAST_TEST_INVENTORY"] = str(inventory)
+    result = run_command(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "scripts.pytest_inventory",
+            "--collect-only",
+            # Cold collection needlessly rewrites every test assertion for failure reports.
+            "--assert=plain",
+            "-n",
+            "0",
+            "--no-cov",
+        ],
+        project,
+        environment,
+        capture=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    collected: list[str] = json.loads(inventory.read_text(encoding="utf-8"))
+    assert collected
+    durations = project / DURATIONS
+    assigned: list[str] = []
+    modules: set[str] = set()
+    for index in range(1, part_count + 1):
+        part = selected_nodes(collected, index, part_count, durations=durations)
+        assert part
+        assert part == selected_nodes(collected[::-1], index, part_count, durations=durations)
+        files = {node.partition("::")[0] for node in part}
+        assert modules.isdisjoint(files)
+        modules.update(files)
+        assigned.extend(part)
+    assert sorted(assigned) == collected
+
+
 VOCABULARY = "tests/test_vocabulary_migrations.py"
 
 
@@ -1079,14 +1137,7 @@ def collected_timeouts(
     **variables: str,
 ) -> dict[str, object]:
     project = Path(__file__).resolve().parents[1]
-    environment = isolated_pytest_environment(project)
-    for key in (
-        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
-        "PYTEST_ADDOPTS",
-        "PYTEST_PLUGINS",
-        "PYTEST_TIMEOUT",
-    ):
-        environment.pop(key, None)
+    environment = collection_environment(project)
     environment["PYTHONPATH"] = os.pathsep.join((str(tmp_path), str(project)))
     environment.update(variables)
     probe = tmp_path / "timeout_probe.py"
@@ -1296,6 +1347,7 @@ def closer_checkout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    nodes: list[str] = CLOSER_NODES,
     pytest_table: str = "",
     source: str = "value = 1\n",
 ) -> Path:
@@ -1308,7 +1360,7 @@ def closer_checkout(
     (tmp_path / "sample.py").write_text(source, encoding="utf-8")
 
     def collect(out: Path, root: Path, env: dict[str, str]) -> int:
-        out.write_text(json.dumps(CLOSER_NODES), encoding="utf-8")
+        out.write_text(json.dumps(nodes), encoding="utf-8")
         return 0
 
     monkeypatch.setattr(check, "collect_tests", collect)
@@ -1324,6 +1376,40 @@ def close_parts(tmp_path: Path) -> int:
 def step_file(tmp_path: Path, name: str) -> str:
     path = tmp_path / name
     return unescape(path.read_text(encoding="utf-8")) if path.is_file() else ""
+
+
+def test_the_closer_combines_twelve_parts_in_numeric_order_and_rejects_extras(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
+    assert part_count == 12
+    assert parse_shard("12/12") == (12, 12)
+    for invalid in ("0/12", "13/12"):
+        with pytest.raises(ValueError, match="shard"):
+            parse_shard(invalid)
+
+    modules = [f"tests/test_{index:02}.py" for index in range(15)]
+    nodes = [f"{module}::test_example" for module in modules]
+    parts = closer_checkout(tmp_path, monkeypatch, nodes=nodes)
+    table = tmp_path / DURATIONS
+    table.parent.mkdir(parents=True)
+    table.write_text(json.dumps(dict.fromkeys(modules[:-1], 1.0)), encoding="utf-8")
+    for index in range(1, part_count + 1):
+        write_shard(parts, index, nodes, count=part_count, durations=table)
+
+    command = ["--combine-shards", str(parts), "--parts", str(part_count)]
+    assert check.main(command) == 0
+    assert read_manifest(tmp_path / "test-results.json") == dict.fromkeys(
+        nodes, result_of("passed")
+    )
+    assert read_manifest(tmp_path / "test-durations.json") == dict.fromkeys(modules, 1.0)
+    summary = step_file(tmp_path, "summary.md")
+    assert re.findall(r"Part (\d+):", summary) == [str(i) for i in range(1, part_count + 1)]
+    assert f"Not in the table: {modules[-1]}" in summary
+
+    (parts / "python-part-13").mkdir()
+    assert check.main(command) == 2
+    assert "Invalid test part artifact: python-part-13" in capsys.readouterr().err
 
 
 def test_the_closer_reports_coverage_while_tests_failed(

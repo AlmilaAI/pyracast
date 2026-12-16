@@ -1,21 +1,22 @@
 # Checking and landing a change
 
-The local gate `scripts/check.py` and the CI workflow `.github/workflows/ci.yml` decide whether a change may
-land.
-
 ## Running the checks
 
-- Stages, skips and modes: `scripts/check.py` runs the Python static stages, the API schema and web static
-  stages, then pytest, and finishes every independent stage after a failure. Locally it skips the web stages
-  when `web/node_modules` is missing; CI never does. `--static-only`, `--tests-only`, `--changed-coverage` and
-  pytest arguments after `--` select parts.
-- CI's Python test parts run one xdist worker per vCPU of the hosted runner, and their number is sized to the
-  organization's concurrent-job cap on GitHub Actions: if runs start to wait for runners, lower it.
+- `scripts/check.py` runs Python, API schema and web static checks before pytest. Independent stages
+  continue after failures. Only local runs skip web checks when `web/node_modules` is missing.
+  Select stages with `--static-only`, `--tests-only`, `--changed-coverage` or pytest arguments after `--`.
+- Python parts run one xdist worker per vCPU. Reduce the part count if jobs wait for runners.
+  `scripts/pytest_shard.py` assigns whole modules, longest first, to the lightest part. Unmeasured
+  modules get the mean time per measured test multiplied by their test count. When
+  `Python coverage` reports uneven parts or missing modules, refresh `tests/support/test-durations.json`
+  from a passing run's `test-durations` artifact.
 - Ordinary tests have a 360 s limit in `pyproject.toml`. In `tests/conftest.py`, the `migration` marker on
   `test_*_migration.py` and `test_*_migrations.py` modules gives each test 900 s unless it has its own
   `timeout` marker or you set `--timeout`, `PYTEST_TIMEOUT` or `-o timeout=...`. The fault handler dumps
-  stacks after 300 s. When `Python coverage` reports uneven parts or missing modules, refresh
-  `tests/support/test-durations.json` from a passing run's `test-durations` artifact.
+  stacks after 300 s.
+- Python parts check `--session-timeout` between tests. In `.github/workflows/ci.yml`, budget an extra
+  ordinary test and teardown in the step, then setup and uploads in the job. Respect the merge queue
+  timeout below.
 - The web package's check commands run `scripts/check_web.py` as a locked script outside the project
   environment; after a change to its header, relock with `uv lock --no-config --script scripts/check_web.py`.
   `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test` moves the mocked suite's web server off port 3100, so two
@@ -35,10 +36,10 @@ land.
   `CI result` from GitHub Actions, linear history and a merge queue. It takes only a squash merge with the pull
   request title as subject and no body; auto-merge stays off. Strict checks (branch up to date) stay off: the
   queue tests the exact commit that lands.
-- Its merge queue rule: method squash; grouping all green (`ALLGREEN`), so every commit that reaches `main`
-  passed every required check in its own run; 5 entries built at once, within the organization's concurrent-job
-  cap; 1 to 5 merged at once, no wait; check timeout 90 min, above the longest chain of job limits on a merge
-  group plus 15 min for runner pickup. GitHub removes an entry whose run reports nothing by then.
+- The squash queue requires every entry to pass its own checks (`ALLGREEN`). It builds 5 entries
+  concurrently, so parts may wait for runners. It merges 1 to 5 without waiting. The longest chain of
+  job limits plus 15 min for runner pickup must fit the 90 min check timeout. GitHub removes entries
+  that report nothing by then.
 - One coordinator lands. It adds a ready pull request of this repository whose `CI result` passed to the queue
   by GraphQL `enqueuePullRequest` with `expectedHeadOid` set to the reviewed head, and never updates the
   branch first. The queue runs the full gate, Sonar included while it is on, on the entry built on top of the
