@@ -2032,3 +2032,123 @@ def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
 
     assert held_at(plant) == (LAST_DAY, DetectionDataStatus.AVAILABLE)
     assert not OutageCandidate.objects.filter(plant=plant).exists()
+
+
+@pytest.mark.parametrize("when", ["before", "between"])
+def test_history_keeps_expected_delivery_through_the_publication_commit(
+    monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    from tests.support.concurrency import committed_elsewhere
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW - HOUR)
+    EpiasCollectionJob.objects.filter(connection=link).delete()
+    job = job_for(link, configuration_of_plant(plant), REALTIME, HELD_DAY, NOW, status="running")
+    site = weather_site(plant, NOW.date())
+    published_once = False
+
+    def publish() -> None:
+        snapshot_of(job, HELD_DAY, NOW, readings=local_readings(HELD_DAY, range(24), ()))
+        EpiasCollectionJob.objects.filter(pk=job.pk).update(
+            status="succeeded", lease_token=None, lease_expires_at=None
+        )
+
+    def between_reads(execute: Any, sql: str, *args: Any) -> Any:
+        nonlocal published_once
+        result = execute(sql, *args)
+        if (
+            not published_once
+            and sql.startswith("SELECT")
+            and (
+                'FROM "metering_epiassnapshot"' in sql
+                or 'FROM "metering_epiascollectionjob"' in sql
+            )
+        ):
+            published_once = True
+            committed_elsewhere(publish)
+        return result
+
+    with transaction.atomic(), connection.execute_wrapper(between_reads):
+        if when == "before":
+            committed_elsewhere(publish)
+            published_once = True
+        expected = meter_evidence(plant, site, NOW).expected
+    assert published_once
+    assert expected == {HELD_DAY}
+
+
+def test_expected_days_and_measured_hours_follow_distinct_delivery_states(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.measurements import select_plant_meter
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW - HOUR, Meter(settlement=17))
+    EpiasCollectionJob.objects.filter(connection=link).delete()
+    config = configuration_of_plant(plant)
+    site = weather_site(plant, NOW.date())
+    start, end = local_day_bounds(HELD_DAY, config.timezone)
+    for i, status in enumerate(("pending", "running")):
+        job = job_for(link, config, REALTIME, HELD_DAY, NOW - (i + 1) * MINUTE, status=status)
+        assert meter_evidence(plant, site, NOW).expected == {HELD_DAY}
+        assert select_plant_meter(plant, start, end, NOW) == ([], 0)
+        EpiasCollectionJob.objects.filter(pk=job.pk).update(
+            status="failed", lease_token=None, lease_expires_at=None
+        )
+
+    def answer(minutes: int, count: int) -> None:
+        at = NOW - minutes * MINUTE
+        job = job_for(
+            link,
+            config,
+            SETTLEMENT,
+            HELD_DAY.replace(day=1),
+            at,
+            status="awaiting_publication",
+            period_end_day=HELD_DAY,
+        )
+        snapshot_of(
+            job,
+            HELD_DAY,
+            at,
+            complete=count == 24,
+            readings=local_readings(HELD_DAY, range(count), {0}),
+        )
+
+    answer(3, 1)
+    assert not meter_evidence(plant, site, NOW).expected
+    rows, _ = select_plant_meter(plant, start, end, NOW)
+    assert [(r.starts_at, r.energy_mwh) for r in rows] == [(start, 0)]
+    answer(2, 24)
+    answer(1, 1)
+    answer(0, 0)
+    assert meter_evidence(plant, site, NOW).expected == {HELD_DAY}
+    rows, _ = select_plant_meter(plant, start, end, NOW)
+    assert [r.energy_mwh for r in rows] == [0] + [55] * 23
+
+
+def test_a_morning_only_reread_keeps_both_stops_of_a_measured_day(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, first = measured_plant(monkeypatch, settings, partial=False)
+    EpiasCollectionJob.objects.filter(pk=first.pk).update(status="succeeded")
+    later = job_for(
+        first.connection,
+        first.configuration,
+        REALTIME,
+        HELD_DAY,
+        NOW - HOUR,
+        status="failed",
+        attempts=1,
+    )
+    snapshot_of(
+        later,
+        HELD_DAY,
+        NOW - HOUR,
+        complete=False,
+        readings=local_readings(HELD_DAY, range(14), FIRST_STOP),
+    )
+    scan_at(monkeypatch, verified_satellite_scan(plant), NOW + HOUR)
+    stops, processed, _ = published(plant)
+    assert len(stops) == 2
+    assert processed == LAST_DAY

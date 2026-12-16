@@ -156,10 +156,6 @@ async function setup(page: Page) {
                                   ends_at,
                                   energy_mwh: hour < 7 || hour > 18 ? 0 : 1,
                                   quality: "valid",
-                                  snapshot_id: hour === 12 ? 2 : 1,
-                                  collected_at: "2026-01-08T03:00:00Z",
-                                  available_at: "2026-01-08T03:00:00Z",
-                                  content_sha256: "synthetic",
                                   source_kind:
                                       hour === 12
                                           ? "realtime_generation"

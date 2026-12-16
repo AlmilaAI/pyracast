@@ -12,6 +12,7 @@ from django.utils.dateparse import parse_datetime
 from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.epias import (
     EpiasClient,
@@ -28,16 +29,20 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
     OFFICIAL_SCHEDULE,
     OFFICIAL_SCHEDULE_DISCOVERY,
     register_actors,
 )
+from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
     MeasurementBasis,
     ProductionObservation,
 )
+from pyracast.plants.performance import plant_production_comparison
+from pyracast.plants.plan_comparison import PlanMode, PlanSource
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.metering import connect
@@ -216,6 +221,71 @@ def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> dat
     return official_day(read, official_mapping(read, basis), -1)
 
 
+@pytest.mark.parametrize(
+    ("mode", "source"),
+    [
+        ("automatic", "epias_first_kgup"),
+        ("live", "epias_first_kgup"),
+        ("historical", "epias_first_kgup"),
+        ("live", "company"),
+        ("historical", "company"),
+    ],
+)
+def test_plan_results_only_carry_customer_dates(
+    series_reads: SeriesReads, mode: PlanMode, source: PlanSource
+) -> None:
+    read = series_reads
+    target = local_day(-1)
+    cutoff = plan_day_start(read, -1) - 12 * HOUR
+    read.issue(-1, issued_at=cutoff - HOUR)
+    retrospective_plan_issue(read, -1, time(9))
+    read.meter(-1)
+    company = source == "company"
+    if company:
+        company_plan(read, -1, {12: 15}, priced=True)
+    else:
+        _official_snapshot(read, MeasurementBasis.AC_GENERATION)
+    result = plant_production_comparison(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        start_date=local_day(-2),
+        end_date=target,
+        verify_plan_replays=verified_plan_replays,
+        official_plan_read=OFFICIAL_PLAN_READ,
+        plan_mode=mode,
+        plan_source=None if mode == "automatic" else source,
+    )
+    missing, day = result["days"]
+    assert missing["plan_comparison"] is None
+    plan = day["plan_comparison"]
+    assert plan["source"] == source
+    assert plan["measurement_basis_matches"] is company
+    assert plan["comparison_cutoff_at"] == cutoff
+    assert plan["decision_at"] == (cutoff if company else None)
+    assert set(plan) == {
+        "source",
+        "measurement_basis",
+        "measurement_basis_matches",
+        "decision_at",
+        "comparison_cutoff_at",
+        "forecast_slot_at",
+        "forecast_issued_at",
+        "forecast_calculated_at",
+        "forecast_configuration_assumed",
+        "planned_hours",
+        "matched_hours",
+        "planned_energy_mwh",
+        "plan_error_mwh",
+        "plan_hourly_mae_mwh",
+        "forecast_hourly_mae_mwh",
+        "hours",
+    }
+    [public] = read.compare(-1, -1, plan_mode=mode)
+    assert set(public["plan_comparison"]) == set(plan)
+
+
 def test_automatic_kgup_compares_only_the_selected_forecast_available_by_noon(
     series_reads: SeriesReads,
 ) -> None:
@@ -300,7 +370,7 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     read = series_reads
     cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
-    retrieved = official_day(read, mapping, -1, energy={3: 5, 12: 12})
+    official_day(read, mapping, -1, energy={3: 5, 12: 12})
     chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
     later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
     read.meter(-1, 8, by_hour={7: 0, 17: 0})
@@ -385,7 +455,7 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     daily = load_workbook(BytesIO(workbook_response.content))["Daily comparison"]
     assert daily["E2"].value == filled["error_mwh"]
     assert daily["F2"].value == filled_plan["plan_error_mwh"]
-    assert parse_datetime(plan["retrieved_at"]) == retrieved
+    assert "retrieved_at" not in plan
 
 
 @pytest.mark.parametrize("assumed", [False, True])
@@ -525,7 +595,7 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
     firm = company_plan(read, -1, {12: 30}, priced=True)
     company_plan(read, -2, {12: 10})
-    retrieved = _official_snapshot(read, MeasurementBasis.NET_EXPORT)
+    _official_snapshot(read, MeasurementBasis.NET_EXPORT)
     chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
     later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
     if historical:
@@ -546,7 +616,7 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     assert "source_version" not in report
     assert report["decision_at"] is None
     assert parse_datetime(report["comparison_cutoff_at"]) == cutoff
-    assert parse_datetime(report["retrieved_at"]) == retrieved
+    assert "retrieved_at" not in report
     assert parse_datetime(report["forecast_slot_at"]) == chosen.slot_at
     assert parse_datetime(day["issue"]["issued_at"]) == later.issued_at
     assert report["planned_energy_mwh"] == 12
@@ -562,7 +632,7 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     earlier, firm_day = read.compare(-2, -1, plan_source="company")
     assert earlier["plan_comparison"]["source"] == "company"
     assert parse_datetime(firm_day["plan_comparison"]["decision_at"]) == firm.decision_at
-    assert firm_day["plan_comparison"]["retrieved_at"] is None
+    assert "retrieved_at" not in firm_day["plan_comparison"]
 
     workbook_response = read.client.get(
         read.path("performance/export"),
@@ -575,13 +645,12 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     assert sheet["B1"].value == "First KGÜP (MWh)"
     assert sheet["F1"].value == "Comparison cutoff"
     assert sheet["G1"].value == ("Forecast time" if historical else "Forecast publication time")
-    assert sheet["H1"].value == "Plan retrieval time"
+    assert sheet.max_column == 7
     assert sheet["F14"].value == cutoff.replace(tzinfo=None)
     assert sheet["G14"].value == (chosen.slot_at if historical else chosen.issued_at).astimezone(
         MARKET_ZONE
     ).replace(tzinfo=None)
-    assert sheet["H14"].value == retrieved.astimezone(MARKET_ZONE).replace(tzinfo=None)
-    assert sheet.tables["PlantPlanComparison"].ref == "A1:H25"
+    assert sheet.tables["PlantPlanComparison"].ref == "A1:G25"
 
 
 @pytest.mark.parametrize(
