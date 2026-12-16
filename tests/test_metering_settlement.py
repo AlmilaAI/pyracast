@@ -1098,6 +1098,28 @@ def test_requeued_paused_settlement_cannot_promise_history_for_a_forecast(
     assert batched_meter_evidence(windows, NOW, plants)[plant.pk].expected == {day}
 
 
+def test_a_recheck_without_a_realtime_match_keeps_the_current_settlement_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.errors import ErrorCode
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+    from pyracast.metering.models import EpiasMeterEvidence
+    from tests.support.meter_periods import OTHER_CODE
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    opening = EpiasMeterEvidence.objects.get(connection=link)
+    verify_pair(link, PairDirectory(12, code=OTHER_CODE))
+
+    request = PlantCodeProposal.objects.open().get(plant=plant)
+    assert request.outcome == "not_found"
+    assert request.manual_error == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    assert (link.revision, link.provider_plant_id, link.settlement_plant_id) == (1, 11, 21)
+    current = EpiasMeterEvidence.objects.get(connection=link)
+    assert current == opening
+    assert settlement_collection_eligible(link)
+
+
 def test_a_recheck_of_the_same_pair_can_update_the_name_without_moving_the_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
