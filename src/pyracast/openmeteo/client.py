@@ -216,6 +216,13 @@ def _exchange(
                 return OpenMeteoError("invalid_provider_schema", retryable=False)
             return OpenMeteoError("provider_request_failed", retryable=True)
 
+    return _response_body(body, status, retry_after, key, expected)
+
+
+@sensitive_variables()
+def _response_body(
+    body: bytes, status: int, retry_after: str | None, key: str, expected: ExpectedRun | None
+) -> object:
     if key and key.encode() in body:
         return OpenMeteoError("unsafe_provider_response", retryable=False)
     payload = _decode_json(body)
