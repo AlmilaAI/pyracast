@@ -1,20 +1,19 @@
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.apps import apps
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from pyracast.epias import EpiasPlant
+from pyracast.epias import EpiasClient, EpiasPlant
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
-    LookupOutcome,
     PlantCodeProposal,
 )
 from pyracast.metering.plant_codes import connect_accepted_proposal
@@ -22,6 +21,7 @@ from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.market_directory import check_proposal
 from tests.support.metering import (
     PROVIDER_PLANT,
     FixtureClient,
@@ -75,12 +75,7 @@ def test_a_failed_event_write_leaves_no_revision(
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     lookup = PlantCodeProposal.objects.open().get(plant=plant)
     if automatic:
-        PlantCodeProposal.objects.filter(pk=lookup.pk).update(
-            outcome=LookupOutcome.MATCHED,
-            provider_plant_id=PROVIDER_PLANT.id,
-            epias_name=PROVIDER_PLANT.name,
-            looked_up_at=NOW,
-        )
+        check_proposal(lookup.pk, client=cast(EpiasClient, FixtureClient()), now=NOW)
         version = plant_code_state(plant).version
         PlantCodeProposal.objects.filter(pk=lookup.pk).update(
             accepted_by=system.member,

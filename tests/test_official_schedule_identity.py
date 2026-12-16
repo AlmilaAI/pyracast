@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
@@ -36,12 +36,13 @@ from pyracast.epias import (
 )
 from pyracast.metering import market_checks, official_schedules
 from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
-    LookupOutcome,
     MarketAccount,
     OfficialScheduleDiscoveryError,
     OfficialScheduleHour,
@@ -71,6 +72,8 @@ from pyracast.plants.parameters import PlantParameters, declaration
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_directory import publish
+from tests.support.meter_periods import Meter
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import automatic_mapping, permit_without_job_lease
@@ -613,21 +616,17 @@ def _disconnected_with_code(
     return system, plant
 
 
-def _switch_code_via_proposal(
-    system: System, plant: Plant, new_eic: str, *, provider_plant_id: int = 799
-) -> None:
+def _switch_code_via_proposal(system: System, plant: Plant, new_eic: str) -> None:
     proposal = PlantCodeProposal.objects.create(
         plant=plant,
         eic=new_eic,
         origin=ProposalOrigin.WORKSPACE,
         proposed_by=system.member,
         proposed_at=NOW,
-        outcome=LookupOutcome.MATCHED,
-        provider_plant_id=provider_plant_id,
-        epias_name="Switched solar plant",
+        requested_at=NOW,
         available_at=NOW,
-        looked_up_at=NOW,
     )
+    reconcile_market_directory(NOW)
     connect_proposal(
         WorkspaceMember(system.member),
         system.tenant.pk,
@@ -1156,6 +1155,9 @@ def test_manual_save_refuses_configuration_eic_switch_during_verification(
 ) -> None:
     system, plant = _disconnected_with_code(monkeypatch, initial_eic)
     assert not EpiasConnection.objects.filter(plant=plant, enabled=True).exists()
+    directory = Meter(799, None, switched_eic)
+    for scope in DirectoryScope:
+        publish(scope, cast(EpiasClient, directory), NOW)
 
     def switch_configuration() -> None:
         fresh = Plant.objects.select_related("current_configuration").get(pk=plant.pk)

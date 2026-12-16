@@ -24,7 +24,7 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
+from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob, EpiasConnectionRevision
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import (
     CalibrationRun,
@@ -180,6 +180,11 @@ def reference_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
 def epias_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
     connected(monkeypatch)
     return EpiasCollectionJob.objects.filter(pk=EpiasCollectionJob.objects.earliest("pk").pk)
+
+
+def directory_refresh(monkeypatch: pytest.MonkeyPatch) -> Rows:
+    refresh = DirectoryRefresh.objects.create(scope="realtime", requested_at=NOW, available_at=NOW)
+    return DirectoryRefresh.objects.filter(pk=refresh.pk)
 
 
 def production_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
@@ -522,6 +527,7 @@ BREACHES = [
         "pending",
         {"failed-with-lease": {"status": "failed", "lease_token": TOKEN, "lease_expires_at": NOW}},
     ),
+    *lease_breaches("metering_directoryrefresh", directory_refresh, "running", "pending"),
     *lease_breaches(RUNS, calibration_run, "running", "pending"),
     *lease_breaches(
         "plants_productionimportjob",

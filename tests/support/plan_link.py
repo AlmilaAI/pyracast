@@ -22,6 +22,7 @@ from pyracast.epias import AUTH_URL, EpiasClient
 from pyracast.metering import client as market_client
 from pyracast.metering.code_state import FoundProposal, plant_code_state
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import due_directory_refreshes
 from pyracast.metering.models import (
     EpiasConnection,
     LookupOutcome,
@@ -277,8 +278,11 @@ class PlanLinkWorld:
             reconcile_market_directory(self.clock.now)
             work = reserve(self.clock.now, LOOKUP)
             if work is None:
-                return
-            self.actors[LOOKUP](work[1])
+                if not due_directory_refreshes(self.clock.now).exists():
+                    return
+                self.run(LOOKUP)
+            else:
+                self.actors[LOOKUP](work[1])
         pytest.fail("Directory work did not drain.")
 
     def look_up(self) -> None:
