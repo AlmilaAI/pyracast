@@ -21,6 +21,7 @@ from pyracast.method_forecasts.assemble import (
 from pyracast.method_forecasts.fetching import Fetches
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, history_refusal, prepare, read_weather
+from pyracast.method_forecasts.issue import HISTORY_THRESHOLDS
 from pyracast.method_forecasts.retrospective_runtime import past_weather_site
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -204,6 +205,27 @@ def test_exchange_and_open_transaction_cannot_backdate_a_snapshot(morning: Morni
     assert retrospective.manifest["weather_ids"] == []
     assert prepare(site, REFERENCE, {}).manifest["weather_ids"] == []
     assert prepare(site, REFERENCE + TICK, {}).manifest["weather_ids"] == []
+
+
+def test_preflight_keeps_an_empty_weather_snapshot_after_history_arrives(morning: Morning) -> None:
+    morning.now = REFERENCE - TICK
+    morning.meter_day(REFERENCE.date() - 4 * DAY)
+    site = _site(morning)
+    morning.now = REFERENCE
+    pins = prepare(site, REFERENCE, {}).manifest["weather_ids"]
+    assert isinstance(pins, list)
+    assert pins == []
+    held_run(GATE_ICON - 5 * DAY, fetched_at=morning.now)
+
+    current = history_refusal(site, (TOMORROW,), HISTORY_THRESHOLDS, as_of=REFERENCE)
+    pinned = history_refusal(
+        site, (TOMORROW,), HISTORY_THRESHOLDS, as_of=REFERENCE, weather_ids=pins
+    )
+    assert current is not None
+    assert pinned is not None
+    assert (1, 11) in current[TOMORROW].member_meter_counts
+    assert pinned[TOMORROW].status == "short_meter_history"
+    assert set(pinned[TOMORROW].member_meter_counts) == {(0, 0)}
 
 
 @pytest.mark.parametrize("guard", [False, True])
