@@ -11,7 +11,6 @@ from django.utils import timezone
 
 import pyracast.db
 from pyracast import schema_objects
-from pyracast.db import fire_deferred_checks, stored_rows
 
 
 def _head_evidence(connection: Any) -> tuple[str, int | None, list[dict[str, Any]]]:
@@ -49,13 +48,13 @@ def _head_evidence(connection: Any) -> tuple[str, int | None, list[dict[str, Any
 
 def seed_evidence(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     revisions = list(
-        stored_rows(apps, schema_editor, "metering.EpiasConnectionRevision")
+        pyracast.db.stored_rows(apps, schema_editor, "metering.EpiasConnectionRevision")
         .select_related("connection")
         .order_by("connection_id", "revision")
     )
     heads = {row.connection_id: row for row in revisions}
     known_at = max([timezone.now(), *(row.connected_at for row in revisions)])
-    evidence = stored_rows(apps, schema_editor, "metering.EpiasMeterEvidence")
+    evidence = pyracast.db.stored_rows(apps, schema_editor, "metering.EpiasMeterEvidence")
     for row in revisions:
         connection = row.connection
         candidates: list[dict[str, Any]]
@@ -85,12 +84,12 @@ def seed_evidence(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             known_at=known_at,
         )
     for missing in (
-        stored_rows(apps, schema_editor, "metering.EpiasConnection")
+        pyracast.db.stored_rows(apps, schema_editor, "metering.EpiasConnection")
         .exclude(pk__in=heads.keys())
         .values_list("pk", flat=True)
     ):
         print(f"EPIAS meter evidence: connection {missing} head mismatch without a revision.")
-    fire_deferred_checks(schema_editor)
+    pyracast.db.fire_deferred_checks(schema_editor)
 
 
 class Migration(migrations.Migration):

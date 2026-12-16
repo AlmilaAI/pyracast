@@ -202,6 +202,10 @@ def is_hidden_operator_check(
     )
 
 
+def is_released_connection(connection: EpiasConnection) -> bool:
+    return not connection.enabled and not connection.reconnect_required
+
+
 def is_bin_reservation(connection: EpiasConnection | None) -> bool:
     return (
         connection is not None
@@ -546,7 +550,7 @@ def _code_state(
                 tuple(row.settlement_candidates),
                 row.observed_at,
                 row.known_at,
-                not connection.enabled and not is_operator_hold(connection),
+                is_released_connection(connection),
             )
         if isinstance(conn_state, LiveConnection):
             outcome = (

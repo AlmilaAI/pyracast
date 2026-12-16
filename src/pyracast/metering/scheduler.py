@@ -316,18 +316,17 @@ def enqueue_connection(
                 background=False, retry_until=deadline, dispatched_at=None
             )
         jobs.append(job.pk)
-    if settlement_collection_eligible(connection):
-        month_limit = INITIAL_SETTLEMENT_MONTHS if initial else 3 if today.weekday() == 0 else 2
-        jobs.extend(
-            _enqueue_settlement_months(
-                connection,
-                configuration,
-                eligible.settlement_months[:month_limit],
-                scheduled_for,
-                now,
-                None if initial else retry_until,
-            )
+    month_limit = INITIAL_SETTLEMENT_MONTHS if initial else 3 if today.weekday() == 0 else 2
+    jobs.extend(
+        _enqueue_settlement_months(
+            connection,
+            configuration,
+            eligible.settlement_months[:month_limit],
+            scheduled_for,
+            now,
+            None if initial else retry_until,
         )
+    )
     return jobs
 
 

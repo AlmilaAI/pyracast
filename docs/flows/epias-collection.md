@@ -32,6 +32,7 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - A **meter period** governs provider history, repairs and outage detection. A revision gap, intervening
   holder, different EIC, changed real-time ID or changed established settlement ID starts another period.
   Recollect up to 90 real-time days and 12 settlement months, skipping complete periods under the same IDs.
+  Superseded requests leave their slots open. The first dispatch can therefore revisit previously skipped slots.
 - A **code run** changes only for gaps, intervening holders and EIC changes. First connection binds a
   compatible configuration in place. Later runs append configurations. Renumbering preserves eligible
   entered values and calibration.

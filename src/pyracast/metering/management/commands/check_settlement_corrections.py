@@ -30,8 +30,10 @@ class Command(BaseCommand):
         actor = operator(options["username"])
         plant = active_plant(options["plant_id"])
         connection = enabled_connection(plant)
-        if not settlement_collection_eligible(connection):
+        if connection.settlement_plant_id is None:
             raise refuse(f"Plant {plant.pk} has no settlement plant.")
+        if not settlement_collection_eligible(connection):
+            raise refuse(f"Plant {plant.pk} settlement collection is paused.")
         try:
             session = MarketSession(actor, plant, connection)
         except EpiasCredentialsError:

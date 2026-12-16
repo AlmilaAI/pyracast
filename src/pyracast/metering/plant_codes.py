@@ -41,11 +41,13 @@ from pyracast.metering.code_state import (
     is_bin_reservation,
     is_hidden_operator_check,
     is_operator_hold,
+    is_released_connection,
     other_code_holder,
     plant_code_state,
     stopped_by_pyracast,
     workspace_code_state,
 )
+from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterEvidenceSource
 from pyracast.metering.operations import (
     NewRevisionWrite,
@@ -599,10 +601,7 @@ def _connect_proposal(
     run = planned_run(connection, plan)
     new_configuration_id: int | None = None
     released = (
-        resolves is not None
-        and connection is not None
-        and not connection.enabled
-        and not is_operator_hold(connection)
+        resolves is not None and connection is not None and is_released_connection(connection)
     )
     if not released and config.code_run == 0 and config.eic in ("", proposal.eic):
         PlantConfiguration.objects.filter(pk=config.pk, code_run=0).update(
@@ -707,6 +706,13 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         or proposal.pk != proposal_id
         or proposal.accepted_at is None
         or hasattr(proposal, "verification")
+    ):
+        return False
+    if (
+        connection is not None
+        and connection.eic == proposal.eic
+        and not is_released_connection(connection)
+        and unresolved_contradictions().filter(connection=connection).exists()
     ):
         return False
     unaccepted = workspace_code_state(plant, as_unaccepted=True)

@@ -393,6 +393,7 @@ _METER_EVIDENCE_GUARD = """
                 ORDER BY known_at DESC, id DESC LIMIT 1;
                 IF NEW.entry_kind = 'update' AND (
                     NOT FOUND OR NEW.known_at < previous.known_at OR NEW.id <= previous.id
+                    OR NEW.effective_at < previous.effective_at
                     OR (previous.settlement_plant_id IS NOT NULL AND
                         NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
                     OR (NEW.outcome = 'contradicted' AND previous.settlement_plant_id IS NULL)

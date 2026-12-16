@@ -25,6 +25,7 @@ from pyracast.metering.code_state import (
     StalePlantCodeError,
     allows_manual_selection,
     is_operator_hold,
+    is_released_connection,
     other_code_holder,
     plant_code_state,
 )
@@ -429,10 +430,13 @@ def resolve_settlement_contradiction(
             or connection.eic != hold.eic
         ):
             raise StalePlantCodeError(state)
-        if proposal is not None and (proposal.eic != hold.eic or not proposal.manual_only):
+        if proposal is not None and proposal.eic != hold.eic:
             raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
+        now = timezone.now()
+        if proposal is not None and not proposal.manual_only:
+            _retire_proposal(proposal, ProposalResolution.REPLACED, now)
+            proposal = None
         if proposal is None:
-            now = timezone.now()
             proposal = PlantCodeProposal.objects.create(
                 plant=plant,
                 eic=hold.eic,
@@ -643,9 +647,7 @@ def plan_connection_write(
     retained = connection.settlement_plant_id if same_meter else None
     settlement = meter.settlement_plant_id
     scheduled = source == MeterEvidenceSource.SCHEDULED_SETTLEMENT
-    released = (
-        not connection.enabled and connection.disconnect_cause == DisconnectCause.CODE_REMOVED
-    )
+    released = is_released_connection(connection)
     if prior.hold_id is not None:
         if scheduled:
             return unchanged
@@ -783,7 +785,8 @@ def _apply_connection_write(
         connection.settlement_checked_at = observed
         connection.save(update_fields=("settlement_checked_at",))
     elif (
-        connection.provider_plant_id == identity.provider_plant_id
+        isinstance(plan, NoConnectionWrite)
+        and connection.provider_plant_id == identity.provider_plant_id
         and connection.eic == identity.eic
         and connection.name != identity.name
         and identity.name
@@ -794,7 +797,8 @@ def _apply_connection_write(
     if isinstance(plan, NoConnectionWrite):
         return False
     revision = EpiasConnectionRevision.objects.get(connection=connection, revision=plan.revision)
-    effective = max(observed, revision.connected_at)
+    # A confirmed proposal may predate a more recent directory check.
+    effective = max(observed if scheduled else moment, revision.connected_at)
     EpiasMeterEvidence.objects.create(
         connection=connection,
         connection_revision=revision,
@@ -805,7 +809,7 @@ def _apply_connection_write(
         settlement_candidates=list(plan.candidates),
         effective_at=effective,
         observed_at=observed,
-        known_at=max(moment, effective),
+        known_at=max(moment, effective, observed),
         operator=by.user,
         resolves_id=plan.resolves,
     )

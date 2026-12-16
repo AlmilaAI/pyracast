@@ -1232,3 +1232,65 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+def test_directory_and_resolution_lock_the_workspace_before_the_meter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.background.clock import Clock
+    from pyracast.metering.operations import resolve_settlement_contradiction
+    from pyracast.metering.settlement_directory import refresh_settlement_directory
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.metering import NEXT_NIGHT
+    from tests.support.metering_settlement import SETTLEMENT, SettlementClient
+
+    def meter_locks(queries: CaptureQueriesContext) -> list[str]:
+        return [
+            match[1]
+            for row in queries
+            if (
+                match := re.search(
+                    r'FROM "(regions_region|plants_plant|metering_epiasconnection)" .*FOR UPDATE',
+                    row["sql"],
+                )
+            )
+        ]
+
+    system, plant = make_plant(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(settlement=21))
+    attach(monkeypatch, plant, system.admin, NOW, Meter())
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", SettlementClient)
+    with lock_order() as scheduled, CaptureQueriesContext(connection) as applied:
+        assert refresh_settlement_directory(link.pk, now=night)
+    expected = ["regions_region", "plants_plant", "metering_epiasconnection"]
+    assert meter_locks(applied) == expected
+    assert PERSON not in scheduled.locked
+    assert scheduled.locked & WORKSPACE
+    assert scheduled.late == []
+    state = plant_code_state(plant)
+    assert state.contradiction
+    with lock_order() as queued, CaptureQueriesContext(connection) as requested:
+        assert resolve_settlement_contradiction(
+            plant.pk,
+            access=Platform(system.admin),
+            expected_version=state.version,
+            contradiction_id=state.contradiction.evidence_id,
+            provider_plant_id=link.provider_plant_id,
+            settlement_plant_id=SETTLEMENT.id,
+        )
+    lookup = PlantCodeProposal.objects.open().get(plant=plant)
+    assert reserve(night, "look_up_eic") == ("look_up_eic", lookup.pk)
+    assert meter_locks(requested) == expected
+    with lock_order() as verified, CaptureQueriesContext(connection) as finished:
+        run_eic_lookup(lookup.pk, client=cast(EpiasClient, SettlementClient()))
+    assert meter_locks(finished) == expected * 2
+    for order in (queued, verified):
+        assert PERSON in order.locked
+        assert order.locked & WORKSPACE
+        assert order.late == []
+    assert plant_code_state(plant).contradiction is None

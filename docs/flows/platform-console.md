@@ -33,7 +33,9 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   editing support visit ([support-visit](support-visit.md)).
 - Production data shows paused settlement reads and the recorded IDs and times for a contradiction.
   Outside a support visit, verify a pair against both directories. A mismatch refreshes choices and
-  keeps the hold. Confirmation resumes the same meter. Replacement starts a new period. After a
+  keeps the hold. The console shows checks in progress and verification errors. Restoring a plant
+  reserves its code, but automatic reconnection waits for the operator to verify both identities.
+  Confirmation resumes the same meter. Replacement starts a new period. After a
   workspace removes its code, verification closes the hold without reconnecting it.
 - Production data links to a separate read-only holder check for the local proposal or current code.
   It includes held and binned plants. Approval summaries never identify another plant. During a support

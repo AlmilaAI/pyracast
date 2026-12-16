@@ -504,7 +504,13 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     resolving = hold is not None and (
         isinstance(code_state.proposal, NoProposal) or code_state.proposal.code == hold.eic
     )
-    proposal_part = None if resolving else _proposal_review(code_state, connection)
+    proposal = code_state.proposal
+    verification_feedback = isinstance(proposal, CheckingProposal) or (
+        isinstance(proposal, NeedsReviewProposal) and proposal.manual_error
+    )
+    proposal_part = (
+        _proposal_review(code_state, connection) if not resolving or verification_feedback else None
+    )
     if proposal_part is not None:
         review = replace(
             proposal_part,
