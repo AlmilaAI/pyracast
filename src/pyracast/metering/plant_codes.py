@@ -146,8 +146,12 @@ class DirectoryMatches:
     realtime: tuple[EpiasPlant, ...]
     settlement: tuple[EpiasPlant, ...] = ()
 
+    @property
+    def unambiguous(self) -> bool:
+        return len(self.realtime) == 1 and len(self.settlement) <= 1
+
     def confirms(self, proposal: PlantCodeProposal) -> bool:
-        if not proposal.operator_verified and (len(self.realtime) != 1 or len(self.settlement) > 1):
+        if not proposal.operator_verified and not self.unambiguous:
             return False
         if not any(
             row.id == proposal.provider_plant_id and row.name == proposal.epias_name
@@ -899,15 +903,8 @@ def _record_reconnect_verification(
     matches: DirectoryMatches,
     now: datetime,
 ) -> None:
-    if verification.settlement_plant_id is not None:
-        settlement = [
-            row for row in matches.settlement if row.id == verification.settlement_plant_id
-        ]
-        valid = len(matches.realtime) == 1 and len(settlement) == 1
-    else:
-        settlement = list(matches.settlement)
-        valid = len(matches.realtime) == 1 and len(settlement) <= 1
-    if not valid:
+    settlement_id = matches.settlement[0].id if len(matches.settlement) == 1 else None
+    if not matches.unambiguous or verification.settlement_plant_id not in (None, settlement_id):
         proposal.outcome = (
             LookupOutcome.NOT_FOUND if not matches.realtime else LookupOutcome.AMBIGUOUS
         )
@@ -936,7 +933,6 @@ def _record_reconnect_verification(
         verification.delete()
         return
     (realtime,) = matches.realtime
-    settlement_id = settlement[0].id if settlement else None
     if connection is not None and connection.enabled and connection.eic == proposal.eic:
         meter = VerifiedMeter(proposal.eic, realtime.id, settlement_id, realtime.name)
         plan = plan_connection_write(connection, meter, replace=True)

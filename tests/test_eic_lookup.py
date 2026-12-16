@@ -2405,9 +2405,12 @@ def test_reconnect_requires_a_choice_between_settlement_matches(
         for row in (SETTLEMENT, OTHER_SETTLEMENT)
     ]
     if held:
-        for unreviewed in ("", str(WRONG_CODE.id)):
-            invalid = choices[0] | {"epias-settlement_plant_id": unreviewed}
-            assert admin.post(url, invalid).status_code == 400
+        for unreviewed in (
+            {"epias-settlement_plant_id": ""},
+            {"epias-settlement_plant_id": str(WRONG_CODE.id)},
+            {"epias-provider_plant_id": str(SETTLEMENT.id)},
+        ):
+            assert admin.post(url, choices[0] | unreviewed).status_code == 400
         assert not EicVerification.objects.filter(lookup=proposal).exists()
     assert admin.post(url, choices[1]).status_code == 302
     cycle.check(proposal.pk)

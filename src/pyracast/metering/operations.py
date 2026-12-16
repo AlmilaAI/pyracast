@@ -4,7 +4,6 @@ from datetime import datetime
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -280,24 +279,18 @@ def _queue_verification(
     return True
 
 
-def _reviewed_realtime_replacement(
-    proposal: PlantCodeProposal, connection: EpiasConnection, provider_plant_id: int
+def _reviewed_held_choice(
+    proposal: PlantCodeProposal, connection: EpiasConnection, identity: VerifiedMeter
 ) -> bool:
-    return provider_plant_id != connection.provider_plant_id and (
-        PlantCodeProposal.objects.open()
-        .filter(pk=proposal.pk, eic=connection.eic)
-        .filter(
-            Q(
-                manual_error=ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
-                manual_candidates__contains=[{"directory": "realtime", "id": provider_plant_id}],
-            )
-            | Q(
-                verification__action=VerificationAction.CONNECT,
-                verification__connection_revision=connection.revision,
-                verification__provider_plant_id=provider_plant_id,
-            ),
-        )
-        .exists()
+    if proposal.manual_error != ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH:
+        return False
+    candidates = {(row["directory"], row["id"]) for row in proposal.manual_candidates}
+    if ("realtime", identity.provider_plant_id) not in candidates:
+        return False
+    return identity.provider_plant_id != connection.provider_plant_id or (
+        proposal.manual_only
+        and identity.settlement_plant_id is not None
+        and ("settlement", identity.settlement_plant_id) in candidates
     )
 
 
@@ -342,7 +335,7 @@ def connect_epias(
                 connection is not None
                 and is_operator_hold(connection)
                 and connection.eic == eic
-                and not _reviewed_realtime_replacement(proposal, connection, provider_plant_id)
+                and not _reviewed_held_choice(proposal, connection, identity)
             ):
                 raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         else:
