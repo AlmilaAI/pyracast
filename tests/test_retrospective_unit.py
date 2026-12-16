@@ -32,6 +32,7 @@ from tests.support.method_issues import (
     capacity_of,
     enrol_capacity,
     fake_version,
+    open_point_feed,
     pending_slot,
     recorded_access,
     weather_transport,
@@ -548,6 +549,7 @@ def test_the_first_live_slot_writes_after_the_whole_retrospective_period_is_held
 
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
+    open_point_feed(facts.latitude, facts.longitude, system.region.timezone, facts.recorded_at)
     current = NOW + timedelta(days=1)
     job = pending_slot(plant, morning_of(current))
     period = computable_period(plant, current)

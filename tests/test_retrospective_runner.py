@@ -536,8 +536,7 @@ def newer_request_facts(system: System, monkeypatch: pytest.MonkeyPatch) -> Plan
     )
     set_plant_mounting(other, MountingType.TRACKING)
     other.refresh_from_db()
-    other_facts = enroll(system, other, monkeypatch, at=NOW)
-    return other_facts
+    return enroll(system, other, monkeypatch, at=NOW, with_feed=False)
 
 
 @pytest.mark.parametrize(
