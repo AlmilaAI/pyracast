@@ -82,6 +82,10 @@ def _eligible_plants() -> QuerySet[Plant]:
     )
 
 
+def _served_candidates(batch: list[int]) -> set[int]:
+    return set(served_plant_ids(_eligible_plants().filter(pk__in=batch)))
+
+
 def _pending(now: datetime) -> QuerySet[WeatherFeed]:
     rechecks = HostedRunRecheck.objects.filter(
         active_contracts(Mode.PAID, ""),
@@ -188,11 +192,7 @@ class _Rotation:
         if last and len(batch) < BATCH:
             batch.extend(ids.filter(pk__lte=last)[: BATCH - len(batch)])
 
-        served = (
-            set(served_plant_ids(Plant.objects.filter(pk__in=batch)))
-            if rows.model is Plant
-            else None
-        )
+        served = _served_candidates(batch) if rows.model is Plant else None
         visited = None
 
         def visit_one(pk: int) -> None:

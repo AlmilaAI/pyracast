@@ -99,8 +99,7 @@ def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> 
     rows = scoped_mail().filter(_due(now), eligible or Q())
     if ids := _prioritized(rows, 1, now, urgent_only=True):
         # A failed or uncertain exchange also consumes this actor's whole transport budget.
-        send_outbound_mail(ids[0], now)
-        return True
+        return _attempt_send(ids[0], now) is not None
     return False
 
 
@@ -214,7 +213,7 @@ def _recover(mail: OutboundMail, now: datetime) -> None:
 def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None:
     with transaction.atomic():
         tenant = _lock_workspace(mail_id)
-        mail = OutboundMail.objects.select_for_update(skip_locked=True).filter(pk=mail_id).first()
+        mail = OutboundMail.objects.select_for_update(nowait=True).filter(pk=mail_id).first()
         if mail is None or mail.status not in OPEN_MAIL:
             return None
         if mail.status == OutboundMailStatus.SENDING:
@@ -332,10 +331,15 @@ def _record(
 
 
 def send_outbound_mail(mail_id: int, now: datetime) -> bool:
+    return _attempt_send(mail_id, now) is True
+
+
+def _attempt_send(mail_id: int, now: datetime) -> bool | None:
+    """None if unclaimed, otherwise whether delivery succeeded."""
     clock = Clock(now).now
     claimed = claim_unless_contended("send_outbound_mail", mail_id, lambda: _claim(mail_id, now))
     if claimed is None:
-        return False
+        return None
     mail, token = claimed
     message = EmailMultiAlternatives(to=[mail.recipient])
     transmitting = False

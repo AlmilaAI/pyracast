@@ -1240,7 +1240,9 @@ def _claimed_turns() -> list[tuple[str, int, int]]:
     }
     return [
         (
-            f"{_('Market data')} {lane[-1]}" if lane.startswith("market:t") else labels[lane],
+            f"{_('Market data')} {lane[-1]}"
+            if lane.startswith("market:t")
+            else labels.get(lane, lane),
             counts[0],
             counts[1],
         )

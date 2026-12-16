@@ -137,13 +137,16 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
     )
 
 
-def _due_samples(now: datetime) -> QuerySet[OutageShadowSample]:
-    available = (
+def _available_samples(now: datetime) -> QuerySet[OutageShadowSample]:
+    return (
         OutageShadowSample.objects.filter(evaluated_at__isnull=True, next_attempt_at__lte=now)
         .filter(Q(reserved_until__isnull=True) | Q(reserved_until__lte=now))
         .filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
     )
-    return available.filter(
+
+
+def _due_samples(now: datetime) -> QuerySet[OutageShadowSample]:
+    return _available_samples(now).filter(
         active_plant("plant__"),
         plant__region__status=RegionStatus.APPROVED,
         plant__current_configuration__isnull=False,
@@ -160,11 +163,11 @@ def dispatch_outage_shadow(actor: Actor[[int], None], *, now: datetime) -> int:
         ],
         ignore_conflicts=True,
     )
-    available = _due_samples(now)
-    due = preferred(available, "plant__region__tenant__is_internal")
+    due = preferred(_due_samples(now), "plant__region__tenant__is_internal")
     sent = 0
     for pk in due.order_by("next_attempt_at", "pk").values_list("pk", flat=True)[:BATCH]:
-        if available.filter(pk=pk).update(reserved_until=now + DISPATCH_RESERVATION):
+        # Keep the lease predicates on the UPDATE target for concurrent reservations.
+        if _available_samples(now).filter(pk=pk).update(reserved_until=now + DISPATCH_RESERVATION):
             actor.send(pk)
             sent += 1
     return sent

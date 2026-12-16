@@ -12,8 +12,8 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
   ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
 
 ## Which weather is held
-- Derive the zone at six decimals. Round to hundredths for
-  the request point. Both steps round ties away from zero and discard the sign of zero.
+- Validate the site. Derive its zone at six decimals and request point at hundredths.
+  Both steps round ties away from zero and discard the sign of zero.
 - Reuse requires the same request point, access mode and versioned contract. The contract covers the
   product, model and applicable domains, endpoint, initialisation or lead, UTC interval, variables,
   units and time conventions, cell selection, elevation treatment and processing generation. Nearby
@@ -26,7 +26,7 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 - Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
   then records availability no earlier than receipt. Dispatch recovers missing publications.
   An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
-  Older runs keep their original request times and contracts.
+  Existing runs retain their recorded requests, original compatibility and historical request times.
 - Per-variable bit masks record finite values. For each named run and required local day, choose
   the newest available version covering every daylight hour with all three radiation components
   and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
@@ -48,10 +48,10 @@ stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
 
 ## Point feeds
 - An approved ordinary site with a supported layout opens a paid point feed immediately or
-  on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
-  named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
-  imports and meter readings cannot change purchases. Internal workspaces use held runs only,
-  even in the morning. Moves and designation changes leave feeds running.
+  on quiet discovery after qualification. Its entry covers the preceding 365 local days and
+  named runs published through opening. Later approvals share it. Suspension, trash, purge,
+  imports and meter readings cannot change purchases. Internal workspaces only read held runs,
+  including mornings. Moves and reclassification leave feeds running.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.

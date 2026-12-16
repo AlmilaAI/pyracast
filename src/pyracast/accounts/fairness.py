@@ -1,8 +1,9 @@
 from datetime import datetime
 
-from django.db import models
-from django.db.models import Case, OuterRef, QuerySet, Subquery, When, Window
-from django.db.models.functions import RowNumber
+from django.db import connections, models
+from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, Subquery, When, Window
+from django.db.models.functions import DenseRank, RowNumber
+from psycopg import sql
 
 from .models import ServiceCursor
 
@@ -12,8 +13,8 @@ def band(lane: str, internal: bool) -> str:
 
 
 def preferred[M: models.Model](rows: QuerySet[M], field: str) -> QuerySet[M]:
-    ordinary = rows.filter(**{field: False})
-    return ordinary if ordinary.exists() else rows.filter(**{field: True})
+    ordinary = Q(**{field: False})
+    return rows.filter(ordinary | ~Exists(rows.filter(ordinary)))
 
 
 def advance_turn(
@@ -74,15 +75,41 @@ def select_fair_ids[M: models.Model](
     buckets: tuple[str, ...] = (),
     order: tuple[str, ...] = ("available_at", "pk"),
 ) -> list[int]:
-    ranked = rows.alias(**rotation(scope, tenant_field, plant_field)).alias(
-        service_round=Window(
-            RowNumber(),
-            partition_by=(*buckets, tenant_field),
-            order_by=("plant_wrap", plant_field, *order),
+    # PostgreSQL needs a separate query level for each window ranking.
+    plants = (
+        rows.order_by()
+        .annotate(
+            **rotation(scope, tenant_field, plant_field),
+            urgency=Window(DenseRank(), order_by=buckets) if buckets else models.Value(0),
+            plant_round=Window(
+                RowNumber(), partition_by=(*buckets, tenant_field, plant_field), order_by=order
+            ),
+        )
+        .values(
+            "urgency",
+            "workspace_wrap",
+            "plant_wrap",
+            "plant_round",
+            work_key=F("pk"),
+            tenant_key=F(tenant_field),
+            plant_key=F(plant_field),
         )
     )
-    return list(
-        ranked.order_by(*buckets, "service_round", "workspace_wrap", tenant_field).values_list(
-            "pk", flat=True
-        )[:limit]
-    )
+    statement, params = plants.query.sql_with_params()
+    with connections[rows.db].cursor() as cursor:
+        cursor.execute(
+            sql.SQL("""
+            SELECT work_key FROM ({}) AS plants
+            ORDER BY urgency,
+                row_number() OVER (
+                    PARTITION BY urgency, tenant_key
+                    ORDER BY plant_round, plant_wrap, plant_key
+                ),
+                workspace_wrap, tenant_key
+            LIMIT %s
+            """)
+            .format(sql.SQL(statement))
+            .as_string(),
+            (*params, limit),
+        )
+        return [pk for (pk,) in cursor.fetchall()]

@@ -198,7 +198,11 @@ def _candidate(
             closing=Case(When(retry_until__lte=now + timedelta(minutes=30), then="retry_until"))
         )
         rows = rows.order_by(
-            F("closing").asc(nulls_last=True), *order, "retry_until", "available_at", "pk"
+            F("closing").asc(nulls_last=True),
+            *order,
+            "-retry_until" if kind == PLAN else "retry_until",
+            "available_at",
+            "pk",
         )
     else:
         rows = rows.order_by(*order, field, "pk")
