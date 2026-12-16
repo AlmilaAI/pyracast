@@ -6,10 +6,12 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from itertools import count
+from functools import cache
+from itertools import batched, count
 from types import SimpleNamespace
 from typing import Any, Literal, Self
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -2082,6 +2084,35 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     return plant, system.member
 
 
+LIVE_METER_DAYS = 4
+
+
+def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
+    from pyracast.hosted_weather.plan import DAY, HistoryItem
+    from pyracast.metering import scheduler
+    from pyracast.method_forecasts import weather_feed_planning
+    from pyracast.openmeteo.series import Model
+
+    entry = weather_feed_planning._entry
+
+    @cache
+    def sample(first: date, end: date, zone: ZoneInfo, opened: datetime) -> dict[HistoryItem, int]:
+        # Each midnight pair supplies two training days. Only the older site sees day 82.
+        midnights = {end - age * DAY for age in (*range(2, 51, 2), 82)}
+        return {
+            item: priority
+            for item, priority in entry(first, end, zone, opened).items()
+            if (run := item.run_time)
+            and (
+                (run.hour == 18 and run.date() == end - DAY)
+                or (run.date() in midnights and item.model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL))
+            )
+        }
+
+    patch.setattr(weather_feed_planning, "_entry", sample)
+    patch.setattr(scheduler, "HORIZON_DAYS", LIVE_METER_DAYS)
+
+
 def start_weather() -> None:
     from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
 
@@ -2091,6 +2122,27 @@ def start_weather() -> None:
     )
     platform_observations(Point(40, 36))
     assert not HostedRun.objects.filter(latitude=POINT[0], longitude=POINT[1]).exists()
+
+
+def check_settled_view() -> None:
+    from pyracast.method_forecasts.morning_opportunities import ensure_sealed_opportunity
+    from pyracast.method_forecasts.morning_schedule import opportunity
+    from pyracast.openmeteo.access import configured_access
+
+    # A short-history neighbor may already have requested the final window view.
+    access = configured_access()
+    check = MORNING + timedelta(minutes=15)
+    key = opportunity(Point(*POINT), access.mode, TIMEZONE.key, MORNING, check)
+    repaired = MorningOpportunity.objects.get(check_at=MORNING + timedelta(minutes=10))
+    assert repaired.all_gates_settled
+    before = WeatherPurchaseAttempt.objects.count()
+    view = ensure_sealed_opportunity(key, access, lambda: 0.0)
+    assert isinstance(view, MorningOpportunity)
+    assert (view.status, view.attempts, view.paid_budget_spent) == ("sealed", 0, False)
+    assert view.weather_ids == repaired.weather_ids
+    assert view.runs
+    assert all(not run["requested"] for run in view.runs)
+    assert WeatherPurchaseAttempt.objects.count() == before
 
 
 def point_evidence() -> dict[str, list[tuple[Any, ...]]]:
@@ -2133,6 +2185,9 @@ def point_evidence() -> dict[str, list[tuple[Any, ...]]]:
                 "check_at",
                 "status",
                 "paid_budget_spent",
+                "attempts",
+                "blocked_until",
+                "key_refused",
                 "started_at",
                 "snapshot_at",
                 "weather_ids",
@@ -2496,6 +2551,25 @@ class Applicant:
             assert response.status_code == 200, response.content
             serialized[path] = response.content
         return serialized
+
+    def enter_older_days(self, first: date) -> None:
+        # Keep the overlapping recent days, partial response and retry on the live meter path.
+        start = datetime.combine(first, time.min, TIMEZONE)
+        hours = ((MORNING.date() - first).days - LIVE_METER_DAYS) * 24
+        configuration = self.plant.current_configuration_id
+        assert configuration is not None
+        starts = (start + timedelta(hours=i) for i in range(hours))
+        for batch in batched(starts, 31 * 24, strict=False):
+            result = change_production(
+                Member(self.member),
+                self.tenant.pk,
+                self.plant.region_id,
+                self.plant.pk,
+                configuration_id=configuration,
+                unit="MWh",
+                changes=[edit(at, round(_sun(at) * 60, 3)) for at in batch],
+            )
+            assert result["created"] == len(batch)
 
     def correct(self) -> None:
         start = CONNECTION_TIME.replace(minute=0, hour=10) - timedelta(days=2)

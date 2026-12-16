@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -91,6 +91,7 @@ from tests.support.workspace_isolation import (
     WorkspacePair,
     applicant,
     build_pair,
+    check_settled_view,
     comparison_for,
     control_run,
     database_fingerprint,
@@ -100,6 +101,7 @@ from tests.support.workspace_isolation import (
     point_evidence,
     row_changes,
     rows_as_json,
+    sample_cold_entry,
     session_rows,
     start_weather,
     weather_attempts,
@@ -939,12 +941,12 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
 OLDER_START = MORNING.date() - timedelta(days=80)
 
 
-def _issued_manifest(plant: Plant, clock: Clock) -> dict[str, Any]:
+def _issued_manifest(plant: Plant, slot: datetime) -> dict[str, Any]:
     from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
     from pyracast.method_forecasts.replay_reads import output_reproduced, run_arm
     from pyracast.plants.comparison_figure import issued_hourly_forecast
 
-    issues = MethodIssue.objects.filter(plant=plant, origin="live", slot_at=clock.now)
+    issues = MethodIssue.objects.filter(plant=plant, origin="live", slot_at=slot)
     issue = issues.filter(status="issued").order_by("target_date").first()
     assert issue is not None, list(issues.values("status", "diagnostics"))
     assert isinstance(issue.inputs, dict)
@@ -966,11 +968,12 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
     if together:
         b, member = enroll_at_covered_point(operator, clock)
         assert b.region.approved_at != a.plant.region.approved_at
-    clock.advance(MORNING + timedelta(days=2) - clock.now)
+    slot = MORNING + timedelta(days=2)
+    clock.advance(slot - clock.now)
     drain(clock)
-    north = _issued_manifest(a.plant, clock)
+    north = _issued_manifest(a.plant, slot)
     if together:
-        south = _issued_manifest(b, clock)
+        south = _issued_manifest(b, slot)
         for key in ("history_sha256", "meter_sha256", "facts_sha256", "layout_sha256"):
             assert north[key] != south[key], key
         assert set(south["weather_ids"]) < set(north["weather_ids"])
@@ -978,16 +981,20 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
         assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
 
 
-def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict[str, Any]]]:
-    from pyracast.hosted_weather.models import WeatherHistorySettings
+def _run_history(
+    history: str, clock: Clock, patch: pytest.MonkeyPatch
+) -> tuple[Applicant, User, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
     admin, operator = verified_admin()
     start = clock.now
     extended = history in ("established", "newcomer")
+    first_day = OLDER_START if extended else FIRST_DAY
     for index in (*range(15), 35, 55, 65, 75, 76, 77, 2880):
-        clock.advance(start + timedelta(minutes=index) - clock.now)
+        at = start + timedelta(minutes=index)
+        assert at >= clock.now
+        clock.advance(at - clock.now)
         if index in (0, 2, 3, 6):
             _creation_step(index)
         if index == 0 and history in ("earlier", "connected", "former"):
@@ -1011,13 +1018,14 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b.code(operation="remove", code=CODE, expected_version=state["version"])
             b.bin()
         if index == 2:
-            a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
+            a = applicant("North", CODE, first_day)
         if index == 3:
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
             if history == "former":
                 assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
         if index == 4:
+            sample_cold_entry(patch)
             a.confirm()
             if history == "connected":
                 b.confirm()
@@ -1031,11 +1039,9 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
         if index >= 7 and history in ("owner", "connected"):
             _neighbor_action(index, b, operator)
-        if index == 14:
-            WeatherHistorySettings.objects.filter(pk=1).update(
-                calls_per_point_entry=510 if extended else 300
-            )
         drain(clock)
+        if index == 75:
+            check_settled_view()
         if index >= 2:
             current = a.code()
             if index in (2, 3, 6, 77):
@@ -1043,6 +1049,7 @@ def _run_history(history: str, clock: Clock) -> tuple[Applicant, User, list[dict
             if index >= 5:
                 assert current["connection"]["state"] == "connected", current
                 if index == 5:
+                    a.enter_older_days(first_day)
                     version = a.responses[0][1]["version"]
                     a.code(409, operation="remove", expected_version=version, code=CODE)
                     a.code(
@@ -1091,7 +1098,7 @@ def _twin(history: str) -> dict[str, Any]:
         weather_calls = weather_attempts(patch, clock)
         start_weather()
         observations = observation_digests()
-        a, operator, reviews = _run_history(history, clock)
+        a, operator, reviews = _run_history(history, clock, patch)
         assert {table for table, _ in observations} >= {
             "hosted_weather_weatherpurchaseattempt",
             "hosted_weather_weatheracquisitionconflict",
@@ -1113,7 +1120,11 @@ def _twin(history: str) -> dict[str, Any]:
             "hosted_weather_morningopportunity",
         }
         assert {call[5] for call in weather_calls} == {"history", "morning"}
-        assert any(call[6] == "repair" for call in weather_calls)
+        midnight = MORNING.replace(hour=0, minute=0)
+        history_runs = {call[4] for call in weather_calls if call[5] == "history"}
+        assert {midnight - timedelta(days=2), midnight + timedelta(days=1)} <= history_runs
+        repairs = [call[7] for call in weather_calls if call[6] == "repair"]
+        assert repairs == [MORNING + timedelta(minutes=10)]
         canonical = comparison_for(a, operator)
         rows = canonical.snapshot()
         for page in reviews:
@@ -1310,7 +1321,7 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         start_weather()
         weather_calls = weather_attempts(patch, clock)
-        a, operator, reviews = _run_history("alone", clock)
+        a, operator, reviews = _run_history("alone", clock, patch)
         shared = observation_digests()
         purchases = list(weather_calls)
         before = comparison_for(a, operator)
