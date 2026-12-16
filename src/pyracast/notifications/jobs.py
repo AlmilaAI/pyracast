@@ -156,7 +156,8 @@ def _locked_delivery(delivery_id: int) -> NotificationDelivery | None:
     if Region.objects.select_for_update().filter(pk=region_id).first() is None:
         return None
     return (
-        NotificationDelivery.objects.select_for_update()
+        NotificationDelivery.objects.select_for_update(of=("self",))
+        .select_related("schedule__region__tenant")
         .defer("prepared_message")
         .filter(pk=delivery_id)
         .first()

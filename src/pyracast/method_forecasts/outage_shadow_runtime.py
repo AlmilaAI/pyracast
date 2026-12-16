@@ -22,6 +22,7 @@ from django.db.models.lookups import IsNull
 from django.utils import timezone
 from dramatiq import Actor
 
+from pyracast.accounts.fairness import preferred
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import BACK_OFF, log_failure, queue_full
 from pyracast.db import read_snapshot
@@ -136,6 +137,19 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
     )
 
 
+def _due_samples(now: datetime) -> QuerySet[OutageShadowSample]:
+    available = (
+        OutageShadowSample.objects.filter(evaluated_at__isnull=True, next_attempt_at__lte=now)
+        .filter(Q(reserved_until__isnull=True) | Q(reserved_until__lte=now))
+        .filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
+    )
+    return available.filter(
+        active_plant("plant__"),
+        plant__region__status=RegionStatus.APPROVED,
+        plant__current_configuration__isnull=False,
+    )
+
+
 def dispatch_outage_shadow(actor: Actor[[int], None], *, now: datetime) -> int:
     if update_windows(now, LEASE) or queue_full(actor, logger):
         return 0
@@ -146,16 +160,8 @@ def dispatch_outage_shadow(actor: Actor[[int], None], *, now: datetime) -> int:
         ],
         ignore_conflicts=True,
     )
-    available = (
-        OutageShadowSample.objects.filter(evaluated_at__isnull=True, next_attempt_at__lte=now)
-        .filter(Q(reserved_until__isnull=True) | Q(reserved_until__lte=now))
-        .filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
-    )
-    due = available.filter(
-        active_plant("plant__"),
-        plant__region__status=RegionStatus.APPROVED,
-        plant__current_configuration__isnull=False,
-    )
+    available = _due_samples(now)
+    due = preferred(available, "plant__region__tenant__is_internal")
     sent = 0
     for pk in due.order_by("next_attempt_at", "pk").values_list("pk", flat=True)[:BATCH]:
         if available.filter(pk=pk).update(reserved_until=now + DISPATCH_RESERVATION):
@@ -199,6 +205,12 @@ def _claim(sample_id: int, now: datetime) -> Claim | None:
     if row is None:
         return None
     row.reserved_until = None
+    if (
+        row.plant.region.tenant.is_internal
+        and _due_samples(now).filter(plant__region__tenant__is_internal=False).exists()
+    ):
+        row.save(update_fields=("reserved_until",))
+        return None
     if row.attempts >= MAX_ATTEMPTS:
         row.claimed_until = None
         row.evaluated_at = now

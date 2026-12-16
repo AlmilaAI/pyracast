@@ -202,6 +202,7 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
     assert original.status_code == 200
     assert b"is_internal" not in original.content
     assert b"designation_revision" not in original.content
+    existing_turns = set(ServiceCursor.objects.values_list("workspace_id", flat=True))
     before = database_fingerprint()
     for index, internal in enumerate((True, False), 1):
         designate(actor, tenant(pair.a), internal=internal, revision=index)
@@ -218,7 +219,10 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
             k: v for k, v in before.items() if k not in pair.a_rows
         }
         assert client.get("/api/tenants/").content == original.content
-    assert set(ServiceCursor.objects.values_list("workspace_id", flat=True)) == {0, tenant(pair.a)}
+    assert set(ServiceCursor.objects.values_list("workspace_id", flat=True)) == existing_turns | {
+        0,
+        tenant(pair.a),
+    }
 
 
 def test_approval_locks_workspace_before_region(weather: WeatherScenario) -> None:

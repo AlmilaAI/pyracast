@@ -1231,7 +1231,21 @@ def _claimed_turns() -> list[tuple[str, int, int]]:
         counts = totals.setdefault(row.scope.rpartition(":")[0], [0, 0])
         counts[0] += row.ordinary_claims
         counts[1] += row.internal_claims
-    return [(lane, *counts) for lane, counts in sorted(totals.items())]
+    labels = {
+        "method": _("Forecast check"),
+        "past_day": _("Past estimates"),
+        "production_import": _("Production imports"),
+        "mail:reminders": _("Forecast email"),
+        "mail:notices": _("Workspace notifications"),
+    }
+    return [
+        (
+            f"{_('Market data')} {lane[-1]}" if lane.startswith("market:t") else labels[lane],
+            counts[0],
+            counts[1],
+        )
+        for lane, counts in sorted(totals.items())
+    ]
 
 
 def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[str, Any]:

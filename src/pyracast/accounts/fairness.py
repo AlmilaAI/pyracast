@@ -19,23 +19,24 @@ def preferred[M: models.Model](rows: QuerySet[M], field: str) -> QuerySet[M]:
 def advance_turn(
     scope: str, *, workspace_id: int, item_id: int, is_internal: bool, now: datetime
 ) -> None:
-    # Always take the lane before the workspace, after the job lease.
-    lane, _ = ServiceCursor.objects.select_for_update().get_or_create(
-        scope=scope, workspace_id=0, defaults={"updated_at": now}
-    )
-    lane.last_workspace_id = workspace_id
-    lane.updated_at = now
-    if is_internal:
-        lane.internal_claims += 1
-    else:
-        lane.ordinary_claims += 1
-    lane.save()
+    # Lock the lane before the workspace, in the transaction that takes the job lease.
+    cursors = [ServiceCursor(scope=scope, last_workspace_id=workspace_id, updated_at=now)]
     if workspace_id and item_id:
-        ServiceCursor.objects.update_or_create(
-            scope=scope,
-            workspace_id=workspace_id,
-            defaults={"last_item_id": item_id, "updated_at": now},
+        cursors.append(
+            ServiceCursor(
+                scope=scope, workspace_id=workspace_id, last_item_id=item_id, updated_at=now
+            )
         )
+    ServiceCursor.objects.bulk_create(
+        cursors,
+        update_conflicts=True,
+        unique_fields=("scope", "workspace_id"),
+        update_fields=("last_workspace_id", "last_item_id", "updated_at"),
+    )
+    counter = "internal_claims" if is_internal else "ordinary_claims"
+    ServiceCursor.objects.filter(scope=scope, workspace_id=0).update(
+        **{counter: models.F(counter) + 1}
+    )
 
 
 def read_discovery_cursor(scope: str) -> int:

@@ -39,7 +39,7 @@ from pyracast.mail.errors import (
 )
 from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
-from pyracast.notifications.mail_queue import WORKSPACE_KINDS, reminders, scoped_mail
+from pyracast.notifications.mail_queue import WORKSPACE_KINDS, ScopedMail, reminders, scoped_mail
 from pyracast.notifications.transmitting import sender_at_work
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ def protected_mail_due(now: datetime) -> bool:
 
 
 def _prioritized(
-    rows: QuerySet[OutboundMail], limit: int, now: datetime, *, urgent_only: bool = False
+    rows: QuerySet[ScopedMail], limit: int, now: datetime, *, urgent_only: bool = False
 ) -> list[int]:
     personal = rows.exclude(kind__in=WORKSPACE_KINDS)
     ids = list(personal.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
@@ -88,7 +88,7 @@ def _prioritized(
                 band("mail:notices", internal),
                 notices.filter(internal_mail=internal),
                 tenant_field="workspace_key",
-                plant_field="pk",
+                plant_field="region_key",
                 limit=limit - len(ids),
             )
         )
@@ -239,7 +239,7 @@ def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None
             advance_turn(
                 band("mail:notices", tenant.is_internal),
                 workspace_id=tenant.pk,
-                item_id=0,
+                item_id=scoped_mail().values_list("region_key", flat=True).get(pk=mail_id) or 0,
                 is_internal=tenant.is_internal,
                 now=now,
             )

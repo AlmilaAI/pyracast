@@ -17,7 +17,7 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   even behind a hold or limit.
 - Background loads (production file imports, weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
-- `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks it at tier −1,
+- `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks ordinary imports first,
   reserves a single unit and counts its live lease or dispatch against the same background limit.
   Reading and writing use separate claims. Review holds no worker. Imports never direct weather purchases.
   Preparation is requested once on completion or
@@ -31,9 +31,15 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   other escaped exception dead-letters the message, and the dispatcher sends the row again while it is due.
 - Dramatiq's time limit works only after `process_boot`, which the `worker` command emits itself. Outside
   development a missing broker URL is an error.
-
 - Equal morning deadlines rotate by workspace, then plant. Only a committed claim moves the turn.
   Window checks precede catch-up work. Internal work waits for ordinary work in its lane.
+  The worker gives morning and market actors equal priority among prefetched messages.
+  The market permit protects deadlines within 30 minutes, then rotates peers in the same tier.
+  The dispatcher rechecks priority at claim. A reservation or duplicate message earns no turn.
+- Background admission probes up to five candidates per group and skips locked rows.
+  Shared weather uses point service time independent of subscriber count. Ordinary imports,
+  preparation and past estimates precede internal tasks. Reading and writing an import each
+  count when the worker acquires the lease.
 
 ## Clock ladder
 

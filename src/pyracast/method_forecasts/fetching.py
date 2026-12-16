@@ -149,34 +149,6 @@ def _check(
     return RunCheck(member, run, day, outcome, version, requested)
 
 
-def observe_held_runs(
-    site: WeatherSite,
-    needed: dict[date, set[Member]],
-    *,
-    as_of: datetime,
-    snapshot: tuple[RunSummary, ...],
-) -> tuple[RunCheck, ...]:
-    required = {
-        _item(member, gate_run(member, site.slot)): days
-        for member in Member
-        if (days := tuple(day for day, members in needed.items() if member in members))
-    }
-    held = evaluate_held_weather(
-        site.point,
-        site.mode,
-        required,
-        cutoff=as_of,
-        zone=site.plant.timezone,
-        calculate=daylight_starts,
-        snapshot=snapshot,
-    )
-    return tuple(
-        _check(Member(item.model), gate_run(Member(item.model), site.slot), day, held[item])
-        for item, days in required.items()
-        for day in days
-    )
-
-
 @dataclass
 class Fetches:
     access: Access

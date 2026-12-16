@@ -6,6 +6,7 @@ from functools import partial
 from django.db.models import Q
 from dramatiq import Actor
 
+from pyracast.accounts.models import OutboundMail
 from pyracast.background.failures import ItemsFailedError, publish_after, queue_full
 from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
@@ -31,6 +32,14 @@ def deliver_notification(delivery_id: int) -> None:
 
 
 def deliver_outbound_mail(mail_id: int) -> None:
+    hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
+    if (
+        hold
+        and not OutboundMail.objects.filter(
+            requested_mail(hold.archive_last_mail_id), pk=mail_id
+        ).exists()
+    ):
+        return
     send_outbound_mail(mail_id, datetime.now(UTC))
 
 

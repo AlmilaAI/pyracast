@@ -121,6 +121,14 @@ msgstr "%(model)s: %(day)s sabah güncellemesinde okunamadı"
 msgid "%(name)s is already the workspace name."
 msgstr "Çalışma alanının adı zaten %(name)s."
 
+#, python-format
+msgid "%(name)s is now marked as an internal workspace."
+msgstr "%(name)s artık dahili çalışma alanı olarak işaretlendi."
+
+#, python-format
+msgid "%(name)s is now marked as an ordinary workspace."
+msgstr "%(name)s artık normal çalışma alanı olarak işaretlendi."
+
 msgid "%(name)s is the new workspace name."
 msgstr "Çalışma alanının adı %(name)s olarak değiştirildi."
 
@@ -309,6 +317,9 @@ msgstr "Seçilen sonuçların tümü zaten kayıtlı."
 
 msgid "All work."
 msgstr "Tüm işler."
+
+msgid "All workspaces"
+msgstr "Tüm çalışma alanları"
 
 msgid "Already saved"
 msgstr "Zaten kayıtlı"
@@ -597,11 +608,17 @@ msgstr "Kurulu güç satırı"
 msgid "Catalog date"
 msgstr "Katalog tarihi"
 
+msgid "Change designation"
+msgstr "Türü değiştir"
+
 msgid "Change requests"
 msgstr "Değişiklik talepleri"
 
 msgid "Change workspace administrator"
 msgstr "Çalışma alanı yöneticisini değiştir"
+
+msgid "Change workspace type"
+msgstr "Çalışma alanı türünü değiştir"
 
 msgid "Changed %(resource)s"
 msgstr "%(resource)s değiştirildi"
@@ -814,6 +831,9 @@ msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler se�
 
 msgid "Choose yes or no."
 msgstr "Evet veya hayır seçin."
+
+msgid "Claimed turns (ordinary vs internal)"
+msgstr "Alınan sıralar (normal / dahili)"
 
 msgid "Clear"
 msgstr "Temizle"
@@ -1080,6 +1100,9 @@ msgstr "Zamanlayıcı sorunları"
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
 
+msgid "Distinct observed plants"
+msgstr "Tekil izlenen santraller"
+
 msgid "Done"
 msgstr "Tamamlandı"
 
@@ -1229,6 +1252,10 @@ msgstr "E-posta kimlik doğrulama hataları"
 
 msgid "End"
 msgstr "Bitiş"
+
+msgid "End the active support visit before changing workspace type."
+msgstr ""
+"Çalışma alanı türünü değiştirmeden önce etkin destek ziyaretini sonlandırın."
 
 msgid "End the active support visit before connecting a market code."
 msgstr "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonlandırın."
@@ -1753,6 +1780,51 @@ msgstr "Kurulum tarihi"
 msgid "Insufficient"
 msgstr "Yetersiz"
 
+msgid "Internal"
+msgstr "Dahili"
+
+msgid "Internal approved"
+msgstr "Dahili onaylı"
+
+msgid "Internal claims"
+msgstr "Dahili alımlar"
+
+msgid "Internal in review"
+msgstr "Dahili incelemede"
+
+msgid "Internal plants"
+msgstr "Dahili santraller"
+
+msgid "Internal production jobs running"
+msgstr "Çalışan dahili üretim işleri"
+
+msgid "Internal production jobs waiting"
+msgstr "Bekleyen dahili üretim işleri"
+
+msgid "Internal workspace status (separate from ordinary alarms)"
+msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
+
+msgid ""
+"Internal workspace: approving does not open shared weather collection (0 "
+"calls)."
+msgstr ""
+"Dahili çalışma alanı: onaylama ortak hava verisi toplamayı başlatmaz (0 "
+"çağrı)."
+
+msgid ""
+"Internal workspace: jobs run only on spare capacity, shared weather "
+"collection is not opened for this workspace, and workspace emails go only to"
+" current platform administrators (external addresses and invitations are "
+"skipped)."
+msgstr ""
+"Dahili çalışma alanı: işler yalnızca boş kapasitede çalışır, bu çalışma "
+"alanı için ortak hava verisi toplama açılmaz ve çalışma alanı e-postaları "
+"yalnızca mevcut platform yöneticilerine gider (dış adresler ve davetler "
+"atlanır)."
+
+msgid "Internal workspaces"
+msgstr "Dahili çalışma alanları"
+
 msgid "Interrupted before sending"
 msgstr "Gönderimden önce kesildi"
 
@@ -2067,6 +2139,9 @@ msgstr "Piyasa kataloğu isteği başarısız oldu"
 
 msgid "Market catalog results"
 msgstr "Piyasa kataloğu sonuçları"
+
+msgid "Market data"
+msgstr "Piyasa verileri"
 
 #, python-format
 msgid ""
@@ -2597,6 +2672,15 @@ msgstr "Süren hesaplamayı aç"
 
 msgid "Operations"
 msgstr "İşlemler"
+
+msgid "Ordinary"
+msgstr "Normal"
+
+msgid "Ordinary claims"
+msgstr "Normal alımlar"
+
+msgid "Ordinary workspaces"
+msgstr "Normal çalışma alanları"
 
 msgid "Organization ID"
 msgstr "Kuruluş kimliği"
@@ -3590,6 +3674,15 @@ msgstr "Satır"
 msgid "Running"
 msgstr "Çalışıyor"
 
+msgid ""
+"Runs only on spare capacity, never opens or advances shared weather "
+"collection, sends workspace mail only to platform administrators, and stays "
+"separate from ordinary totals."
+msgstr ""
+"Yalnızca boş kapasitede çalışır, ortak hava verisi toplamayı açmaz veya "
+"ilerletmez, çalışma alanı e-postalarını yalnızca platform yöneticilerine "
+"gönderir ve olağan toplamlardan ayrı tutulur."
+
 msgid "Save 1 to 2,000 values at a time."
 msgstr "Tek seferde 1 ile 2.000 arasında değer kaydedin."
 
@@ -3610,6 +3703,9 @@ msgstr "Özel kurulumu kaydet"
 
 msgid "Save values for at most 31 days at a time."
 msgstr "Tek seferde en fazla 31 günlük değer kaydedin."
+
+msgid "Save workspace type"
+msgstr "Çalışma alanı türünü kaydet"
 
 msgid "Saved"
 msgstr "Kaydedildi"
@@ -3717,6 +3813,9 @@ msgstr "Müşterinin yeniden onaya gönderdiği zaman"
 
 msgid "Service health"
 msgstr "Hizmet sağlığı"
+
+msgid "Service lane"
+msgstr "Hizmet kuyruğu"
 
 msgid ""
 "Set a new effective mapping with the verified market units to resume daily "
@@ -3862,6 +3961,13 @@ msgstr "Dosya içindeki yapılandırma bilgileri tutarlı değil."
 
 msgid "Stale"
 msgstr "Güncel değil"
+
+msgid ""
+"Standard customer workspace with ordinary scheduling, mail, and shared "
+"weather collection."
+msgstr ""
+"Olağan zamanlama, e-posta ve ortak hava verisi toplaması olan standart "
+"müşteri çalışma alanı."
 
 msgid "Start"
 msgstr "Başlangıç"
@@ -4757,6 +4863,12 @@ msgstr ""
 "Bu konumdaki santral çalışma alanınızda zaten var. Mevcut santrali açın."
 
 msgid ""
+"This workspace changed after you opened this page. Reload and try again."
+msgstr ""
+"Bu sayfayı açtıktan sonra çalışma alanı değişti. Sayfayı yenileyip tekrar "
+"deneyin."
+
+msgid ""
 "This workspace changed after you opened this page. Reload it to see the "
 "current name."
 msgstr ""
@@ -5096,8 +5208,18 @@ msgstr "Çalışma alanı adı"
 msgid "Workspace name or member email"
 msgstr "Çalışma alanı adı veya üye e-postası"
 
+msgid "Workspace notifications"
+msgstr "Çalışma alanı bildirimleri"
+
 msgid "Workspace pages"
 msgstr "Çalışma alanı sayfaları"
+
+msgid "Workspace type"
+msgstr "Çalışma alanı türü"
+
+#, python-format
+msgid "Workspace type is already %(kind)s."
+msgstr "Çalışma alanı türü zaten %(kind)s."
 
 msgid "Workspaces"
 msgstr "Çalışma alanları"
@@ -5179,93 +5301,3 @@ msgstr "· anahtar revizyonu"
 
 msgid "· revision"
 msgstr "· revizyon"
-
-msgid "Workspace type"
-msgstr "Çalışma alanı türü"
-
-msgid "Ordinary"
-msgstr "Normal"
-
-msgid "Internal"
-msgstr "Dahili"
-
-msgid "All workspaces"
-msgstr "Tüm çalışma alanları"
-
-msgid "Ordinary workspaces"
-msgstr "Normal çalışma alanları"
-
-msgid "Internal workspaces"
-msgstr "Dahili çalışma alanları"
-
-msgid "Change designation"
-msgstr "Türü değiştir"
-
-msgid "Change workspace type"
-msgstr "Çalışma alanı türünü değiştir"
-
-msgid "Save workspace type"
-msgstr "Çalışma alanı türünü kaydet"
-
-msgid "Standard customer workspace with ordinary scheduling, mail, and shared weather collection."
-msgstr "Olağan zamanlama, e-posta ve ortak hava verisi toplaması olan standart müşteri çalışma alanı."
-
-msgid "Runs only on spare capacity, never opens or advances shared weather collection, sends workspace mail only to platform administrators, and stays separate from ordinary totals."
-msgstr "Yalnızca boş kapasitede çalışır, ortak hava verisi toplamayı açmaz veya ilerletmez, çalışma alanı e-postalarını yalnızca platform yöneticilerine gönderir ve olağan toplamlardan ayrı tutulur."
-
-msgid "Internal workspace: jobs run only on spare capacity, shared weather collection is not opened for this workspace, and workspace emails go only to current platform administrators (external addresses and invitations are skipped)."
-msgstr "Dahili çalışma alanı: işler yalnızca boş kapasitede çalışır, bu çalışma alanı için ortak hava verisi toplama açılmaz ve çalışma alanı e-postaları yalnızca mevcut platform yöneticilerine gider (dış adresler ve davetler atlanır)."
-
-#, python-format
-msgid "%(name)s is now marked as an internal workspace."
-msgstr "%(name)s artık dahili çalışma alanı olarak işaretlendi."
-
-#, python-format
-msgid "%(name)s is now marked as an ordinary workspace."
-msgstr "%(name)s artık normal çalışma alanı olarak işaretlendi."
-
-#, python-format
-msgid "Workspace type is already %(kind)s."
-msgstr "Çalışma alanı türü zaten %(kind)s."
-
-msgid "This workspace changed after you opened this page. Reload and try again."
-msgstr "Bu sayfayı açtıktan sonra çalışma alanı değişti. Sayfayı yenileyip tekrar deneyin."
-
-msgid "End the active support visit before changing workspace type."
-msgstr "Çalışma alanı türünü değiştirmeden önce etkin destek ziyaretini sonlandırın."
-
-msgid "Internal workspace: approving does not open shared weather collection (0 calls)."
-msgstr "Dahili çalışma alanı: onaylama ortak hava verisi toplamayı başlatmaz (0 çağrı)."
-
-msgid "Distinct observed plants"
-msgstr "Tekil izlenen santraller"
-
-msgid "Internal plants"
-msgstr "Dahili santraller"
-
-msgid "Internal approved"
-msgstr "Dahili onaylı"
-
-msgid "Internal in review"
-msgstr "Dahili incelemede"
-
-msgid "Internal production jobs waiting"
-msgstr "Bekleyen dahili üretim işleri"
-
-msgid "Internal production jobs running"
-msgstr "Çalışan dahili üretim işleri"
-
-msgid "Internal workspace status (separate from ordinary alarms)"
-msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
-
-msgid "Claimed turns (ordinary vs internal)"
-msgstr "Alınan sıralar (normal / dahili)"
-
-msgid "Service lane"
-msgstr "Hizmet kuyruğu"
-
-msgid "Ordinary claims"
-msgstr "Normal alımlar"
-
-msgid "Internal claims"
-msgstr "Dahili alımlar"

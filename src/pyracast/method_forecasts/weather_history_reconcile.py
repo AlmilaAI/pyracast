@@ -168,6 +168,10 @@ class _Rotation:
         self.scope = "reconcile:" + scope
         self.failures = Deferrals(BACK_OFF)
 
+    @property
+    def last(self) -> int:
+        return read_discovery_cursor(self.scope)
+
     def visit(
         self,
         rows: QuerySet[WeatherFeed] | QuerySet[Plant],
@@ -179,7 +183,7 @@ class _Rotation:
             .order_by("pk")
             .values_list("pk", flat=True)
         )
-        last = read_discovery_cursor(self.scope)
+        last = self.last
         batch = list(ids.filter(pk__gt=last)[:BATCH])
         if last and len(batch) < BATCH:
             batch.extend(ids.filter(pk__lte=last)[: BATCH - len(batch)])

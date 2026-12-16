@@ -10,6 +10,7 @@ from django.utils import timezone
 from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import Language
+from pyracast.mail.errors import SendCancelledError
 from pyracast.mail.send import send
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import render_message
@@ -26,7 +27,7 @@ from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.plants.models import Plant
 
 
-def _authorize(username: str, address: str) -> None:
+def _authorize(username: str, address: str) -> int:
     actor = User.objects.filter(username=username).first()
     if actor is None or not is_platform_admin(actor):
         raise CommandError("A platform administrator is required.", returncode=2)
@@ -37,6 +38,7 @@ def _authorize(username: str, address: str) -> None:
     )
     if primary is None or recipient_key(primary) != recipient_key(address) or not is_plain(address):
         raise CommandError("Use the administrator's verified primary address.", returncode=2)
+    return actor.pk
 
 
 def _send_slot(at: str | None, now: datetime) -> datetime:
@@ -63,7 +65,7 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         address = cast(str, options["to"])
-        _authorize(options["username"], address)
+        actor_id = _authorize(options["username"], address)
         now = timezone.now()
         slot = _send_slot(options["at"], now)
         plant = Plant.objects.active().filter(pk=options["plant_id"]).first()
@@ -102,10 +104,17 @@ class Command(BaseCommand):
         message.extra_headers["Message-ID"] = f"<preview.{delivery.message_token}@{domain}>"
 
         def before_send() -> bool:
-            _authorize(options["username"], address)
-            return True
+            try:
+                return _authorize(options["username"], address) == actor_id
+            except CommandError:
+                return False
 
-        send(message, before_send=before_send)
+        try:
+            send(message, before_send=before_send)
+        except SendCancelledError:
+            raise CommandError(
+                "The platform administrator or verified primary address changed.", returncode=2
+            ) from None
         self.stdout.write(f"Forecast kind {forecast.kind}")
         for day in cast(list[ReportDay], forecast.context["days"]):
             self.stdout.write(f"{day['date']} issue {day['issue_id']}")

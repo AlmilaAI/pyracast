@@ -62,7 +62,6 @@ from .fetching import (
     RunCheck,
     RunOutcome,
     RunRecord,
-    observe_held_runs,
 )
 from .inputs import (
     WeatherSite,
@@ -148,7 +147,6 @@ class Lease:
     started_at: datetime
     check_at: datetime
     paid_check: bool
-    is_internal: bool
 
     def deadline(self) -> datetime | None:
         current = self.current()
@@ -410,7 +408,6 @@ def _claim(scope: Scope) -> Lease | None:
             now,
             check_at,
             paid_check,
-            internal,
         )
 
 
@@ -676,27 +673,22 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
         )
         return
     site = _site(job, lease.facts, lease.capacity, access.mode, lease.configuration)
-    fetches = (
-        None
-        if lease.is_internal
-        else Fetches(
-            access,
-            site,
-            lease.check_at,
-            elapsed,
-            lease_deadline=lease.deadline,
-            clock=timezone.now,
-            wait=time.sleep,
-            refuse_key=partial(_remember, lease),
-            block_requests=partial(_remember, lease),
-            key_refused=job.key_refused,
-            blocked=(
-                job.requests_blocked_until is not None
-                and lease.started_at < job.requests_blocked_until
-            ),
-            paid_check=lease.paid_check,
-            outcomes=errors,
-        )
+    fetches = Fetches(
+        access,
+        site,
+        lease.check_at,
+        elapsed,
+        lease_deadline=lease.deadline,
+        clock=timezone.now,
+        wait=time.sleep,
+        refuse_key=partial(_remember, lease),
+        block_requests=partial(_remember, lease),
+        key_refused=job.key_refused,
+        blocked=(
+            job.requests_blocked_until is not None and lease.started_at < job.requests_blocked_until
+        ),
+        paid_check=lease.paid_check,
+        outcomes=errors,
     )
     attempt = replay
     try:
@@ -737,21 +729,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
                 check.progress.add(rows)
                 _finish(lease, check, rows, meter_day_complete(site), attempt)
                 return
-        if attempt is None:
-            if fetches is not None:
-                attempt = _observe(lease, fetches, needed)
-            else:
-                at = max(timezone.now(), lease.started_at)
-                snapshot = visible_weather_snapshot(site, as_of=at)
-                runs = observe_held_runs(site, needed, as_of=at, snapshot=snapshot)
-                attempt = CheckAttempt(
-                    lease.check_at,
-                    lease.started_at,
-                    at,
-                    tuple(row.id for row in snapshot),
-                    runs,
-                    errors,
-                )
+        attempt = attempt or _observe(lease, fetches, needed)
         check = MorningCheck(
             site,
             lease.check_at,
@@ -760,7 +738,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             attempt.runs,
             attempt.outcomes,
             catch_up=catch_up,
-            refused=fetches.key_refused if fetches else job.key_refused,
+            refused=fetches.key_refused,
             days=days,
         )
         _check(lease, check, attempt, check.ready(needed), elapsed)
@@ -780,7 +758,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             site,
             Writable(days, label if attempt is None else attempt.label(job.slot_at)),
             status,
-            errors if attempt is None else attempt.outcomes,
+            fetches.outcomes if attempt is None else attempt.outcomes,
             error=code,
             retry=True,
             attempt=attempt,
