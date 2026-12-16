@@ -560,6 +560,7 @@ def test_simultaneous_readers_keep_separate_plan_hours_and_basis(
     world.disconnect()
     world.reconnect()
     latest = EpiasConnectionRevision.objects.get(connection=world.connection(), revision=2)
+    assert code_held_continuously(world.plant, PLANT_CODE, since=left, through=latest)
     assert not code_held_continuously(world.plant, PLANT_CODE, since=latest, through=left)
 
 

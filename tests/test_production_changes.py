@@ -53,7 +53,8 @@ from pyracast.plants.production_changes import (
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.incident_calibration import incident
-from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
+from tests.support.meter_periods import OTHER_CODE, Meter, attach, release
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations, import_file
@@ -688,7 +689,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     cfg1 = _current_cfg(plant)
     saved_actuals(system, DAY)
     rt_snap = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.REALTIME_GENERATION)
-    _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
+    settled = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
     cal_run = ready_run(system, plant)
     cal_run.production_snapshot_ids = [rt_snap.pk]
     cal_run.save(update_fields=("production_snapshot_ids",))
@@ -701,16 +702,22 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     )
     assert production_identity_current(cal_run)
 
-    # Handover through another plant starts a new meter period and new code run for the same ids.
-    disconnect(plant, system.admin)
-    EpiasConnection.objects.filter(pk=conn.pk).update(reconnect_required=False)
+    release(monkeypatch, plant, system.admin, NOW)
     other_sys, other_plant = make_plant(monkeypatch, label="p21-other")
-    other_conn = connect(other_plant, other_sys.admin, client=client)
-    disconnect(other_plant, other_sys.admin)
-    EpiasConnection.objects.filter(pk=other_conn.pk).update(reconnect_required=False)
+    connect(other_plant, other_sys.admin, client=client)
+    release(monkeypatch, other_plant, other_sys.admin, NOW)
     connect(plant, system.admin, client=client)
 
     start, end = local_day_bounds(DAY, system.binding.timezone)
+    kept, _ = select_plant_meter(plant, start, end, NOW)
+    assert [row.snapshot for row in kept] == [settled] * 24
+    history = production_history(plant, start_date=DAY, end_date=DAY)
+    assert history["intervals"][10]["effective"]["energy_mwh"] == 26
+    assert production_identity_current(cal_run)
+
+    attach(monkeypatch, plant, system.admin, NOW, Meter(code=OTHER_CODE))
+    connect(plant, system.admin, client=client)
+    plant.refresh_from_db()
     assert select_plant_meter(plant, start, end, NOW)[0] == []
     hist_after = production_history(plant, start_date=DAY, end_date=DAY)
     assert hist_after["intervals"][10]["effective"] is None
@@ -729,7 +736,6 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     assert _attr(obs0_10, "code_run") == 0
     assert _attr(obs0_11, "code_run") == 0
 
-    EpiasConnection.objects.filter(plant=plant).update(enabled=False, reconnect_required=False)
     conn2 = connect(plant2, sys2.admin)
     plant2.refresh_from_db()
     cfg2 = _current_cfg(plant2)
