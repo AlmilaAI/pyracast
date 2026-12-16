@@ -182,3 +182,57 @@ class OfficialScheduleHour(models.Model):
                 name="%(class)s_planned_mwh_chk",
             ),
         )
+
+
+class OfficialSubscription(models.Model):
+    mapping = models.ForeignKey(
+        OfficialScheduleMapping, on_delete=models.PROTECT, related_name="subscriptions"
+    )
+    resource = models.ForeignKey(
+        "metering.OfficialResource", on_delete=models.PROTECT, related_name="subscriptions"
+    )
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    deactivated_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("resource", "active"), name="officialsubscription_res_idx"),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("mapping", "resource"), name="officialsubscription_pair_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(active=True, deactivated_at__isnull=True)
+                | Q(active=False, deactivated_at__isnull=False),
+                name="officialsubscription_active_chk",
+            ),
+        )
+
+
+class OfficialInput(models.Model):
+    snapshot = models.ForeignKey(
+        OfficialScheduleSnapshot, on_delete=models.PROTECT, related_name="inputs"
+    )
+    edition = models.ForeignKey("metering.OfficialEdition", on_delete=models.PROTECT)
+    uevcb_eic = models.CharField(max_length=16)
+    organization_id = models.PositiveBigIntegerField()
+    uevcb_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("snapshot", "uevcb_eic"), name="officialinput_unit_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("snapshot", "edition"), name="officialinput_edition_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    uevcb_eic__regex=rf"^{EIC_PATTERN}$", organization_id__gte=1, uevcb_id__gte=1
+                ),
+                name="officialinput_identity_chk",
+            ),
+        )

@@ -14,9 +14,11 @@ from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.background.clock import Clock
 from pyracast.epias import (
     EpiasClient,
     EpiasPlant,
+    EpiasPmsPlant,
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
@@ -79,11 +81,11 @@ class _SolarScheduleProvider(EpiasClient):
         assert eic == self.plant.eic
         return EpiasPlant(819, eic, self.plant.name, self.plant.short_name)
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
-        assert plant_eic == self.plant.eic
-        return 831
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
+        assert self.plant.eic is not None
+        return (EpiasPmsPlant(831, self.plant.eic),)
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -128,6 +130,8 @@ class _SolarScheduleProvider(EpiasClient):
                 OfficialKgupHour(midnight + index * HOUR, Decimal(12 if index == 12 else 0))
                 for index in range(24)
             ),
+            1,
+            ("a" * 64,),
         )
 
 
@@ -136,6 +140,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     read = series_reads
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     provider = _SolarScheduleProvider()
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
     assert provider.plant.eic is not None

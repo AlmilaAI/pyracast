@@ -163,6 +163,33 @@ PRESENTATION: Mapping[str, Presentation] = {
         CONNECTIONS,
         "action",
     ),
+    "official_schedule_incidents": Presentation(
+        gettext_lazy("Official schedule collection incidents"),
+        gettext_lazy(
+            "Official catalogue or unit schedule collection hit an unresolved "
+            "provider, revision, or schema error. Review affected scopes in Operations."
+        ),
+        gettext_lazy("Review official schedule incidents"),
+        "action",
+    ),
+    "stopped_official_schedule_incidents": Presentation(
+        gettext_lazy("Open incidents on stopped official units"),
+        gettext_lazy(
+            "These units were stopped after all subscribers left. "
+            "Their open incidents remain recorded and alarm again immediately if reopened."
+        ),
+        gettext_lazy("Review stopped official units"),
+        "review",
+    ),
+    "official_schedule_capacity_refused": Presentation(
+        gettext_lazy("Official plans rejected by plant capacity"),
+        gettext_lazy(
+            "The official plan exceeded ten times the plant's registered power ceiling, "
+            "so no plan was saved for this plant. Check the plant's capacity or mapping."
+        ),
+        gettext_lazy("Review affected plants"),
+        "action",
+    ),
     "market_response_changed": Presentation(
         gettext_lazy("Market response changed"),
         gettext_lazy(

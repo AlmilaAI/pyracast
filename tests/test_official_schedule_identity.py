@@ -29,6 +29,7 @@ from pyracast.epias import (
     EpiasCredentialsError,
     EpiasError,
     EpiasPlant,
+    EpiasPmsPlant,
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
@@ -52,6 +53,8 @@ from pyracast.metering.models import (
     ProposalOrigin,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_acquisition import Acquisition
+from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_schedule_discovery import run_official_schedule_discovery
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedules import (
@@ -159,11 +162,14 @@ class DatedCatalog(EpiasClient):
         self.plan_reads: list[tuple[date, int, int]] = []
         self.deadlines: list[float | None] = []
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
         self.deadlines.append(deadline)
-        return 22 if target_date == TODAY else 17
+        return tuple(
+            EpiasPmsPlant(22 if target_date == TODAY else 17, code)
+            for code in (PLANT_CODE, "40X000000000001R")
+        )
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -215,6 +221,8 @@ class DatedCatalog(EpiasClient):
                 OfficialKgupHour(start + timedelta(hours=hour), Decimal("2.5"))
                 for hour in range(24)
             ),
+            1,
+            ("a" * 64,),
         )
 
 
@@ -273,7 +281,7 @@ def test_automatic_delivery_rejects_a_competing_catalog_identity_in_another_batc
     unrelated: dict[int, tuple[EpiasScheduleUnit, ...]] = dict.fromkeys(
         range(1_000, 1_000 + SCHEDULE_ORG_BATCH - 1), ()
     )
-    provider.units[PAST] = {OWNER: (UNIT,), **unrelated, PAST_OWNER: (conflict,)}
+    provider.units[PAST] = {OWNER: (UNIT,), **unrelated, 2000: (conflict,)}
 
     with pytest.raises(EpiasError, match="epias_schedule_discovery_ambiguous") as rejected:
         collect_official_schedule(mapping.pk, PAST, client=provider)
@@ -391,23 +399,24 @@ class PlantCatalogueStub(DatedCatalog):
         super().__init__()
         self.plant_ids: dict[tuple[str, date], int | Exception] = {}
         self.by_plant: dict[tuple[int, date], tuple[EpiasScheduleUnit, ...]] = {}
-        self.plant_list_calls: list[tuple[str, date]] = []
+        self.plant_list_calls: list[date] = []
         self.before_org: Callable[[], object] = lambda: None
         self.before_units_by_plant: Callable[[], object] = lambda: None
         self.before_plan: Callable[[], object] = lambda: None
         self.noon_mwh_by_day: dict[date, Decimal] = {}
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
-        self.plant_list_calls.append((plant_eic, target_date))
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
+        self.plant_list_calls.append(target_date)
         self.deadlines.append(deadline)
-        entry = self.plant_ids.get((plant_eic, target_date))
-        if isinstance(entry, Exception):
-            raise entry
-        if entry is not None:
-            return entry
-        return 22 if target_date == TODAY else 17
+        rows = []
+        for code in (PLANT_CODE, OTHER_PLANT_CODE, "40X000000000001R"):
+            entry = self.plant_ids.get((code, target_date))
+            if isinstance(entry, Exception):
+                raise entry
+            rows.append(EpiasPmsPlant(entry or (22 if target_date == TODAY else 17), code))
+        return tuple(rows)
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -450,6 +459,8 @@ class PlantCatalogueStub(DatedCatalog):
                 )
                 for hour in range(24)
             ),
+            1,
+            ("a" * 64,),
         )
 
 
@@ -1684,6 +1695,10 @@ def test_marked_manual_link_keeps_failing_on_later_days_and_concurrent_publish(
                     collect_official_schedule(mapping.pk, d2, client=provider)
                 d2_contradicted = True
 
+        with pytest.raises(official_schedules.CatalogueContradictionError):
+            official_schedules.read_official_schedule(
+                mapping, d2, OfficialPublications(provider, Acquisition(Clock(NOW))), None
+            )
         provider.before_plan = mark_on_d2_during_d3_read
     else:
         _run_plan_job(mapping, d2)
@@ -1816,6 +1831,10 @@ def test_catalogue_contradiction_recording_respects_fences_and_preserves_first_d
             with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
                 collect_official_schedule(mapping.pk, d2, client=provider)
 
+    with pytest.raises(official_schedules.CatalogueContradictionError):
+        official_schedules.read_official_schedule(
+            mapping, d2, OfficialPublications(provider, Acquisition(Clock(NOW))), None
+        )
     provider.before_units_by_plant = mark_d2_first
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
         collect_official_schedule(mapping.pk, d3, client=provider)

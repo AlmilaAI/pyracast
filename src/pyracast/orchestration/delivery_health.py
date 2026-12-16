@@ -30,8 +30,11 @@ from pyracast.forecasts.models import (
 )
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
-from pyracast.metering.status import regions_with_changed_market_responses
+from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus, OfficialIncident
+from pyracast.metering.status import (
+    regions_with_capacity_refused_official_schedules,
+    regions_with_changed_market_responses,
+)
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
@@ -74,7 +77,9 @@ RECENT_WINDOW = timedelta(days=1)
 STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
-type Scope = Literal["plants", "collections", "deliveries", "mail", "metering", "calibrations"]
+type Scope = Literal[
+    "plants", "collections", "deliveries", "mail", "metering", "calibrations", "official_schedules"
+]
 
 
 @dataclass(frozen=True)
@@ -131,6 +136,9 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
         active_region("schedule__region__")
     ),
     "mail": OutboundMail.objects.all,
+    "official_schedules": lambda: OfficialIncident.objects.select_related(
+        "resource", "resource__stopped_by"
+    ),
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
 }
@@ -289,6 +297,22 @@ CHECKS: tuple[Check, ...] = (
         "market_response_changed",
         "plants",
         lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
+    ),
+    Check(
+        "official_schedule_incidents",
+        "official_schedules",
+        lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
+    ),
+    Check(
+        "stopped_official_schedule_incidents",
+        "official_schedules",
+        lambda _: Q(status="open", resource__state="stopped"),
+        alarm=False,
+    ),
+    Check(
+        "official_schedule_capacity_refused",
+        "plants",
+        lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
     ),
     Check(waiting.CHECK_KEY, "plants", _steps_waiting),
     Check("regions_without_recent_forecasts", "plants", _stale),

@@ -5,6 +5,7 @@
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{% translate "Back to plant" %}</a>{% endblock %}
 {% block lead %}<p class="lead">{{ region.tenant.name }} · {{ plant.name }}{% if plant.name != region.name %} · {{ region.name }}{% endif %}</p>{% endblock %}
 {% block content %}
+  {% include "admin/workspace/official_refusal.html" %}
   {% if unplaced_basis_form %}
     <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
       {% include "admin/workspace/form_errors.html" with form=unplaced_basis_form hide_field_links=True %}

@@ -32,7 +32,16 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import OfficialScheduleSnapshot, PlantCodeProposal
+from pyracast.metering.models import (
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialIncident,
+    OfficialReceipt,
+    OfficialRequest,
+    OfficialResource,
+    OfficialScheduleSnapshot,
+    PlantCodeProposal,
+)
 from pyracast.metering.official_schedules import collect_official_schedule
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
@@ -116,6 +125,10 @@ FOREIGN_KEYS = {
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
     ("metering.EpiasSnapshot", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "job"): ORDERED,
+    ("metering.OfficialInput", "snapshot"): ORDERED,
+    ("metering.OfficialSubscription", "mapping"): ORDERED,
+    ("metering.OfficialScheduleJob", "capacity_refused_configuration"): ORDERED,
+    ("metering.OfficialScheduleJob", "capacity_refused_capacity"): ORDERED,
     ("metering.OfficialScheduleBasis", "mapping"): ORDERED,
     ("metering.ScheduleDiscoveryJob", "connection_revision"): ORDERED,
     ("metering.OfficialScheduleHour", "snapshot"): ORDERED,
@@ -487,7 +500,15 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
-OBSERVATIONS = (
+OFFICIAL_OBSERVATIONS = (
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialReceipt,
+    OfficialRequest,
+    OfficialIncident,
+)
+
+WEATHER_OBSERVATIONS = (
     HostedRun,
     HostedRunRecheck,
     HostedRunEvidence,
@@ -500,7 +521,38 @@ OBSERVATIONS = (
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     private = _dependants() | PURGED | DETACHED
-    for model in OBSERVATIONS:
+    for public_model in (*OFFICIAL_OBSERVATIONS, OfficialResource):
+        assert public_model._meta.label not in private
+        for field in public_model._meta.concrete_fields:
+            if public_model is OfficialResource and field.name in {"stopped_by", "reopened_by"}:
+                assert field.related_model is apps.get_model("auth.User")
+                assert field.null
+            elif field.is_relation:
+                assert field.related_model in (*OFFICIAL_OBSERVATIONS, OfficialResource)
+            else:
+                assert not set(field.name.split("_")) & {
+                    "tenant",
+                    "workspace",
+                    "plant",
+                    "region",
+                    "proposal",
+                    "member",
+                    "user",
+                    "owner",
+                    "email",
+                    "recipient",
+                    "account",
+                    "customer",
+                    "actor",
+                }
+                if field.name.endswith(("_id", "_eic")):
+                    allowed = (
+                        {"uevcb_eic", "last_uevcb_id", "last_org_id"}
+                        if public_model is OfficialResource
+                        else {"uevcb_eic", "organization_id", "uevcb_id"}
+                    )
+                    assert field.name in allowed
+    for model in WEATHER_OBSERVATIONS:
         assert model._meta.label not in private
         for field in model._meta.concrete_fields:
             if model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
@@ -645,7 +697,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         assert marker in before
     trash_region(access, system.tenant.pk, plant.region_id)
     due = NOW + RETENTION
-    observations = {model._meta.db_table for model in OBSERVATIONS}
+    observations = {model._meta.db_table for model in WEATHER_OBSERVATIONS}
     baseline = database_fingerprint()
     protected = {
         key: value for key, value in baseline.items() if key in preserved or key[0] in observations
@@ -713,7 +765,7 @@ def test_code_wait_ends_with_purge_without_retaining_private_market_evidence(
     protected = {
         key: value
         for key, value in database_fingerprint().items()
-        if key[0] in {model._meta.db_table for model in OBSERVATIONS}
+        if key[0] in {model._meta.db_table for model in WEATHER_OBSERVATIONS}
     }
     assert len(protected) >= 2
     meter = attach(monkeypatch, plant, system.admin, NOW)
@@ -790,3 +842,46 @@ def test_single_plant_purge_erases_private_official_rows_and_public_collection_c
     assert not OfficialScheduleSnapshot.objects.exists()
     assert dispatch_epias(register_actors(StubBroker()), now=NOW + RETENTION) == 1
     assert apps.get_model("metering", "OfficialEdition").objects.filter(product="plan").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_purge_and_future_days_cannot_resolve_a_broken_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.epias import EpiasError
+    from pyracast.metering.market_controls import recheck_official_incident, stop_official_resource
+    from pyracast.metering.models import OfficialIncident, OfficialRequest, OfficialResource
+    from pyracast.metering.official_publication_runtime import run_official_publication
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    provider.error = EpiasError("invalid_epias_schema", received=True)
+    with pytest.raises(EpiasError, match="invalid_epias_schema"):
+        collect_official_schedule(mapping.pk, TODAY)
+    incident = OfficialIncident.objects.get()
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert trash.purge_expired(NOW + RETENTION)["plants"] == 1
+    at = NOW + RETENTION + timedelta(days=2)
+    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    provider.error = None
+    actors = register_actors(StubBroker())
+    assert dispatch_epias(actors, now=at) == 1
+    request = OfficialRequest.objects.get(product="plan", status="pending")
+    assert run_official_publication(request.pk, now=at, client=provider)
+    assert provider.requests == [TODAY, request.target_date]
+    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    resource = OfficialResource.objects.get()
+    stop_official_resource(
+        resource.pk, actor=system.admin, expected_revision=resource.revision, reason="End"
+    )
+    assert dispatch_epias(actors, now=at + timedelta(days=1)) == 0
+    assert delivery_health(at).counts["stopped_official_schedule_incidents"] == 1
+    assert recheck_official_incident(incident.pk, actor=system.admin, now=at)
+    check = OfficialRequest.objects.get(product="plan", status="pending")
+    assert run_official_publication(check.pk, now=at, client=provider)
+    assert provider.requests == [TODAY, request.target_date, TODAY]
+    assert OfficialIncident.objects.get().status == "resolved"
+    assert OfficialResource.objects.get().state == "stopped"

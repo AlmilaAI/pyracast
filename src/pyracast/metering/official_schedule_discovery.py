@@ -18,10 +18,9 @@ from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import (
+    claim_schedule,
     finish_permit,
-    grant,
     job_retry_at,
-    may_claim,
     provider_cooldown,
     refused_call,
     request_scope,
@@ -123,10 +122,14 @@ def _save_outcome(
     job.save()
 
 
-@transaction.atomic
 def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
-    if not may_claim(DISCOVERY_ACTOR, job_id, now):
-        return None
+    return claim_schedule(
+        DISCOVERY_ACTOR, job_id, now, ACTORS[DISCOVERY_ACTOR].lease, _claim_private
+    )
+
+
+@transaction.atomic
+def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | None:
     job = (
         ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
         .select_related("connection_revision__connection")
@@ -152,9 +155,9 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
     elif PROVIDER_JOB.exhausted(job.attempts):
         _save_outcome(job, EpiasJobStatus.FAILED, OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
     else:
-        token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
+        take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
+        job.lease_token = token
         job.save()
-        grant(DISCOVERY_ACTOR, job_id, token, now + ACTORS[DISCOVERY_ACTOR].lease)
         return DiscoveryLease(job.pk, revision.pk, revision.connection_id, revision.revision, token)
     return None
 
@@ -168,12 +171,18 @@ def _leased_job(lease: DiscoveryLease, now: datetime) -> ScheduleDiscoveryJob | 
     return None
 
 
-@transaction.atomic
 def _finish(
     lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
 ) -> bool:
     if not finish_permit(lease.token, now, error):
         return False
+    return _finish_private(lease, now, error=error, verified=verified)
+
+
+@transaction.atomic
+def _finish_private(
+    lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
+) -> bool:
     job = _leased_job(lease, now)
     if job is None:
         return False

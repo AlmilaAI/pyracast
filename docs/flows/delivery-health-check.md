@@ -7,6 +7,12 @@ command and the console, which only reads it ([platform-console.md](platform-con
   code, the broker answers, every work queue exists and no work queue holds messages without a consumer. A
   missing phase row or failed items make a phase unhealthy; advisory and informational checks never change
   the verdict.
+- `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
+  Only a validated receipt for the same scope resolves one. Stopping moves unresolved incidents
+  to `stopped_official_schedule_incidents` without alarm. Reopening restores the alarm immediately.
+  Missing data and unproven consistency raise neither. `official_schedule_capacity_refused` counts
+  affected plants under their current configuration and capacity until a successful projection
+  for that day or a later one.
 - Each check is one entry in `pyracast.orchestration.delivery_health.CHECKS`, whose one condition serves the
   count and the console list, so they cannot disagree. Make it an alarm only when the operator must act: a
   customer's own empty or over-limit recipient list never pages.

@@ -7,9 +7,8 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Workspace administrators confirm a named, unrestricted match with one real-time and at most one settlement
   result. Only local evidence affects confirmation and approval. PostgreSQL permits one enabled or held
   connection per code.
-- An approved, confirmed match can connect in the next dispatcher cycle, which starts 30 s after the
-  previous one ends. The card refreshes every 30 s. Held codes wait outside the batch. The original
-  decision and current service survive the wait, even across administrator changes.
+- An approved, confirmed match can connect in the next dispatch cycle. The card refreshes every 30 s. Held codes wait outside the batch. Consent and service survive
+  administrator changes.
 - Withdrawal or changed local evidence ends consent. A restored proposal carrying an earlier person's
   acceptance can connect once its region is approved again.
 - A platform disconnect holds the code until platform resolution or replacement. Console rechecks of a
@@ -26,7 +25,7 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - The nightly window ends at 09:00 region-local. Jobs retry half-hourly, and a lost claim is retaken 30 minutes
   later; any retry reaching 09:00 moves forward to 08:55, or to the end of a provider pause or lost lease if
   later, for one final attempt (none if the lease ends within a cycle of 09:00). Dispatch publishes one market
-  job per cycle (about ten in the final five minutes, in due order). Open jobs fail at 09:00; in-flight
+  job per cycle. Open jobs fail at 09:00; in-flight
   requests still store.
 - A job pins connection revision, provider identity and configuration; any change supersedes it before it
   writes.
@@ -48,17 +47,16 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
   outcomes. A resolved settlement ID is never cleared by a directory lookup.
 
 ## Production plans
-- A plan link is the plant, its EIC and its units' EICs, without the market's own numbers, which it renumbers;
-  a reconnect keeps the link only while that identity holds. A manual mapping wins on its dates.
-- A manual link is checked against the dated plant catalogue at save and on each read: missing evidence
-  allows it, an ambiguous or failed check refuses it, and a contradiction refuses the save or marks the
-  link contradicted so covered days keep failing, supply no official plan hours, and keep masking
-  shadowed automatic links until revoked.
-- A saved hour sums the verified units' solar plan; a partial or non-solar reply is refused, an empty one
-  ignored.
-- A changed market response (including a wrong-typed plant-list EIC) stores nothing; the job records it,
-  keeps its automatic returns and stays counted in `market_response_changed` — even while a retry, backfill
-  or recheck runs — until that day stores, another link takes over, or a day passes.
+- A plant link follows plant and unit EICs across renumbering. Manual links win on their dates.
+  At save and collection, missing catalogue evidence allows a manual link. Ambiguity or failure blocks
+  it. A contradiction blocks saving or marks the link unusable until revoked, still masking automatic links.
+- Console and workers reuse dated catalogues by query and unit publications by EIC and day.
+  Each complete solar series commits independently. Repeated identical evidence adds a receipt.
+  A changed answer under the same revision is quarantined.
+- Each plant checks membership and capacity independently. One page for one unit suffices.
+  Multiple units or pages require a common provider revision. Missing or inconsistent inputs
+  yield no new total. A snapshot records its inputs and becomes visible only at projection.
+  Older private snapshots remain private.
 
 ## Checks
 - Platform administrators run read-only checks through collection, one logical call per console permit.

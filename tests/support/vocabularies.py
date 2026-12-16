@@ -51,6 +51,11 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialIncident,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     PlantCodeProposal,
     ProposalResolution,
@@ -408,6 +413,55 @@ def _plant_configuration(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantConfiguration.objects.get(plant=make_plant(monkeypatch)[1])
 
 
+def _stream(_patch: pytest.MonkeyPatch) -> OfficialResource:
+    return OfficialResource.objects.create(uevcb_eic="40W000000000841Z", opened_at=NOW)
+
+
+def _request(_patch: pytest.MonkeyPatch) -> OfficialRequest:
+    return OfficialRequest.objects.create(
+        product="plant_list",
+        purpose="catalogue",
+        scope_key="plants",
+        target_date=NOW.date(),
+        available_at=NOW,
+    )
+
+
+def _attempt(patch: pytest.MonkeyPatch) -> OfficialAttempt:
+    return OfficialAttempt.objects.create(request=_request(patch), started_at=NOW)
+
+
+def _edition(patch: pytest.MonkeyPatch) -> OfficialEdition:
+    return OfficialEdition.objects.create(
+        product="plant_list",
+        target_date=NOW.date(),
+        scope_key="plants",
+        edition_number=1,
+        attempt=_attempt(patch),
+        content_sha256="a" * 64,
+        page_count=1,
+        page_digests=["b" * 64],
+        coherence_proof="single_page",
+        payload=[],
+        retrieved_at=NOW,
+    )
+
+
+def _incident_row(patch: pytest.MonkeyPatch) -> OfficialIncident:
+    attempt = _attempt(patch)
+    return OfficialIncident.objects.create(
+        product="plant_list",
+        target_date=NOW.date(),
+        scope_key="plants",
+        kind="response_changed",
+        first_attempt=attempt,
+        last_attempt=attempt,
+        opened_at=NOW,
+        last_seen_at=NOW,
+        last_error="invalid_epias_schema",
+    )
+
+
 def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleMapping:
     system, plant = make_plant(monkeypatch)
     return OfficialScheduleMapping.objects.create(
@@ -716,6 +770,20 @@ def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 STORED_VOCABULARIES = (
+    StoredVocabulary(OfficialResource, "state", _stream, published=False),
+    StoredVocabulary(OfficialResource, "reopen_origin", _stream, published=False),
+    StoredVocabulary(OfficialRequest, "product", _request, published=False),
+    StoredVocabulary(OfficialRequest, "purpose", _request, published=False),
+    StoredVocabulary(OfficialRequest, "status", _request, published=False),
+    StoredVocabulary(OfficialRequest, "last_call", _request, published=False),
+    StoredVocabulary(OfficialEdition, "product", _edition, published=False),
+    StoredVocabulary(OfficialEdition, "coherence_proof", _edition, published=False),
+    StoredVocabulary(OfficialAttempt, "status", _attempt, published=False),
+    StoredVocabulary(OfficialAttempt, "last_call", _attempt, published=False),
+    StoredVocabulary(OfficialIncident, "product", _incident_row, published=False),
+    StoredVocabulary(OfficialIncident, "status", _incident_row, published=False),
+    StoredVocabulary(OfficialIncident, "kind", _incident_row, published=False),
+    StoredVocabulary(OfficialIncident, "last_call", _incident_row, published=False),
     StoredVocabulary(SupportVisit, "closing", _support_visit, published=False),
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
@@ -1252,6 +1320,29 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "endpoint"),
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
+        ("metering.OfficialResource", "provider"),
+        ("metering.OfficialResource", "market_zone"),
+        ("metering.OfficialResource", "contract_version"),
+        ("metering.OfficialResource", "uevcb_eic"),
+        ("metering.OfficialResource", "stop_reason"),
+        ("metering.OfficialResource", "reopen_reason"),
+        ("metering.OfficialRequest", "provider"),
+        ("metering.OfficialRequest", "market_zone"),
+        ("metering.OfficialRequest", "contract_version"),
+        ("metering.OfficialRequest", "scope_key"),
+        ("metering.OfficialRequest", "last_call_status"),
+        ("metering.OfficialEdition", "provider"),
+        ("metering.OfficialEdition", "market_zone"),
+        ("metering.OfficialEdition", "contract_version"),
+        ("metering.OfficialEdition", "scope_key"),
+        ("metering.OfficialEdition", "uevcb_eic"),
+        ("metering.OfficialEdition", "content_sha256"),
+        ("metering.OfficialEdition", "provider_revision_token"),
+        ("metering.OfficialAttempt", "last_call_status"),
+        ("metering.OfficialAttempt", "provider_revision_token"),
+        ("metering.OfficialIncident", "scope_key"),
+        ("metering.OfficialIncident", "last_call_status"),
+        ("metering.OfficialInput", "uevcb_eic"),
         ("metering.OfficialScheduleJob", "last_call_status"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
@@ -1300,5 +1391,11 @@ FREE_TEXT = frozenset(
 )
 # Exception class names and counted region failures written by the dispatcher: an open set.
 FAILURE_CODES = frozenset(
-    {("forecasts.DispatcherStatus", "last_error"), ("metering.PlantCodeProposal", "manual_error")}
+    {
+        ("metering.OfficialRequest", "last_error"),
+        ("metering.OfficialIncident", "last_error"),
+        ("metering.OfficialAttempt", "error_code"),
+        ("forecasts.DispatcherStatus", "last_error"),
+        ("metering.PlantCodeProposal", "manual_error"),
+    }
 )

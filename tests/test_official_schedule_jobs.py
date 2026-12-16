@@ -881,6 +881,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     expected_refusal: tuple[str, str],
 ) -> None:
     system, _plant, provider = setup
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     monkeypatch.setattr(official_schedule_catalog, "get_epias_client", lambda: provider)
     client, actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
@@ -920,6 +921,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     assert not OfficialScheduleMapping.objects.exists()
 
     provider.catalog_error = credential_error
+    form["effective_date"] = TODAY.isoformat()
     unavailable = client.post(url, form | {"action": "catalog", "unit": ""})
     assert unavailable.status_code == 400
     assert b"provider credentials" in unavailable.content
@@ -928,7 +930,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     account = MarketAccount.objects.get(pk=1)
     assert account.provider_pause_until is None
     assert (account.last_call, account.last_call_status) == expected_refusal
-    mapping = selected.context["mapping_form"].initial
+    mapping = selected.context["mapping_form"].initial | {"starts_on": TODAY}
     assert client.post(url, mapping | {"action": "map"}).status_code == 400
     assert not OfficialScheduleMapping.objects.exists()
 
@@ -1006,8 +1008,12 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     assert run_official_schedule_job(daily.pk, now=NOW)
     assert run_official_schedule_job(yesterday.pk, now=NOW)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping).count() == 2
-    assert provider.discovery_days == [TODAY, TODAY, TODAY - DAY]
-    assert provider.organization_lookups == 3
+    assert provider.discovery_days == [TODAY, TODAY - DAY]
+    assert provider.organization_lookups == 2
+    assert [day for call, day in provider.calls if call == "organization_list"] == [
+        TODAY,
+        TODAY - DAY,
+    ]
     assert provider.requests == [TODAY, TODAY - DAY]
     assert EpiasCollectionJob.objects.filter(connection=meter).count() == pending_production
 
@@ -1199,6 +1205,7 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     assert run_official_schedule_job(daily.pk, now=NOW)
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 1
 
+    MarketAccount.objects.filter(pk=1).update(reserved_until=NOW)
     # A worker that died after committing the mapping resumes without a second catalog query.
     confirmed = official_schedules.discover_official_schedule_mapping(
         meter.pk, meter.revision, now=NOW, client=provider

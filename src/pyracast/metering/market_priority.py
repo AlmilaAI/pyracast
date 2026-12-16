@@ -12,6 +12,7 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
     EpiasSourceKind,
+    OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
@@ -24,6 +25,7 @@ from pyracast.update_clock import update_windows
 FIRST_PLAN_TIME = time(0, 5)
 METER = "collect_epias"
 PLAN = "collect_first_kgup"
+PUBLICATION = "collect_official_publication"
 DISCOVERY = "discover_first_kgup"
 LOOKUP = "look_up_eic"
 SETTLEMENT = "refresh_settlement_directory"
@@ -70,10 +72,14 @@ def _first_meter(jobs: QuerySet[EpiasCollectionJob], priority: int, field: str) 
     return Candidate(METER, row[0], priority, row[1]) if row else None
 
 
-def due(now: datetime) -> Q:
+def due(now: datetime, *, reserved_id: int | None = None) -> Q:
     return (
         (Q(status=EpiasJobStatus.PENDING) | claimable(EpiasJobStatus.RUNNING, now))
-        & (Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION))
+        & (
+            Q(dispatched_at__isnull=True)
+            | Q(dispatched_at__lte=now - DISPATCH_RESERVATION)
+            | Q(pk=reserved_id)
+        )
         & provider_pause_ended(now)
         & Q(available_at__lte=now)
     )
@@ -134,24 +140,42 @@ def eligible_meter_jobs() -> QuerySet[EpiasCollectionJob]:
     )
 
 
-def leading(now: datetime, *, background_meter_id: int | None = None) -> Candidate | None:
-    plans = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
+def leading(
+    now: datetime,
+    *,
+    background_meter_id: int | None = None,
+    reserved: tuple[str, int] | None = None,
+) -> Candidate | None:
+    def eligible(kind: str) -> Q:
+        return due(now, reserved_id=reserved[1] if reserved and reserved[0] == kind else None)
+
+    plans = OfficialScheduleJob.objects.filter(eligible(PLAN), delivery_days_open(now))
     meters = (due_epias_jobs(now) & eligible_meter_jobs()).filter(
         Q(background=False) | Q(pk=background_meter_id)
     )
-    plan = (
-        plans.filter(retry_until__gt=now)
-        .alias(
-            closing_at=Case(When(retry_until__lte=now + timedelta(minutes=30), then="retry_until"))
+    public = OfficialRequest.objects.filter(eligible(PUBLICATION), status="pending")
+    closing = now + timedelta(minutes=30)
+    daily: list[Candidate] = []
+    for kind, jobs in ((PLAN, plans), (PUBLICATION, public.filter(purpose="daily"))):
+        row = (
+            jobs.filter(retry_until__gt=now)
+            .alias(closing_at=Case(When(retry_until__lte=closing, then="retry_until")))
+            .order_by(F("closing_at").asc(nulls_last=True), "-retry_until", "available_at", "pk")
+            .values_list("pk", "retry_until")
+            .first()
         )
-        .order_by(F("closing_at").asc(nulls_last=True), "-retry_until", "available_at", "pk")
-        .values_list("pk", "retry_until")
-        .first()
-    )
+        if row and row[1]:
+            daily.append(Candidate(kind, row[0], 0, row[1]))
+
+    def daily_order(item: Candidate) -> tuple[bool, timedelta, bool]:
+        if item.due_at <= closing:
+            return False, item.due_at - now, item.kind != PLAN
+        return True, now - item.due_at, item.kind != PLAN
+
     urgent = [
         candidate
         for candidate in (
-            Candidate(PLAN, plan[0], 0, plan[1]) if plan and plan[1] else None,
+            min(daily, key=daily_order) if daily else None,
             _first_meter(meters.filter(_daily_meter()), 0, "retry_until"),
         )
         if candidate
@@ -161,13 +185,17 @@ def leading(now: datetime, *, background_meter_id: int | None = None) -> Candida
     if nightly := _first_meter(meters.filter(retry_until__isnull=False), 1, "available_at"):
         return nightly
     discovery = (
-        ScheduleDiscoveryJob.objects.filter(due(now))
+        ScheduleDiscoveryJob.objects.filter(eligible(DISCOVERY))
         .order_by("available_at", "pk")
         .values_list("pk", "available_at")
         .first()
     )
     if discovery:
         return Candidate(DISCOVERY, discovery[0], 2, discovery[1])
+    if catalogue := public.filter(purpose="catalogue").order_by("available_at", "pk").first():
+        return Candidate(PUBLICATION, catalogue.pk, 2, catalogue.available_at)
+    if recheck := public.filter(purpose="recheck").order_by("available_at", "pk").first():
+        return Candidate(PUBLICATION, recheck.pk, 3, recheck.available_at)
     allowed = history_allowed(now)
     if allowed:
         directories = [
@@ -183,4 +211,6 @@ def leading(now: datetime, *, background_meter_id: int | None = None) -> Candida
     history = plans.order_by("available_at", "pk").values_list("pk", "available_at").first()
     if history:
         return Candidate(PLAN, history[0], 4, history[1])
+    if allowed and (request := public.order_by("available_at", "pk").first()):
+        return Candidate(PUBLICATION, request.pk, 4, request.available_at)
     return _first_meter(meters, 5, "available_at") if allowed else None

@@ -8,7 +8,12 @@ from django.db import IntegrityError, transaction
 from pyracast import epias
 from pyracast.epias import EpiasClient, EpiasError
 from pyracast.metering import official_schedules
-from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
+from pyracast.metering.models import (
+    EpiasJobError,
+    EpiasJobStatus,
+    OfficialAttempt,
+    OfficialScheduleJob,
+)
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
@@ -77,6 +82,8 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
         earliest = NOW + timedelta(hours=1)
         assert earliest <= job.available_at < earliest + timedelta(minutes=1)
     assert provider.calls[-1] == (call, day)
+    attempt = OfficialAttempt.objects.get(last_call=call, last_call_status="400")
+    assert attempt.error_code == attempt.request.last_error == "epias_request_failed"
     [line] = _failure_lines(caplog)
     assert line.startswith(
         f"official_schedule_fetch_failed job={job.pk} call={call} status=400 "

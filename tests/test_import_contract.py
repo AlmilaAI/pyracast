@@ -108,6 +108,10 @@ BACK_EDGES: dict[tuple[str, str], str] = {
     ): "a restore prepares calibrations of its plants",
     ("plants.incident_forecasts", "incidents.evidence"): "plant analytics read incidents",
     ("plants.incident_policy", "incidents.evidence"): "plant analytics read incidents",
+    (
+        "plants.approval",
+        "metering.official_subscriptions",
+    ): "approval reopens verified plan subscriptions",
     ("plants.measurements", "incidents.evidence"): "plant analytics read metering and incidents",
     ("plants.measurements", "metering.meter_periods"): (
         "plant analytics read metering and incidents"

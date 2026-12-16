@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import UUID, uuid4
 
 from django.contrib.auth.models import User
@@ -22,6 +23,7 @@ from pyracast.metering.market_priority import (
     LOOKUP,
     METER,
     PLAN,
+    PUBLICATION,
     SETTLEMENT,
     history_allowed,
     leading,
@@ -31,14 +33,16 @@ from pyracast.metering.market_priority import (
 from pyracast.metering.models import (
     EpiasCollectionJob,
     MarketAccount,
+    OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
 from pyracast.provider_retry import MAX_RETRY_AT, next_retry_at, rate_limit_retry_after
 
 SOURCE_LOCK = 0x4B475550
-SCHEDULE_JOBS: dict[str, type[OfficialScheduleJob | ScheduleDiscoveryJob]] = {
+SCHEDULE_JOBS: dict[str, type[OfficialScheduleJob | ScheduleDiscoveryJob | OfficialRequest]] = {
     PLAN: OfficialScheduleJob,
+    PUBLICATION: OfficialRequest,
     DISCOVERY: ScheduleDiscoveryJob,
 }
 
@@ -107,16 +111,29 @@ def _set_dispatch_time(kind: str, work_id: int | None, at: datetime | None) -> b
 
 
 def _clear_reservation(account: MarketAccount) -> None:
-    _set_dispatch_time(account.kind, account.work_id, None)
+    transaction.on_commit(partial(_set_dispatch_time, account.kind, account.work_id, None))
     account.reserved_until = None
     account.kind = ""
     account.work_id = None
     account.save(update_fields=("kind", "work_id", "reserved_until"))
 
 
-@transaction.atomic
 def reserve(
     now: datetime, kind: str | None = None, *, background_meter_id: int | None = None
+) -> tuple[str, int] | None:
+    chosen = _reserve_account(now, kind, background_meter_id)
+    if not chosen or _set_dispatch_time(*chosen, now):
+        return chosen
+    # A purge or cooldown can win between the account reservation and the job update.
+    MarketAccount.objects.filter(
+        pk=1, kind=chosen[0], work_id=chosen[1], reserved_until=now + DISPATCH_RESERVATION
+    ).update(kind="", work_id=None, reserved_until=None)
+    return None
+
+
+@transaction.atomic
+def _reserve_account(
+    now: datetime, kind: str | None, background_meter_id: int | None
 ) -> tuple[str, int] | None:
     account = _account()
     if account is None or _busy(account, now) or _reserved(account, now):
@@ -128,8 +145,6 @@ def reserve(
         METER,
         background_meter_id,
     ):
-        return None
-    if not _set_dispatch_time(choice.kind, choice.work_id, now):
         return None
     account.kind, account.work_id = choice.kind, choice.work_id
     account.reserved_until = now + DISPATCH_RESERVATION
@@ -146,13 +161,26 @@ def reserve_ids(kind: str, now: datetime) -> list[int]:
 
 
 def _priority(kind: str, work_id: int, now: datetime) -> tuple[int, datetime | None]:
+    if kind == PUBLICATION:
+        row = OfficialRequest.objects.filter(pk=work_id).first()
+        if row is None:
+            return 5, None
+        if row.retry_until and row.retry_until > now:
+            return 0, row.retry_until
+        return {"catalogue": 2, "recheck": 3}.get(row.purpose, 4), None
     if kind == PLAN:
         deadline = (
             OfficialScheduleJob.objects.filter(pk=work_id)
             .values_list("retry_until", flat=True)
             .first()
         )
-        return (0, deadline) if deadline and deadline > now else (4, None)
+        if deadline and deadline > now:
+            return 0, deadline
+        if OfficialScheduleJob.objects.filter(
+            pk=work_id, recheck_requested_at__isnull=False
+        ).exists():
+            return 3, None
+        return 4, None
     if kind == METER:
         meter = EpiasCollectionJob.objects.filter(pk=work_id).first()
         return (meter_priority(meter), meter.retry_until) if meter else (5, None)
@@ -182,7 +210,7 @@ def _claim_has_priority(kind: str, work_id: int, now: datetime, reserved: bool) 
     priority, deadline = _priority(kind, work_id, now)
     if (priority == 5 or kind in (LOOKUP, SETTLEMENT)) and not history_allowed(now):
         return False
-    ahead = leading(now)
+    ahead = leading(now, reserved=(kind, work_id) if reserved else None)
     if ahead is None or (ahead.kind, ahead.work_id) == (kind, work_id):
         return True
     if reserved and ahead.priority == priority:
@@ -200,6 +228,42 @@ def grant(kind: str, work_id: int, token: UUID, expires_at: datetime) -> None:
         lease_expires_at=expires_at,
         reserved_until=None,
     )
+
+
+def claim_schedule[T](
+    kind: str,
+    job_id: int,
+    now: datetime,
+    duration: timedelta,
+    claim: Callable[[int, datetime, UUID], T | None],
+) -> T | None:
+    token = uuid4()
+    with transaction.atomic():
+        if not may_claim(kind, job_id, now):
+            return None
+        grant(kind, job_id, token, now + duration)
+    lease = None
+    try:
+        lease = claim(job_id, now, token)
+        return lease
+    finally:
+        if lease is None:
+            finish_permit(token, now)
+
+
+def next_unit_turn(token: UUID, now: datetime) -> None:
+    account = MarketAccount.objects.filter(pk=1, lease_token=token).first()
+    if (
+        not account
+        or not account.work_id
+        or not account.lease_expires_at
+        or not finish_permit(token, now)
+    ):
+        raise EpiasError("market_request_cancelled", retryable=False)
+    with transaction.atomic():
+        if not may_claim(account.kind, account.work_id, now):
+            raise EpiasError("market_account_unavailable")
+        grant(account.kind, account.work_id, token, account.lease_expires_at)
 
 
 def owns_permit(token: UUID, now: datetime, *, lock: bool = False) -> bool:
@@ -249,7 +313,9 @@ def finish_permit(token: UUID, now: datetime, error: Exception | None = None) ->
 
 
 @contextmanager
-def manual_request(actor_id: int, *, current: Callable[[], bool] | None = None) -> Iterator[None]:
+def manual_request(
+    actor_id: int, *, current: Callable[[], bool] | None = None
+) -> Iterator[tuple[UUID, Clock]]:
     clock = Clock(timezone.now())
     token = uuid4()
     with transaction.atomic():
@@ -263,7 +329,7 @@ def manual_request(actor_id: int, *, current: Callable[[], bool] | None = None) 
 
     try:
         with request_scope(token, clock, authorized):
-            yield
+            yield token, clock
     except Exception as error:
         finish_permit(token, clock.now(), error)
         raise

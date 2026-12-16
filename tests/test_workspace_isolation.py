@@ -1484,3 +1484,91 @@ def test_two_workspaces_share_catalogues_unit_editions_and_isolate_failures_and_
     trash_region(Member(first.member), first.tenant.pk, first.region.pk)
     assert purge_expired(NOW + RETENTION)["plants"] == 1
     assert not OfficialScheduleSnapshot.objects.exists()
+
+
+@pytest.mark.parametrize("missing", [841, 999])
+def test_an_unpublished_unit_does_not_discard_a_neighbors_complete_plan(
+    monkeypatch: pytest.MonkeyPatch, missing: int
+) -> None:
+    from pyracast.metering.models import OfficialEdition, OfficialResource, OfficialSubscription
+    from pyracast.metering.official_schedules import (
+        configure_official_schedule,
+        revoke_official_schedule,
+    )
+    from tests.support.official_schedule_jobs import MOVED_UNIT, UNIT
+
+    first, left = make_plant(monkeypatch, label="West", eic=CODE)
+    second, right = make_plant(monkeypatch, label="East", eic=OTHER_CODE)
+    market = Market(Clock(NOW), missing_unit=missing)
+    other = MOVED_UNIT if missing == 841 else UNIT
+    with httpx.Client(transport=httpx.MockTransport(market.schedule_response)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(
+            "pyracast.metering.official_schedules.get_epias_client", lambda: provider
+        )
+        a = configure_official_schedule(
+            left.pk, actor=first.admin, starts_on=TODAY, ends_before=None, units=(UNIT, MOVED_UNIT)
+        )
+        b = configure_official_schedule(
+            right.pk, actor=second.admin, starts_on=TODAY, ends_before=None, units=(other,)
+        )
+        enqueue_official_schedule_jobs(NOW)
+        job = OfficialScheduleJob.objects.get(mapping=a)
+        assert not run_official_schedule_job(job.pk, now=NOW)
+        shared = OfficialEdition.objects.get(product="plan")
+        assert shared.uevcb_eic == other.uevcb_eic
+        assert run_official_schedule_job(OfficialScheduleJob.objects.get(mapping=b).pk, now=NOW)
+        saved = OfficialScheduleSnapshot.objects.get(mapping=b)
+        assert saved.inputs.get().edition_id == shared.pk
+        market.missing_unit = None
+        job.refresh_from_db()
+        assert not run_official_schedule_job(job.pk, now=job.available_at)
+        job.refresh_from_db()
+        assert job.last_error == "coherence_unproven"
+        assert not OfficialScheduleSnapshot.objects.filter(mapping=a).exists()
+        assert [u for _, _, _, u, _ in market.schedule_calls if u] == [841, 999, missing]
+        assert len([c for c in market.schedule_calls if c[0] == "uevcb-list"]) == 1
+        assert OfficialEdition.objects.filter(product="plan").count() == 2
+        assert revoke_official_schedule(a.pk, actor=first.admin)
+        assert OfficialScheduleSnapshot.objects.get().pk == saved.pk
+        assert OfficialSubscription.objects.filter(active=True).get().mapping_id == b.pk
+    before = list(OfficialEdition.objects.order_by("pk").values())
+    for site in (second, first):
+        trash_region(Member(site.member), site.tenant.pk, site.region.pk)
+        assert purge_expired(NOW + RETENTION)["plants"] == 1
+        assert list(OfficialEdition.objects.order_by("pk").values()) == before
+    assert not OfficialSubscription.objects.exists()
+    assert OfficialResource.objects.filter(state="active").count() == 2
+
+
+def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.metering.models import OfficialEdition
+    from pyracast.orchestration.delivery_health import delivery_health
+    from tests.support.plant_operations import add_capacity_row
+
+    first, left = make_plant(monkeypatch, label="Smaller")
+    second, right = make_plant(monkeypatch, label="Larger")
+
+    def expand() -> dict[str, object]:
+        return {"first_day": TODAY.isoformat(), "export_limit_mw": 200, "dc_capacity_mw": 260}
+
+    assert add_capacity_row(second, right, **expand()).status_code == 200
+    provider = JobProvider()
+    provider.result = Decimal(1500)
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    a, b = manual_mapping(first, left), manual_mapping(second, right)
+    enqueue_official_schedule_jobs(NOW)
+    for mapping, expected in ((a, False), (b, True)):
+        job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+        assert run_official_schedule_job(job.pk, now=NOW) is expected
+    assert provider.requests == [TODAY]
+    assert OfficialScheduleSnapshot.objects.get().mapping_id == b.pk
+    edition = OfficialEdition.objects.get(product="plan")
+    assert delivery_health(NOW).counts["official_schedule_capacity_refused"] == 1
+    assert add_capacity_row(first, left, **expand()).status_code == 200
+    assert delivery_health(NOW).counts["official_schedule_capacity_refused"] == 0
+    assert OfficialEdition.objects.get(product="plan").pk == edition.pk

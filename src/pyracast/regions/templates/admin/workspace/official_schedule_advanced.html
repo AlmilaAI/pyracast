@@ -4,6 +4,7 @@
 {% block heading %}{% translate "Plant schedule advanced options" %}{% endblock %}
 {% block backlink %}<a class="back-link" href="{{ history_url }}#history-title">{% translate "Back to plan history" %}</a>{% endblock %}
 {% block content %}
+  {% include "admin/workspace/official_refusal.html" %}
   <section class="panel panel--narrow" aria-labelledby="catalog-title">
     {% if mapping_form.is_bound or selected_unit or manual_entry %}
       <h2 id="catalog-title" tabindex="-1"{% if selected_unit and not mapping_form.errors %} data-page-focus{% endif %}>{% translate "Confirm the market unit and dates" %}</h2>

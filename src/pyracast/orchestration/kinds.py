@@ -8,6 +8,7 @@ from pyracast.background.actor import job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
 from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.official_publication_runtime import deliver_official_publication
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
     deliver_official_schedule_discovery,
@@ -60,6 +61,9 @@ EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup)
 SETTLEMENT_DIRECTORY = JobKind(
     "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
 )
+OFFICIAL_PUBLICATION = JobKind(
+    "collect_official_publication", METERING.queue, deliver_official_publication
+)
 OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
     DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
@@ -86,6 +90,7 @@ MARKET_KINDS = (
     EIC_LOOKUP,
     SETTLEMENT_DIRECTORY,
     OFFICIAL_SCHEDULE,
+    OFFICIAL_PUBLICATION,
     OFFICIAL_SCHEDULE_DISCOVERY,
 )
 KINDS = (

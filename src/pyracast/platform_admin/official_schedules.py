@@ -15,11 +15,17 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 
+from pyracast.accounts.security import CONSOLE_PROOF, has_mfa_evidence
 from pyracast.eic import EIC_PATTERN
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.metering import official_schedules as schedule_operations
+from pyracast.metering.market_controls import (
+    recheck_official_incident,
+    reopen_official_resource,
+    stop_official_resource,
+)
 from pyracast.metering.models import OfficialScheduleMapping
 from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
 from pyracast.metering.official_schedule_scheduler import (
@@ -478,6 +484,7 @@ def official_schedules(
             retry_response = _retry_missed(request, plant, now, history_url)
             if retry_response is not None:
                 return retry_response
+    facts = None if advanced else schedule_collection_facts(plant, today)
     discovery = official_schedule_discovery_status(plant.pk, now=now)
     collection = schedule_collection(plant, today, discovery)
     context = {
@@ -489,7 +496,7 @@ def official_schedules(
         "advanced_url": advanced_url,
         "collection": collection,
     }
-    if advanced:
+    if facts is None:
         progress = None
         if collection.history_available and backfill_form.is_valid():
             progress = schedule_progress(
@@ -542,7 +549,6 @@ def official_schedules(
         stored_basis_form.auto_id = f"id_stored_{mapping_id}_%s"
     pending = unconfirmed_plan_days(plant)
     basis_items = _stored_basis_items(pending, stored_basis_form)
-    facts = schedule_collection_facts(plant, today)
     review_mapping = needs_mapping_review(collection, facts)
     source_needs_attention = review_mapping or collection.status == "disconnected"
     return TemplateResponse(
@@ -567,3 +573,45 @@ def official_schedules(
         },
         status=status,
     )
+
+
+@require_POST
+def control_official_unit(request: HttpRequest, resource_id: int, *, stop: bool) -> HttpResponse:
+    try:
+        action = stop_official_resource if stop else reopen_official_resource
+        resource = action(
+            resource_id,
+            actor=cast(User, request.user),
+            expected_revision=_mapping_id(request.POST.get("expected_revision", "")),
+            reason=request.POST.get("reason", ""),
+        )
+    except ObjectDoesNotExist as error:
+        raise Http404 from error
+    except ValidationError as refusal:
+        messages.error(request, " ".join(refusal.messages))
+    else:
+        message = (
+            _(
+                "Stopped collection for unit %(eic)s. "
+                "Any open incidents stay recorded without alarming while stopped."
+            )
+            if stop
+            else _("Reopened collection for unit %(eic)s.")
+        )
+        messages.success(request, message % {"eic": resource.uevcb_eic})
+    return redirect(reverse("admin:workspace_operations", fragment="official_schedules-title"))
+
+
+@require_POST
+def check_official_incident(request: HttpRequest, incident_id: int) -> HttpResponse:
+    if not has_mfa_evidence(request, within=CONSOLE_PROOF):
+        return HttpResponse(status=403)
+    try:
+        queued = recheck_official_incident(incident_id, actor=cast(User, request.user))
+    except ObjectDoesNotExist as error:
+        raise Http404 from error
+    if queued:
+        messages.success(request, _("Scheduled a recheck for this incident."))
+    else:
+        messages.info(request, _("A recheck was already requested recently for this incident."))
+    return redirect(reverse("admin:workspace_operations", fragment="official_schedules-title"))

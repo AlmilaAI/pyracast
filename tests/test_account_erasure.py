@@ -188,6 +188,8 @@ KEPT = {
     "metering.PlantCodeProposal.accepted_by": HISTORY,
     "metering.EpiasConnection.connected_by": HISTORY,
     "metering.EpiasConnection.disconnected_by": HISTORY,
+    "metering.OfficialResource.stopped_by": HISTORY,
+    "metering.OfficialResource.reopened_by": HISTORY,
     "metering.OfficialScheduleBasis.confirmed_by": HISTORY,
     "metering.OfficialScheduleMapping.configured_by": HISTORY,
     "metering.OfficialScheduleMapping.revoked_by": HISTORY,

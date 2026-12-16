@@ -1232,3 +1232,54 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+def test_official_account_locks_never_overlap_private_projection_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from tests.support.domain import NOW as AT
+    from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=AT)
+    held: set[str] = set()
+    seen: set[str] = set()
+
+    def trace(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        if connection.in_atomic_block:
+            transaction.on_commit(held.clear)
+        else:
+            held.clear()
+        if "FOR UPDATE" in sql or sql.startswith(("UPDATE ", "INSERT ")):
+            table = re.search(r'(?:FROM|UPDATE|INTO) "([^"]+)"', sql)
+            if table:
+                held.add(table[1])
+                seen.add(table[1])
+            if "metering_marketaccount" in held:
+                assert not held.intersection(
+                    {
+                        "plants_plant",
+                        "regions_region",
+                        "metering_officialschedulejob",
+                        "metering_officialschedulemapping",
+                        "metering_officialschedulesnapshot",
+                    }
+                )
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(trace):
+        assert run_official_schedule_job(job.pk, now=AT)
+    assert {
+        "metering_marketaccount",
+        "metering_officialschedulejob",
+        "metering_officialedition",
+        "metering_officialinput",
+    } <= seen

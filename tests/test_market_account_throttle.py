@@ -158,7 +158,11 @@ def test_repeated_throttling_bounds_all_market_requests(
 
     def verify() -> None:
         configure_official_schedule(
-            plant.pk, actor=system.admin, starts_on=TODAY, ends_before=None, units=(UNIT,)
+            plant.pk,
+            actor=system.admin,
+            starts_on=TODAY - timedelta(days=1),
+            ends_before=None,
+            units=(UNIT,),
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as transport:

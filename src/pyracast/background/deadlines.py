@@ -66,6 +66,7 @@ ACTORS: dict[str, ActorBound] = {
     "look_up_eic": ActorBound(LEASE, TIME_LIMIT),
     "refresh_settlement_directory": ActorBound(LEASE, TIME_LIMIT),
     "collect_epias": ActorBound(LEASE, TIME_LIMIT),
+    "collect_official_publication": ActorBound(LEASE, TIME_LIMIT),
     "collect_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "discover_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "calibrate_plant": ActorBound(LEASE, TIME_LIMIT),

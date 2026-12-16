@@ -22,6 +22,7 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
+from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -251,6 +252,7 @@ def approve_region(
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
+        reconcile_subscriptions(now, region_id=region.pk)
         event = record_audit(
             actor=actor,
             region=region,

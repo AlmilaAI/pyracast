@@ -1,5 +1,6 @@
 from django.db import models
 from django.db.models import Q
+from django.utils.translation import gettext_lazy
 
 from pyracast.db import choices_check
 
@@ -45,3 +46,12 @@ def refusal_constraints(
             name="%(class)s_last_call_pair_chk",
         ),
     )
+
+
+class EpiasJobStatus(models.TextChoices):
+    PENDING = "pending", gettext_lazy("Pending")
+    RUNNING = "running", gettext_lazy("Running")
+    SUCCEEDED = "succeeded", gettext_lazy("Succeeded")
+    FAILED = "failed", gettext_lazy("Failed")
+    SUPERSEDED = "superseded", gettext_lazy("Superseded")
+    AWAITING_PUBLICATION = "awaiting_publication", gettext_lazy("Awaiting publication")

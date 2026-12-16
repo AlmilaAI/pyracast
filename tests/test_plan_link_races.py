@@ -2,6 +2,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
+from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -11,7 +13,9 @@ from pyracast.accounts.authorization import Platform
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
 from pyracast.epias import EpiasError
+from pyracast.metering import official_schedules
 from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
@@ -78,14 +82,25 @@ def test_a_discovery_of_a_replaced_revision_leaves_one_link_verified_by_the_curr
 ) -> None:
     world = plan_link_world
     world.connect()
+    due = world.step()
+    assert due is not None
+    assert due[0] == METER
     reading, replaced = Event(), Event()
 
     def hold() -> None:
         reading.set()
         assert replaced.wait(timeout=20)
 
-    world.server.before_directory = hold
-    with ThreadPoolExecutor(1) as pool:
+    publish = official_schedules._publish_discovery
+
+    def delayed(*args: Any) -> OfficialScheduleMapping | None:
+        hold()
+        return publish(*args)
+
+    with (
+        patch.object(official_schedules, "_publish_discovery", delayed),
+        ThreadPoolExecutor(1) as pool,
+    ):
         stale = pool.submit(_discovery(world, 1))
         assert reading.wait(timeout=20)
         world.server.before_directory = lambda: None
@@ -159,9 +174,23 @@ def test_two_results_of_one_discovery_publish_one_link_and_one_event(
         world.clock.at(market_time(RECONNECT_DAY, 11))
         world.disconnect()
         world.reconnect()
+    else:
+        due = world.step()
+        assert due is not None
+        assert due[0] == METER
     together = Barrier(2, timeout=20)
-    world.server.before_directory = together.wait
-    with ThreadPoolExecutor(2) as pool:
+    publish = official_schedules._publish_discovery
+    with patch.object(official_schedules, "_publish_discovery", return_value=None):
+        assert _discovery(world, revision)() is None
+
+    def simultaneous(*args: Any) -> OfficialScheduleMapping | None:
+        together.wait()
+        return publish(*args)
+
+    with (
+        patch.object(official_schedules, "_publish_discovery", simultaneous),
+        ThreadPoolExecutor(2) as pool,
+    ):
         results = [pool.submit(_discovery(world, revision)) for _ in range(2)]
         mappings = {future.result(timeout=30) for future in results}
 

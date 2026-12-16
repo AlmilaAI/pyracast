@@ -279,6 +279,7 @@ def test_daily_publication_wait_retries_twice_then_stores_the_plan(
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch, plan_refused: bool
 ) -> None:
     system, plant, provider = setup
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     mapping = automatic_mapping(system, plant, DELIVERY_DAY, NOW, unit=UNIT)
     enqueue_official_schedule_jobs(MIDNIGHT)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=DELIVERY_DAY)

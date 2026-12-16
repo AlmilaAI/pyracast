@@ -7,6 +7,7 @@ from threading import Barrier
 import pytest
 from django.contrib.auth.models import User
 from django.db import IntegrityError, close_old_connections, connection
+from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
 from pyracast.epias import (
@@ -60,6 +61,7 @@ class ScheduleProvider(EpiasClient):
         self.requests: list[tuple[int, int, date]] = []
         self.catalogs: list[tuple[int, date]] = []
         self.retrieved_at = NOW
+        self.revision: str | None = "first"
         self.arrive: Callable[[], None] = lambda: None
         self.catalog_arrive: Callable[[], None] = lambda: None
         self.name = "Confirmed unit"
@@ -98,7 +100,14 @@ class ScheduleProvider(EpiasClient):
             if self.present is None or uevcb_id in self.present
         )
         return OfficialKgupDay(
-            organization_id, self.response_unit or uevcb_id, target_date, self.retrieved_at, hours
+            organization_id,
+            self.response_unit or uevcb_id,
+            target_date,
+            self.retrieved_at,
+            hours,
+            1,
+            ("a" * 64,),
+            self.revision,
         )
 
 
@@ -186,13 +195,15 @@ def test_explicit_date_scoped_configuration_checks_authority_and_uses_new_unit_f
 
 def test_multi_unit_plan_is_atomic_idempotent_and_revisions_select_by_retrieval(
     site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     _, plant = site
     provider = ScheduleProvider()
     mapping = configure(site, provider, units=(SECOND, FIRST))
     first = collect_official_schedule(mapping.pk, DAY, client=provider)
     assert first is not None
-    assert provider.catalogs == [(FIRST.organization_id, DAY)] * 2
+    assert provider.catalogs == [(FIRST.organization_id, DAY)]
     assert provider.requests == [
         (unit.organization_id, unit.uevcb_id, DAY) for unit in (FIRST, SECOND)
     ]
@@ -208,11 +219,12 @@ def test_multi_unit_plan_is_atomic_idempotent_and_revisions_select_by_retrieval(
 
     provider.values[FIRST.uevcb_id] = Decimal("1.375000")
     provider.retrieved_at += timedelta(minutes=1)
-    repeated = collect_official_schedule(mapping.pk, DAY, client=provider)
+    repeated = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert repeated is not None
     assert repeated.pk == first.pk
     provider.values[FIRST.uevcb_id] = Decimal("2")
-    corrected = collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = "corrected"
+    corrected = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert corrected is not None
     assert corrected.pk != first.pk
     assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
@@ -222,12 +234,14 @@ def test_multi_unit_plan_is_atomic_idempotent_and_revisions_select_by_retrieval(
 
     provider.retrieved_at = NOW
     provider.values[FIRST.uevcb_id] = Decimal("9")
-    stale = collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = "stale"
+    stale = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert stale is not None
     assert stale.pk == corrected.pk
     provider.retrieved_at += timedelta(minutes=2)
     provider.values[FIRST.uevcb_id] = Decimal("1.375")
-    reverted = collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = "reverted"
+    reverted = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert reverted is not None
     assert reverted.content_sha256 == first.content_sha256
     assert reverted.pk not in {first.pk, corrected.pk}
@@ -250,7 +264,10 @@ def test_multi_unit_plan_is_atomic_idempotent_and_revisions_select_by_retrieval(
 
 def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_archive(
     site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    now = NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
     system, plant = site
     provider = ScheduleProvider()
     mapping = configure(site, provider, units=(FIRST, SECOND))
@@ -262,24 +279,31 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
     assert OfficialScheduleSnapshot.objects.count() == 0
     assert collect_official_schedule(mapping.pk, DAY, client=provider)
     provider.present = set()
-    assert collect_official_schedule(mapping.pk, DAY, client=provider) is None
+    assert collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True) is None
+    now += timedelta(hours=2)
     provider.present = {FIRST.uevcb_id}
     with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     provider.present = None
+    now += timedelta(hours=2)
     provider.partial = SECOND.uevcb_id
     with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     provider.partial = None
+    now += timedelta(hours=2)
     provider.response_unit = 999
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(mapping.pk, DAY, client=ScheduleProvider((SECOND, REPLACEMENT)))
+        collect_official_schedule(
+            mapping.pk, DAY, client=ScheduleProvider((SECOND, REPLACEMENT)), refresh=True
+        )
     assert OfficialScheduleSnapshot.objects.count() == 1
     assert OfficialScheduleHour.objects.count() == 24
     with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
-        collect_official_schedule(mapping.pk, NOW.date() + timedelta(days=1), client=provider)
+        collect_official_schedule(
+            mapping.pk, NOW.date() + timedelta(days=1), client=provider, refresh=True
+        )
     provider.response_unit = None
 
     def revoke_while_fetching() -> None:
@@ -288,7 +312,7 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
 
     provider.arrive = revoke_while_fetching
     with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert OfficialScheduleSnapshot.objects.count() == 1
     assert not official_schedule_configured(plant)
     assert official_schedule_hours(plant, START, END) == []
@@ -296,6 +320,14 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
 
 def test_concurrent_reads_publish_the_same_snapshot_once(site: tuple[System, Plant]) -> None:
     mapping = configure(site, ScheduleProvider())
+    with (
+        permit_without_job_lease(site[0].admin, NOW) as publication,
+        pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"),
+    ):
+        collect_official_schedule(
+            mapping.pk, DAY, client=ScheduleProvider(), publication=publication
+        )
+    assert not OfficialScheduleSnapshot.objects.exists()
     fetched = Barrier(2)
 
     def deliver() -> int:
@@ -303,10 +335,7 @@ def test_concurrent_reads_publish_the_same_snapshot_once(site: tuple[System, Pla
         try:
             provider = ScheduleProvider()
 
-            def wait_for_peer() -> None:
-                fetched.wait(timeout=15)
-
-            provider.arrive = wait_for_peer
+            fetched.wait(timeout=15)
             snapshot = collect_official_schedule(mapping.pk, DAY, client=provider)
             assert snapshot is not None
             return snapshot.pk
@@ -498,7 +527,7 @@ def test_absurd_unit_metadata_and_aggregate_energy_do_not_publish(
     provider = ScheduleProvider()
     provider.name = "a" * 301
     with pytest.raises(EpiasError, match="invalid_epias_schema"):
-        configure(site, provider)
+        configure(site, provider, starts_on=DAY - timedelta(days=1))
     assert OfficialScheduleMapping.objects.count() == 0
     provider.name = "Confirmed unit"
     mapping = configure(site, provider, units=(FIRST, SECOND))

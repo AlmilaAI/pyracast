@@ -68,6 +68,7 @@ type CollectionStatus = Literal[
 class OfficialScheduleCollection:
     status: CollectionStatus
     history_available: bool
+    refusal: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +177,13 @@ def schedule_collection(
         status = "historical"
     else:
         status = "disconnected"
-    return OfficialScheduleCollection(status, history_available)
+    jobs = OfficialScheduleJob.objects.filter(
+        mapping__in=preferred_schedule_mappings(mappings, OuterRef("target_date")),
+        mapping__plant=plant,
+        last_error__in=("capacity_refused", "coherence_unproven"),
+    )
+    refusal = jobs.order_by("-target_date").values_list("last_error", flat=True).first()
+    return OfficialScheduleCollection(status, history_available, refusal or "")
 
 
 class StoredDayScope(TypedDict):

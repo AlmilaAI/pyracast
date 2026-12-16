@@ -321,6 +321,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant, provider = setup
+    provider.known_units = (UNIT, MOVED_UNIT)
     mapping = manual_mapping(system, plant)
     yesterday = TODAY - DAY
     queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
@@ -360,7 +361,6 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     running.lease_token = uuid4()
     running.lease_expires_at = current + timedelta(minutes=1)
     running.save(update_fields=("status", "lease_token", "lease_expires_at"))
-    provider.known_units = (UNIT, MOVED_UNIT)
     other_mapping = manual_mapping(system, sibling_plant(system), MOVED_UNIT)
     other = OfficialScheduleJob.objects.create(
         mapping=other_mapping,

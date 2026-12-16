@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from hashlib import sha256
 from math import isfinite
 from threading import Lock
 from typing import Literal, NoReturn, Protocol
@@ -78,6 +79,7 @@ RESPONSE_CHANGED_CODES = frozenset(
         "invalid_epias_interval",
         "invalid_epias_energy",
         "invalid_epias_pagination",
+        "epias_page_revision_mismatch",
         "duplicate_epias_timestamps",
         "invalid_epias_plant",
         "invalid_epias_schedule_identity",
@@ -240,6 +242,47 @@ class OfficialKgupDay:
     target_date: date
     retrieved_at: datetime
     hours: tuple[OfficialKgupHour, ...]
+    page_count: int
+    page_digests: tuple[str, ...]
+    provider_revision_token: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EpiasPmsPlant:
+    id: int
+    eic: str
+
+
+def matching_pms_plant(plants: tuple[EpiasPmsPlant, ...], plant_eic: str) -> int:
+    matches = [plant.id for plant in plants if plant.eic == plant_eic]
+    if not matches:
+        raise EpiasError(
+            "epias_schedule_discovery_unmatched",
+            retryable=False,
+            call=EpiasCall.PLANT_LIST,
+            received=True,
+        )
+    if len(matches) != 1:
+        raise EpiasError(
+            "epias_schedule_discovery_ambiguous",
+            retryable=False,
+            call=EpiasCall.PLANT_LIST,
+            received=True,
+        )
+    return matches[0]
+
+
+@dataclass(frozen=True, slots=True)
+class PlanPage:
+    items: list[object]
+    digest: str
+    revision: str | None = None
+
+
+def publication_digest(payload: object) -> str:
+    return sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
 
 
 def kgup_day_bounds(target_date: date) -> tuple[datetime, datetime]:
@@ -434,14 +477,21 @@ def _hours_between(start: datetime, stop: datetime) -> int:
 
 
 def _kgup_day(
-    pages: Iterable[list[object]], organization_id: int, uevcb_id: int, target_date: date
+    pages: Iterable[PlanPage], organization_id: int, uevcb_id: int, target_date: date
 ) -> OfficialKgupDay:
     expected = _hours_between(*kgup_day_bounds(target_date))
     hours: dict[datetime, OfficialKgupHour] = {}
     presence = _TolerantKeyPresence(EpiasCall.PLAN)
     seen = 0
-    for items in pages:
+    digests: list[str] = []
+    revision = None
+    for page in pages:
+        items = page.items
         with _answer(EpiasCall.PLAN):
+            if digests and page.revision != revision:
+                raise EpiasError("epias_page_revision_mismatch", retryable=False)
+            digests.append(page.digest)
+            revision = page.revision
             for item in items:
                 row = _object(item)
                 presence.add(row)
@@ -461,6 +511,9 @@ def _kgup_day(
         target_date,
         datetime.now(UTC),
         tuple(hours[stamp] for stamp in sorted(hours)),
+        len(digests),
+        tuple(digests),
+        revision,
     )
 
 
@@ -652,6 +705,11 @@ class EpiasClient:
     def pms_plant_id(
         self, plant_eic: str, target_date: date, *, deadline: float | None = None
     ) -> int:
+        return matching_pms_plant(self.pms_plants(target_date, deadline=deadline), plant_eic)
+
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
         payload = self._data(
             "power-plant-list-by-organization-id",
             _day_query(target_date),
@@ -660,16 +718,12 @@ class EpiasClient:
             pms=True,
         )
         with _answer(EpiasCall.PLANT_LIST):
-            matches = []
+            plants = []
             for item in _catalog_rows(payload):
                 row = _object(item)
-                if _optional_text(row.get("eic")) == plant_eic:
-                    matches.append(row)
-            if not matches:
-                raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
-            if len(matches) != 1:
-                raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
-            return _schedule_id(matches[0].get("id"))
+                if eic := _optional_text(row.get("eic")):
+                    plants.append(EpiasPmsPlant(_schedule_id(row.get("id")), eic))
+            return tuple(plants)
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -750,7 +804,7 @@ class EpiasClient:
 
     def _plan_pages(
         self, body: dict[str, object], expected: int, deadline: float | None
-    ) -> Iterator[list[object]]:
+    ) -> Iterator[PlanPage]:
         seen = 0
         number = 1
         total: int | None = None
@@ -776,7 +830,7 @@ class EpiasClient:
                 ):
                     raise EpiasError("invalid_epias_pagination")
             total = count
-            yield items
+            yield PlanPage(items, publication_digest(payload))
             seen += len(items)
             if seen == total:
                 return

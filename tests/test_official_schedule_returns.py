@@ -18,6 +18,8 @@ from pyracast.epias import (
     EpiasCredentialsError,
     EpiasError,
 )
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import PLAN, PUBLICATION
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -28,6 +30,7 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_runtime import run_official_publication
 from pyracast.metering.official_schedule_runtime import (
     _finish,
     claim_official_schedule,
@@ -448,9 +451,9 @@ def test_rechecking_a_saved_day_verifies_its_identity_under_a_mapping_hold(
         int(returned),
         "" if identity_matches else EpiasJobError.PROVIDER_FAILURE,
     )
-    assert provider.discovery_days == [day] * (2 + int(returned))
+    assert provider.discovery_days == [day, day]
     snapshots = OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day)
-    assert snapshots.filter(retrieved_at=now).exists() is identity_matches
+    assert snapshots.filter(retrieved_at__gte=now).exists() is identity_matches
 
 
 @pytest.mark.parametrize(
@@ -828,12 +831,19 @@ def test_restored_rows_drain_due_returns_without_reopening_final_days(
     original = list(final_rows.values())
     provider.error = REFUSAL
     current = NOW + 10 * DAY
+    deliveries: set[tuple[str, int, datetime]] = set()
     while current < NOW + 40 * DAY:
         enqueue_official_schedule_jobs(current)
-        reserved = reserve_official_schedule_jobs(current)
-        assert len(reserved) <= 1
+        reserved = reserve(current)
         if reserved:
-            assert not run_official_schedule_job(reserved[0], now=current)
+            kind, work_id = reserved
+            assert (kind, work_id, current) not in deliveries
+            deliveries.add((kind, work_id, current))
+            if kind == PUBLICATION:
+                assert not run_official_publication(work_id, now=current, client=provider)
+            else:
+                assert kind == PLAN
+                assert not run_official_schedule_job(work_id, now=current)
         else:
             future = (
                 OfficialScheduleJob.objects.filter(

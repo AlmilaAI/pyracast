@@ -24,10 +24,9 @@ from pyracast.epias import (
     response_changed,
 )
 from pyracast.metering.market_admission import (
+    claim_schedule,
     finish_permit,
-    grant,
     job_retry_at,
-    may_claim,
     provider_cooldown,
     refused_call,
     request_scope,
@@ -51,7 +50,11 @@ from pyracast.metering.official_schedule_scheduler import (
     enqueue_official_schedule_jobs,
     jobs_blocked_by_mapping_change,
 )
-from pyracast.metering.official_schedules import SchedulePublication, collect_official_schedule
+from pyracast.metering.official_schedules import (
+    CapacityRefusalError,
+    SchedulePublication,
+    collect_official_schedule,
+)
 
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
@@ -59,10 +62,11 @@ FINAL_RETRY_MARGIN = timedelta(minutes=1)
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class JobLease:
     job: OfficialScheduleJob
     token: UUID
+    retry_at: datetime | None = None
 
 
 def _is_returning(job: OfficialScheduleJob) -> bool:
@@ -125,10 +129,12 @@ def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
     return None if _is_returning(job) else job.retry_until
 
 
-@transaction.atomic
 def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
-    if not may_claim(ACTOR, job_id, now):
-        return None
+    return claim_schedule(ACTOR, job_id, now, ACTORS[ACTOR].lease, _claim_private)
+
+
+@transaction.atomic
+def _claim_private(job_id: int, now: datetime, token: UUID) -> JobLease | None:
     job = (
         OfficialScheduleJob.objects.select_for_update(of=("self",))
         .select_related("mapping")
@@ -163,9 +169,9 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         reason = job.last_error if _is_returning(job) else ""
         _settle_or_return(job, now, reason or EpiasJobError.ATTEMPTS_EXHAUSTED)
         return None
-    token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
+    take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
+    job.lease_token = token
     job.save()
-    grant(ACTOR, job_id, token, now + ACTORS[ACTOR].lease)
     return JobLease(job, token)
 
 
@@ -216,13 +222,19 @@ def _daily_plan_not_ready(job: OfficialScheduleJob, now: datetime, error: EpiasE
     )
 
 
-@transaction.atomic
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
     awaiting_publication = isinstance(error, EpiasError) and _daily_plan_not_ready(
         lease.job, now, error
     )
     if not finish_permit(lease.token, now, None if awaiting_publication else error):
         return False
+    return _finish_private(lease, now, error=error, collected=collected)
+
+
+@transaction.atomic
+def _finish_private(
+    lease: JobLease, now: datetime, error: Exception | None, *, collected: bool
+) -> bool:
     job = _lease_row(lease, now)
     if job is None:
         return False
@@ -244,11 +256,24 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
             job.last_error if _is_returning(job) else superseded_reason,
         )
         return False
+    if isinstance(error, CapacityRefusalError):
+        job.capacity_refused_at = now
+        job.capacity_refused_configuration_id = error.configuration_id
+        job.capacity_refused_capacity_id = error.capacity_id
+        _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.CAPACITY_REFUSED)
+        return False
+    if isinstance(error, EpiasError) and str(error) == "coherence_unproven":
+        _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.COHERENCE_UNPROVEN)
+        return False
     if collected or _stored(job):
         job.last_call = job.last_call_status = ""
         _succeed(job)
         return True
-    retryable = not isinstance(error, EpiasError) or error.retryable or awaiting_publication
+    retryable = (
+        not isinstance(error, EpiasError)
+        or error.retryable
+        or _daily_plan_not_ready(job, now, error)
+    )
     if isinstance(error, EpiasCredentialsError):
         job.attempts -= 1
         reason = (
@@ -289,6 +314,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         next_at = job_retry_at(
             now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
         )
+    next_at = max(next_at, lease.retry_at or now)
     retry_at = (
         _collection_retry_at(job, now, next_at, rate_limited=rate_limited) if retryable else None
     )
@@ -308,6 +334,20 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
     )
     if lease is None:
         return False
+    publication = SchedulePublication(
+        lease.token,
+        clock,
+        lambda checked_at: _lease_row(lease, checked_at) is not None,
+        refresh=lease.job.recheck_requested_at is not None and lease.job.attempts == 1,
+        repair=bool(
+            lease.job.automatic_returns or lease.job.attempts > 1 or lease.job.response_changed_at
+        ),
+        purpose="repair"
+        if lease.job.recheck_requested_at
+        else "daily"
+        if lease.job.retry_until
+        else "history",
+    )
     error = None
     collected = False
     try:
@@ -323,11 +363,7 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
                     lease.job.mapping_id,
                     lease.job.target_date,
                     deadline=clock.started + LAST_REQUEST_START.total_seconds(),
-                    publication=SchedulePublication(
-                        lease.token,
-                        clock,
-                        lambda checked_at: _lease_row(lease, checked_at) is not None,
-                    ),
+                    publication=publication,
                 )
                 is not None
             )
@@ -342,6 +378,7 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
             call=call or "-",
             status=status or "-",
         )
+    lease.retry_at = publication.retry_at
     return _finish(lease, clock.now(), error, collected=collected)
 
 

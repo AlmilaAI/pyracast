@@ -2236,6 +2236,44 @@ class Market:
     clock: Clock
     calls: list[tuple[int, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
+    missing_unit: int | None = None
+    schedule_calls: list[tuple[str, date, int | None, int | None, int]] = field(
+        default_factory=list
+    )
+
+    def schedule_response(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        body = json.loads(request.content)
+        endpoint = request.url.path.rsplit("/", 1)[1]
+        day = date.fromisoformat(body["startDate"][:10])
+        page = body.get("page", {"number": 1})
+        unit = body.get("uevcbId")
+        self.schedule_calls.append(
+            (endpoint, day, body.get("organizationId"), unit, page["number"])
+        )
+        units = [{"id": n, "eic": f"40W000000000{n}Z", "name": "Solar"} for n in (841, 999)]
+        if endpoint == "power-plant-list-by-organization-id":
+            return httpx.Response(
+                200, json={"items": [{"id": i, "eic": code} for i, code in DIRECTORY.items()]}
+            )
+        if endpoint == "uevcb-list-by-power-plant-id":
+            return httpx.Response(
+                200, json={"items": units if body["powerPlantId"] == 71 else units[:1]}
+            )
+        assert body["organizationId"] == 31
+        if endpoint == "uevcb-list":
+            return httpx.Response(200, json={"items": units})
+        assert endpoint == "dpp-first-version"
+        items = (
+            []
+            if unit == self.missing_unit
+            else [
+                {"date": body["startDate"], "time": f"{hour:02}:00", "toplam": 4, "gunes": 4}
+                for hour in range(24)
+            ]
+        )
+        return httpx.Response(200, json={"items": items, "page": {**page, "total": len(items)}})
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         now = self.clock.now

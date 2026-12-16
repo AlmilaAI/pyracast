@@ -187,6 +187,9 @@ msgstr "Bu plan bağlantısını bir platform yöneticisi kaldırdı"
 msgid "A provider site identity is required."
 msgstr "Sağlayıcı site kimliği gereklidir."
 
+msgid "A recheck was already requested recently for this incident."
+msgstr "Bu olay için yakın zamanda zaten yeniden kontrol istendi."
+
 msgid "A saved forecast email recipient is not a valid address."
 msgstr "Kayıtlı bir tahmin e-postası alıcısı geçerli bir adres değil."
 
@@ -250,6 +253,9 @@ msgstr "İşlem gerekiyor"
 
 msgid "Actions"
 msgstr "İşlemler"
+
+msgid "Active"
+msgstr "Etkin"
 
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
@@ -582,6 +588,12 @@ msgstr "İptal edildi"
 msgid "Cancelled by settings change"
 msgstr "Ayar değişikliğiyle iptal edildi"
 
+msgid ""
+"Cannot stop collection while an active plant mapping subscribes to this "
+"unit."
+msgstr ""
+"Bu birime abone olan etkin bir santral eşlemesi varken toplama durdurulamaz."
+
 msgid "Capacity"
 msgstr "Kurulu güç"
 
@@ -839,6 +851,9 @@ msgstr "Veri toplama"
 
 msgid "Collection continues in the background."
 msgstr "Arşivleme arka planda sürüyor."
+
+msgid "Collection failed"
+msgstr "Toplama başarısız"
 
 msgid "Collection is available for previously verified dates."
 msgstr "Daha önce doğrulanan tarihler için veri alınabilir."
@@ -1279,6 +1294,9 @@ msgstr "Pozitif bir EPİAŞ santral kimliği ve santralin EIC kodunu girin."
 msgid "Enter a reason for this revision."
 msgstr "Bu değişiklik için bir gerekçe girin."
 
+msgid "Enter a reason of 1 to 500 characters."
+msgstr "1 ile 500 karakter arasında bir gerekçe girin."
+
 msgid "Enter a reason of at most 1,000 characters."
 msgstr "En fazla 1.000 karakterlik bir gerekçe girin."
 
@@ -1377,6 +1395,9 @@ msgid "Every station would be out on %(date)s. Report a full outage instead."
 msgstr ""
 "%(date)s günü tüm istasyonlar devre dışı olur. Bunun yerine tam kesinti "
 "bildirin."
+
+msgid "Exceeds plant capacity"
+msgstr "Santral kapasitesini aşıyor"
 
 msgid "Existing Solcast account"
 msgstr "Mevcut Solcast hesabı"
@@ -1722,6 +1743,12 @@ msgstr "Sürüyor"
 msgid "In review"
 msgstr "İncelemede"
 
+#, python-format
+msgid "In use by %(count)s plant"
+msgid_plural "In use by %(count)s plants"
+msgstr[0] "%(count)s santralde kullanılıyor"
+msgstr[1] "%(count)s santralde kullanılıyor"
+
 msgid "Inactive account"
 msgstr "Devre dışı hesap"
 
@@ -1900,6 +1927,9 @@ msgstr "Son doğrulama"
 
 msgid "Latest forecast"
 msgstr "Son tahmin"
+
+msgid "Latest publication"
+msgstr "Son yayın"
 
 msgid "Latest saved plan"
 msgstr "Son kaydedilen plan"
@@ -2520,6 +2550,36 @@ msgstr "Şimdi: %(day)s · %(clock)s"
 msgid "Official EPİAŞ UEVÇB catalog reference"
 msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
 
+msgid ""
+"Official catalogue or unit schedule collection hit an unresolved provider, "
+"revision, or schema error. Review affected scopes in Operations."
+msgstr ""
+"Resmî katalog veya birim planı toplama işlemi çözülmemiş bir sağlayıcı, "
+"sürüm veya şema hatasıyla karşılaştı. İşlemler ekranında etkilenen "
+"kapsamları inceleyin."
+
+msgid ""
+"Official plan rejected against this plant's registered capacity; shared unit"
+" publication is unchanged."
+msgstr ""
+"Resmî plan bu santralin kayıtlı kapasitesine göre reddedildi; paylaşılan "
+"birim yayını değiştirilmedi."
+
+msgid "Official plans rejected by plant capacity"
+msgstr "Santral kapasitesiyle reddedilen resmî planlar"
+
+msgid "Official schedule collection incidents"
+msgstr "Resmî plan toplama olayları"
+
+msgid "Official schedules (KGÜP)"
+msgstr "Resmî planlar (KGÜP)"
+
+msgid ""
+"Official total withheld: unit publications do not share a proven common "
+"revision."
+msgstr ""
+"Resmî toplam bekletildi: birim yayınlarının ortak bir sürümü kanıtlanamıyor."
+
 msgid "Onboarding"
 msgstr "Kurulum"
 
@@ -2556,6 +2616,12 @@ msgstr "Açık"
 
 msgid "Open EPİAŞ settings"
 msgstr "EPİAŞ ayarlarını aç"
+
+msgid "Open incidents"
+msgstr "Açık olaylar"
+
+msgid "Open incidents on stopped official units"
+msgstr "Durdurulmuş resmî birimlerdeki açık olaylar"
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
@@ -2707,6 +2773,9 @@ msgstr "Yerleşim"
 
 msgid "Plan date"
 msgstr "Plan tarihi"
+
+msgid "Plan revision unproven"
+msgstr "Plan sürümü kanıtlanamadı"
 
 msgid "Planned"
 msgstr "Planlandı"
@@ -3042,6 +3111,9 @@ msgstr "Sağlayıcı istek beklemesi kaldırıldı"
 msgid "Provider requests per plant"
 msgstr "Santral başına sağlayıcı istekleri"
 
+msgid "Provider response changed"
+msgstr "Sağlayıcı yanıtı değişti"
+
 msgid "Provider server error"
 msgstr "Sağlayıcı sunucu hatası"
 
@@ -3150,6 +3222,12 @@ msgstr "Gerekçe kodu"
 
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
+
+msgid "Reason for reopening"
+msgstr "Yeniden açma gerekçesi"
+
+msgid "Reason for stopping"
+msgstr "Durdurma gerekçesi"
 
 msgid "Reason shown to the customer"
 msgstr "Müşteriye gösterilen gerekçe"
@@ -3297,6 +3375,19 @@ msgstr "Yeniden adlandır"
 
 msgid "Rename workspace"
 msgstr "Çalışma alanını yeniden adlandır"
+
+msgid "Reopen unit collection"
+msgstr "Birim toplamayı yeniden aç"
+
+msgid "Reopened by operator"
+msgstr "Yönetici tarafından yeniden açıldı"
+
+msgid "Reopened by returning subscriber"
+msgstr "Dönen aboneyle yeniden açıldı"
+
+#, python-format
+msgid "Reopened collection for unit %(eic)s."
+msgstr "%(eic)s birimi için toplama yeniden açıldı."
 
 msgid "Replace API key"
 msgstr "API anahtarını değiştir"
@@ -3447,6 +3538,9 @@ msgstr "Tahmin e-postası kayıtlarını aç"
 msgid "Review mapping"
 msgstr "Eşleşmeyi incele"
 
+msgid "Review official schedule incidents"
+msgstr "Resmî plan olaylarını incele"
+
 msgid "Review outbound emails"
 msgstr "Giden e-postaları inceleyin"
 
@@ -3470,6 +3564,9 @@ msgstr "Kayıtlı tahmin kapsamını inceleyin; eksik aralıklar sıfır değild
 
 msgid "Review status"
 msgstr "İnceleme durumu"
+
+msgid "Review stopped official units"
+msgstr "Durdurulmuş resmî birimleri incele"
 
 msgid "Review the changes"
 msgstr "Değişiklikleri inceleyin"
@@ -3537,6 +3634,9 @@ msgstr "Talebi incele"
 
 msgid "Revision"
 msgstr "Revizyon"
+
+msgid "Revision conflict"
+msgstr "Sürüm çakışması"
 
 msgid "Revoke this mapping"
 msgstr "Bu eşlemeyi iptal et"
@@ -3625,6 +3725,9 @@ msgstr "Plan kapalı"
 
 msgid "Schedule or authority changed"
 msgstr "Plan veya yetki değişti"
+
+msgid "Scheduled a recheck for this incident."
+msgstr "Bu olay için yeniden kontrol planlandı."
 
 msgid "Scheduled for"
 msgstr "Planlanan zaman"
@@ -3879,6 +3982,20 @@ msgstr "Sizi bekleyen adımlar"
 msgid "Still needed by forecasts and revalidations today"
 msgstr "Bugün tahminlerin ve yeniden doğrulamaların hâlâ ihtiyaç duyduğu"
 
+msgid "Stop unit collection"
+msgstr "Birim toplamayı durdur"
+
+msgid "Stopped"
+msgstr "Durduruldu"
+
+#, python-format
+msgid ""
+"Stopped collection for unit %(eic)s. Any open incidents stay recorded "
+"without alarming while stopped."
+msgstr ""
+"%(eic)s birimi için toplama durduruldu. Açık olaylar durdurulmuş durumdayken"
+" uyarı vermeden kayıtlı kalır."
+
 msgid "Stopped: %(reason)s"
 msgstr "Durdu: %(reason)s"
 
@@ -4122,6 +4239,13 @@ msgid ""
 msgstr ""
 "İnverter istasyonu sayısı %(date)s günü değişiyor. Bu günden önceki günleri "
 "ve bu günden itibaren olan günleri ayrı kesintiler olarak kaydedin."
+
+msgid ""
+"The official plan exceeded ten times the plant's registered power ceiling, "
+"so no plan was saved for this plant. Check the plant's capacity or mapping."
+msgstr ""
+"Resmî plan santralin kayıtlı güç sınırının on katını aştığı için bu santrale"
+" plan kaydedilmedi. Santralin kapasitesini veya eşlemesini kontrol edin."
 
 msgid ""
 "The organization, UEVÇB ID and EIC do not match the catalog on the effective"
@@ -4502,6 +4626,13 @@ msgstr ""
 "Bu üretim değerleri bu arada değişti. Güncel değerleri kontrol edip yeniden "
 "kaydedin."
 
+msgid ""
+"These units were stopped after all subscribers left. Their open incidents "
+"remain recorded and alarm again immediately if reopened."
+msgstr ""
+"Bu birimler tüm aboneler ayrıldıktan sonra durduruldu. Açık olayları kayıtlı"
+" kalır ve birim yeniden açıldığında hemen yeniden uyarı verir."
+
 msgid "These values apply from"
 msgstr "Bu değerler şu günden beri geçerli"
 
@@ -4710,6 +4841,13 @@ msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
 msgid "This took too long. Try again later."
 msgstr "İşlem çok uzun sürdü. Daha sonra tekrar deneyin."
 
+msgid ""
+"This unit's collection state changed before your action was saved. Reload "
+"and try again."
+msgstr ""
+"İşleminiz kaydedilmeden önce bu birimin toplama durumu değişti. Sayfayı "
+"yenileyip yeniden deneyin."
+
 msgid "This workspace already has a plant at this location."
 msgstr "Bu çalışma alanında bu konumda zaten bir santral var."
 
@@ -4787,6 +4925,12 @@ msgstr "Belirsiz"
 
 msgid "Unit"
 msgstr "Birim"
+
+msgid "Unit collection"
+msgstr "Birim toplama"
+
+msgid "Unit identity unresolved"
+msgstr "Birim kimliği çözülemedi"
 
 msgid "Unknown"
 msgstr "Bilinmiyor"

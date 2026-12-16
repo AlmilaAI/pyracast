@@ -4,12 +4,21 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q, Value
+from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, lease_check
 from pyracast.eic import EIC_PATTERN
+from pyracast.metering.market_calls import EpiasJobStatus as EpiasJobStatus
 from pyracast.metering.market_calls import MarketCall, refusal_constraints
 from pyracast.metering.market_calls import OfficialScheduleCall as OfficialScheduleCall
+from pyracast.metering.official_publication_models import OfficialAttempt as OfficialAttempt
+from pyracast.metering.official_publication_models import OfficialEdition as OfficialEdition
+from pyracast.metering.official_publication_models import OfficialIncident as OfficialIncident
+from pyracast.metering.official_publication_models import OfficialReceipt as OfficialReceipt
+from pyracast.metering.official_publication_models import OfficialRequest as OfficialRequest
+from pyracast.metering.official_publication_models import OfficialResource as OfficialResource
+from pyracast.metering.official_schedule_models import OfficialInput as OfficialInput
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis as OfficialScheduleBasis,
 )
@@ -28,6 +37,7 @@ from pyracast.metering.official_schedule_models import (
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleUnit as OfficialScheduleUnit,
 )
+from pyracast.metering.official_schedule_models import OfficialSubscription as OfficialSubscription
 from pyracast.metering.plant_code_models import (
     EicVerification as EicVerification,
 )
@@ -53,15 +63,6 @@ if TYPE_CHECKING:
 class EpiasSourceKind(models.TextChoices):
     REALTIME_GENERATION = "realtime_generation", "Real-time generation"
     SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
-
-
-class EpiasJobStatus(models.TextChoices):
-    PENDING = "pending", gettext_lazy("Pending")
-    RUNNING = "running", gettext_lazy("Running")
-    SUCCEEDED = "succeeded", gettext_lazy("Succeeded")
-    FAILED = "failed", gettext_lazy("Failed")
-    SUPERSEDED = "superseded", gettext_lazy("Superseded")
-    AWAITING_PUBLICATION = "awaiting_publication", gettext_lazy("Awaiting publication")
 
 
 class EpiasState(models.TextChoices):
@@ -137,9 +138,15 @@ class EpiasConnection(models.Model):
                 "disconnected_by",
             )
         )
+        self.unsubscribe_schedules()
         self.record_event(PlantEventAction.EPIAS_DISCONNECTED, by, cause)
         self.supersede_open_jobs()
         return True
+
+    def unsubscribe_schedules(self) -> None:
+        OfficialSubscription.objects.filter(
+            active=True, mapping__verified_revision__connection=self
+        ).update(active=False, deactivated_at=timezone.now())
 
     def release_declaration(self, *, by: ActedBy, cause: DisconnectCause) -> None:
         self.disable(by=by, cause=cause)
@@ -204,6 +211,8 @@ class EpiasConnectionRevision(models.Model):
 
 
 class EpiasJobError(models.TextChoices):
+    COHERENCE_UNPROVEN = "coherence_unproven", gettext_lazy("Plan revision unproven")
+    CAPACITY_REFUSED = "capacity_refused", gettext_lazy("Exceeds plant capacity")
     RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
     ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
     PROVIDER_FAILURE = "epias_provider_failure", gettext_lazy("Epias provider failure")
@@ -364,7 +373,13 @@ class OfficialScheduleJob(models.Model):
     last_call_status = models.CharField(max_length=12, blank=True, default="", db_default="")
     attempts = models.PositiveSmallIntegerField(default=0)
     automatic_returns = models.PositiveSmallIntegerField(default=0)
-    # Queueing and claiming keep it; only a stored day clears it.
+    capacity_refused_at = models.DateTimeField(null=True)
+    capacity_refused_configuration = models.ForeignKey(
+        "plants.PlantConfiguration", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    capacity_refused_capacity = models.ForeignKey(
+        "plants.PlantCapacity", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     response_changed_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -383,6 +398,19 @@ class OfficialScheduleJob(models.Model):
             choices_check("status", EpiasJobStatus),
             choices_check("last_error", EpiasJobError, blank=True),
             *refusal_constraints(OfficialScheduleCall),
+            models.CheckConstraint(
+                condition=Q(
+                    capacity_refused_at__isnull=True,
+                    capacity_refused_configuration__isnull=True,
+                    capacity_refused_capacity__isnull=True,
+                )
+                | Q(
+                    capacity_refused_at__isnull=False,
+                    capacity_refused_configuration__isnull=False,
+                    capacity_refused_capacity__isnull=False,
+                ),
+                name="officialschedulejob_capacity_chk",
+            ),
             lease_check((EpiasJobStatus.RUNNING,)),
         )
 

@@ -813,3 +813,74 @@ def test_operations_and_plant_console_roles_mfa_stop_hiding_and_bilingual_render
         assert indicator in page.content.decode()
         assert "Stop unit collection" not in page.content.decode()
         assert "Birim toplamay\u0131 durdur" not in page.content.decode()
+
+
+def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.admin.models import LogEntry
+    from django.test import Client
+
+    from pyracast.epias import EpiasError
+    from pyracast.metering.models import (
+        OfficialIncident,
+        OfficialRequest,
+        OfficialResource,
+        OfficialScheduleJob,
+    )
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import revoke_official_schedule
+    from tests.support.domain import NOW as AT
+    from tests.support.official_schedule_jobs import TODAY as DAY_OF_PLAN
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=DAY_OF_PLAN, available_at=AT
+    )
+    provider.error = EpiasError("invalid_epias_schema", received=True)
+    assert not run_official_schedule_job(job.pk, now=AT)
+    incident = OfficialIncident.objects.get()
+    unit = OfficialResource.objects.get()
+    stop = reverse("admin:workspace_stop_official_unit", args=(unit.pk,))
+    reopen = reverse("admin:workspace_reopen_official_unit", args=(unit.pk,))
+    check = reverse("admin:workspace_check_official_incident", args=(incident.pk,))
+    data = {"expected_revision": 1, "reason": "End of service"}
+    client, actor = verified_admin()
+    unknown = reverse("admin:workspace_stop_official_unit", args=(unit.pk + 1,))
+    assert client.post(unknown, data).status_code == 404
+    missing = reverse("admin:workspace_check_official_incident", args=(incident.pk + 1,))
+    assert client.post(missing).status_code == 404
+    assert client.get(stop).status_code == 405
+    assert client.post(stop, data).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert revoke_official_schedule(mapping.pk, actor=system.admin)
+    member = Client()
+    member.force_login(system.member)
+    stale, _ = verified_admin(confirmed=False)
+    for unauthorized in (member, stale):
+        assert unauthorized.post(stop, data).status_code in (302, 403)
+        assert OfficialResource.objects.get().state == "active"
+    assert client.post(stop, data | {"reason": " "}).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert client.post(stop, data).status_code == 302
+    unit.refresh_from_db()
+    assert (unit.state, unit.stopped_by_id, unit.revision) == ("stopped", actor.pk, 2)
+    assert LogEntry.objects.filter(user=actor, change_message__contains="End of service").exists()
+    page = client.get("/admin/operations/").content.decode()
+    assert "End of service" in page
+    assert check in page
+    assert reopen in page
+    assert stop not in page
+    assert member.post(check).status_code in (302, 403)
+    assert not OfficialRequest.objects.filter(purpose="recheck").exists()
+    assert client.post(check).status_code == 302
+    assert client.post(check).status_code == 302
+    assert OfficialRequest.objects.filter(purpose="recheck").count() == 1
+    assert client.post(reopen, data).status_code == 302
+    assert OfficialResource.objects.get().state == "stopped"
+    assert client.post(reopen, data | {"expected_revision": 2}).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert OfficialIncident.objects.get().status == "open"

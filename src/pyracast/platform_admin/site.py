@@ -45,7 +45,11 @@ from pyracast.platform_admin.navigation import (
     console_path,
     sign_in,
 )
-from pyracast.platform_admin.official_schedules import official_schedules
+from pyracast.platform_admin.official_schedules import (
+    check_official_incident,
+    control_official_unit,
+    official_schedules,
+)
 from pyracast.platform_admin.plants import new_plant, plant_details_page
 from pyracast.platform_admin.read_models import overview_context
 from pyracast.platform_admin.records import register_records
@@ -143,6 +147,16 @@ class PlatformAdminSite(admin.AdminSite):
         console = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
+            (
+                "operations/units/<int:resource_id>/stop/",
+                partial(control_official_unit, stop=True),
+                "workspace_stop_official_unit",
+            ),
+            (
+                "operations/units/<int:resource_id>/reopen/",
+                partial(control_official_unit, stop=False),
+                "workspace_reopen_official_unit",
+            ),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             ("language/", access.language, "workspace_language"),
             ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
@@ -274,6 +288,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "passkeys/<int:authenticator_id>/removal/",
                 self.admin_view(partial(passkeys.removal, site=self), needs_confirmation=False),
                 name="workspace_passkey_removal",
+            ),
+            path(
+                "operations/incidents/<int:incident_id>/check/",
+                self.admin_view(check_official_incident, needs_confirmation=False),
+                name="workspace_check_official_incident",
             ),
             *[path(route, self.admin_view(view), name=name) for route, view, name in console],
             *[

@@ -10,6 +10,7 @@ from pyracast.epias import (
     TIMEZONE,
     EpiasClient,
     EpiasError,
+    EpiasPmsPlant,
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
@@ -50,6 +51,7 @@ class JobProvider(EpiasClient):
         self.refusals: dict[str, EpiasError] = {}
         self.requests: list[date] = []
         self.retrieved_at = NOW
+        self.revision: str | None = None
         self.result = Decimal("0")
         self.available_hours = 24
         self.before_reply: Callable[[], None] = lambda: None
@@ -76,15 +78,15 @@ class JobProvider(EpiasClient):
             for unit in self.known_units
         )
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
         self._record_call("plant_list", target_date)
         self.discovery_days.append(target_date)
         self.before_discovery()
         if self.catalog_error is not None:
             raise self.catalog_error
-        return 22
+        return tuple(EpiasPmsPlant(22, eic) for eic in ("40X000000000001R", "40W000000000788C"))
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -134,6 +136,9 @@ class JobProvider(EpiasClient):
                 OfficialKgupHour(midnight + timedelta(hours=hour), self.result)
                 for hour in range(self.available_hours)
             ),
+            1,
+            ("a" * 64,),
+            self.revision,
         )
 
     def _record_call(self, call: str, target_date: date) -> None:

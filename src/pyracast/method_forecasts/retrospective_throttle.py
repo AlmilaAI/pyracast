@@ -14,6 +14,7 @@ from pyracast.metering.market_priority import (
 )
 from pyracast.metering.models import (
     EpiasJobStatus,
+    OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
@@ -31,7 +32,7 @@ LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 def _official_schedule_work(now: datetime) -> bool:
     if any(
         model.objects.filter(holding(EpiasJobStatus.RUNNING, now)).exists()
-        for model in (OfficialScheduleJob, ScheduleDiscoveryJob)
+        for model in (OfficialScheduleJob, ScheduleDiscoveryJob, OfficialRequest)
     ):
         return True
     if shared_provider_pause_until(now) > now:
@@ -44,6 +45,7 @@ def _official_schedule_work(now: datetime) -> bool:
     return (
         OfficialScheduleJob.objects.filter(published, delivery_days_open(now)).exists()
         or ScheduleDiscoveryJob.objects.filter(published).exists()
+        or OfficialRequest.objects.filter(status="pending", available_at__lte=now).exists()
         or actionable_discovery(now)
         or actionable_official_collection(now)
     )

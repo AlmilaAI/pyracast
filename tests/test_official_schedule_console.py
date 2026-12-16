@@ -650,3 +650,31 @@ def test_unrelated_advanced_post_does_not_render_range_progress(
     )
     assert response.status_code == 400
     assert b"Collection progress" not in response.content
+
+
+@pytest.mark.parametrize(
+    ("reason", "english", "turkish"),
+    [
+        ("capacity_refused", "Official plan rejected", "Resmî plan bu santralin"),
+        ("coherence_unproven", "Official total withheld", "Resmî toplam bekletildi"),
+    ],
+)
+def test_only_the_plant_console_explains_a_withheld_total(
+    monkeypatch: pytest.MonkeyPatch, reason: str, english: str, turkish: str
+) -> None:
+    from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=TODAY, status="failed", last_error=reason, available_at=NOW
+    )
+    client, _ = verified_admin()
+    path = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    for language, text in (("en", english), ("tr", turkish)):
+        assert text in client.get(path, headers={"Accept-Language": language}).content.decode()
+    member = Client()
+    member.force_login(system.member)
+    assert member.get(path).status_code in (302, 403)
