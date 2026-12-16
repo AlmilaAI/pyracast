@@ -6,10 +6,10 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 ## Entering the console
 - Only an active staff superuser with a live second factor enters, checked on every request, so a demotion
   applies on the next click ([proof windows](../ARCHITECTURE.md#authentication-and-sessions)).
-- Operations shows official unit collections, subscribers and open incidents. A platform administrator
-  can recheck an incident with a current console proof, even on a stopped unit. An expired proof
-  prompts for confirmation without starting the recheck. Stopping requires zero
-  subscribers. Stop and reopen require fresh confirmation, a reason and the displayed revision.
+- Operations shows official unit collections, subscribers and open incidents. Stop, Reopen and
+  Check again all require fresh confirmation. Without it, the console shows the confirmation
+  page and makes no changes. Rechecking a stopped unit leaves daily collection stopped.
+  Stop and Reopen also require a reason and the displayed revision. Stop requires zero subscribers.
   The console logs each action. A returning subscriber reopens collection automatically.
 - Plant schedules show an active capacity refusal first. A consistency warning applies only
   to a failed day without a stored plan on its current mapping.
