@@ -125,6 +125,7 @@ class HeldItem:
     invalid_fetched_at: datetime | None
     coordination: HostedRunRecheck | None
     effective_fetched_at: datetime | None
+    publication_at: datetime | None = None
 
     @property
     def ready(self) -> bool:
@@ -148,6 +149,7 @@ class WeatherInventory:
     physical: dict[ItemKey, int]
     pending: set[ItemKey]
     blocked: set[ItemKey]
+    publication: dict[ItemKey, datetime] = field(default_factory=dict)
     invalid: dict[ItemKey, tuple[int, datetime]] = field(default_factory=dict)
 
 
@@ -176,6 +178,9 @@ def _inventory(
             continue
         if not hasattr(row, "availability") or row.availability.available_at > cutoff:
             inventory.pending.add(key)
+            if hasattr(row, "availability"):
+                at = row.availability.available_at
+                inventory.publication[key] = min(at, inventory.publication.get(key, at))
             continue
         if not evidence.legacy and not metadata_valid(
             row.cell_latitude, row.cell_longitude, row.elevation_m
@@ -281,6 +286,7 @@ def evaluate_held_weather(
             invalid[1] if invalid and all(row.version < invalid[0] for row in versions) else None,
             receipt,
             effective,
+            inventory.publication.get(key),
         )
     return held
 

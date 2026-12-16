@@ -6,6 +6,7 @@ from datetime import date, datetime
 from django.core.management.base import CommandError
 from django.db.models import OuterRef, QuerySet, Subquery
 
+from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.capacity import latest_capacity
 from pyracast.plants.models import (
     MethodIssue,
@@ -16,7 +17,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 
-from .inputs import latest_facts_in_cell, prepare_recorded_issue, recorded_inputs_match
+from .inputs import latest_facts_in_cell, pinned_ids, prepare_recorded_issue, recorded_inputs_match
 from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
@@ -145,10 +146,77 @@ def export_inputs(
 
 
 def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
-    replay = prepare_recorded_issue(rows[0])
+    issue = rows[0]
+    replay = prepare_recorded_issue(issue)
+    weather = HostedRun.objects.filter(pk__in=pinned_ids(issue.inputs["weather_ids"])).order_by(
+        "pk"
+    )
+    configuration = issue.configuration
     return {
         "target_days": replay.inputs.target_days,
         "inputs": asdict(replay.inputs),
+        "pins": issue.inputs,
+        "revisions": {
+            "configuration": (configuration.pk, configuration.revision, configuration.created_at)
+            if configuration
+            else None,
+            "facts": (issue.facts_id, issue.facts.revision, issue.facts.recorded_at),
+            "capacity": (issue.capacity_id, issue.capacity.revision, issue.capacity.recorded_at),
+        },
+        "units": {
+            "energy_mwh": "MWh",
+            "ghi_wm2": "W/m²",
+            "dni_wm2": "W/m²",
+            "dhi_wm2": "W/m²",
+            "temperature_c": "°C",
+            "wind_speed_ms": "m/s",
+            "altitude_m": "m",
+            "dc_mw": "MW",
+            "latitude": "degrees north",
+            "longitude": "degrees east",
+            "dc_share": "fraction",
+            "gcr": "fraction",
+            "gamma_pdc": "1/K",
+            "u_c": "W/(m² K)",
+            "u_v": "W/(m² K)/(m/s)",
+            "export_limit_mw": "MW",
+            "tilt": "degrees",
+            "azimuth": "degrees clockwise from north",
+            "axis_azimuth": "degrees clockwise from north",
+            "max_angle": "degrees",
+        },
+        "meter_sources": [
+            {
+                "start": row.starts_at,
+                "end": row.ends_at,
+                "observation": row.pk,
+                "snapshot": row.snapshot.pk if row.snapshot else None,
+                "available_at": row.snapshot.available_at if row.snapshot else row.recorded_at,
+                "recorded_at": row.recorded_at,
+                "energy_mwh": row.energy_mwh,
+                "quality": row.quality,
+            }
+            for row in replay.meter_sources
+        ],
+        "weather_sources": list(
+            weather.values(
+                "id",
+                "version",
+                "model",
+                "kind",
+                "first_hour",
+                "sha256",
+                "fetched_at",
+                "availability__available_at",
+                "evidence__received_at",
+                "evidence__contract_sha256",
+                "evidence__ghi_mask",
+                "evidence__dni_mask",
+                "evidence__dhi_mask",
+                "evidence__temperature_2m_mask",
+                "evidence__wind_speed_10m_mask",
+            )
+        ),
         "digests_equal": all(recorded_inputs_match(row, replay) for row in rows),
     }
 

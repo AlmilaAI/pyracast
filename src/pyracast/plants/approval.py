@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -192,6 +193,9 @@ def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool)
     return bool(declared - evidenced)
 
 
+type ApprovalHook = Callable[[Region, tuple[Plant, ...], datetime], None]
+
+
 def locked_plant_id(region: Region) -> int | None:
     return (
         Plant.objects.select_for_update(no_key=True)
@@ -211,6 +215,7 @@ def approve_region(
     seen: ReviewSnapshot | None = None,
     credential_revision: int | None = None,
     verified_market_code: bool,
+    on_approved: ApprovalHook | None = None,
 ) -> Approval:
     require_platform_admin(actor)
     if now.tzinfo is None:
@@ -259,8 +264,17 @@ def approve_region(
             )
         if binding is None and not any(record is not None for _, record in records):
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
+        if records and on_approved is None:
+            raise ValueError("Plant approval requires an on_approved hook.")
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
+        if on_approved is not None and records:
+            activated = tuple(
+                Plant.objects.filter(region=region)
+                .select_related("current_configuration", "region")
+                .order_by("pk")
+            )
+            on_approved(region, activated, now)
         event = record_audit(
             actor=actor,
             region=region,

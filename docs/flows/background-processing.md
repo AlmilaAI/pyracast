@@ -12,15 +12,15 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - A full queue gets nothing until it drains; the ids wait in the database. The heartbeat renews only after the
   broker answers, so during a broker outage the watchdog restarts the dispatcher.
 - Dispatch publishes pending weather first, then expires bounded batches of claims even without
-  plants. Unarmed calls refund the original month. Armed calls retain the charge. A surviving load
-  consumes the recorded outcome once. In quiet periods, fulfilled loads close even behind a hold
-  or limit, skipping plants with queued or active production imports.
+  plants. Unarmed calls refund the original month. Armed calls retain the charge. The point feed
+  consumes each outcome once. Quiet passes open qualifying feeds and close fulfilled entry work
+  even behind a hold or limit.
 - Background loads (production file imports, weather history, initial production, past days) run one at a time and wait around the
   morning update and while live work is open (`src/pyracast/method_forecasts/background_admission.py`).
 - `PRODUCTION_IMPORT` runs on the retrospective queue. The dispatcher ranks it at tier −1,
   reserves a single unit and counts its live lease or dispatch against the same background limit.
-  Reading and writing use separate claims. Review holds no worker. Weather history planning for
-  the plant waits for confirmed writes to finish. Preparation is requested once on completion or
+  Reading and writing use separate claims. Review holds no worker. Imports never direct weather purchases.
+  Preparation is requested once on completion or
   interruption after saving values.
 - Cancelling an active claim fences its worker until the lease ends. Retention expires uploads
   after 24 hours independently of background admission, including jobs waiting for review or a

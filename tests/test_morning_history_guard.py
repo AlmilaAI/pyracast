@@ -17,7 +17,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
-from pyracast.hosted_weather.models import HostedRun, WeatherHistoryLoad, WeatherHistoryStatus
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
@@ -31,7 +31,6 @@ from pyracast.openmeteo.series import VARIABLES, Model
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     MethodIssue,
@@ -46,6 +45,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.update_clock import catch_up_checks, window_checks
+from tests.support.approvals import approve_region
 from tests.support.delivery_health import answering_broker
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import recorded_access
@@ -358,6 +358,7 @@ def test_short_meter_history_makes_zero_weather_requests_across_schedule_reclaim
 
     member, _, _, _, plant = _make_tracker_site(label=f"short-{meter_days}")
     _seed_weather_history(39.0, 35.0, START, TODAY - DAY)
+    assert WeatherFeed.objects.update(entry_complete_at=now, recent_entry_complete_at=now) == 1
     if meter_days:
         _seed_meter_days(plant, member, TODAY - timedelta(days=meter_days), TODAY - DAY)
 
@@ -645,7 +646,9 @@ def test_system_enrolled_plant_matches_person_enrolled_twin_and_shares_cell_runs
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, load_state: str
 ) -> None:
     received = _install_transport(monkeypatch, settings)
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
 
     enroll_at = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
     now = enroll_at
@@ -663,7 +666,7 @@ def test_system_enrolled_plant_matches_person_enrolled_twin_and_shares_cell_runs
     _seed_weather_history(39.0, 35.0, date(2026, 9, 20), TODAY - DAY, fetched_at=enroll_at - HOUR)
 
     # System-enrolled twin at distinct cell B (38.0, 34.0) with identical weather/meter/elevation.
-    s_member, _, _, s_region, sys_plant = _make_tracker_site(
+    s_member, _, _, _s_region, sys_plant = _make_tracker_site(
         label=f"system-{load_state}",
         latitude=38.0,
         longitude=34.0,
@@ -683,24 +686,12 @@ def test_system_enrolled_plant_matches_person_enrolled_twin_and_shares_cell_runs
     )
     _seed_meter_days(sys_peer, s2_member, date(2026, 9, 20), TODAY - DAY)
 
-    if load_state != "none":
-        WeatherHistoryLoad.objects.create(
-            plant=sys_plant,
-            region_revision=s_region.revision,
-            latitude=coordinate_decimal(38.0),
-            longitude=coordinate_decimal(34.0),
-            mode="paid",
-            first_day=START,
-            until=enroll_at - HOUR,
-            production_days=[START],
-            planned=10,
-            status=(
-                WeatherHistoryStatus.QUEUED
-                if load_state == "queued"
-                else WeatherHistoryStatus.STOPPED
-            ),
-            created_at=enroll_at - HOUR,
-        )
+    if load_state == "none":
+        WeatherFeed.objects.all().delete()
+    else:
+        from tests.support.weather_loads import weather_feed
+
+        weather_feed(sys_plant, "active" if load_state == "queued" else "stopped")
 
     actors = register_actors(StubBroker())
     dict(phases(actors, enroll_at))["reconcile"]()

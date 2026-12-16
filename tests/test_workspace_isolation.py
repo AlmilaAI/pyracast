@@ -1346,7 +1346,12 @@ def _histories(
                 "hosted_weather_weatherlivefeedback",
             }
             assert observations
-            assert observation_digests() == observations
+            after = observation_digests()
+            assert {key: after[key] for key in observations} == observations
+            assert {table for table, _ in after.keys() - observations.keys()} == {
+                "hosted_weather_weatherfeed",
+                "hosted_weather_weatherpointspend",
+            }
             assert not weather_calls
             transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
             calls = list(market.calls)
@@ -1521,6 +1526,30 @@ def test_private_results_survive_neighboring_plant_histories(
     baseline = solo_run()
     reference, together = _histories(history)
     assert reference is None
+    if history == "former":
+        # A purged first approval leaves a platform feed. Only the console estimate changes.
+        reviews = [page.copy() for page in baseline["reviews"]]
+        for pending in reviews[:2]:
+            for language, cold, covered in (
+                (
+                    "en",
+                    "Approving opens ongoing weather collection for this location: "
+                    "0 initial weather requests, then daily published runs.",
+                    "Weather collection is already active for this location "
+                    "(0 additional initial calls).",
+                ),
+                (
+                    "tr",
+                    "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
+                    "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
+                    "çal\u0131şmalar.",
+                    "Bu konum için hava verisi toplama zaten etkin "
+                    "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
+                ),
+            ):
+                assert pending[language].count(cold) == 1
+                pending[language] = pending[language].replace(cold, covered)
+        baseline = baseline | {"reviews": reviews}
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
@@ -1606,7 +1635,9 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
+        weather_calls = weather_attempts(patch, clock)
         a, operator, _, reviews = _run_history("alone", clock)
+        shared = observation_digests()
         before = comparison_for(a, operator)
         message = _forecast_message(a, before)
         workbook = _comparison_workbook(a, before)
@@ -1688,7 +1719,11 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         exported = _comparison_workbook(a, before)
         assert exported == workbook
         assert _forecast_message(a, comparison_for(a, operator)) == message
+        after = observation_digests()
+        assert {key: after[key] for key in shared} == shared
+        assert not weather_calls
         return {
+            "weather": weather_calls,
             "records": snapshots,
             "code": a.responses,
             "reviews": reviews,
@@ -1709,19 +1744,11 @@ def test_code_wait_keeps_live_service_and_local_answers_identical(
         assert together[key] == expected, key
 
 
-class NeighborPurchaseError(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=NeighborPurchaseError,
-    reason="S66: B manual days trigger a history purchase A can read until WF6",
-)
 def test_manual_days_in_another_workspace_do_not_change_available_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
+    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
     from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
@@ -1732,9 +1759,12 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     from tests.support.method_issues import capacity_of
     from tests.support.production_files import enter_observations
     from tests.support.weather_loads import (
+        ANNUAL_FLOOR,
+        AS_OF,
         DAY,
         HOUR,
         TODAY,
+        WEATHER_ACTOR,
         WeatherKey,
         complete_horizon,
         midnight,
@@ -1745,60 +1775,77 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     day = TODAY - 7 * DAY
     first = day - 7 * DAY
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(day))
-    a = weather.plant("North", first=first)
-    link = weather.connect(a, measured=False)
-    EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
-    facts = store_facts(
-        weather.admin,
-        a,
-        1000,
-        first,
-        "Site survey",
-        expected_revision=0,
-        region_revision=a.region.revision,
-    )
-    seed_held(a, complete_horizon(first) - {missing})
-    site = past_weather_site(a, facts, capacity_of(a), weather.clock.now, Mode.PAID, "net_export")
-    weather.reconcile()
-    assert not weather.loads(a).exists()
-    alone = visible_weather_snapshot(site, as_of=weather.clock.now)
-    assert alone
-    b = weather.plant("South", first=first, reference_days=(day,))
-    tenant_id = b.region.tenant_id
-    member = Membership.objects.get(tenant_id=tenant_id).user
-    start = midnight(day) + 9 * HOUR
-    assert b.current_configuration_id is not None
-    enter_observations(
-        Member(member),
-        tenant_id,
-        b.region_id,
-        b.pk,
-        configuration_id=b.current_configuration_id,
-        unit="MWh",
-        observations=[ObservationInput(start, start + HOUR, 1, "valid")],
-    )
-    from pyracast.plants.models import CalibrationRun, CalibrationStatus
-    from pyracast.plants.training import run_calibration
 
-    for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
-        completed = run_calibration(run.pk)
-        assert completed
-    weather.reconcile()
-    if load := weather.loads(b).first():
-        weather.slice(load.pk)
-    together = visible_weather_snapshot(site, as_of=weather.clock.now)
-    if weather.requests:
-        assert [request_key(request) for _, request in weather.requests] == [missing]
-        assert len(together) == len(alone) + 1
-        assert set(alone) < set(together)
-        (added,) = set(together) - set(alone)
-        assert (added.member.value, added.first_hour, added.kind) == (
-            missing.model,
-            missing.first_hour,
-            missing.kind,
+    def purchases(neighbor: bool) -> tuple[list[WeatherKey], set[object]]:
+        call_command("flush", verbosity=0, interactive=False)
+        weather.clock.now = AS_OF
+        weather.requests.clear()
+        weather.client, weather.admin = verified_admin()
+        WeatherHistorySettings.objects.get_or_create()
+        WeatherHistoryHold.objects.get_or_create()
+        a = weather.plant("North", first=first)
+        link = weather.connect(a, measured=False)
+        EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
+        facts = store_facts(
+            weather.admin,
+            a,
+            1000,
+            first,
+            "Site survey",
+            expected_revision=0,
+            region_revision=a.region.revision,
         )
-        raise NeighborPurchaseError("The manual day made a new run visible to the connected plant.")
-    assert alone == together
+        seed_held(a, complete_horizon(ANNUAL_FLOOR) - {missing})
+        site = past_weather_site(
+            a, facts, capacity_of(a), weather.clock.now, Mode.PAID, "net_export"
+        )
+        before = visible_weather_snapshot(site, as_of=weather.clock.now)
+        assert before
+        if neighbor:
+            b = weather.plant("South", first=first, reference_days=(day,))
+            tenant_id = b.region.tenant_id
+            member = Membership.objects.get(tenant_id=tenant_id).user
+            start = midnight(day) + 9 * HOUR
+            assert b.current_configuration_id is not None
+            enter_observations(
+                Member(member),
+                tenant_id,
+                b.region_id,
+                b.pk,
+                configuration_id=b.current_configuration_id,
+                unit="MWh",
+                observations=[ObservationInput(start, start + HOUR, 1, "valid")],
+            )
+            from pyracast.plants.models import CalibrationRun, CalibrationStatus
+            from pyracast.plants.training import run_calibration
+
+            for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
+                completed = run_calibration(run.pk)
+                assert completed
+        for _ in range(2):
+            weather.reconcile()
+        for message in weather.publish():
+            assert message.actor_name == WEATHER_ACTOR
+            weather.deliver(message.args[0])
+        together = visible_weather_snapshot(site, as_of=weather.clock.now)
+        calls = [request_key(request) for _, request in weather.requests]
+        if calls:
+            assert calls == [missing]
+            assert len(together) == len(before) + 1
+            assert set(before) < set(together)
+            (added,) = set(together) - set(before)
+            assert (added.member.value, added.first_hour, added.kind) == (
+                missing.model,
+                missing.first_hour,
+                missing.kind,
+            )
+        return calls, set(together)
+
+    alone = purchases(False)
+    together = purchases(True)
+    assert alone[0] == together[0]
+    assert alone[0] == [missing]
+    assert alone[1] == together[1]
 
 
 def test_workspace_comparison_detects_a_foreign_region_using_the_plants_binding(

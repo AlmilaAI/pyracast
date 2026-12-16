@@ -40,11 +40,12 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.transmitting import TransmittingMail, transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import decide_review
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import PASSWORD, Clock, submit
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import System

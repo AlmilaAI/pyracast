@@ -104,7 +104,7 @@ def test_settled_gaps_keep_the_ready_count_and_label_honest(weather: WeatherScen
     missing = next(
         key for key in keys if key.first_hour.date() == first and key.first_hour.hour == 0
     )
-    seed_held(plant, keys - {missing})
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {missing})
     seed_held(plant, [missing], missing_hour=34)
     progress = weather_history_progress(plant, AS_OF)
     assert progress.ready + 1 == progress.total
@@ -113,7 +113,8 @@ def test_settled_gaps_keep_the_ready_count_and_label_honest(weather: WeatherScen
     with override("tr"):
         assert preparation_label(progress) == "K\u0131smi veri"
     weather.reconcile()
-    assert not weather.loads(plant).exists()
+    assert weather.feeds(plant).get().entry_complete_at == AS_OF
+    assert weather.publish() == []
     assert not weather.requests
 
 

@@ -69,7 +69,7 @@ from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.onboarding import reconcile_eic_lookup, reconcile_production
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.activation import activate_calibration
-from pyracast.plants.approval import approve_region, decide_review, resubmit_region
+from pyracast.plants.approval import decide_review, resubmit_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.measurements import (
     production_identity_at,
@@ -99,6 +99,7 @@ from pyracast.regions.operations import (
 from pyracast.trash import purge_expired, restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME

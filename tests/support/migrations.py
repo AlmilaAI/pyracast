@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.apps.registry import Apps
 from django.contrib.auth.models import User
 from django.core.management.color import no_style
-from django.db import connection
+from django.db import connection, migrations
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
@@ -202,7 +202,20 @@ def leaf_nodes() -> list[tuple[str, str]]:
 
 
 def migrate(*targets: tuple[str, str]) -> None:
-    MigrationExecutor(connection).migrate(list(targets))
+    executor = MigrationExecutor(connection)
+    plan = executor.migration_plan(list(targets))
+    for migration, backwards in plan:
+        # Historical fixtures need the earlier schema only. No inverse transfer exists.
+        if backwards and (migration.app_label, migration.name) == (
+            "hosted_weather",
+            "0007_weather_feeds",
+        ):
+            operations = migration.operations
+            assert isinstance(operations, list)
+            operations[:] = [
+                op for op in migration.operations if not isinstance(op, migrations.RunPython)
+            ]
+    executor.migrate(list(targets), plan=plan)
 
 
 def migrate_schema(*targets: tuple[str, str]) -> Apps:

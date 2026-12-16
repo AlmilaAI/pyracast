@@ -60,7 +60,10 @@ from pyracast.hosted_weather.models import (
     HostedRunEvidence,
     HostedRunRecheck,
     WeatherAcquisitionConflict,
+    WeatherFeed,
     WeatherLiveFeedback,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan
@@ -88,7 +91,7 @@ from pyracast.notifications.models import (
 from pyracast.openmeteo.series import Point
 from pyracast.orchestration.dispatcher import dispatch_cycle, phases
 from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
     BalanceGroupMembership,
@@ -109,6 +112,7 @@ from pyracast.platform_admin.plant_review import _has_verified_market_code
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from pyracast.trash import restore_region, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
@@ -2002,6 +2006,7 @@ CONNECTION_TIME = MORNING - timedelta(minutes=50)
 RETRY_TIME = CONNECTION_TIME + timedelta(minutes=30)
 DIRECTORY = {71: CODE, 82: OTHER_CODE}
 POINT = (39.0, 35.0)
+WEATHER_ROTATIONS = ("_rollovers", "_admissions", "_progress_checks")
 
 
 def _sun(at: datetime) -> float:
@@ -2093,19 +2098,26 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
 
 
 def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
+    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+
+    WeatherHistorySettings.objects.get_or_create(pk=1)
+    WeatherHistoryHold.objects.get_or_create(pk=1)
+    first = min(first, CONNECTION_TIME.date() - timedelta(days=367))
     rows = []
     for key in sorted(
         complete_horizon(first, final or MORNING.date() + timedelta(days=2)),
         key=lambda k: (k.first_hour, k.model.value),
     ):
-        samples = [_sun(key.first_hour + timedelta(hours=i)) for i in range(72)]
+        named = key.kind == "single_run"
+        count = 72 if named else 24
+        samples = [_sun(key.first_hour + timedelta(hours=i)) for i in range(count)]
         rows.append(
             HostedRun(
                 model=key.model,
                 kind=key.kind,
-                run_time=key.first_hour,
+                run_time=key.first_hour if named else None,
                 first_hour=key.first_hour,
-                hour_count=72,
+                hour_count=count,
                 latitude=POINT[0],
                 longitude=POINT[1],
                 mode="paid",
@@ -2116,7 +2128,7 @@ def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
                 dni=[v * 650 for v in samples],
                 dhi=[v * 170 for v in samples],
                 temperature_2m=[14 + 10 * v for v in samples],
-                wind_speed_10m=[3.0] * 72,
+                wind_speed_10m=[3.0] * count,
                 request={},
                 fetched_at=CONNECTION_TIME - timedelta(hours=1),
                 sha256=hashlib.sha256(
@@ -2211,7 +2223,8 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         patch.setattr(f"pyracast.{module}.monotonic", clock.monotonic)
     patch.setattr("secrets.randbelow", lambda n: 0)
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
-    patch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    for name in WEATHER_ROTATIONS:
+        patch.setattr(weather_history_reconcile, name, weather_history_reconcile._Rotation())
     ids = count(1)
 
     def identifier() -> UUID:
@@ -2402,11 +2415,12 @@ def copied_history(market: Market) -> Iterator[None]:
                 patch.setattr(market, "calls", market.calls.copy())
                 patch.setattr(market, "sign_ins", market.sign_ins.copy())
                 patch.setattr(mail, "outbox", mail.outbox.copy())
-                patch.setattr(
-                    weather_history_reconcile,
-                    "_planner",
-                    deepcopy(weather_history_reconcile._planner),
-                )
+                for rotation in WEATHER_ROTATIONS:
+                    patch.setattr(
+                        weather_history_reconcile,
+                        rotation,
+                        deepcopy(getattr(weather_history_reconcile, rotation)),
+                    )
                 yield
         finally:
             connections.close_all()
@@ -2723,6 +2737,9 @@ def observation_digests() -> dict[tuple[str, str], str]:
             WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
             WeatherLiveFeedback,
+            WeatherFeed,
+            WeatherPointSpend,
+            WeatherPointRepairAllowance,
         )
     }
     return {key: digest for key, digest in database_fingerprint().items() if key[0] in shared}

@@ -26,12 +26,13 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import ReviewDecision, approve_region
+from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.regions.operations import submit_region
 from tests.support.account_mail import TIME_FORMATS, TURKIYE
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, make_system, plant_today
 from tests.support.notifications import ABSENT_HEADERS, links
 from tests.support.outbox import deliver_mail

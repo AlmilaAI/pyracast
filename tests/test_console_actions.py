@@ -612,8 +612,8 @@ def test_read_pages_answer_without_storing_anything() -> None:
 
 
 def test_weather_history_cannot_be_loaded_by_management_command() -> None:
-    with pytest.raises(CommandError, match=r"""Unknown command: ['"]load_weather_history['"]"""):
-        call_command("load_weather_history")
+    with pytest.raises(CommandError, match=r"""Unknown command: ['"]deliver_weather_feed['"]"""):
+        call_command("deliver_weather_feed")
 
 
 @pytest.mark.parametrize(

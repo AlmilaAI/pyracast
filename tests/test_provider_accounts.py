@@ -17,12 +17,13 @@ from pyracast.connections.recovery import clear_provider_cooldown
 from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import decide_review
 from pyracast.platform_admin.provider_accounts import account_context, account_rows
 from pyracast.regions.models import AuditEvent
 from pyracast.regions.operations import configure_binding, submit_region
 from tests.support.admin_setup import setup_input, setup_url
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, make_system, provider_key, seed_binding
 
 pytestmark = pytest.mark.django_db(transaction=True)

@@ -42,7 +42,6 @@ from pyracast.openmeteo.client import open_client
 from pyracast.openmeteo.series import VARIABLES, Model
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.capacity import Values, latest_capacity
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
@@ -75,6 +74,7 @@ from pyracast.plants.production_changes import (
     change_production,
 )
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, declared_start
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect

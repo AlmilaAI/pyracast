@@ -28,7 +28,6 @@ PURGED = frozenset(
         "forecasts.ForecastSnapshot",
         "forecasts.HistoricalReferenceImport",
         "forecasts.ReferenceCapacityNormalization",
-        "hosted_weather.WeatherHistoryLoad",
         "incidents.IncidentRevision",
         "incidents.OutageCandidate",
         "incidents.OutageCandidateEvidence",

@@ -41,7 +41,6 @@ from pyracast.metering.scheduler import (
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Row, Values
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import MethodIssue, PlantConfiguration
@@ -49,6 +48,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME

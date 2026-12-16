@@ -38,7 +38,6 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.satellite import SATELLITE_MODEL
 from pyracast.plants import tracking
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.models import (
@@ -51,6 +50,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.regions.models import Region
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, seed_binding
 from tests.support.method_issues import HISTORY_FROM, recorded_access
 from tests.support.migrations import (

@@ -35,7 +35,7 @@ from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICIES,
     MEASUREMENT_POLICY,
 )
-from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
+from pyracast.plants.measurements import Measurement, MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import (
     MethodIssue,
     PlantCapacity,
@@ -88,6 +88,7 @@ class Prepared:
     target_runs: dict[str, dict[str, dict[str, object]]]
     elevations: dict[str, dict[str, float]]
     dropped_meter: int
+    meter_sources: tuple[Measurement, ...] = ()
 
 
 def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
@@ -346,7 +347,7 @@ def prepare(
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
-    return Prepared(inputs, manifest, runs, elevations, dropped)
+    return Prepared(inputs, manifest, runs, elevations, dropped, tuple(rows))
 
 
 @dataclass(frozen=True)

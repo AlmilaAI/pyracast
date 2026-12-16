@@ -6,6 +6,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 from pyracast.plants.models import PlantSubmission
 from tests.support.domain import make_system
+from tests.support.migrations import migrate
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -16,7 +17,7 @@ CREATED = datetime(2026, 11, 1, 9, tzinfo=UTC)
 @pytest.mark.usefixtures("leaf")
 def test_every_stored_submission_keeps_its_row_and_was_last_changed_when_created() -> None:
     system = make_system()
-    MigrationExecutor(connection).migrate([PREVIOUS])
+    migrate(PREVIOUS)
     apps = MigrationExecutor(connection).loader.project_state([PREVIOUS]).apps
     plant = apps.get_model("plants", "Plant")._default_manager.create(
         region_id=system.region.pk, name="Pending plant"

@@ -13,13 +13,14 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import ReviewDecision, approve_region
+from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import PlantCapacityRow
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, submit_region
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import FakeAdapter, System, make_system, plant_today
 
