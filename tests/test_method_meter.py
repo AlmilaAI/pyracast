@@ -996,3 +996,41 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
     replay = prepare_recorded_issue(issued)
     assert replay.inputs.meter == expected
     assert recorded_inputs_match(issued, replay)
+
+
+def test_a_code_switch_straddling_the_cutoff_keeps_the_last_known_run_on_replay(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    from pyracast.metering.models import EpiasMeterEvidence
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+
+    system, config, site = method_meter
+    plant = config.plant
+    link = attach(monkeypatch, plant, system.admin, SLOT - HOUR, Meter(11, 21))
+    opening = EpiasMeterEvidence.objects.get(connection=link)
+    config.refresh_from_db()
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HALF)
+    interval(config, PAIR_START, 2, duration=HOUR)
+    after = SLOT + timedelta(microseconds=1)
+    attach(monkeypatch, plant, system.admin, after, Meter(12, code=OTHER_CODE))
+    saved = PlantConfiguration.objects.filter(plant=plant, code_run=2).update(created_at=SLOT)
+    assert saved == 1
+    site.facts.plant.refresh_from_db()
+
+    prepared = prepare(site, after, {}, meter_known_by=SLOT)
+    assert prepared.manifest["meter_evidence_id_cutoff"] == opening.pk
+    day = prepared.inputs.target_days[0]
+    issued = held_issue(
+        site.facts,
+        day=day,
+        slot=SLOT,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=after,
+        cutoff_at=after,
+        inputs=prepared.manifest | {"target_runs": prepared.target_runs[day.isoformat()]},
+    )
+    replay = prepare_recorded_issue(issued)
+    assert replay.inputs.meter == (MeterHour(PAIR_START, 2.0),)
+    assert prepared.inputs.meter == replay.inputs.meter
+    assert recorded_inputs_match(issued, replay)

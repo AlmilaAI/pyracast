@@ -726,6 +726,21 @@ class MeterHourPolicy(StrEnum):
     COMPLETE_PAIRS = "whole_utc_hours_and_complete_pairs_v2"
 
 
+def _opened_code_run(
+    plant: Plant, cutoff: datetime, *, evidence_id_cutoff: int | None = None
+) -> Subquery:
+    # A code change saves its configuration before recording the opening.
+    openings = EpiasMeterEvidence.objects.filter(
+        connection__plant=plant,
+        entry_kind="opening",
+        known_at__lte=cutoff,
+        effective_at__lte=cutoff,
+    ).order_by("-connection_revision__revision")
+    if evidence_id_cutoff is not None:
+        openings = openings.filter(pk__lte=evidence_id_cutoff)
+    return Subquery(openings.values("connection_revision__code_run_start")[:1])
+
+
 def meter_configuration_snapshot(
     plant: Plant, cutoff: datetime
 ) -> tuple[Sequence[PlantConfiguration], int | None]:
@@ -736,6 +751,7 @@ def meter_configuration_snapshot(
     configurations = list(
         PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff)
         .annotate(evidence_id=Subquery(latest.values("pk")[:1]))
+        .filter(Q(evidence_id__isnull=True) | Q(code_run__lte=_opened_code_run(plant, cutoff)))
         .order_by("revision")
     )
     return configurations, configurations[-1].evidence_id if configurations else None
@@ -749,16 +765,8 @@ def meter_configurations_at(
 ) -> list[PlantConfiguration]:
     configurations = PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff)
     if evidence_id_cutoff is not None:
-        # A code change may append its configuration at the exact timestamp of an issue.
-        opening = EpiasMeterEvidence.objects.filter(
-            connection__plant=plant,
-            entry_kind="opening",
-            pk__lte=evidence_id_cutoff,
-            known_at__lte=cutoff,
-            effective_at__lte=cutoff,
-        ).order_by("-connection_revision__revision")
         configurations = configurations.filter(
-            code_run__lte=Subquery(opening.values("connection_revision__code_run_start")[:1])
+            code_run__lte=_opened_code_run(plant, cutoff, evidence_id_cutoff=evidence_id_cutoff)
         )
     return list(configurations.order_by("revision"))
 

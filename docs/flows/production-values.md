@@ -13,7 +13,8 @@ The plants application owns entered values and file imports.
   excludes earlier pre-meter intervals. First connection and same-code renumbering preserve them.
   Corrections never supersede revisions across runs or bases.
 - Only `net_export` uses provider hours. The enabled meter period and evidence known at cutoff apply.
-  Both snapshot and collecting job must match. Issues pin the evidence boundary for equal timestamps.
+  Snapshot and job must match. Issues and replays use the last code run known at cutoff,
+  pinning the evidence for equal timestamps.
   Settlement (UEVM) outranks real-time. Renumbering hides older provider readings until backfill.
 - For each meter day and kind, the newest answer carrying readings wins, including zeros.
   Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
