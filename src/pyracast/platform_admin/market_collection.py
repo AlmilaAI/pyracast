@@ -67,7 +67,7 @@ def _context(operator_id: int) -> dict[str, Any]:
     )
     incidents = (
         open_meter_incidents()
-        .select_related("collection", "period", "causal_transmission__requirement")
+        .select_related("collection", "period", "causal_transmission")
         .annotate(
             busy=Exists(busy),
             message=Case(

@@ -1080,6 +1080,9 @@ msgstr "Ayrıntılar"
 msgid "Direction (° from north)"
 msgstr "Yön (kuzeyden °)"
 
+msgid "Directory incidents have no meter period to check."
+msgstr "Dizin sorunlarında kontrol edilecek bir sayaç dönemi yoktur."
+
 msgid "Disabled"
 msgstr "Devre dışı"
 
@@ -1914,6 +1917,9 @@ msgstr "Son hata"
 
 msgid "Last provider forecast"
 msgstr "Son sağlayıcı tahmini"
+
+msgid "Last request"
+msgstr "Son istek"
 
 msgid "Last review decision"
 msgstr "Son inceleme kararı"
@@ -4747,6 +4753,12 @@ msgid "This feed changed before your action was saved. Reload and try again."
 msgstr ""
 "İşleminiz kaydedilmeden önce bu akış değişti. Sayfayı yenileyip yeniden "
 "deneyin."
+
+msgid "This feed is already active."
+msgstr "Bu akış zaten etkin."
+
+msgid "This feed is already stopped."
+msgstr "Bu akış zaten durduruldu."
 
 msgid "This feed is paused."
 msgstr "Bu akış duraklatıldı."

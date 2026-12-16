@@ -9,6 +9,7 @@ from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, Collect
 from pyracast.metering.market_admission import shared_provider_pause_until
 from pyracast.metering.market_priority import (
     delivery_days_open,
+    due,
     due_requirements,
 )
 from pyracast.metering.models import (
@@ -44,8 +45,11 @@ def _official_schedule_work(now: datetime) -> bool:
     return (
         OfficialScheduleJob.objects.filter(published, delivery_days_open(now)).exists()
         or ScheduleDiscoveryJob.objects.filter(published).exists()
-        or actionable_discovery(now)
-        or actionable_official_collection(now)
+        or (ScheduleDiscoveryJob.objects.filter(due(now)).exists() and actionable_discovery(now))
+        or (
+            OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now)).exists()
+            and actionable_official_collection(now)
+        )
     )
 
 

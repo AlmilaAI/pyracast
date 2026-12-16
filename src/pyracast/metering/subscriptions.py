@@ -1,10 +1,11 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import (
@@ -40,9 +41,13 @@ def private_start(subscription: MeterSubscription, configuration: PlantConfigura
     local_start = datetime.combine(
         configuration.production_start, time.min, ZoneInfo(configuration.timezone)
     )
-    return max(
-        local_start, datetime.combine(subscription.entry_floor_day, time.min, TIMEZONE)
-    ).astimezone(UTC)
+    start = max(
+        local_start.astimezone(TIMEZONE),
+        datetime.combine(subscription.entry_floor_day, time.min, TIMEZONE),
+    )
+    # A reading belongs to its hour start, even at a fractional local offset.
+    hour = start.replace(minute=0, second=0, microsecond=0)
+    return (hour if hour == start else hour + timedelta(hours=1)).astimezone(UTC)
 
 
 def matches(subscription: MeterSubscription, link: EpiasConnection) -> bool:
@@ -134,15 +139,11 @@ def ensure_subscriptions(
     return result
 
 
-def _queue(
-    sub: MeterSubscription,
-    link: EpiasConnection,
-    config: PlantConfiguration,
-    now: datetime,
-    requirement_id: int | None = None,
-) -> list[int]:
+def _needed(
+    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration
+) -> QuerySet[MeterRequirement]:
     if config.measurement_basis != MeasurementBasis.NET_EXPORT:
-        return []
+        return MeterRequirement.objects.none()
     start = private_start(sub, config).astimezone(TIMEZONE).date()
     feed = sub.collection
     existing = EpiasCollectionJob.objects.filter(
@@ -155,14 +156,6 @@ def _queue(
         status__in=ANSWERED, period_id=OuterRef("period_id"), generation__gt=OuterRef("generation")
     )
     candidates = candidates.filter(Q(status__in=OPEN) | ~Exists(latest))
-    if requirement_id is not None:
-        candidates = candidates.filter(pk=requirement_id)
-        existing.filter(
-            requirement_id=requirement_id, status="pending", attempts=0, available_at__lt=now
-        ).update(available_at=now)
-    existing.filter(status="superseded", requirement__in=candidates).update(
-        status="pending", available_at=now
-    )
     delivered = EpiasCollectionJob.objects.filter(
         target_date=OuterRef("period__period_start"),
         provider_plant__id=feed.provider_plant_id,
@@ -173,11 +166,32 @@ def _queue(
         requirement_id=OuterRef("pk"),
         status="succeeded",
     )
-    missing = candidates.exclude(Exists(existing.filter(requirement_id=OuterRef("pk")))).exclude(
-        Exists(delivered)
+    covered = existing.filter(requirement_id=OuterRef("pk")).exclude(status="superseded")
+    return candidates.exclude(Exists(covered)).exclude(Exists(delivered))
+
+
+def _queue(
+    sub: MeterSubscription,
+    link: EpiasConnection,
+    config: PlantConfiguration,
+    now: datetime,
+    requirement_id: int | None = None,
+) -> list[int]:
+    feed = sub.collection
+    existing = EpiasCollectionJob.objects.filter(
+        subscription=sub, configuration=config, connection_revision=link.revision
+    )
+    candidates = _needed(sub, link, config)
+    if requirement_id is not None:
+        candidates = candidates.filter(pk=requirement_id)
+        existing.filter(
+            requirement_id=requirement_id, status="pending", attempts=0, available_at__lt=now
+        ).update(available_at=now)
+    existing.filter(status="superseded", requirement__in=candidates).update(
+        status="pending", available_at=now
     )
     jobs = []
-    for req in missing.select_related("period").order_by("-period__period_start")[:128]:
+    for req in candidates.select_related("period").order_by("-period__period_start")[:128]:
         jobs.append(
             EpiasCollectionJob(
                 subscription=sub,
@@ -238,14 +252,44 @@ def project_held(
     return _queue(sub, link, config, now, requirement_id)
 
 
+def reconcile_projections(
+    feed_id: int, now: datetime, requirement: MeterRequirement | None = None
+) -> None:
+    subs = (
+        MeterSubscription.objects.filter(
+            collection_id=feed_id,
+            active=True,
+            connection__enabled=True,
+            plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+        .select_related("plant__current_configuration", "collection", "connection")
+        .order_by("pk")
+    )
+    if requirement:
+        queued = EpiasCollectionJob.objects.filter(
+            subscription=OuterRef("pk"),
+            configuration=OuterRef("plant__current_configuration_id"),
+            connection_revision=OuterRef("connection__revision"),
+            requirement=requirement,
+        ).exclude(Q(status="superseded") | Q(status="pending", attempts=0, available_at__lt=now))
+        subs = subs.filter(entry_floor_day__lte=requirement.period.period_end).exclude(
+            Exists(queued)
+        )
+    for sub in subs.iterator(chunk_size=100):
+        config = cast(PlantConfiguration, sub.plant.current_configuration)
+        if requirement:
+            if (
+                private_start(sub, config).astimezone(TIMEZONE).date()
+                <= requirement.period.period_end
+            ):
+                project_held(sub.pk, now, requirement.pk)
+        elif _needed(sub, sub.connection, config).exists():
+            project_held(sub.pk, now)
+
+
 def reconcile_collection_projections(requirement_id: int, now: datetime) -> None:
     req = MeterRequirement.objects.select_related("period").get(pk=requirement_id)
-    for pk in (
-        MeterSubscription.objects.filter(collection_id=req.period.collection_id, active=True)
-        .order_by("pk")
-        .values_list("pk", flat=True)[:100]
-    ):
-        project_held(pk, now, req.pk)
+    reconcile_projections(req.period.collection_id, now, req)
 
 
 @dataclass(frozen=True, slots=True)

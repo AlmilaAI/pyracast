@@ -8,6 +8,7 @@ from django.db.models.functions import JSONObject, TruncDate
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
+from pyracast.metering import period_store
 from pyracast.metering.lookup_queue import lookup_candidate
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -17,6 +18,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.requirements import checks_yesterday
 from pyracast.metering.scheduler import settlement_candidate
 from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
@@ -64,13 +66,7 @@ def _daily_meter() -> Q:
 def meter_priority(job: MeterRequirement) -> int:
     if job.retry_until is None:
         return 5 if job.background else 1
-    if (
-        job.period.collection.source_kind == EpiasSourceKind.REALTIME_GENERATION
-        and job.period.period_start
-        == job.scheduled_for.astimezone(TIMEZONE).date() - timedelta(days=1)
-    ):
-        return 0
-    return 1
+    return 0 if checks_yesterday(job) else 1
 
 
 def _first_meter(jobs: QuerySet[MeterRequirement], priority: int, field: str) -> Candidate | None:
@@ -137,6 +133,8 @@ def eligible_meter_jobs() -> QuerySet[EpiasCollectionJob]:
 
 
 def due_requirements(now: datetime) -> QuerySet[MeterRequirement]:
+    if period_store.store is None:
+        return MeterRequirement.objects.none()
     return MeterRequirement.objects.filter(
         Q(retry_until__isnull=True) | Q(retry_until__gt=now),
         provider_pause_ended(now),

@@ -13,7 +13,8 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 
 ## Market collection
 - Operations shows shared meter feeds, active subscriptions, coverage gaps, scheduled checks and
-  incidents. Check again queues one check per affected period. A pending request or a request
+  incidents with the request outcome and any HTTP status. Check again queues one check per
+  affected period. A pending request or a request
   in the last hour prevents duplicates.
 - Stop needs zero active subscriptions. It preserves history and incidents and leaves other feeds,
   plans and email alone. Reopen resumes collection. Both actions require the displayed version

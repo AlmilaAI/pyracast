@@ -74,7 +74,7 @@ def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.Monkey
     deferred = EpiasCollectionJob.objects.exclude(pk__in=ready_ids)
     deferred.update(available_at=NOW + timedelta(days=1))
     monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: NOW))
-    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: FixtureClient())
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", FixtureClient)
     broker = StubBroker()
     actor = METERING.make_actor(broker)
     assert dispatch_epias(actor) == 2
@@ -109,7 +109,7 @@ def test_rabbitmq_delivers_epias_job_without_live_provider_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, linked = connected(monkeypatch)
-    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: FixtureClient())
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", FixtureClient)
     job = foreground_jobs_ready_at(linked, NOW).first()
     assert job is not None
     ready_projection(

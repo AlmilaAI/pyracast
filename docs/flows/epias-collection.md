@@ -21,28 +21,24 @@ Meter readings and first-version production plans (KGÜP) from EPİAŞ; `src/pyr
 - Work due that morning (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings
-- Acquisition needs a bound period store. Without one the actor returns before claiming work
-  or contacting the market. The in-memory store exists only in tests.
-- A shared feed identifies one provider, EIC, product, numeric ID, public scope, zone and hour
-  contract. Its first subscription opens 90 completed real-time days or 12 full settlement months.
-  Disconnecting the last plant leaves collection running. Reconnecting or editing a plant on an
-  active feed only projects held answers.
-- Market labels and the midnight to 09:00 window use Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)).
-  Refresh seven days and two completed months (three on Mondays). Repair up to 31 older gaps per
-  feed each night, newest first. At most three nights with sent data requests count per period.
-  Unsent, credential and rate-limit waits cost nothing. Valid incomplete answers leave a visible
-  gap. Three unsuccessful nights without a valid answer open an incident.
-- Allow up to three transport attempts on each ordinary check. Yesterday's urgent check retries
-  half-hourly through the final 08:55 opportunity, respecting provider pauses. In-flight calls can
-  finish after nine. A partial or empty answer ends a check. Recheck real-time publication separately.
-  Settlement waits for scheduled collection. Missing energy stays missing.
-- A plant's **meter period** tracks consecutive revisions for one identity. A gap, changed EIC or
-  ID, or intervening holder starts a fresh period. Subscription entry freezes the earliest eligible
-  market day separately for each product. Real-time history starts 90 days before entry. Settlement
-  starts at the later of the oldest of 12 completed months and 366 days before entry. Private
-  delivery also respects the plant's production start and current configuration.
-  A failed power plausibility check affects only that plant. A newly incomplete answer after a
-  complete period requires reconciliation before it can displace evidence.
+- Meter requests compete only with a bound period store. In-memory storage is test-only.
+- Each provider, EIC, product, numeric ID, public scope, zone and hour contract shares one feed.
+  Its first subscription opens 90 completed real-time days or 12 full settlement months.
+  Collection outlives the last plant. Reconnecting or editing on active feeds only projects held answers.
+- Istanbul time governs market labels and midnight to 09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
+  Refresh seven days and two completed months (three on Mondays). Reopening restores unfinished checks.
+  Repair up to 31 older gaps per feed nightly, newest first. A sent page counts unless refused for
+  credentials or rate limits. Three charged nights without a valid answer open an incident.
+  Valid incomplete answers leave visible gaps.
+- Ordinary checks allow three transport attempts. Yesterday retries half-hourly through 08:55,
+  respecting provider pauses. In-flight calls can finish after nine. Partial or empty answers
+  end a check. Older rolling days allow three publication checks nightly. Settlement waits
+  for scheduled collection.
+- **Meter periods** follow consecutive revisions until a gap, changed EIC or ID, or intervening holder.
+  Freeze entry floors per product. Real-time starts 90 days before entry. Settlement starts at the
+  later of the oldest of 12 completed months and 366 days before entry. Project only eligible hours
+  starting on or after production begins under the current configuration. Implausible power affects
+  only that plant. Reconcile incomplete rereads before replacing complete evidence.
 - A **code run** (`src/pyracast/metering/code_runs.py`) breaks only on a revision gap, another EIC or another
   plant holding that EIC: configurations, entered values and calibration follow it. First connection updates the
   run-zero configuration in place when its EIC is blank or matches (`src/pyracast/metering/plant_codes.py`);

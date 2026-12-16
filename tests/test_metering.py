@@ -632,6 +632,9 @@ def test_collection_tolerates_purge_after_reading_work_identifiers(
     system, _, linked = connected(monkeypatch)
     job = EpiasCollectionJob.objects.first()
     assert job is not None
+    if operation == "schedule":
+        # An idle sweep never takes the private locks at which the purge intervenes.
+        job.delete()
     table = {
         "region": "regions_region",
         "connection": "metering_epiasconnection",

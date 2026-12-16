@@ -148,7 +148,16 @@ def test_initial_yesterday_collection_uses_the_remaining_night_window(
     assert jobs.exclude(pk=latest.pk).count() == 101
     assert not jobs.exclude(pk=latest.pk).filter(retry_until__isnull=False).exists()
     identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
-    enqueue_due_epias_jobs(now=now + timedelta(seconds=1))
+    rolling = set(enqueue_due_epias_jobs(now=now + timedelta(seconds=1)))
+    assert rolling & identifiers == {latest.pk}
+    assert len(rolling) == 9
+    cancelled = jobs.filter(requirement__status="superseded")
+    assert cancelled.count() == 8
+    assert set(cancelled.values_list("source_kind", "target_date")) == set(
+        jobs.filter(pk__in=rolling - identifiers).values_list("source_kind", "target_date")
+    )
+    identifiers |= rolling
+    assert set(enqueue_due_epias_jobs(now=now + timedelta(seconds=2))) == rolling
     assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == identifiers
 
 

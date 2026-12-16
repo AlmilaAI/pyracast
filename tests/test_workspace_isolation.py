@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -1158,6 +1158,18 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Atte
         assert admissions[0].identity == 82
         assert admissions[0].status == 200
         assert admissions.index(failure) > 0
+        for identity in (71, 82):
+            dates = [
+                datetime.fromisoformat(item.period[0]).date()
+                for _, item in market.calls
+                if item.identity == identity and item.at == CONNECTION_TIME and item.period
+            ]
+            assert len(dates) == 90
+            assert set(dates) == {MORNING.date() - timedelta(days=n) for n in range(1, 91)}
+        assert any(
+            item.identity == 82 and item.period and item.at > MORNING + timedelta(days=1)
+            for _, item in market.calls
+        )
     assert [
         attempt.endpoint
         for attempt in calls
@@ -1403,7 +1415,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
-    from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+    from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus, MeterRequirement
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
     from pyracast.method_forecasts.retrospective_runtime import past_weather_site
@@ -1428,6 +1440,10 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(day))
     a = weather.plant("North", first=first)
     link = weather.connect(a, measured=False)
+    MeterRequirement.objects.filter(
+        period__collection__metersubscription__connection=link,
+        status="pending",
+    ).update(status="failed")
     EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
     facts = store_facts(
         weather.admin,

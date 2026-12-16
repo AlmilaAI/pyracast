@@ -70,6 +70,7 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
+from tests.support.meter_acquisition import install_store
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import (
     allow_background_production,
@@ -90,6 +91,11 @@ from tests.support.official_schedule_jobs import setup as setup
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def market_storage(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_store(monkeypatch)
 
 
 def test_daily_dispatch_prioritizes_the_new_day_at_0005(

@@ -14,6 +14,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
+from pyracast.metering import subscriptions
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import SETTLEMENT
 from pyracast.metering.models import (
@@ -492,7 +493,7 @@ def test_nightly_scheduling_rechecks_the_target_after_selecting_a_feed(
 
     jobs, _ = paused_in(
         monkeypatch,
-        metering_scheduler,
+        subscriptions,
         "project_held",
         lambda: enqueue_due_epias_jobs(now=NEXT_NIGHT),
         change_target,

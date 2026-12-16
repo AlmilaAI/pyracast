@@ -88,9 +88,7 @@ def test_month_collection_splits_immutable_daily_sources_without_manual_observat
         prepared.append(plant_id)
 
     monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", prepare)
-    monkeypatch.setattr(
-        "pyracast.metering.acquisition.get_epias_client", lambda: SettlementClient()
-    )
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", SettlementClient)
     assert run_admitted_epias_job(job.pk, now=NOW)
     assert not run_admitted_epias_job(job.pk, now=NOW)
     snapshots = EpiasSnapshot.objects.filter(job=job).order_by("target_date")

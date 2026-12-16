@@ -5,7 +5,6 @@ from itertools import chain
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -23,7 +22,7 @@ from pyracast.metering.models import (
     EpiasSourceKind,
 )
 from pyracast.metering.requirements import schedule_night
-from pyracast.metering.subscriptions import ensure_subscriptions, project_held
+from pyracast.metering.subscriptions import ensure_subscriptions, reconcile_projections
 from pyracast.plants.models import PlantConfiguration, active_plant
 from pyracast.plants.operations import configuration_is_current
 from pyracast.regions.models import approved_at_current_revision
@@ -73,14 +72,10 @@ def ensure_region_metering(region_id: int, now: datetime, *, suspended: bool = F
 
 def _queue_due(feed_id: int, now: datetime) -> list[int]:
     identifiers = schedule_night(feed_id, now)
-    for sub_id in MeterSubscription.objects.filter(collection_id=feed_id, active=True).values_list(
-        "pk", flat=True
-    ):
-        project_held(sub_id, now)
+    reconcile_projections(feed_id, now)
     return identifiers
 
 
-@transaction.atomic
 def enqueue_connection(
     connection: EpiasConnection, now: datetime, *, initial: bool = False
 ) -> list[int]:
@@ -108,8 +103,10 @@ def enqueue_connection(
 
 def _night_jobs(connection: EpiasConnection, now: datetime, *, repair: bool) -> list[int]:
     requirements = []
-    for feed_id in MeterSubscription.objects.filter(connection=connection, active=True).values_list(
-        "collection_id", flat=True
+    for feed_id in (
+        MeterSubscription.objects.filter(connection=connection, active=True)
+        .order_by("collection_id")
+        .values_list("collection_id", flat=True)
     ):
         requirements.extend(_queue_due(feed_id, now))
     return list(

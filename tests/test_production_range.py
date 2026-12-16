@@ -364,6 +364,9 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
     monkeypatch: pytest.MonkeyPatch,
     initial_match: bool,
 ) -> None:
+    from tests.support.meter_acquisition import install_store
+
+    install_store(monkeypatch)
     start = date(2026, 12, 1)
     system, linked = enabled_feed(monkeypatch, start, settlement_id=None)
     complete_plan_discovery(linked)

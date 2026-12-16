@@ -1339,8 +1339,10 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     assert client.post(f"{page}99999999/stop/", action).status_code == 404
     assert client.post(f"{page}incidents/99999999/recheck/").status_code == 404
     assert client.post(stop, {**action, "expected_version": "invalid"}).status_code == 409
+    assert client.post(reopen, action).status_code == 409
     assert client.post(stop, action).status_code == 302
     assert client.post(stop, action).status_code == 409
+    assert client.post(stop, {**action, "expected_version": 2}).status_code == 409
     assert client.post(check).status_code == 409
     assert delivery_health(NOW).counts["open_market_incidents"] == 0
     assert delivery_health(NOW).counts["paused_market_incidents"] == 1
@@ -1376,6 +1378,9 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
 def test_market_collection_refuses_active_subscriptions_visits_and_workspace_roles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from django.core.exceptions import PermissionDenied
+
+    from pyracast.metering.collection_controls import set_collection_active
     from pyracast.metering.models import MeterCollection
     from tests.support.metering import connected
     from tests.support.support_visits import operator_in_visit
@@ -1400,6 +1405,10 @@ def test_market_collection_refuses_active_subscriptions_visits_and_workspace_rol
     assert customer.get(page).status_code == 302
     assert customer.post(stop, action).status_code == 302
     assert customer.post(f"{page}{plant.pk}/stop/", action).status_code == 302
+    with pytest.raises(PermissionDenied):
+        set_collection_active(
+            system.member.pk, feed.pk, active=False, expected_version=1, reason="Stop"
+        )
     feed.refresh_from_db()
     assert feed.status == "active"
     assert feed.state_version == 1

@@ -57,6 +57,7 @@ from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasConnectionRevision,
@@ -68,6 +69,8 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import weather_history_reconcile
+from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import (
@@ -77,7 +80,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.openmeteo.series import Point
 from pyracast.orchestration.dispatcher import dispatch_cycle, phases
-from pyracast.orchestration.kinds import METER_ACQUISITION, METHOD_ISSUE, register_actors
+from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import approve_region, decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -2303,10 +2306,14 @@ def _market_answer(
     assert datetime.fromisoformat(body["endDate"]) == first + timedelta(hours=23)
     if identity == 71 and first.date() == MORNING.date() - timedelta(days=1) and opening:
         return httpx.Response(503)
+    # B has four private days. Leave gaps through the first repair day and at the
+    # public horizon as well, so both sides of its private floor need follow-up.
+    age = (MORNING.date() - first.date()).days
+    incomplete = identity == 82 and (age <= 8 or age == 90)
     items = []
     for hour in range(24):
         at = first + timedelta(hours=hour)
-        if identity == 82 and hour == 11:
+        if incomplete and hour == 11:
             continue
         value = round(_sun(at) * (60 if identity == 71 else 20), 3)
         items.append(
@@ -2342,14 +2349,27 @@ def drain(clock: Clock) -> None:
                 else:
                     actors[message.actor_name](*message.args)
                 if message.actor_name == METER_ACQUISITION.actor:
-                    # Drain the singleton through both admission paths at this fixed instant.
-                    if chosen := reserve(clock.now):
+                    # The first background turn went through dispatch. Every subsequent
+                    # claim at this frozen instant rechecks admission and account priority.
+                    if MeterRequirement.objects.filter(
+                        pk=message.args[0], background=True
+                    ).exists():
+                        candidate = next(ranked_background_candidates(clock.now), None)
+                        if candidate and candidate.kind == BackgroundKind.PRODUCTION:
+                            actors[METER_ACQUISITION.actor].send(candidate.job_id)
+                    elif chosen := reserve(clock.now):
                         kind, work_id = chosen
                         actors[kind].send(work_id)
                     else:
                         assert not background().error
                 queue.task_done()
                 work += 1
+                if queue.empty() and message.actor_name in (
+                    METERING.actor,
+                    METER_ACQUISITION.actor,
+                ):
+                    for job_id in pending_epias_ids(clock.now, limit=10):
+                        actors[METERING.actor].send(job_id)
         if not work:
             assert reserve(clock.now) is None
             account = MarketAccount.objects.get(pk=1)

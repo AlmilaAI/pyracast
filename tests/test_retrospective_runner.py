@@ -51,6 +51,7 @@ from pyracast.trash import trash_region
 from pyracast.update_clock import morning_of, update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
+from tests.support.meter_acquisition import install_store
 from tests.support.metering import connect
 from tests.support.method_issues import (
     capacity_of,
@@ -98,6 +99,7 @@ def publish_background(actor: Actor[[int], None]) -> int:
 
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantMethodFacts]:
+    install_store(monkeypatch)
     system, plant, facts = retrospective_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return system, plant, facts

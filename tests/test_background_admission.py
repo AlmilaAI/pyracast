@@ -264,7 +264,9 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     yesterday = rows.get(retry_until__isnull=False)
     rolled = enqueue_connection(linked, NEXT_NIGHT + STEP)
     assert yesterday.pk in rolled
-    assert set(rolled) < set(initial)
+    assert set(rolled) & set(initial) == {yesterday.pk}
+    assert len(rolled) == 9
+    assert not EpiasCollectionJob.objects.filter(pk__in=rolled, background=True).exists()
     assert EpiasCollectionJob.objects.get(pk=yesterday.pk).retry_until == NEXT_NIGHT + timedelta(
         hours=6
     )
@@ -287,7 +289,7 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     }
     checks = list(MeterRequirement.objects.order_by("pk").values())
     assert set(enqueue_connection(linked, rolling_at, initial=True)) == set(
-        initial + ordinary + repairs
+        initial + rolled + ordinary + repairs
     )
     assert list(MeterRequirement.objects.order_by("pk").values()) == checks
     assert not EpiasCollectionJob.objects.filter(pk=yesterday.pk).values().get().get("background")

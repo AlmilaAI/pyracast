@@ -34,12 +34,17 @@ def set_collection_active(
     operator = locked_market_operator(operator_id)
     reason = validate_control_reason(reason)
     feed = MeterCollection.objects.select_for_update().get(pk=collection_id)
-    if feed.state_version != expected_version or feed.status != (
-        CollectionState.STOPPED if active else CollectionState.ACTIVE
-    ):
+    if feed.state_version != expected_version:
         raise ConflictError(
             ErrorCode.CONFLICT,
             _("This feed changed before your action was saved. Reload and try again."),
+        )
+    if feed.status == CollectionState.BLOCKED_DIRECTORY:
+        raise ConflictError(ErrorCode.CONFLICT, _("This feed is paused."))
+    if active == (feed.status == CollectionState.ACTIVE):
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("This feed is already active.") if active else _("This feed is already stopped."),
         )
     now = timezone.now()
     if active:
@@ -72,8 +77,12 @@ def recheck_incident(operator_id: int, incident_id: int) -> bool:
     operator = locked_market_operator(operator_id)
     hint = MeterIncident.objects.get(pk=incident_id)
     feed = MeterCollection.objects.select_for_update().get(pk=hint.collection_id)
-    if feed.status != CollectionState.ACTIVE or hint.period_id is None:
+    if feed.status != CollectionState.ACTIVE:
         raise ConflictError(ErrorCode.CONFLICT, _("This feed is paused."))
+    if hint.period_id is None:
+        raise ConflictError(
+            ErrorCode.CONFLICT, _("Directory incidents have no meter period to check.")
+        )
     period = MeterPeriod.objects.select_for_update().get(pk=hint.period_id, collection=feed)
     checks = MeterRequirement.objects.filter(period=period)
     pending = checks.filter(status__in=OPEN).exists()

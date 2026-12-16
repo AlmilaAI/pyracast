@@ -59,6 +59,7 @@ from pyracast.regions.operations import correct_location
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
+from tests.support.meter_acquisition import install_store
 from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
 from tests.support.openmeteo import body
@@ -1387,6 +1388,7 @@ def test_history_after_the_morning_buys_only_remaining_weather_keys(
 def test_history_yields_when_live_production_becomes_due_during_http(
     weather: WeatherScenario,
 ) -> None:
+    install_store(weather.monkeypatch)
     plant = _annual_plant(weather)
     load = _new_load(weather, plant)
     production = EpiasCollectionJob.objects.get(
@@ -2758,6 +2760,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     if change == "concurrent-delete":
         _, result = behind_open_transaction(rows.delete, reserve)
     elif change == "live-meter":
+        install_store(weather.monkeypatch)
         with database.execute_wrapper(publish_meter_while_count_is_locked):
             result = reserve()
     else:

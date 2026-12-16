@@ -6,7 +6,7 @@
 {% block lead %}<p>{% translate "Shared meter feeds, open collection incidents, and stop controls." %}</p>{% endblock %}
 {% block content %}
 {% timezone "Europe/Istanbul" %}
-  {% if credentials_rejected %}<p role="alert">{% translate "Market account credentials were rejected. Collection will resume after a verified sign-in." %}</p>{% endif %}
+  {% if credentials_rejected %}<p class="notice notice--error" role="alert">{% translate "Market account credentials were rejected. Collection will resume after a verified sign-in." %}</p>{% endif %}
   <section class="panel" aria-labelledby="incidents">
     <h2 id="incidents">{% translate "Open incidents" %}</h2>
     {% for issue in incidents %}
@@ -15,10 +15,12 @@
         <p>{{ issue.message }} · {{ issue.opened_at|date:"j M Y H:i T" }}</p>
         {% if issue.period %}
           <p>{{ issue.period.period_start|date:"j M Y" }} – {{ issue.period.period_end|date:"j M Y" }}</p>
-          {% if issue.causal_transmission %}<p>{{ issue.causal_transmission.http_status|default:"" }}</p>{% endif %}
+          {% with call=issue.causal_transmission %}
+            {% if call %}<p>{% translate "Last request" %} · {% if call.call_kind == "sign_in" %}{% translate "Sign in" %}{% elif issue.collection.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %} · <span class="code">{{ call.outcome_code }}</span>{% if call.http_status %} · HTTP {{ call.http_status }}{% endif %}</p>{% endif %}
+          {% endwith %}
           {% if can_change and issue.collection.status == "active" and not issue.busy %}
-            <form method="post" action="{% url 'admin:workspace_market_collection_incident_recheck' issue.pk %}">{% csrf_token %}
-              <button type="submit" class="button">{% translate "Check again" %}</button>
+            <form class="form" method="post" action="{% url 'admin:workspace_market_collection_incident_recheck' issue.pk %}">{% csrf_token %}
+              <button type="submit" class="btn btn--primary">{% translate "Check again" %}</button>
             </form>
           {% endif %}
         {% endif %}
@@ -30,13 +32,13 @@
     {% for feed in feeds %}
       <article id="feed-{{ feed.pk }}">
         <h3>{{ feed.eic }} · {% if feed.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %} · {{ feed.provider_plant_id }}</h3>
-        <p class="badge">{% if feed.status == "blocked_directory" %}{% translate "Paused by directory" %}{% elif feed.status == "active" %}{% translate "Active" %}{% else %}{% translate "Stopped" %}{% endif %}</p>
-        <dl>
-          <dt>{% translate "Active plants" %}</dt><dd>{{ feed.consumers }}</dd>
-          <dt>{% translate "Latest complete" %}</dt><dd>{{ feed.latest|date:"j M Y"|default:"—" }}</dd>
-          <dt>{% translate "Next check" %}</dt><dd>{{ feed.next_check|date:"j M Y H:i T"|default:"—" }}</dd>
-          <dt>{% translate "Remaining gaps" %}</dt><dd>{{ feed.gaps|default:"0" }}</dd>
-          <dt>{% translate "Open incidents" %}</dt><dd>{{ feed.incidents|default:"0" }}</dd>
+        <p class="badge {% if feed.status == "active" %}badge--healthy{% elif feed.status == "stopped" %}badge--cancelled{% else %}badge--needs-attention{% endif %}">{% if feed.status == "blocked_directory" %}{% translate "Paused by directory" %}{% elif feed.status == "active" %}{% translate "Active" %}{% else %}{% translate "Stopped" %}{% endif %}</p>
+        <dl class="facts facts--compact">
+          <div><dt>{% translate "Active plants" %}</dt><dd>{{ feed.consumers }}</dd></div>
+          <div><dt>{% translate "Latest complete" %}</dt><dd>{{ feed.latest|date:"j M Y"|default:"—" }}</dd></div>
+          <div><dt>{% translate "Next check" %}</dt><dd>{{ feed.next_check|date:"j M Y H:i T"|default:"—" }}</dd></div>
+          <div><dt>{% translate "Remaining gaps" %}</dt><dd>{{ feed.gaps|default:"0" }}</dd></div>
+          <div><dt>{% translate "Open incidents" %}</dt><dd>{{ feed.incidents|default:"0" }}</dd></div>
         </dl>
         {% if can_change and not feed.consumers and feed.status != "blocked_directory" %}
           {% if feed.status == "stopped" %}
@@ -45,12 +47,14 @@
             {% url 'admin:workspace_market_collection_stop' feed.pk as action %}
             <p>{% translate "Stops future shared requests for this feed only. Stored history, open incidents, plant suspensions, and email pauses are unchanged." %}</p>
           {% endif %}
-          <form method="post" action="{{ action }}">
+          <form class="form" method="post" action="{{ action }}">
             {% csrf_token %}
             <input type="hidden" name="expected_version" value="{{ feed.state_version|stringformat:'d' }}">
-            <label for="reason-{{ feed.pk }}">{% translate "Reason" %}</label>
-            <input id="reason-{{ feed.pk }}" name="reason" required maxlength="{{ reason_limit }}">
-            <button class="button" type="submit">{% if feed.status == "stopped" %}{% translate "Reopen collection" %}{% else %}{% translate "Stop collection" %}{% endif %}</button>
+            <div class="field">
+              <label for="reason-{{ feed.pk }}">{% translate "Reason" %}</label>
+              <input id="reason-{{ feed.pk }}" name="reason" required maxlength="{{ reason_limit }}">
+            </div>
+            <button class="btn btn--primary" type="submit">{% if feed.status == "stopped" %}{% translate "Reopen collection" %}{% else %}{% translate "Stop collection" %}{% endif %}</button>
           </form>
         {% endif %}
       </article>
