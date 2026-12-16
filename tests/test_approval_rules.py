@@ -482,6 +482,27 @@ def test_a_review_page_whose_location_moved_to_the_trash_before_it_rendered_is_n
     assert client.get(plant_url(system.region)).status_code == 404
 
 
+def test_trash_during_review_takes_effect_on_the_next_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, _ = edited_while_approved_then_back_in_review()
+    client, _ = verified_admin()
+    url = plant_url(system.region)
+    original = page_actions(client, system.region)
+
+    def trash_after_page_load(region_id: int) -> approval.Declarations:
+        _commit_separately(partial(trash, system.region))
+        return approval.declarations(region_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plant_review, "declarations", trash_after_page_load)
+        page = client.get(url)
+
+    assert page.status_code == 200
+    assert actions_of(page) == original
+    assert client.get(url).status_code == 404
+
+
 def test_an_approval_whose_location_moved_to_the_trash_while_it_waited_is_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

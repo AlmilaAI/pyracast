@@ -36,6 +36,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - One snapshot supplies the review page, declarations (including consumption sites) and market identity.
   Approval rechecks them under lock, with or without a site. A change refuses the submission and presents
   the current evidence for review. The approval event records that market identity or its absence.
+- If someone moves a plant to the recycle bin while its review page loads, the page finishes loading
+  from the same snapshot. Reopening the review while the plant is in the bin returns 404.
 - A live connection takes precedence. A separate pending replacement remains outside that approval.
   Approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first

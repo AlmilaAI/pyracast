@@ -836,10 +836,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     shown = declarations(page.region.pk)
     if shown:
         shown[0][0].region = page.region
-    try:
-        review = review_context(page.region.pk, include_current_binding=binding is not None)
-    except Region.DoesNotExist as missing:
-        raise Http404 from missing
+    review = review_context(page.region.pk, include_current_binding=binding is not None)
     review["plant_summary"] = replace(
         review["plant_summary"],
         plant_name=next((shown_plant.name for shown_plant, _record in shown), page.region.name),
