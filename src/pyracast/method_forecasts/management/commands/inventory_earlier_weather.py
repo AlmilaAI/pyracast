@@ -20,7 +20,12 @@ from pyracast.operator_commands import operator
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.parameters import declaration
-from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRequest
+from pyracast.regions.models import (
+    LocationChangeStatus,
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+)
 
 from ...assemble import canonical_json
 from ...inputs import facts_in_cell_queryset, latest_facts_in_cell
@@ -140,6 +145,14 @@ def _buyable_days(feed: WeatherFeed, spans: tuple[Span, ...], now: datetime) -> 
     )
 
 
+def _inactive_reason(region: Region, site: HistorySite | None) -> str | None:
+    if site is not None:
+        return None
+    if region.deleted_at:
+        return "trashed"
+    return region.status if region.status != RegionStatus.APPROVED else "uncomputable"
+
+
 def inventory(now: datetime) -> dict[str, Any]:
     budget = history_budget(now)
     ordinary = ordinary_commitments(None, now, WeatherHistorySettings.objects.get(pk=1))
@@ -151,19 +164,14 @@ def inventory(now: datetime) -> dict[str, Any]:
     ):
         region = plant.region
         site = history_site(plant, now)
-        active = site is not None
+        reason = _inactive_reason(region, site)
         record: dict[str, Any] = {"ordinal": ordinal, "sites": []}
-        if active:
+        if reason is None:
             records.append(record)
         else:
-            record["inactive_reason"] = (
-                "trashed"
-                if region.deleted_at
-                else region.status
-                if region.status != "approved"
-                else "uncomputable"
-            )
+            record["inactive_reason"] = reason
             inactive.append(record)
+        if site is None:
             plant.region = copy(region)
             plant.region.deleted_at = None
             site = history_site(plant, now, approval=declaration(plant))
@@ -183,7 +191,7 @@ def inventory(now: datetime) -> dict[str, Any]:
             if feed
             else result.spans
         )
-        if active:
+        if reason is None:
             grouped.setdefault(key, (point, []))[1].extend(spans)
         estimate = estimate_point_weather(
             point,

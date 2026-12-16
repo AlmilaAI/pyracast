@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
@@ -8,6 +10,7 @@ from pyracast.accounts.operations import set_workspace_designation
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
+from pyracast.method_forecasts.management.commands.inventory_earlier_weather import inventory
 from pyracast.method_forecasts.operator import store_facts
 from pyracast.method_forecasts.weather_extension_discovery import (
     admitted_spans,
@@ -18,6 +21,7 @@ from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.models import RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change
+from pyracast.trash import trash_region
 from tests.support.ob4 import site_free_approval
 from tests.support.weather_loads import ANNUAL_FLOOR, AS_OF, DAY, WeatherScenario, weather_feed
 from tests.support.weather_loads import weather as weather
@@ -48,22 +52,41 @@ def _ready_feed(plant: Plant) -> WeatherFeed:
     )
 
 
-def test_discovery_only_extends_a_shared_feed_after_the_workspace_becomes_ordinary(
-    weather: WeatherScenario,
-) -> None:
-    point = point_fields(_ready_feed(weather.plant()))
-    plant = weather.plant("Second workspace")
+def _record_start(weather: WeatherScenario, plant: Plant, first: date) -> None:
     PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
         altitude_m=1000,
         latitude=plant.region.latitude,
         longitude=plant.region.longitude,
-        history_from=FIRST,
+        history_from=first,
         recorded_at=AS_OF,
         actor=weather.admin,
         reason="Earlier history on record",
     )
+
+
+def test_earlier_weather_inventory_distinguishes_inactive_plants(weather: WeatherScenario) -> None:
+    weather.plant("Pending", approved=False)
+    weather.plant("Unsupported", mounting="fixed")
+    trashed = weather.plant("Trashed")
+    trash_region(_member(trashed), trashed.region.tenant_id, trashed.region_id)
+
+    report = inventory(AS_OF)
+    assert [row["inactive_reason"] for row in report["inactive_demand"]] == [
+        "pending",
+        "uncomputable",
+        "trashed",
+    ]
+    assert report["records"] == report["points"] == []
+
+
+def test_discovery_only_extends_a_shared_feed_after_the_workspace_becomes_ordinary(
+    weather: WeatherScenario,
+) -> None:
+    point = point_fields(_ready_feed(weather.plant()))
+    plant = weather.plant("Second workspace")
+    _record_start(weather, plant, FIRST)
     _designate(weather, plant, internal=True)
     discover_weather_extensions(AS_OF)
     assert admitted_spans(point) == ()
