@@ -149,12 +149,14 @@ def _gate_rows() -> list[tuple[int, float | None]]:
     ]
 
 
-def _morning(weather: WeatherScenario, plant: Plant) -> MethodSlotJob:
+def _morning(
+    weather: WeatherScenario, plant: Plant, *, wait: Callable[[float], None] = time.sleep
+) -> MethodSlotJob:
     job = pending_slot(plant, SLOT)
     if weather.clock.now >= RUN + 6 * HOUR:
         job.phase = SlotPhase.CATCH_UP
         job.save(update_fields=["phase"])
-    deliver_method_issue(job.pk, monotonic=weather.clock.monotonic)
+    deliver_method_issue(job.pk, monotonic=weather.clock.monotonic, wait=wait)
     return job
 
 
@@ -207,14 +209,16 @@ def test_buyers_share_one_transmission_and_issue_within_budget(
     weather: WeatherScenario, race: str
 ) -> None:
     at = RUN + 9 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
-    a = _site(weather, GATE, at=at)
+    a = _site(weather, GATE, at=SLOT - DAY)
+    weather.clock.now = at
     if race == "repair":
         _seed_partial(weather, GATE, SLOT)
     if race == "history":
         load = _load(weather, a)
     weather.clock.now = SLOT - DAY
     b = _plant(weather)
-    weather.clock.now = at
+    # Adjacent checks share one in-flight gate. Consumers of the same check share its view.
+    weather.clock.now = at if race == "history" else at - SECOND
 
     def first() -> None:
         if race == "history":
@@ -231,9 +235,8 @@ def test_buyers_share_one_transmission_and_issue_within_budget(
             else:
                 finish()
 
-        with weather.monkeypatch.context() as patch:
-            patch.setattr(time, "sleep", wait)
-            job = _morning(weather, b)
+        weather.clock.now = at
+        job = _morning(weather, b, wait=wait)
         assert _sent(weather) == [GATE]
         if race == "hung":
             assert weather.clock.seconds == 40
@@ -503,13 +506,14 @@ def test_a_late_answer_cannot_displace_the_replacement(
     b, c = _plant(weather), _plant(weather)
     weather.clock.now = SLOT
     with _blocked(weather, lambda: _morning(weather, a), _partial) as first:
-        weather.clock.now = SLOT + 301 * SECOND
+        next_check = SLOT + 600 * SECOND
+        weather.clock.now = next_check - SECOND
         with _blocked(weather, lambda: _morning(weather, b)) as second:
             first()
             assert _gate_rows() == [(1, None)]
             if third:
-                weather.monkeypatch.setattr(time, "sleep", lambda _: second())
-                job = _morning(weather, c)
+                weather.clock.now = next_check
+                job = _morning(weather, c, wait=lambda _: second())
                 assert _sent(weather) == [GATE, GATE]
                 assert _checks(job) == {("held", 2, False)}
     assert _gate_rows() == [(1, None), (2, 15)]

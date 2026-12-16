@@ -695,6 +695,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "weatherpurchaseattempt",
         "weatheracquisitionconflict",
         "weatherlivefeedback",
+        "morningopportunity",
         "hostedrunevidence",
         "hostedrunavailability",
     ):

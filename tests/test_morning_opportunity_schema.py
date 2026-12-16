@@ -116,8 +116,10 @@ def test_only_old_terminal_views_can_be_pruned_in_bounded_batches(state: str) ->
             rows.filter(reference_at=now - age * DAY).delete()
     with pytest.raises(IntegrityError), transaction.atomic():
         rows.filter(reference_at=now - 3 * DAY).update(status="pending")
-    assert rows.filter(reference_at=now - 3 * DAY).delete()[0] == 1
-    assert prune_old_morning_opportunities(now, limit=1) == 1
+    deleted, _ = rows.filter(reference_at=now - 3 * DAY).delete()
+    assert deleted == 1
+    pruned = prune_old_morning_opportunities(now, limit=1)
+    assert pruned == 1
     assert not rows.filter(reference_at=now - 8 * DAY).exists()
     reconcile(now.replace(hour=5, minute=45) + DAY)
     assert rows.count() == 4

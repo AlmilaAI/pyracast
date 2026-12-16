@@ -16,6 +16,7 @@ from pyracast.metering.jobs import (
     pending_epias_ids,
     run_epias_job,
 )
+from pyracast.metering.market_priority import LiveDue
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.metering.settlement_directory import refresh_settlement_directory
@@ -665,10 +666,16 @@ def test_deadline_reached_after_claim_prevents_provider_io(
     )
 
     def claim_then_delay(
-        job_id: int, now: datetime, *, admit_background: ProductionAdmission | None = None
+        job_id: int,
+        now: datetime,
+        *,
+        admit_background: ProductionAdmission | None = None,
+        extra_live_due: LiveDue | None = None,
     ) -> EpiasLease | None:
         nonlocal elapsed
-        lease = claim_epias_job(job_id, now, admit_background=admit_background)
+        lease = claim_epias_job(
+            job_id, now, admit_background=admit_background, extra_live_due=extra_live_due
+        )
         elapsed = 2.0
         return lease
 

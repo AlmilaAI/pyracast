@@ -198,7 +198,7 @@ def other_tracking_plant(system: System) -> Plant:
 
 
 def past_day(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> RetrospectiveUnit:
-    facts = enroll(system, plant, monkeypatch, at=NOW - DAY)
+    facts = enroll(system, plant, monkeypatch, at=NOW - DAY, with_feed=False)
     target = NOW.date() - DAY
     return start_retrospective(
         system.admin,
@@ -821,7 +821,7 @@ def test_equal_initial_production_prefers_a_plant_without_a_current_paid_live_is
 ) -> None:
     system, issued_plant = tracking_site(monkeypatch)
     unissued = other_tracking_plant(system)
-    facts = enroll(system, issued_plant, monkeypatch, at=NOW - 2 * DAY)
+    facts = enroll(system, issued_plant, monkeypatch, at=NOW - 2 * DAY, with_feed=False)
     held_issue(
         facts,
         day=NOW.date() + DAY,

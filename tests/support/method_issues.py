@@ -144,6 +144,18 @@ def neutral_plant(
     return system, plant
 
 
+def open_point_feed(latitude: float, longitude: float, zone: str, at: datetime) -> None:
+    from django.db import transaction
+
+    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
+
+    with transaction.atomic():
+        WeatherHistoryHold.objects.get_or_create(pk=1)
+        WeatherHistorySettings.objects.get_or_create(pk=1)
+        ensure_weather_feed(latitude, longitude, zone, at)
+
+
 def enroll(
     system: System,
     plant: Plant,
@@ -151,21 +163,16 @@ def enroll(
     *,
     at: datetime = SLOT - timedelta(days=4),
     rows: tuple[Row, ...] = FACTS,
+    with_feed: bool = True,
 ) -> PlantMethodFacts:
-    from django.db import transaction
-
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
-    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
     from pyracast.plants.models import PlantMethodFacts
 
     latitude, longitude = region_point(plant)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
         enrol_capacity(plant, system.admin, at, rows)
-        with transaction.atomic():
-            WeatherHistoryHold.objects.get_or_create(pk=1)
-            WeatherHistorySettings.objects.get_or_create(pk=1)
-            ensure_weather_feed(latitude, longitude, system.region.timezone, at)
+        if with_feed:
+            open_point_feed(latitude, longitude, system.region.timezone, at)
         return PlantMethodFacts.objects.create(
             latitude=latitude,
             longitude=longitude,

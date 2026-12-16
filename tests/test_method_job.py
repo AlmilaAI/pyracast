@@ -37,7 +37,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.morning import hold_run, weather
+from tests.support.morning import collect_point, hold_run, weather
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -721,6 +721,7 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
 
     for member in Member:
         hold_run(member, gate_run(member, SLOT), SLOT)
+    collect_point(SLOT, SLOT)
     with transaction.atomic():
         deliver_method_issue(job.pk)
         calibrated = outcome()

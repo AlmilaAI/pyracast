@@ -79,7 +79,7 @@ def test_single_predicate_governs_all_undated_method_readers(
     assert served_fn is not None
 
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20))
+    facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20), with_feed=False)
     admin_client, _ = verified_admin()
 
     # Baseline assumed OPEN_BLEND_V2_TRACKER plant is served by all 6 undated readers.
@@ -185,7 +185,7 @@ def test_zero_and_unknown_export_limit_refused_by_name(
     assert served_fn is not None
 
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20))
+    facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20), with_feed=False)
     admin_client, _ = verified_admin()
 
     for mode in ("zero", "unknown"):
@@ -224,7 +224,7 @@ def test_storage_and_other_generation_refused_by_name(
     assert served_fn is not None
 
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20))
+    facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20), with_feed=False)
     admin_client, _ = verified_admin()
 
     # Migrated/newly-onboarded None presence stays served.

@@ -17,6 +17,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayStatus, Member
 from pyracast.forecasts.models import CollectionJob
+from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
 from pyracast.incidents.models import PlantIncident
@@ -27,6 +28,7 @@ from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.operations import configure_reminders
 from pyracast.openmeteo.access import configured_access
@@ -71,6 +73,11 @@ def weather(request: httpx.Request, *, missing: int | None = None) -> httpx.Resp
     if missing is not None:
         hourly["direct_normal_irradiance"][missing] = None
     return httpx.Response(200, json=data)
+
+
+def collect_point(now: datetime, check: datetime) -> None:
+    schedule_morning_opportunities(now)
+    deliver_morning_opportunity(MorningOpportunity.objects.get(check_at=check).pk)
 
 
 def hold_run(
