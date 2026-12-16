@@ -27,6 +27,7 @@ from scripts.pytest_shard import (
     selected_nodes,
     validate_shards,
 )
+from tests.support.workflows import ci_jobs
 
 
 @pytest.fixture(autouse=True)
@@ -1083,7 +1084,8 @@ def collection_environment(project: Path) -> dict[str, str]:
 
 
 def test_twelve_parts_assign_every_collected_module_exactly_once(tmp_path: Path) -> None:
-    part_count = 12
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
+    assert part_count == 12
     project = Path(__file__).resolve().parents[1]
     inventory = tmp_path / "inventory.json"
     environment = collection_environment(project)
@@ -1377,7 +1379,8 @@ def step_file(tmp_path: Path, name: str) -> str:
 def test_the_closer_combines_twelve_parts_in_numeric_order_and_rejects_extras(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    part_count = 12
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
+    assert part_count == 12
     assert parse_shard("12/12") == (12, 12)
     for invalid in ("0/12", "13/12"):
         with pytest.raises(ValueError, match="shard"):
