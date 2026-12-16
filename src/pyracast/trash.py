@@ -57,7 +57,11 @@ from pyracast.metering.models import (
     PlantCodeProposal,
     ProposalResolution,
     ScheduleDiscoveryJob,
+    ScheduleKnowledge,
+    ScheduleReceipt,
+    ScheduleState,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.operations import (
     lock_metering_codes,
     locked_connection,
@@ -377,8 +381,11 @@ def _disable_plant_meter(plant: Plant, by: ActedBy) -> tuple[int | None, int | N
     proposal = locked_open_proposal(plant)
     interrupted = proposal if proposal is not None and not proposal.manual_only else None
     source = _interrupted_acceptance(plant, meter, interrupted)
-    if meter and not meter.disable(by=by, cause=DisconnectCause.BIN, require_reconnect=True):
-        meter.supersede_open_jobs()
+    if meter is not None:
+        if meter.disable(by=by, cause=DisconnectCause.BIN, require_reconnect=True):
+            record_knowledge(plant.pk)
+        else:
+            meter.supersede_open_jobs()
     if proposal:
         PlantCodeProposal.cancel_plant_work(plant.pk)
         PlantCodeProposal.objects.filter(pk=proposal.pk).update(
@@ -448,6 +455,9 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
+    _delete(ScheduleReceipt.objects.filter(knowledge__plant=plant), budget)
+    _delete(ScheduleState.objects.filter(knowledge__plant=plant), budget)
+    _delete(ScheduleKnowledge.objects.filter(plant=plant), budget)
     _delete(OfficialScheduleHour.objects.filter(snapshot__mapping__plant=plant), budget)
     _delete(OfficialScheduleSnapshot.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleUnit.objects.filter(mapping__plant=plant), budget)

@@ -38,6 +38,7 @@ from pyracast.regions.models import Region
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import FACTS, enrol_capacity
+from tests.support.official_schedule import stored_snapshot
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
@@ -51,6 +52,7 @@ from tests.support.series_reads import (
     retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.workspace_isolation import record_plan_receipt
 
 ZONE = ZoneInfo("Europe/Istanbul")
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -127,6 +129,7 @@ def _publish_day(read: SeriesReads, index: int) -> tuple[datetime, ...]:
         )
         for hour in range(24)
     )
+    record_plan_receipt(plan)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping).count() == index + 1
     assert {
         row.retrieved_at
@@ -429,9 +432,7 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
     OfficialScheduleUnit.objects.create(
         mapping=mapping, organization_id=17, uevcb_id=29, uevcb_eic="40W0123456789ABC"
     )
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping, target_date=target, retrieved_at=NOW, content_sha256="a" * 64
-    )
+    snapshot = stored_snapshot(mapping, target, NOW, digest="a" * 64)
     noon = datetime.combine(target, time(12))
     OfficialScheduleHour.objects.create(
         snapshot=snapshot, interval_start=noon.replace(tzinfo=ZONE), planned_mwh=planned_hour_mwh

@@ -182,3 +182,159 @@ class OfficialScheduleHour(models.Model):
                 name="%(class)s_planned_mwh_chk",
             ),
         )
+
+
+class ScheduleKnowledge(models.Model):
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    sequence = models.PositiveBigIntegerField()
+    recorded_at = models.DateTimeField()
+    available_at = models.DateTimeField(null=True)
+    configuration = models.ForeignKey(
+        "plants.PlantConfiguration", on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    enabled_connection_revision = models.ForeignKey(
+        "metering.EpiasConnectionRevision", on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    # A first connection can change the EIC on the very same configuration.
+    comparison_eic = models.CharField(max_length=16, null=True)
+    basis = models.OneToOneField(
+        OfficialScheduleBasis, on_delete=models.PROTECT, null=True, related_name="knowledge"
+    )
+    history_uncertain_before = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("plant", "sequence"), name="%(class)s_plant_seq_uniq"),
+            models.CheckConstraint(condition=Q(sequence__gte=1), name="%(class)s_sequence_chk"),
+            models.CheckConstraint(
+                condition=Q(available_at__isnull=True) | Q(available_at__gte=F("recorded_at")),
+                name="%(class)s_available_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(comparison_eic__isnull=True)
+                | Q(comparison_eic="")
+                | Q(comparison_eic__regex=rf"^{EIC_PATTERN}$"),
+                name="%(class)s_eic_chk",
+            ),
+        )
+        indexes = (
+            models.Index(
+                fields=("plant", "available_at", "sequence"), name="scheduleknowledge_avail_idx"
+            ),
+            models.Index(
+                fields=("plant", "sequence"),
+                condition=Q(available_at__isnull=True),
+                name="scheduleknowledge_pend_idx",
+            ),
+        )
+
+
+class ScheduleState(models.Model):
+    knowledge = models.ForeignKey(
+        ScheduleKnowledge, on_delete=models.PROTECT, related_name="mapping_states"
+    )
+    mapping = models.ForeignKey(
+        OfficialScheduleMapping, on_delete=models.PROTECT, related_name="states"
+    )
+    ends_before = models.DateField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+    vetoed = models.BooleanField(default=False)
+    verified_revision = models.ForeignKey(
+        "metering.EpiasConnectionRevision", on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    catalogue_contradicted_on = models.DateField(null=True)
+    pms_plant_id = models.PositiveBigIntegerField(null=True)
+    verified_units = models.JSONField(default=list)
+    uncertain_before = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("knowledge", "mapping"), name="%(class)s_knowledge_map_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(vetoed=False) | Q(revoked_at__isnull=False), name="%(class)s_vetoed_chk"
+            ),
+        )
+        indexes = (models.Index(fields=("mapping", "knowledge"), name="schedulestate_mapping_idx"),)
+
+
+class ScheduleReceiptCompleteness(models.TextChoices):
+    COMPLETE = "complete"
+    INCOMPLETE = "incomplete"
+
+
+class ScheduleReceiptOutcome(models.TextChoices):
+    COHERENT = "coherent"
+    WITHHELD = "withheld"
+    PARTIAL = "partial"
+
+
+class ScheduleProofKind(models.TextChoices):
+    SINGLE_RESPONSE = "single_response"
+    ATTESTED_EDITION = "attested_edition"
+    UNPROVEN = "unproven"
+
+
+class ScheduleReceipt(models.Model):
+    knowledge = models.ForeignKey(
+        ScheduleKnowledge, on_delete=models.PROTECT, related_name="receipts"
+    )
+    mapping = models.ForeignKey(
+        OfficialScheduleMapping, on_delete=models.PROTECT, related_name="receipts"
+    )
+    target_date = models.DateField()
+    snapshot = models.ForeignKey(
+        OfficialScheduleSnapshot, on_delete=models.PROTECT, related_name="receipts", null=True
+    )
+    completeness = models.CharField(max_length=12, choices=ScheduleReceiptCompleteness)
+    outcome = models.CharField(max_length=12, choices=ScheduleReceiptOutcome)
+    proof_kind = models.CharField(max_length=20, choices=ScheduleProofKind)
+    proof_edition = models.CharField(max_length=128, blank=True, default="")
+    retrieved_at = models.DateTimeField()
+    content_sha256 = models.CharField(max_length=64, blank=True, default="")
+    unchanged = models.BooleanField(default=False)
+    recheck_requested_at = models.DateTimeField(null=True)
+    unit_evidence = models.JSONField(default=list)
+
+    class Meta:
+        constraints = (
+            choices_check("completeness", ScheduleReceiptCompleteness),
+            choices_check("outcome", ScheduleReceiptOutcome),
+            choices_check("proof_kind", ScheduleProofKind),
+            models.CheckConstraint(
+                condition=(
+                    Q(completeness="complete", content_sha256__regex="^[0-9a-f]{64}$")
+                    & (
+                        Q(
+                            outcome="coherent",
+                            snapshot__isnull=False,
+                            proof_kind__in=("single_response", "attested_edition"),
+                        )
+                        | Q(outcome="withheld", proof_kind="unproven")
+                    )
+                )
+                | Q(
+                    completeness="incomplete",
+                    outcome="partial",
+                    snapshot__isnull=True,
+                    proof_kind="unproven",
+                    unchanged=False,
+                ),
+                name="%(class)s_evidence_chk",
+            ),
+            models.CheckConstraint(
+                condition=(Q(proof_kind="attested_edition") & Q(proof_edition__regex=r"\S"))
+                | (~Q(proof_kind="attested_edition") & Q(proof_edition="")),
+                name="%(class)s_edition_chk",
+            ),
+            models.UniqueConstraint(
+                fields=("knowledge", "mapping", "target_date"), name="%(class)s_knowledge_day_uniq"
+            ),
+        )
+        indexes = (
+            models.Index(
+                fields=("mapping", "target_date", "completeness", "retrieved_at"),
+                name="schedulereceipt_day_idx",
+            ),
+        )

@@ -46,6 +46,20 @@ msgid_plural "%(count)s records awaiting recheck"
 msgstr[0] "%(count)s kayıt yeniden kontrol edilmeyi bekliyor"
 msgstr[1] "%(count)s kayıt yeniden kontrol edilmeyi bekliyor"
 
+#, python-format
+msgid ""
+"%(count)s saved day has no usable total because a single publication could "
+"not be verified."
+msgid_plural ""
+"%(count)s saved days have no usable total because a single publication could"
+" not be verified."
+msgstr[0] ""
+"%(count)s kayıtlı günün kullanılabilir toplamı yok çünkü tek bir yayına ait "
+"olduğu doğrulanamadı."
+msgstr[1] ""
+"%(count)s kayıtlı günün kullanılabilir toplamı yok çünkü tek bir yayına ait "
+"olduğu doğrulanamadı."
+
 msgid ""
 "%(count)s stored plan day is not compared with measured energy until you "
 "confirm this."
@@ -3622,6 +3636,9 @@ msgstr "Kayıtlı bağlantı"
 
 msgid "Saved day"
 msgstr "Arşivlenmiş gün"
+
+msgid "Saved days without a usable total"
+msgstr "Kullanılabilir toplamı olmayan kayıtlı günler"
 
 msgid ""
 "Saving a changed setup creates a new pending revision that must be validated"

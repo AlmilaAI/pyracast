@@ -134,6 +134,7 @@ from tests.support.workspace_isolation import (
     enroll_at_covered_point,
     held_weather,
     observation_digests,
+    record_plan_receipt,
     row_changes,
     rows_as_json,
     session_rows,
@@ -935,6 +936,7 @@ def _archive_plan(plant: Plant, day: date, retrieved: datetime, amount: int) -> 
         )
         for index in range(24)
     )
+    record_plan_receipt(snapshot)
 
 
 def _assert_market_readings(body: bytes) -> None:
@@ -1209,7 +1211,7 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
 
 
 def _run_history(
-    history: str, clock: Clock, publications: Market | None = None
+    history: str, clock: Clock, publications: Market | None = None, *, archive_plan: bool = True
 ) -> tuple[Applicant, User, Client, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
@@ -1270,7 +1272,7 @@ def _run_history(
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
         if index >= 7 and history in ("owner", "connected"):
             _neighbor_action(index, b, operator)
-        if index == 2880:
+        if index == 2880 and archive_plan:
             age = timedelta(hours=1, minutes=17)
             _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
         if publications is not None and index in (6, 8, 35, 55):
@@ -2198,3 +2200,91 @@ def test_meter_replacements_and_neighbor_corrections_leave_private_results_uncha
         (day,) = json.loads(response)["days"]
         assert day["complete"]
         assert day["total_mwh"] == expected_total
+
+
+def _plan_twin(order: str, *, purge: bool = False) -> dict[str, Any]:
+    from tests.support.workspace_isolation import exercise_plan_decisions
+
+    call_command("flush", verbosity=0, interactive=False)
+    mail.outbox.clear()
+    clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
+    market = Market(clock)
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
+    ):
+        control_run(patch, clock)
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
+        held_weather()
+        held = observation_digests()
+        a, operator, _, _ = _run_history("alone", clock, archive_plan=False)
+        weather = observation_digests()
+        assert {key: weather[key] for key in held} == held
+        assert sorted(table for table, _ in weather.keys() - held.keys()) == [
+            "hosted_weather_weatherfeed",
+            "hosted_weather_weatherpointspend",
+        ]
+        decisions = exercise_plan_decisions(a, operator, market, order, purge=purge)
+        assert observation_digests() == weather
+        canonical = comparison_for(a, operator)
+        rows = canonical.snapshot()
+        for table in (
+            "metering.ScheduleKnowledge",
+            "metering.ScheduleState",
+            "metering.ScheduleReceipt",
+            "metering.OfficialScheduleBasis",
+            "metering.OfficialScheduleHour",
+            "metering.OfficialScheduleSnapshot",
+        ):
+            assert rows[table]
+        return {
+            "decisions": decisions,
+            "rows": rows,
+            "responses": {
+                path: canonical.response(body)
+                for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
+            },
+            "workbook": _comparison_workbook(a, canonical),
+            "mail": _forecast_message(a, canonical),
+            "manifest": _issued_manifest(
+                a.plant,
+                Clock(
+                    MethodIssue.objects.filter(plant=a.plant, origin="live", status="issued")
+                    .earliest("slot_at")
+                    .slot_at
+                ),
+            ),
+        }
+
+
+def test_official_plan_decisions_and_requests_survive_neighbor_lifecycle_and_vetoes(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _plan_twin("alone")
+    for order in ("first", "last"):
+        together = _plan_twin(order)
+        for key, value in alone.items():
+            assert together[key] == value, key
+
+
+def test_inverse_purge_of_neighbor_plan_evidence_preserves_remaining_workspace_and_shared_weather(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    from pyracast.metering.models import ScheduleKnowledge, ScheduleReceipt, ScheduleState
+    from tests.support.workspace_isolation import purge_plan_owner
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = _plan_twin("alone")
+    after = _plan_twin("first", purge=True)
+    for key, value in alone.items():
+        assert after[key] == value, key
+    plant = Plant.objects.get()
+    before = observation_digests()
+    purge_plan_owner(plant)
+    assert observation_digests() == before
+    for model in (ScheduleReceipt, ScheduleState, ScheduleKnowledge):
+        assert not model.objects.exists()

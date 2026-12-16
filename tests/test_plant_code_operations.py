@@ -105,7 +105,7 @@ from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.meter_periods import Meter, attach, detach, release
 from tests.support.metering import NEXT_NIGHT, connect, connected
-from tests.support.official_schedule import stored_snapshot
+from tests.support.official_schedule import record_basis, stored_snapshot
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.support_visits import (
     changes,
@@ -689,12 +689,14 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         plant_eic=CODE_A,
         pms_plant_id=PLANT_A.id,
     )
-    OfficialScheduleBasis.objects.create(
-        mapping=mapping,
-        starts_on=day,
-        measurement_basis=MeasurementBasis.NET_EXPORT,
-        confirmed_by=system.admin,
-        confirmed_at=NOW,
+    record_basis(
+        OfficialScheduleBasis.objects.create(
+            mapping=mapping,
+            starts_on=day,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            confirmed_by=system.admin,
+            confirmed_at=NOW,
+        )
     )
     plan_snap = stored_snapshot(mapping, day, NOW)
     OfficialScheduleHour.objects.create(snapshot=plan_snap, interval_start=noon, planned_mwh=8)

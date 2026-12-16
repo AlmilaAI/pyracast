@@ -23,9 +23,10 @@ from django.apps import apps
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, connections, models
+from django.db import connection, connections, models, transaction
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
+from django.urls import reverse
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
@@ -77,9 +78,14 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
+    ScheduleReceipt,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
 from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -119,6 +125,7 @@ from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
+from tests.support.plan_link import MarketServer
 from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
@@ -2275,6 +2282,7 @@ class Market:
     clock: Clock
     calls: list[tuple[int, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
+    plan_market: PlanMarket | None = None
     settlement_directory: Mapping[int, str] = field(default_factory=dict)
     replies: dict[tuple[str, int, date], MarketReply] = field(default_factory=dict)
     production_responses: list[bytes] = field(default_factory=list)
@@ -2286,6 +2294,11 @@ class Market:
             return httpx.Response(201, text=TICKET)
         endpoint = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
+        if self.plan_market is not None and endpoint not in (
+            "powerplant-list",
+            "injection-quantity-powerplant-list",
+        ):
+            return self.plan_market.respond(request, endpoint, body, now)
         identity = body.get("powerplantId" if endpoint == "injection-quantity" else "powerPlantId")
         period = (body["startDate"], body["endDate"]) if identity is not None else None
         answer, outcome = _market_answer(self, endpoint, identity, body)
@@ -2952,6 +2965,7 @@ class Comparison:
             for key, target in (
                 ("configuration_id", PlantConfiguration),
                 ("proposal_id", PlantCodeProposal),
+                ("mapping_id", OfficialScheduleMapping),
                 ("accepted_by", User),
                 ("restored_from", PlantCodeProposal),
             ):
@@ -2996,3 +3010,224 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+@transaction.atomic
+def record_plan_receipt(snapshot: OfficialScheduleSnapshot) -> None:
+    knowledge = record_knowledge(snapshot.mapping.plant_id)
+    record_mapping_state(knowledge, snapshot.mapping)
+    ScheduleReceipt.objects.create(
+        knowledge=knowledge,
+        mapping=snapshot.mapping,
+        snapshot=snapshot,
+        target_date=snapshot.target_date,
+        retrieved_at=snapshot.retrieved_at,
+        content_sha256=snapshot.content_sha256,
+        completeness="complete",
+        outcome="coherent",
+        proof_kind="single_response",
+    )
+
+
+@dataclass
+class PlanMarket:
+    catalogue: MarketServer
+    owner: int
+    calls: list[tuple[int, str, str, datetime, bool, int]] = field(default_factory=list)
+
+    def respond(
+        self, request: httpx.Request, endpoint: str, body: dict[str, Any], now: datetime
+    ) -> httpx.Response:
+        account = MarketAccount.objects.get(pk=1)
+        retry = False
+        if account.kind == "collect_first_kgup" and account.work_id is not None:
+            job = OfficialScheduleJob.objects.get(pk=account.work_id)
+            assert job.mapping.plant_id == self.owner
+            assert account.lease_token is not None
+            retry = job.attempts > 1
+        if endpoint == "dpp-first-version":
+            day = body["startDate"][:10]
+            noon = {841: 28, 851: 14}[body["uevcbId"]]
+            items = [
+                {
+                    "date": f"{day}T{hour:02d}:00:00+03:00",
+                    "time": f"{hour:02d}:00",
+                    "gunes": noon if hour == 12 else 0,
+                    "toplam": noon if hour == 12 else 0,
+                }
+                for hour in range(24)
+            ]
+            response = httpx.Response(
+                200, json={"items": items, "page": {**body["page"], "total": 24}}
+            )
+        else:
+            response = self.catalogue.respond(request)
+        self.calls.append(
+            (
+                self.owner,
+                endpoint,
+                json.dumps(body, sort_keys=True),
+                now,
+                retry,
+                response.status_code,
+            )
+        )
+        return response
+
+
+def purge_plan_owner(plant: Plant) -> None:
+    from pyracast import trash
+
+    tenant = plant.region.tenant_id
+    member = Membership.objects.get(tenant_id=tenant, role=WorkspaceRole.ADMIN).user
+    trash_region(Member(member), tenant, plant.region_id)
+    expired = timezone.now() + timedelta(days=31)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trash, "PURGE_CHUNK_SIZE", 1)
+        patch.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+        assert trash.purge_expired(expired)["plants"] == 0
+    assert trash.purge_expired(expired)["plants"] == 1
+    assert not Plant.objects.filter(pk=plant.pk).exists()
+
+
+def _plan_history(
+    plant: Plant, operator: User, market: Market, code: str, unit: tuple[int, str]
+) -> None:
+    from pyracast.epias import EpiasError, kgup_day_bounds
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import (
+        OfficialScheduleUnitInput,
+        collect_official_schedule,
+        configure_official_schedule,
+        confirm_official_schedule_basis,
+        discover_official_schedule_mapping,
+        official_schedule_hours,
+        revoke_official_schedule,
+    )
+    from pyracast.plants.models import MeasurementBasis
+
+    transport = market.plan_market
+    assert transport is not None
+    transport.owner = plant.pk
+    conn = EpiasConnection.objects.get(plant=plant)
+    now = market.clock.now
+    day = MORNING.date() + timedelta(days=1)
+    bounds = kgup_day_bounds(day)
+    auto = discover_official_schedule_mapping(conn.pk, conn.revision, now=now)
+    assert auto is not None
+    confirm_official_schedule_basis(
+        auto.pk, actor=operator, starts_on=None, measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    job = OfficialScheduleJob.objects.create(
+        mapping=auto,
+        target_date=day,
+        available_at=now,
+        retry_until=datetime.combine(day + timedelta(days=1), time(9), TIMEZONE),
+    )
+    assert run_official_schedule_job(job.pk, now=now)
+    original = official_schedule_hours(plant, *bounds, known_by=now)
+    assert len(original) == 24
+    market.clock.advance(timedelta(minutes=1))
+    assert revoke_official_schedule(auto.pk, actor=operator)
+    assert discover_official_schedule_mapping(conn.pk, conn.revision, now=market.clock.now) is None
+    assert official_schedule_hours(plant, *bounds) == []
+    entry = transport.catalogue.catalogue[code]
+
+    def manual() -> OfficialScheduleMapping:
+        return configure_official_schedule(
+            plant.pk,
+            actor=operator,
+            starts_on=day,
+            ends_before=None,
+            units=[OfficialScheduleUnitInput(entry.units[0][0], *unit)],
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+
+    override = manual()
+    assert collect_official_schedule(override.pk, day)
+    transport.catalogue.plant_units(
+        code, (entry.units[0][0], 842, "40W000000000842Z"), pms_id=entry.pms_id
+    )
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        collect_official_schedule(override.pk, day)
+    assert official_schedule_hours(plant, *bounds) == []
+    assert revoke_official_schedule(override.pk, actor=operator)
+    transport.catalogue.catalogue[code] = entry
+    assert collect_official_schedule(manual().pk, day)
+    assert len(official_schedule_hours(plant, *bounds)) == 24
+    assert official_schedule_hours(plant, *bounds, known_by=now) == original
+
+
+def exercise_plan_decisions(
+    a: Applicant, operator: User, market: Market, order: str, *, purge: bool
+) -> dict[str, Any]:
+    from pyracast.metering.lookup import run_eic_lookup
+    from pyracast.orchestration.delivery_health import (
+        CHECKS,
+        DISPATCH_LAG,
+        Window,
+        delivery_health,
+        listed,
+    )
+    from pyracast.orchestration.onboarding import reconcile_production
+    from tests.support.plan_link import OTHER_UNIT, UNIT
+
+    catalogue = MarketServer(catalogue={})
+    catalogue.plant_units(CODE, (502, *UNIT), pms_id=71)
+    catalogue.plant_units(OTHER_CODE, (503, *OTHER_UNIT), pms_id=82)
+    transport = PlanMarket(catalogue, a.plant.pk)
+    market.plan_market = transport
+    clock = market.clock
+
+    def denied(caller: Applicant, target: Plant | None) -> None:
+        plant_id = target.pk if target else caller.plant.pk + 1
+        region_id = target.region_id if target else caller.plant.region_id + 1
+        url = caller.url.rsplit("plants/", 1)[0] + f"plants/{plant_id}/performance/"
+        assert caller.client.get(url).status_code == 404
+        denied_page = caller.client.get(
+            reverse("admin:workspace_official_schedules", args=(region_id,))
+        )
+        assert denied_page.status_code == 302
+        assert denied_page["Location"].startswith("/admin/login/")
+
+    def neighbor(position: str) -> None:
+        if order != position:
+            clock.advance(timedelta(minutes=1))
+            denied(a, None)
+            return
+        b = applicant("South", OTHER_CODE, FIRST_DAY)
+        proposal = PlantCodeProposal.objects.open().get(plant=b.plant)
+        assert reserve(clock.now, "look_up_eic") == ("look_up_eic", proposal.pk)
+        run_eic_lookup(proposal.pk)
+        b.confirm()
+        b.approve(operator)
+        assert reconcile_production() == [proposal.pk]
+        b.plant.refresh_from_db()
+        _plan_history(b.plant, operator, market, OTHER_CODE, OTHER_UNIT)
+        denied(a, b.plant)
+        denied(b, a.plant)
+        b.bin()
+        b.restore()
+        if purge:
+            purge_plan_owner(b.plant)
+            assert not ScheduleReceipt.objects.filter(mapping__plant_id=b.plant.pk).exists()
+            assert OTHER_UNIT[1] not in json.dumps(
+                list(ScheduleReceipt.objects.values_list("unit_evidence", flat=True))
+            )
+
+    neighbor("first")
+    _plan_history(a.plant, operator, market, CODE, UNIT)
+    neighbor("last")
+    health = delivery_health(clock.now)
+    calls = [call[1:] for call in transport.calls if call[0] == a.plant.pk]
+    assert sum(call[0] == "dpp-first-version" for call in calls) == 3
+    return {
+        "calls": calls,
+        "alarms": tuple(
+            item.key
+            for item in CHECKS
+            if item.scope == "plants"
+            and item.key in health.alarms
+            and listed(item, Window(clock.now, DISPATCH_LAG)).filter(pk=a.plant.region_id).exists()
+        ),
+    }

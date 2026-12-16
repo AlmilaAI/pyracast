@@ -453,7 +453,11 @@ def _selected_plans(
     if automatic is not None and plant.region.timezone != _MARKET_ZONE.key:
         return "epias_first_kgup", "not_applicable", ()
     availability: PlanAvailability = "missing_mapping"
-    if source != "company" and official_read is not None and official_read.configured(plant):
+    if (
+        source != "company"
+        and official_read is not None
+        and official_read.configured(plant, known_by=now)
+    ):
         official = _official_plans(plant, production, now, official_read.hours, automatic)
         if official:
             return "epias_first_kgup", "available", official

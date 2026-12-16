@@ -39,13 +39,18 @@ from pyracast.metering.models import (
     MarketAccount,
     OfficialScheduleHour,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
+    ScheduleReceipt,
+)
+from pyracast.metering.official_schedule_knowledge import latest_receipts, mapping_units
+from pyracast.metering.official_schedule_publication import (
+    CoherentPlan,
+    PlanPublication,
+    WithheldPlan,
+    validated_plan_publication,
 )
 from pyracast.metering.official_schedules import (
     current_schedule_mapping,
-    mapping_units,
     read_official_schedule,
-    validated_plan_hours,
 )
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.metering.scheduler import provider_plant
@@ -420,19 +425,15 @@ def read_meter(
 
 
 def stored_plan_hours(mapping_id: int, day: date, before: datetime | None) -> Hours:
-    snapshot = (
-        OfficialScheduleSnapshot.objects.filter(
+    latest = latest_receipts(
+        ScheduleReceipt.objects.filter(
             stored_earlier("retrieved_at", before), mapping_id=mapping_id, target_date=day
         )
-        .order_by("-retrieved_at", "-pk")
-        .first()
     )
-    if snapshot is None:
-        return {}
     return dict(
-        OfficialScheduleHour.objects.filter(snapshot=snapshot).values_list(
-            "interval_start", "planned_mwh"
-        )
+        OfficialScheduleHour.objects.filter(
+            snapshot_id__in=latest.filter(outcome="coherent").values("snapshot_id")
+        ).values_list("interval_start", "planned_mwh")
     )
 
 
@@ -458,18 +459,19 @@ def read_plan(
 
     configuration = plant.current_configuration
 
-    def body(client: EpiasClient) -> Hours:
-        return validated_plan_hours(
+    def body(client: EpiasClient) -> PlanPublication:
+        return validated_plan_publication(
             read_official_schedule(mapping, day, client, None), configuration
         )
 
     attempt = session.call(body, linked)
     if attempt.value is None:
         lines += attempt_lines(attempt, EpiasCall.PLAN)
+    elif isinstance(attempt.value, WithheldPlan):
+        lines += attempt_lines(attempt, EpiasCall.PLAN, "withheld", None)
     else:
-        outcome, compared = compare(
-            stored_plan_hours(mapping.pk, day, before), attempt.value, len(attempt.value)
-        )
+        hours = attempt.value.hours if isinstance(attempt.value, CoherentPlan) else {}
+        outcome, compared = compare(stored_plan_hours(mapping.pk, day, before), hours, len(hours))
         lines += attempt_lines(attempt, EpiasCall.PLAN, outcome, compared)
     shape_only_reads(session, mapping, connection, day, linked, lines, _exercised_calls(attempt))
 

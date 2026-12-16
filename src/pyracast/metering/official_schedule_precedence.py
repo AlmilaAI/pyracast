@@ -5,19 +5,19 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.metering.models import (
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    ScheduleReceipt,
 )
 
 
-def _covering(day: date | OuterRef) -> Q:
+def covers_day(day: date | OuterRef) -> Q:
     return Q(starts_on__lte=day) & (Q(ends_before__isnull=True) | Q(ends_before__gt=day))
 
 
 def _manual_mapping(plant: OuterRef, day: date | OuterRef) -> Exists:
     return Exists(
         OfficialScheduleMapping.objects.filter(
-            _covering(day),
+            covers_day(day),
             plant_id=plant,
             source=OfficialScheduleSource.MANUAL,
             revoked_at__isnull=True,
@@ -29,7 +29,7 @@ def preferred_schedule_mappings(
     candidates: QuerySet[OfficialScheduleMapping], day: date | OuterRef
 ) -> QuerySet[OfficialScheduleMapping]:
     return candidates.filter(
-        _covering(day),
+        covers_day(day),
         Q(source=OfficialScheduleSource.MANUAL)
         | ~_manual_mapping(
             OuterRef("plant_id"), OuterRef(day) if isinstance(day, OuterRef) else day
@@ -37,9 +37,9 @@ def preferred_schedule_mappings(
     )
 
 
-def preferred_schedule_snapshots(
-    candidates: QuerySet[OfficialScheduleSnapshot],
-) -> QuerySet[OfficialScheduleSnapshot]:
+def preferred_schedule_receipts(
+    candidates: QuerySet[ScheduleReceipt],
+) -> QuerySet[ScheduleReceipt]:
     return candidates.filter(
         Q(mapping__ends_before__isnull=True) | Q(mapping__ends_before__gt=F("target_date")),
         Q(mapping__source=OfficialScheduleSource.MANUAL)

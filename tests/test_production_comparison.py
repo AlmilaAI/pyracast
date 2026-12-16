@@ -252,10 +252,9 @@ def test_comparison_has_a_fixed_query_budget(
         )
         == 3
     )
-    mapping_lookups = [
-        sql for sql in statements if 'FROM "metering_officialschedulemapping"' in sql
-    ]
+    mapping_lookups = [sql for sql in statements if 'FROM "metering_schedulestate"' in sql]
     assert len(mapping_lookups) == (1 if source is None else 0)
+    assert not any('FROM "metering_officialschedulemapping"' in sql for sql in statements)
     assert not any('FROM "metering_officialschedulehour"' in sql for sql in statements)
     assert len(queries) - len(mapping_lookups) <= 8
     assert answer["requested_days"] == days

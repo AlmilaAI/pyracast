@@ -76,7 +76,11 @@ from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
 from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import WeatherKey, midnight, seed_held
-from tests.support.workspace_isolation import database_fingerprint, rows_as_json
+from tests.support.workspace_isolation import (
+    database_fingerprint,
+    record_plan_receipt,
+    rows_as_json,
+)
 from tests.support.workspace_screens import client_for
 
 ROOTS = frozenset(
@@ -137,6 +141,16 @@ FOREIGN_KEYS = {
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
     ("metering.EpiasSnapshot", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "job"): ORDERED,
+    ("metering.ScheduleKnowledge", "plant"): ORDERED,
+    ("metering.ScheduleKnowledge", "configuration"): ORDERED,
+    ("metering.ScheduleKnowledge", "enabled_connection_revision"): ORDERED,
+    ("metering.ScheduleKnowledge", "basis"): ORDERED,
+    ("metering.ScheduleState", "knowledge"): ORDERED,
+    ("metering.ScheduleState", "mapping"): ORDERED,
+    ("metering.ScheduleState", "verified_revision"): ORDERED,
+    ("metering.ScheduleReceipt", "knowledge"): ORDERED,
+    ("metering.ScheduleReceipt", "mapping"): ORDERED,
+    ("metering.ScheduleReceipt", "snapshot"): ORDERED,
     ("metering.OfficialScheduleBasis", "mapping"): ORDERED,
     ("metering.ScheduleDiscoveryJob", "connection_revision"): ORDERED,
     ("metering.OfficialScheduleHour", "snapshot"): ORDERED,
@@ -594,6 +608,7 @@ def _market_records(system: System, plant: Plant, label: str, code: str) -> None
         )
         for index in range(24)
     )
+    record_plan_receipt(snapshot)
     plan = PlantProductionPlan.objects.create(
         plant=plant,
         target_date=DAY,
