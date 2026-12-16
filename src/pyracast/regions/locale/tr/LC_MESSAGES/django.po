@@ -858,6 +858,12 @@ msgstr "Arşivleme arka planda sürüyor."
 msgid "Collection failed on three nights."
 msgstr "Üç gece veri toplanamadı."
 
+msgid "Collection is already active."
+msgstr "Toplama zaten etkin."
+
+msgid "Collection is already stopped."
+msgstr "Toplama zaten durdurulmuş."
+
 msgid "Collection is available for previously verified dates."
 msgstr "Daha önce doğrulanan tarihler için veri alınabilir."
 
@@ -4753,12 +4759,6 @@ msgid "This feed changed before your action was saved. Reload and try again."
 msgstr ""
 "İşleminiz kaydedilmeden önce bu akış değişti. Sayfayı yenileyip yeniden "
 "deneyin."
-
-msgid "This feed is already active."
-msgstr "Bu akış zaten etkin."
-
-msgid "This feed is already stopped."
-msgstr "Bu akış zaten durduruldu."
 
 msgid "This feed is paused."
 msgstr "Bu akış duraklatıldı."

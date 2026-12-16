@@ -44,7 +44,7 @@ def set_collection_active(
     if active == (feed.status == CollectionState.ACTIVE):
         raise ConflictError(
             ErrorCode.CONFLICT,
-            _("This feed is already active.") if active else _("This feed is already stopped."),
+            _("Collection is already active.") if active else _("Collection is already stopped."),
         )
     now = timezone.now()
     if active:
