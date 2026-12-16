@@ -5,11 +5,16 @@ from uuid import UUID
 import httpx
 import pytest
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.db import OperationalError
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
+from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import METHOD_ISSUE
+from pyracast.erasure import erase_account
 from pyracast.hosted_weather import coordination
 from pyracast.hosted_weather.accounting import expire_standalone_receipt
 from pyracast.hosted_weather.capacity import item_spec
@@ -21,9 +26,14 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
+from pyracast.method_forecasts.outage_sources import satellite_request
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_spending import background_allowance
-from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter, diagnostic_meter
+from pyracast.method_forecasts.weather_requests import (
+    DatabaseExchangeMeter,
+    diagnostic_meter,
+    fetch_outage_satellite,
+)
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import (
     Endpoint,
@@ -35,10 +45,13 @@ from pyracast.openmeteo.client import (
     open_client,
 )
 from pyracast.orchestration import reconcile
+from pyracast.trash import RETENTION, purge_expired, trash_region
+from tests.support.concurrency import behind_open_transaction
 from tests.support.morning import HOUR, REFERENCE, TICK, Morning, morning_version
 from tests.support.morning import morning as morning
 from tests.support.weather_loads import AS_OF, SECOND, WeatherScenario
 from tests.support.weather_loads import weather as weather
+from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -95,10 +108,65 @@ def test_a_satellite_rate_limit_ends_at_the_provider_deadline(morning: Morning) 
     handle.finish(ExchangeOutcome(429, retry_after_seconds=30), morning.now)
     receipt = WeatherReceipt.objects.get()
     assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
+    coordination.sweep_expired_weather_claims(clock=lambda: REFERENCE)
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == REFERENCE + TICK
     assert not background_allowance(REFERENCE).endpoints
     morning.cycle(REFERENCE + TICK)
     assert len(morning.received) == 4
-    assert WeatherService.objects.get(mode="paid").rate_limited_until == REFERENCE + TICK
+    assert WeatherService.objects.get(mode="paid").rate_limited_until is None
+
+
+def test_gate_w_satellite_429_keeps_spending_without_the_expired_scan_time(
+    weather: WeatherScenario, caplog: pytest.LogCaptureFixture
+) -> None:
+    plant = weather.plant(latitude=39.123456, longitude=35.654321)
+    config = plant.current_configuration
+    assert config
+    request = satellite_request(config, AS_OF - 2 * HOUR, AS_OF)
+    assert request
+    weather.clock.advance(137 * SECOND)
+    scan = timezone.now()
+    deadline = scan + 900 * SECOND
+    with pytest.raises(OpenMeteoError, match="provider_request_failed"):
+        fetch_outage_satellite(
+            request,
+            configured_access(),
+            now=timezone.now,
+            transport=httpx.MockTransport(lambda _: httpx.Response(429)),
+        )
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == deadline
+    weather.clock.advance(SECOND)
+    tenant = plant.region.tenant_id
+    owner = Membership.objects.get(tenant_id=tenant).user
+    trash_region(Member(owner), tenant, plant.region_id)
+    successor = User.objects.create(username="successor")
+    Membership.objects.create(user=successor, tenant_id=tenant)
+    reassign_workspace_admin(weather.admin, tenant, successor.pk, expected_admin_id=owner.pk)
+    erase_account(owner.pk, execute=True)
+    weather.clock.advance(RETENTION)
+    assert purge_expired(timezone.now())["plants"] == 1
+    weather.reconcile()
+    usage = WeatherUsage.objects.get(usage_class=Usage.SATELLITE)
+    assert usage.calls == usage.billed_weight == 1
+    receipt = WeatherReceipt.objects.get(site_scoped=True)
+    assert receipt.http_status == 429
+    assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
+    retained = str(rows_as_json(frozenset(database_fingerprint())))
+    for marker in ("39.123456", "35.654321", str(scan.time()), str(deadline.time())):
+        assert marker not in retained
+        assert marker not in caplog.text
+    assert WeatherService.objects.get(mode="paid").rate_limited_until is None
+
+
+def test_expiry_preserves_a_concurrent_rate_limit_extension() -> None:
+    paid = WeatherService.objects.filter(mode="paid")
+    paid.update(rate_limited_until=AS_OF)
+    behind_open_transaction(
+        lambda: paid.update(rate_limited_until=AS_OF + HOUR),
+        lambda: coordination.sweep_expired_weather_claims(clock=lambda: AS_OF),
+        expect_waiter="blocks",
+    )
+    assert paid.get().rate_limited_until == AS_OF + HOUR
 
 
 @pytest.mark.parametrize("end", ["retry", "free", "exhausted", "unconfigured"])
