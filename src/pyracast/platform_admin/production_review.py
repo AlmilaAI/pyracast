@@ -501,15 +501,15 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         ) % {
             "retained": code_state.connection.settlement_id,
         }
-    resolving = hold is not None and (
-        isinstance(code_state.proposal, NoProposal) or code_state.proposal.code == hold.eic
-    )
     proposal = code_state.proposal
+    resolving = hold is not None and (isinstance(proposal, NoProposal) or proposal.code == hold.eic)
     verification_feedback = isinstance(proposal, CheckingProposal) or (
         isinstance(proposal, NeedsReviewProposal) and proposal.manual_error
     )
     proposal_part = (
-        _proposal_review(code_state, connection) if not resolving or verification_feedback else None
+        _proposal_review(code_state, connection)
+        if not resolving or (hold and hold.pending_reactivation) or verification_feedback
+        else None
     )
     if proposal_part is not None:
         review = replace(
@@ -540,7 +540,9 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     else:
         review = ProductionReview(_("Not connected"))
 
-    recovery = _resolution_options(code_state, hold) if hold and resolving else review.recovery
+    recovery = review.recovery
+    if hold and resolving:
+        recovery = () if hold.pending_reactivation else _resolution_options(code_state, hold)
     if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")
     days = _imported_days(plant, now)

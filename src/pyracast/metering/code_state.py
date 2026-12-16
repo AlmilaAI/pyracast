@@ -163,6 +163,7 @@ class SettlementContradiction:
     observed_at: datetime
     known_at: datetime
     connection_released: bool
+    pending_reactivation: bool
 
 
 @dataclass(frozen=True)
@@ -542,6 +543,7 @@ def _code_state(
             .first()
         )
         if row and row.settlement_plant_id is not None:
+            released = is_released_connection(connection)
             hold = SettlementContradiction(
                 row.pk,
                 row.connection_revision.eic,
@@ -550,7 +552,13 @@ def _code_state(
                 tuple(row.settlement_candidates),
                 row.observed_at,
                 row.known_at,
-                is_released_connection(connection),
+                connection_released=released,
+                pending_reactivation=(
+                    released
+                    and proposal is not None
+                    and proposal.eic == row.connection_revision.eic
+                    and not proposal.manual_only
+                ),
             )
         if isinstance(conn_state, LiveConnection):
             outcome = (

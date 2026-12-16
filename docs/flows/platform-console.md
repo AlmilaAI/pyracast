@@ -36,7 +36,9 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   keeps the hold. The console shows checks in progress and verification errors. Restoring a plant
   reserves its code, but automatic reconnection waits for the operator to verify both identities.
   Confirmation resumes the same meter. Replacement starts a new period. After a
-  workspace removes its code, verification closes the hold without reconnecting it.
+  workspace removes its code, verification closes the hold without reconnecting it. If the
+  workspace requests the same code again, the console leaves that request in place. Its verified
+  activation closes the hold.
 - Production data links to a separate read-only holder check for the local proposal or current code.
   It includes held and binned plants. Approval summaries never identify another plant. During a support
   visit all sessions of that operator lose the check and console connection actions.

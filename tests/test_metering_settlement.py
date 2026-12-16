@@ -1186,7 +1186,70 @@ def test_a_hold_rejects_a_stale_resolution_and_preserves_another_code_proposal(
         )
     assert conflict.value.code == ErrorCode.CONFLICT
     assert PlantCodeProposal.objects.open().get(plant=link.plant) == proposal
-    assert evidence_head(link) == held
+    head = evidence_head(link)
+    assert head == held
+
+
+def test_closing_a_hold_cannot_retire_a_workspace_request_to_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.urls import reverse
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.errors import ErrorCode
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.operations import resolve_settlement_contradiction
+    from pyracast.metering.plant_codes import propose_code, remove_code
+    from pyracast.orchestration.onboarding import reconcile_production
+    from tests.support.api import verified_admin
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    verify_pair(link, PairDirectory(11))
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(settlement_directory, "get_epias_client", lambda: PairDirectory(11, 22))
+    assert refresh_settlement_directory(link.pk, now=night)
+    member = Member(system.member)
+    target = member, system.tenant.pk, plant.region_id, plant.pk
+    removed = remove_code(*target, CODE, workspace_code_state(plant).version)
+    propose_code(*target, CODE, removed.version)
+    request = PlantCodeProposal.objects.open().get(plant=plant)
+    assert reserve(night, "look_up_eic") == ("look_up_eic", request.pk)
+    run_eic_lookup(request.pk, client=cast(EpiasClient, PairDirectory(11, 22)))
+
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    hold = plant_code_state(plant).contradiction
+    assert hold is not None
+    assert hold.connection_released
+    for status, label in (("found", "EIC matched"), ("accepted", "EIC accepted")):
+        public = workspace_code_state(plant)
+        assert public.proposal.state == status
+        with pytest.raises(DomainError) as conflict:
+            resolve_settlement_contradiction(
+                plant.pk,
+                access=Platform(operator),
+                expected_version=plant_code_state(plant).version,
+                contradiction_id=hold.evidence_id,
+                provider_plant_id=11,
+                settlement_plant_id=22,
+            )
+        assert conflict.value.code == ErrorCode.CONFLICT
+        assert workspace_code_state(plant) == public
+        assert plant_code_state(plant).contradiction == hold
+        page = client.get(url).content.decode()
+        assert "Settlement ID contradiction" in page
+        assert f"{label}: Solar plant" in page
+        assert 'value="epias_resolve_contradiction"' not in page
+        if status == "found":
+            connect_proposal(*target, request.pk, public.version)
+    assert reconcile_production() == [request.pk]
+    link.refresh_from_db()
+    assert (link.enabled, link.revision, link.settlement_plant_id) == (True, 2, 22)
+    resolved = EpiasMeterEvidence.objects.get(resolves_id=hold.evidence_id)
+    assert (resolved.source, resolved.operator) == ("activation", system.member)
 
 
 def test_restoring_a_reserved_code_keeps_the_hold_until_both_ids_are_verified(

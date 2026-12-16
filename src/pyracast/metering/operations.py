@@ -430,6 +430,8 @@ def resolve_settlement_contradiction(
             or connection.eic != hold.eic
         ):
             raise StalePlantCodeError(state)
+        if hold.pending_reactivation:
+            raise DomainError(ErrorCode.CONFLICT)
         if proposal is not None and proposal.eic != hold.eic:
             raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
         now = timezone.now()
