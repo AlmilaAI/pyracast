@@ -4,6 +4,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from importlib import import_module, util
 from threading import Barrier
 from typing import Any
@@ -37,6 +38,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
+from pyracast.method_forecasts import weather_feed_planning
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.openmeteo.series import HourWindow, Model
@@ -1123,6 +1125,19 @@ def test_weather_transient_faults_retry_exactly_once_per_delivery(
     assert _allowance(AS_OF) == len(weather.requests) == charged(load)
 
 
+def test_an_empty_weather_scope_quotes_no_work(weather: WeatherScenario) -> None:
+    from pyracast.method_forecasts.weather_history_eligibility import history_site
+    from pyracast.method_forecasts.weather_history_planning import (
+        WeatherHistoryQuote,
+        WeatherScope,
+        quote_scope,
+    )
+
+    site = history_site(weather.plant(), AS_OF)
+    assert site is not None
+    assert quote_scope(WeatherScope(site, frozenset()), AS_OF) == WeatherHistoryQuote()
+
+
 def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) -> None:
     failing = _annual_plant(weather, name="Rate limited plant")
     load = _new_load(weather, failing)
@@ -1134,6 +1149,11 @@ def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) 
     weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.failures, charged(load), load.next_attempt_at) == (2, 2, started + 75 * SECOND)
+    key = request_key(weather.requests[-1][1])
+    quote = _quote(failing, started)
+    assert quote.deferred_until == started + 75 * SECOND
+    assert not _quote_has(quote, key)
+    assert _quote_has(_quote(failing, started + 75 * SECOND), key)
     neighbor = _new_load(weather, _annual_plant(weather, name="Other plant", longitude=36))
     weather.answer = weather_answer
     weather.slice(neighbor.pk)
@@ -1939,6 +1959,11 @@ def test_mature_miss_is_rechecked_even_after_the_private_history_start_changes(
 def _plant_for_recorded_answer(weather: WeatherScenario, key: WeatherKey) -> Plant:
     # The refusal includes its UTC run stamp, which predates the named archive.
     if key.kind == "single_run":
+        weather.monkeypatch.setattr(
+            weather_feed_planning,
+            "_entry",
+            lru_cache(maxsize=16)(weather_feed_planning._entry.__wrapped__),
+        )
         weather.monkeypatch.setattr(plan, "SINGLE_RUNS_FROM", key.first_hour)
         weather.monkeypatch.setattr(plan, "FIXED_THROUGH", key.first_hour.date() + 2 * DAY)
     now = key.first_hour + 3 * DAY + 9 * HOUR

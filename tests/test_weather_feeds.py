@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Barrier
 from uuid import uuid4
 
@@ -24,8 +24,15 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
-from pyracast.method_forecasts.background_candidates import has_background_candidates
-from pyracast.method_forecasts.weather_feed_planning import delivery_items
+from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.method_forecasts import weather_history_delivery as delivery
+from pyracast.method_forecasts import weather_history_reconcile as planner
+from pyracast.method_forecasts.background_candidates import (
+    has_background_candidates,
+    ranked_background_candidates,
+    reserve_background_candidate,
+)
+from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.method_forecasts.weather_history_operations import (
     retry_weather_feed,
@@ -48,8 +55,10 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.approvals import approve_region
+from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import make_system
 from tests.support.production_files import import_file
+from tests.support.weather_acquisitions import NAMED, POINT, purchase, series
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -67,6 +76,7 @@ from tests.support.weather_loads import (
     seed_held,
     verified_absence,
     weather_answer,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -208,6 +218,87 @@ def test_meter_evidence_does_not_select_the_feed_inventory(
     ]
 
 
+def test_concurrent_rollovers_return_the_same_successor(weather: WeatherScenario) -> None:
+    plant = weather.plant()
+    weather.feeds(plant).update(contract_sha256="c" * 64)
+
+    @transaction.atomic
+    def rollover(at: datetime) -> WeatherFeed:
+        return ensure_weather_feed(39, 35, plant.region.timezone, at)
+
+    first, second = behind_open_transaction(
+        lambda: rollover(AS_OF), lambda: rollover(AS_OF + HOUR), expect_waiter="blocks"
+    )
+    assert first == second == weather.feeds(plant).get()
+    assert second.opened_at == AS_OF
+    assert WeatherPointSpend.objects.get().entry_calls == 0
+
+
+def test_an_unpublished_run_keeps_entry_open_without_scheduling_a_duplicate(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.store import store_series
+
+    plant = weather.plant()
+    feed = weather.feeds(plant).get()
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {WeatherKey(NAMED.model, NAMED.window.start)})
+    with transaction.atomic():
+        assert store_series(NAMED, series(NAMED, AS_OF), POINT) == "stored"
+        refresh_progress(feed, AS_OF)
+        assert feed.entry_complete_at is None
+        assert feed.next_work_at == FORWARD_AT
+        assert not delivery_items(feed, AS_OF)
+    refresh_progress(feed, AS_OF)
+    assert feed.entry_complete_at == AS_OF
+    assert charged(feed) == 0
+
+
+def test_repair_settled_during_inventory_is_not_offered_again(weather: WeatherScenario) -> None:
+    from pyracast.hosted_weather import selection
+
+    feed = weather.feeds(weather.plant()).get()
+    _due(WeatherKey(NAMED.model, NAMED.window.start))
+    assert NAMED in delivery_items(feed, AS_OF)
+
+    def repair() -> None:
+        attempt = purchase(NAMED, AS_OF)
+        settle_acquisition_attempt(attempt.token, series(NAMED, AS_OF))
+
+    items, _ = paused_in(
+        weather.monkeypatch,
+        selection,
+        "_inventory",
+        lambda: delivery_items(feed, AS_OF),
+        repair,
+        after=True,
+    )
+    assert NAMED not in items
+    assert HostedRunRecheck.objects.get().due_at is None
+    assert WeatherHistoryAllowance.objects.get().calls == 1
+
+
+def test_raising_entry_limits_preserves_a_stop_and_an_exhausted_point(
+    weather: WeatherScenario,
+) -> None:
+    weather.limits(1, 10)
+    stopped = weather_feed(weather.plant(), "stopped", calls=1, entry_limit_reached=True)
+    capped = weather_feed(
+        weather.plant("Capped", longitude=36),
+        calls=2,
+        entry_limit_reached=True,
+        next_work_at=FORWARD_AT,
+    )
+    set_weather_history_limits(Platform(weather.admin), 2, 10, 10, expected=(1, 10, 10))
+    stopped.refresh_from_db()
+    capped.refresh_from_db()
+    assert not stopped.entry_limit_reached
+    assert (stopped.status, stopped.next_work_at, stopped.next_work_tier) == ("stopped", None, None)
+    assert capped.entry_limit_reached
+    assert capped.next_work_at == FORWARD_AT
+    assert weather.publish() == []
+    assert (charged(stopped), charged(capped)) == (1, 2)
+
+
 def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     weather: WeatherScenario,
 ) -> None:
@@ -216,8 +307,10 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     repairs = [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - offset * DAY)) for offset in (55, 56)]
     for key in repairs:
         _due(key)
-    last = WeatherKey(Model.GFS_GLOBAL, MISSING.first_hour - DAY)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {MISSING, last, *repairs})
+    remaining = {
+        WeatherKey(Model.GFS_GLOBAL, MISSING.first_hour - offset * DAY) for offset in (1, 2)
+    }
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {MISSING, *remaining, *repairs})
     weather.limits(1, 10)
     WeatherPointRepairAllowance.objects.create(
         latitude=39, longitude=35, mode="paid", month=TODAY.replace(day=1), calls=9
@@ -231,7 +324,7 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     assert WeatherPointRepairAllowance.objects.get().calls == 10
     assert WeatherHistoryAllowance.objects.get().calls == 2
     assert weather.publish() == []
-    seed_held(plant, {last})
+    seed_held(plant, remaining)
     weather.reconcile()
     feed = weather.feeds(plant).get()
     assert feed.entry_complete_at
@@ -295,11 +388,131 @@ def test_unsent_requests_refund_only_their_own_counter(
     assert weather.requests == []
 
 
-def test_no_feed_is_needed_to_count_a_standing_account_refusal(weather: WeatherScenario) -> None:
-    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-    from tests.support.weather_acquisitions import NAMED, purchase
-    from tests.support.weather_loads import weather_feed
+def test_dispatch_yields_when_a_peer_takes_the_background_slot(weather: WeatherScenario) -> None:
+    feed = weather.feeds(weather.plant()).get()
+    (candidate,) = ranked_background_candidates(AS_OF)
+    assert candidate.job_id == feed.pk
+    weather_feed(weather.plant("Peer", longitude=36), dispatched_at=AS_OF)
+    with transaction.atomic():
+        assert not reserve_background_candidate(candidate, AS_OF)
+    feed.refresh_from_db()
+    assert feed.dispatched_at is None
+    assert charged(feed) == 0
 
+
+def test_delivery_clears_dispatch_when_morning_starts_during_admission(
+    weather: WeatherScenario,
+) -> None:
+    feed = weather.feeds(weather.plant()).get()
+    (message,) = weather.publish()
+    assert tuple(message.args) == (feed.pk,)
+    weather.clock.now = midnight(TOMORROW) + timedelta(hours=5, minutes=29, seconds=59)
+    paused_in(
+        weather.monkeypatch,
+        delivery,
+        "may_claim_background",
+        lambda: weather.deliver(feed.pk),
+        lambda: weather.clock.advance(SECOND),
+        after=True,
+    )
+    feed.refresh_from_db()
+    assert (feed.status, feed.dispatched_at, feed.attempts) == ("active", None, 0)
+    assert charged(feed) == 0
+    assert not weather.requests
+
+
+def test_delivery_cannot_reserve_after_the_lease_expires_during_planning(
+    weather: WeatherScenario,
+) -> None:
+    feed = weather.feeds(weather.plant()).get()
+    paused_in(
+        weather.monkeypatch,
+        delivery,
+        "delivery_items",
+        lambda: weather.slice(feed.pk),
+        lambda: weather.clock.advance(LEASE),
+        after=True,
+    )
+    feed.refresh_from_db()
+    assert (feed.status, feed.lease_expires_at) == ("collecting", weather.clock.now)
+    assert not WeatherPurchaseAttempt.objects.exists()
+    assert charged(feed) == 0
+    assert not weather.requests
+
+
+def test_delivery_stops_when_another_consumer_has_applied_the_response(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.method_forecasts.weather_history_attempts import reconcile_pending_feed_attempt
+
+    feed = weather.feeds(weather.plant()).get()
+
+    @transaction.atomic
+    def consume() -> None:
+        locked = WeatherFeed.objects.select_for_update().get(pk=feed.pk)
+        assert locked.pending_attempt_token is not None
+        attempt = WeatherPurchaseAttempt.objects.get(token=locked.pending_attempt_token)
+        assert attempt.status == "settled"
+        reconcile_pending_feed_attempt(locked, attempt)
+
+    paused_in(
+        weather.monkeypatch,
+        delivery,
+        "settle_acquisition_attempt",
+        lambda: weather.slice(feed.pk),
+        consume,
+        after=True,
+    )
+    feed.refresh_from_db()
+    assert feed.pending_attempt_token is None
+    assert (
+        len(weather.requests) == charged(feed) == WeatherHistoryAllowance.objects.get().calls == 1
+    )
+    assert WeatherPurchaseAttempt.objects.get().outcome == "stored_usable"
+
+
+def test_reconciliation_leaves_a_feed_claimed_after_selection_alone(
+    weather: WeatherScenario,
+) -> None:
+    plant = weather.plant()
+    feed = weather.feeds(plant).get()
+    token = uuid4()
+    paused_in(
+        weather.monkeypatch,
+        planner,
+        "_close",
+        lambda: planner.reconcile_weather_feeds(AS_OF),
+        lambda: weather_feed(
+            plant, "collecting", lease_token=token, lease_expires_at=AS_OF + LEASE
+        ),
+    )
+    feed.refresh_from_db()
+    assert (feed.status, feed.lease_token) == ("collecting", token)
+    assert feed.entry_complete_at is None
+    assert charged(feed) == 0
+
+
+def test_reconciliation_waits_if_quiet_time_ends_after_selection(weather: WeatherScenario) -> None:
+    weather.limits(1, 10)
+    feed = weather_feed(weather.plant(), calls=1)
+    weather.clock.now = midnight(TOMORROW) + timedelta(hours=5, minutes=24, seconds=59)
+    with weather.monkeypatch.context() as patch:
+        paused_in(
+            patch,
+            planner,
+            "quiet_for_planning",
+            lambda: planner.reconcile_weather_feeds(weather.clock.now),
+            lambda: weather.clock.advance(SECOND),
+            after=True,
+        )
+    feed.refresh_from_db()
+    assert not feed.entry_limit_reached
+    planner.reconcile_weather_feeds(AS_OF + DAY)
+    assert WeatherFeed.objects.get(pk=feed.pk).entry_limit_reached
+    assert not weather.requests
+
+
+def test_no_feed_is_needed_to_count_a_standing_account_refusal(weather: WeatherScenario) -> None:
     settle_acquisition_attempt(
         purchase(NAMED, AS_OF).token,
         OpenMeteoError("provider_access_denied", retryable=False, status_code=401),
@@ -318,10 +531,6 @@ def test_no_feed_is_needed_to_count_a_standing_account_refusal(weather: WeatherS
 
 
 def test_reservation_consumes_a_refusal_before_debiting_again(weather: WeatherScenario) -> None:
-    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-    from tests.support.weather_acquisitions import NAMED, purchase
-    from tests.support.weather_loads import weather_feed
-
     plant = weather.plant()
     old = purchase(NAMED, AS_OF)
     settle_acquisition_attempt(
@@ -352,9 +561,6 @@ def test_replacement_locks_point_spend_before_refunding_a_repair(
 ) -> None:
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
-
-    from tests.support.weather_acquisitions import NAMED, purchase
-    from tests.support.weather_loads import weather_feed
 
     plant = weather.plant()
     old = purchase(NAMED, AS_OF - (30 * DAY if previous_month else HOUR), arm=False)
@@ -461,7 +667,6 @@ def test_retry_before_rollover_clears_the_visible_stop_and_survives_rollover(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.method_forecasts.weather_history_progress import weather_history_progress
-    from tests.support.weather_loads import weather_feed
 
     plant = weather.plant()
     feed = weather_feed(plant, "stopped", calls=6)

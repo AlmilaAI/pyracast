@@ -31,6 +31,7 @@ from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.api import verified_admin
+from tests.support.concurrency import paused_in
 from tests.support.domain import System, make_system
 from tests.support.method_issues import TRACKING_ARRAYS
 from tests.support.production_files import import_file
@@ -146,6 +147,22 @@ def _purge(weather: WeatherScenario, plant: Plant) -> None:
         if not Region.objects.exists():
             break
     assert Plant.objects.count() == Region.objects.count() == 0
+
+
+def test_discovery_skips_a_plant_purged_after_selection(weather: WeatherScenario) -> None:
+    from pyracast.method_forecasts import weather_history_reconcile as planner
+
+    plant = _register(_empty_approved())
+    paused_in(
+        weather.monkeypatch,
+        planner,
+        "_open",
+        lambda: planner.reconcile_weather_feeds(AS_OF),
+        lambda: _purge(weather, plant),
+    )
+    assert not weather.feeds(plant).exists()
+    assert weather.publish() == []
+    assert not weather.requests
 
 
 def test_weather_collection_continues_across_suspension_trash_restore_and_purge(

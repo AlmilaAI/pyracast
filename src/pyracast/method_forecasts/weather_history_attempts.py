@@ -1,6 +1,7 @@
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import cast
 
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
@@ -76,13 +77,12 @@ def reconcile_pending_feed_attempt(
             spend.entry_calls -= 1
             spend.save(update_fields=("entry_calls",))
         elif feed.pending_attempt_bucket == ChargeBucket.REPAIR:
-            if attempt.debit_month is None:
-                raise ValueError("Missing repair debit month")
+            # weatherpurchaseattempt_scope_chk requires a debit month for history purchases.
             repair = (
                 counters[1]
                 if counters
                 else WeatherPointRepairAllowance.objects.select_for_update(nowait=nowait).get(
-                    **point_fields(feed), month=attempt.debit_month
+                    **point_fields(feed), month=cast(date, attempt.debit_month)
                 )
             )
             repair.calls -= 1
