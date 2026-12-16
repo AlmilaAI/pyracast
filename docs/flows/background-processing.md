@@ -40,6 +40,9 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   Shared weather uses point service time independent of subscriber count. Ordinary imports,
   preparation and past estimates precede internal tasks. Reading and writing an import each
   count when the worker acquires the lease.
+- `uv run --locked python scripts/measure_capacity.py --profile all --json` measures selection,
+  PostgreSQL leases and completion with synthetic work and simulated transport delays.
+  Compare service and mail separately. Temporary tables keep live turns and jobs untouched.
 
 ## Clock ladder
 

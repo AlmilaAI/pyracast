@@ -28,6 +28,7 @@ TOOLING = frozenset(
         "test_api_schema_generation",
         "test_boot_script",
         "test_calibration_cli",
+        "test_capacity_measurement",
         "test_ci_artifacts",
         "test_ci_images",
         "test_ci_result",
