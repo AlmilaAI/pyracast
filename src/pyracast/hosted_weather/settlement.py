@@ -10,6 +10,7 @@ from pyracast.provider_retry import MAX_RETRY_AT
 
 from .answers import admit_answer
 from .coordination import Clock, lock_attempt, lock_feedback, release_claim
+from .extension_evidence import record_extension_result
 from .models import (
     AttemptOutcome,
     AttemptStatus,
@@ -131,4 +132,5 @@ def settle_acquisition_attempt(
     attempt.settled_at = now
     attempt.save()
     release_claim(attempt)
+    record_extension_result(attempt, now)
     return attempt

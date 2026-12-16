@@ -31,7 +31,7 @@ def backfill_weather_grid_changes(apps: Apps, schema_editor: BaseDatabaseSchemaE
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("hosted_weather", "0007_weather_feeds"),
+        ("hosted_weather", "0012_weather_extensions"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -129,6 +129,6 @@ class Migration(migrations.Migration):
                 name="weathergriddisposition_reason_chk",
             ),
         ),
-        *schema_objects.operations("hosted_weather", "0008_weather_grid_changes"),
+        *schema_objects.operations("hosted_weather", "0013_weather_grid_changes"),
         migrations.RunPython(backfill_weather_grid_changes, migrations.RunPython.noop),
     ]

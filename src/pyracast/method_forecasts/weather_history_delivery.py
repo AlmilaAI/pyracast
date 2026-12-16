@@ -20,10 +20,12 @@ from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
+    WeatherExtensionStatus,
     WeatherFeed,
     WeatherFeedStatus,
     WeatherHistoryHold,
     WeatherHistoryStop,
+    WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
@@ -35,12 +37,16 @@ from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
 
 from .background_admission import BackgroundKind, may_claim_background
+from .weather_extension_budget import extension_turn_available
+from .weather_extension_planning import extension_delivery_items, refresh_extension_progress
 from .weather_feed_planning import delivery_items, refresh_progress
-from .weather_feeds import active_feeds
+from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
+    fail_extension,
     failed_attempt,
     pending_attempt,
     reconcile_pending_feed_attempt,
+    stop_extension,
     weather_attempt_at,
 )
 from .weather_history_reservations import (
@@ -61,6 +67,8 @@ PACE_SECONDS = 1.0
 class DeliveryLease:
     feed: WeatherFeed
     token: UUID
+    extension: bool = False
+    extension_failures: int = 0
 
 
 def _claim_after_expiry(feed_id: int, now: Callable[[], datetime]) -> DeliveryLease | None:
@@ -93,10 +101,35 @@ def _claim(
             if feed.status == WeatherFeedStatus.STOPPED:
                 return None
         due_at = weather_attempt_at(feed.next_attempt_at, feed.next_trial_at)
+        ordinary = (
+            feed.next_work_at is not None
+            and feed.next_work_at <= sampled
+            and (due_at is None or due_at <= sampled)
+        )
+        spend = None
+        if not ordinary:
+            spend = (
+                WeatherPointSpend.objects.select_for_update()
+                .filter(
+                    **point_fields(feed),
+                    extension_status=WeatherExtensionStatus.ACTIVE,
+                    extension_next_work_at__lte=sampled,
+                )
+                .first()
+            )
         if (
-            feed.next_work_at is None
-            or feed.next_work_at > sampled
-            or (due_at is not None and due_at > sampled)
+            (
+                not ordinary
+                and (
+                    not spend
+                    or not extension_turn_available(sampled)
+                    or max(
+                        spend.extension_next_trial_at or sampled,
+                        spend.extension_next_attempt_at or sampled,
+                    )
+                    > sampled
+                )
+            )
             or hold_blocks(history_hold(), sampled)
             or not may_claim_background(sampled, BackgroundKind.WEATHER, feed.pk)
         ):
@@ -109,8 +142,13 @@ def _claim(
             return None
         token = take(feed, WeatherFeedStatus.COLLECTING, sampled, LEASE)
         feed.dispatched_at = None
-        feed.next_attempt_at = None
-        feed.last_served_at = sampled
+        if spend:
+            spend.extension_next_attempt_at = None
+            spend.extension_last_served_at = sampled
+            spend.save(update_fields=("extension_next_attempt_at", "extension_last_served_at"))
+        else:
+            feed.next_attempt_at = None
+            feed.last_served_at = sampled
         feed.save(
             update_fields=(
                 "status",
@@ -122,7 +160,9 @@ def _claim(
                 "next_attempt_at",
             )
         )
-        return DeliveryLease(feed, token)
+        return DeliveryLease(
+            feed, token, spend is not None, spend.extension_failures if spend else 0
+        )
 
 
 @contextmanager
@@ -175,6 +215,13 @@ def _complete(
     )
 
 
+def _release_extension(feed: WeatherFeed) -> None:
+    feed.status = WeatherFeedStatus.ACTIVE
+    feed.dispatched_at = None
+    release(feed)
+    feed.save(update_fields=("status", "dispatched_at", "lease_token", "lease_expires_at"))
+
+
 def _delivery_failed(
     lease: DeliveryLease,
     now: Callable[[], datetime],
@@ -184,6 +231,12 @@ def _delivery_failed(
         if locked is None:
             return
         feed, sampled = locked
+        if lease.extension:
+            spend = WeatherPointSpend.objects.select_for_update().get(**point_fields(feed))
+            fail_extension(spend, reason, sampled)
+            spend.save()
+            _release_extension(feed)
+            return
         attempt = failed_attempt(feed.failures)
         feed.failures = attempt.failures
         if attempt.stopped:
@@ -201,6 +254,12 @@ def _stop(lease: DeliveryLease, now: Callable[[], datetime], reason: WeatherHist
     with _leased_feed(lease, now) as locked:
         if locked is not None:
             feed, sampled = locked
+            if lease.extension:
+                spend = WeatherPointSpend.objects.select_for_update().get(**point_fields(feed))
+                stop_extension(spend, reason, sampled)
+                spend.save()
+                _release_extension(feed)
+                return
             _complete(feed, sampled, status=WeatherFeedStatus.STOPPED, reason=reason)
 
 
@@ -214,15 +273,23 @@ def _refuse_access(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
         if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, sampled):
             return
         refuse_history_access(hold, sampled)
+        if lease.extension:
+            _release_extension(feed)
+            return
         _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
 
 
 def _finish_feed(
     lease: DeliveryLease, feed: WeatherFeed, now: Callable[[], datetime], outcome: DeliveryOutcome
 ) -> None:
-    refresh_progress(feed, now())
+    if not lease.extension:
+        refresh_progress(feed, now())
+    refresh_extension_progress(feed, now())
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
         transaction.set_rollback(True)
+        return
+    if lease.extension:
+        _release_extension(feed)
         return
     feed.status = WeatherFeedStatus.ACTIVE
     release(feed)
@@ -248,6 +315,19 @@ def _apply_response(
             return None
         trial = feed.pending_attempt_trial
         accepted = reconcile_pending_feed_attempt(feed, attempt)
+        if lease.extension:
+            spend = WeatherPointSpend.objects.get(**point_fields(feed))
+            if (
+                spend.extension_status == WeatherExtensionStatus.STOPPED
+                or spend.extension_next_attempt_at
+                or attempt.outcome == AttemptOutcome.ACCESS_REFUSED
+            ):
+                _release_extension(feed)
+                return None
+            if trial or spend.extension_next_trial_at:
+                _finish_feed(lease, feed, now, accepted)
+                return None
+            return accepted
         if feed.status == WeatherFeedStatus.STOPPED:
             return None
         if attempt.outcome == AttemptOutcome.ACCESS_REFUSED:
@@ -314,6 +394,7 @@ def _run_slice(
             lease.token,
             item,
             now=now,
+            extension=lease.extension,
             within_actor_time=lambda: monotonic() < deadline,
         )
         if isinstance(reservation, BusyItem):
@@ -350,7 +431,8 @@ def _run_slice(
             response = error
             if error.status_code == 429 and error.retry_after_seconds is None:
                 failure = failed_attempt(
-                    lease.feed.failures, reset=outcome is DeliveryOutcome.NEW_VERSION_STORED
+                    lease.extension_failures if lease.extension else lease.feed.failures,
+                    reset=outcome is DeliveryOutcome.NEW_VERSION_STORED,
                 )
                 backoff = failure.retry_at(now())
         calls += 1
@@ -368,11 +450,19 @@ def _run_slice(
             not calls
             and not busy
             and remaining is None
-            and set(items).intersection(delivery_items(lease.feed, now()))
+            and set(items).intersection(_items(lease, now()))
         ):
             _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
             return
     _finish_slice(lease, now, outcome)
+
+
+def _items(lease: DeliveryLease, now: datetime) -> tuple[HistoryItem, ...]:
+    return (
+        extension_delivery_items(lease.feed, now)
+        if lease.extension
+        else delivery_items(lease.feed, now)
+    )
 
 
 def deliver_weather_feed(
@@ -389,7 +479,7 @@ def deliver_weather_feed(
     if lease is None:
         return
     try:
-        items = delivery_items(lease.feed, now())
+        items = _items(lease, now())
         if not items:
             _finish_slice(lease, now, DeliveryOutcome.NEUTRAL)
             return

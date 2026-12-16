@@ -206,6 +206,7 @@ def approve_region(
     credential_revision: int | None = None,
     verified_market_code: bool,
     on_approved: ApprovalHook | None = None,
+    on_before_approve: Callable[[Declarations], None] | None = None,
 ) -> Approval:
     require_platform_admin(actor)
     if now.tzinfo is None:
@@ -256,6 +257,8 @@ def approve_region(
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
         if records and on_approved is None:
             raise ValueError("Plant approval requires an on_approved hook.")
+        if on_before_approve:
+            on_before_approve(records)
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
         if on_approved is not None and records:

@@ -114,10 +114,16 @@ def history_capacity(
     return revision, rows
 
 
+def initial_history_start(plant: Plant, now: datetime, zone: ZoneInfo) -> date:
+    approved = max(plant.region.approved_at or now, plant.created_at)
+    return approved.astimezone(zone).date() - ANNUAL_WINDOW
+
+
 def history_site(
     plant: Plant,
     now: datetime,
     *,
+    first_floor: date | None = None,
     approval: PlantSubmission | PlantConfiguration | None = None,
 ) -> HistorySite | None:
     region = plant.region
@@ -137,11 +143,9 @@ def history_site(
     if capacity is None:
         return None
     revision, rows = capacity
-    approved = max(region.approved_at or now, plant.created_at).astimezone(zone).date()
-    first = max(approved - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
     facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
-    if facts is not None:
-        first = max(first, facts.history_from)
+    boundary = facts.history_from if facts else initial_history_start(plant, now, zone)
+    first = max(boundary, record.production_start, rows[0].first_day, first_floor or date.min)
     code_run = (
         record.code_run
         if isinstance(record, PlantConfiguration)

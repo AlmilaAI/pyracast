@@ -14,13 +14,8 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.anonymization import is_erased
 from pyracast.accounts.authorization import Platform, WorkspaceAccess, lock_platform_operator
 from pyracast.accounts.support import has_live_support_visit
+from pyracast.hosted_weather import grid_archive
 from pyracast.hosted_weather.contracts import VALUE_ARRAYS
-from pyracast.hosted_weather.grid_archive import (
-    inspect_weather_grid_archive as inspect_weather_grid_archive,
-)
-from pyracast.hosted_weather.grid_archive import (
-    reconcile_weather_grid_changes as reconcile_weather_grid_changes,
-)
 from pyracast.hosted_weather.grid_changes import (
     DispositionOutcome as DispositionOutcome,
 )
@@ -40,6 +35,9 @@ from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Model
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionStatus
+
+inspect_weather_grid_archive = grid_archive.inspect_weather_grid_archive
+reconcile_weather_grid_changes = grid_archive.reconcile_weather_grid_changes
 
 type ReviewFilter = Literal["open", "reviewed", "all"]
 GRID_FILTERS = {

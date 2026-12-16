@@ -52,8 +52,8 @@ Open-Meteo is the only source. See [IRRADIANCE.md](../IRRADIANCE.md) for units a
 ## Point feeds
 - The first approved, supported layout opens a paid feed at the rounded location, immediately or
   on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
-  named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
-  imports and meter readings cannot change purchases. A move leaves the original feed running.
+  named runs published through opening. Later approvals share it and may add [earlier days](weather-extensions.md).
+  Moves, suspension and purge leave admitted coverage in place.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.

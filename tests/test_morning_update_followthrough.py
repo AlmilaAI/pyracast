@@ -1062,7 +1062,10 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
 
     # (1b) Load finished; live rows are still short_meter_history / short_analog_history.
     load.entry_complete_at = load.recent_entry_complete_at = DUE
-    load.save(update_fields=("entry_complete_at", "recent_entry_complete_at"))
+    load.entry_remaining_items = 0
+    load.save(
+        update_fields=("entry_complete_at", "recent_entry_complete_at", "entry_remaining_items")
+    )
     create_issue(
         facts,
         version=series,

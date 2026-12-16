@@ -1221,7 +1221,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-            ("hosted_weather", "0008_weather_grid_changes"),
+            ("hosted_weather", "0013_weather_grid_changes"),
         )
         for table in ("weathergridchange", "weathergriddisposition")
     ),
@@ -1258,7 +1258,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0008_weather_grid_changes"),
+        ("hosted_weather", "0013_weather_grid_changes"),
     ),
     RowTrigger(
         "supportvisit_close_once",

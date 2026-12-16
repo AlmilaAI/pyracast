@@ -1,5 +1,6 @@
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -360,6 +361,7 @@ def approve_location_change(
     expected_revision: int,
     expected_status: str | None = None,
     reason: str = "",
+    on_before_approve: Callable[[RegionLocationChangeRequest], None] | None = None,
 ) -> LocationDecision:
     require_platform_admin(actor)
     reason = _decision_note(reason)
@@ -371,6 +373,8 @@ def approve_location_change(
         require_available_location(
             region.tenant_id, change.latitude, change.longitude, exclude_region_id=region.pk
         )
+        if on_before_approve:
+            on_before_approve(change)
         _move(actor, change, region, reason)
         return LocationDecision(change, changed=True)
 

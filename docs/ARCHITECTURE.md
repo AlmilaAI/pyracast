@@ -31,7 +31,8 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
   cannot interleave; reads take no workspace lock.
 - Lock order, against deadlocks: account row, then workspace, location, plant and the row under change
   (`tests/test_lock_order.py`). Weather purchases lock the feed, point spend and repair allowance, then shared
-  limits or feedback, then the item and attempt. Staff use workspace routes only in a [support visit](flows/support-visit.md).
+  holds, settings, archive floors and monthly allowance, then the item and attempt. Span changes
+  lock the feed and point spend first. Floor changes lock affected points in coordinate order. Staff use workspace routes only in a [support visit](flows/support-visit.md).
 
 ## Authentication and sessions
 

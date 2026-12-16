@@ -28,6 +28,10 @@ from pyracast.hosted_weather.models import (
     HostedRunEvidence,
     HostedRunRecheck,
     WeatherAcquisitionConflict,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionDay,
+    WeatherExtensionSpan,
     WeatherFeed,
     WeatherGridChange,
     WeatherGridDisposition,
@@ -41,6 +45,8 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
+from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
@@ -499,6 +505,10 @@ OBSERVATIONS = (
     WeatherGridChange,
     WeatherGridDisposition,
     WeatherLiveFeedback,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionSpan,
+    WeatherExtensionDay,
     WeatherFeed,
     WeatherPointSpend,
     WeatherPointRepairAllowance,
@@ -522,6 +532,10 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
                     HostedRunRecheck if field.name == "item" else HostedRun
+                )
+            elif model is WeatherExtensionDay and field.name in {"last_attempt", "resolved_run"}:
+                assert field.related_model is (
+                    WeatherPurchaseAttempt if field.name == "last_attempt" else HostedRun
                 )
             elif model is WeatherAcquisitionConflict and field.name == "attempt":
                 assert field.related_model is WeatherPurchaseAttempt
@@ -656,6 +670,22 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     from tests.support.weather_loads import weather_feed
 
     feed = weather_feed(plant, calls=3)
+    point = point_fields(feed)
+    first = feed.entry_first_day - timedelta(days=1)
+    WeatherArchiveFloor.objects.get_or_create(
+        mode=feed.mode, model=Model.ICON_GLOBAL, kind="fixed_24h"
+    )
+    WeatherDiscoveryCursor.objects.get_or_create(pk=1)
+    assert admit_extension_spans(point, [(first, feed.entry_first_day)], NOW)
+    WeatherExtensionDay.objects.create(
+        **point,
+        model=Model.ICON_GLOBAL,
+        kind="fixed_24h",
+        first_hour=midnight(first),
+        day=first,
+        status="permanent_gap",
+        recorded_at=NOW,
+    )
     WeatherPointRepairAllowance.objects.create(
         latitude=feed.latitude,
         longitude=feed.longitude,

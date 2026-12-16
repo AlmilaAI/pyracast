@@ -1,7 +1,9 @@
+from datetime import date
 from typing import ClassVar
 
 from django.conf import settings
-from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import ArrayField, DateRangeField, RangeBoundary, RangeOperators
 from django.db import models
 from django.db.models.functions import Cast, Mod
 from django.db.models.lookups import Exact, IContains
@@ -332,11 +334,84 @@ class WeatherPoint(models.Model):
 POINT_FIELDS = ("latitude", "longitude", "mode")
 
 
+class WeatherExtensionStatus(models.TextChoices):
+    ACTIVE = "active"
+    STOPPED = "stopped"
+
+
 class WeatherPointSpend(WeatherPoint):
+    extension_revision = models.PositiveBigIntegerField(default=0)
+    extension_status = models.CharField(
+        max_length=10, choices=WeatherExtensionStatus, default=WeatherExtensionStatus.ACTIVE
+    )
+    extension_stop_reason = models.CharField(
+        max_length=24, choices=WeatherHistoryStop, blank=True, default=""
+    )
+    extension_stop_generation = models.PositiveBigIntegerField(default=0)
+    extension_stopped_at = models.DateTimeField(null=True)
+    extension_failures = models.PositiveSmallIntegerField(default=0)
+    extension_no_data_count = models.PositiveSmallIntegerField(default=0)
+    extension_next_trial_at = models.DateTimeField(null=True)
+    extension_next_attempt_at = models.DateTimeField(null=True)
+    extension_next_work_at = models.DateTimeField(null=True)
+    extension_last_served_at = models.DateTimeField(null=True)
+    extension_limit_reached = models.BooleanField(default=False)
+    extension_monthly_blocked_month = models.DateField(null=True)
+    extension_repair_limit_month = models.DateField(null=True)
+    extension_complete_at = models.DateTimeField(null=True)
     entry_calls = models.PositiveIntegerField(default=0)
 
     class Meta(WeatherPoint.Meta):
+        indexes = (
+            models.Index(
+                fields=("mode", "extension_status", "extension_next_work_at"),
+                name="weatherpointspend_ext_idx",
+            ),
+        )
         constraints = (
+            choices_check("extension_status", WeatherExtensionStatus),
+            choices_check("extension_stop_reason", WeatherHistoryStop, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(
+                    extension_status="active",
+                    extension_stop_reason="",
+                    extension_stopped_at__isnull=True,
+                )
+                | (
+                    models.Q(
+                        extension_status="stopped",
+                        extension_stop_generation__gte=1,
+                        extension_stopped_at__isnull=False,
+                        extension_next_work_at__isnull=True,
+                    )
+                    & ~models.Q(extension_stop_reason="")
+                ),
+                name="%(class)s_ext_stop_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    extension_no_data_count__lt=HISTORY_NO_DATA_THRESHOLD,
+                    extension_next_trial_at__isnull=True,
+                )
+                | models.Q(
+                    extension_no_data_count=HISTORY_NO_DATA_THRESHOLD,
+                    extension_next_trial_at__isnull=False,
+                ),
+                name="%(class)s_ext_trial_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(extension_monthly_blocked_month__day=1),
+                name="%(class)s_ext_mon_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(extension_repair_limit_month__day=1),
+                name="%(class)s_ext_rep_mon_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(extension_complete_at__isnull=True)
+                | models.Q(extension_revision__gte=1),
+                name="%(class)s_ext_done_chk",
+            ),
             *WeatherPoint.Meta.constraints,
             models.UniqueConstraint(fields=POINT_FIELDS, name="%(class)s_key_uniq"),
         )
@@ -362,6 +437,8 @@ class WeatherFeed(WeatherPoint):
     entry_until_day = models.DateField()
     recent_entry_complete_at = models.DateTimeField(null=True)
     entry_complete_at = models.DateTimeField(null=True)
+    entry_remaining_items = models.PositiveIntegerField(null=True)
+    pending_attempt_is_extension = models.BooleanField(default=False)
     forward_cursor = models.DateTimeField()
     next_work_at = models.DateTimeField(null=True)
     next_work_tier = models.PositiveSmallIntegerField(null=True)
@@ -405,11 +482,22 @@ class WeatherFeed(WeatherPoint):
                 fields=(*POINT_FIELDS, "contract_sha256"), name="%(class)s_point_contract_uniq"
             ),
             _digest_check("contract_sha256"),
+            models.CheckConstraint(
+                condition=models.Q(entry_complete_at__isnull=True)
+                | models.Q(entry_remaining_items=0),
+                name="%(class)s_entry_rem_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(pending_attempt_is_extension=False)
+                | models.Q(pending_attempt_bucket__in=(ChargeBucket.ENTRY, ChargeBucket.REPAIR)),
+                name="%(class)s_ext_bucket_chk",
+            ),
             choices_check("pending_attempt_bucket", ChargeBucket, blank=True),
             models.CheckConstraint(
                 condition=models.Q(
                     pending_attempt_token__isnull=True,
                     pending_attempt_bucket="",
+                    pending_attempt_is_extension=False,
                     pending_attempt_trial=False,
                     pending_attempt_recheck=False,
                     pending_attempt_prev_trial_at__isnull=True,
@@ -851,5 +939,164 @@ class WeatherLiveFeedback(models.Model):
             models.CheckConstraint(
                 condition=models.Q(mode__in=[mode.value for mode in Mode]),
                 name="%(class)s_mode_chk",
+            ),
+        )
+
+
+class ArchiveFloorStatus(models.TextChoices):
+    UNVERIFIED = "unverified"
+    VERIFIED = "verified"
+
+
+class ArchiveFloorEvidence(models.TextChoices):
+    PROVIDER_SPECIFICATION = "provider_specification"
+    ARCHIVE_AUDIT = "archive_audit"
+
+
+class WeatherArchiveFloor(models.Model):
+    mode = models.CharField(max_length=4)
+    model = models.CharField(max_length=30)
+    kind = models.CharField(max_length=10)
+    status = models.CharField(
+        max_length=10, choices=ArchiveFloorStatus, default=ArchiveFloorStatus.UNVERIFIED
+    )
+    floor_utc = models.DateField(null=True)
+    evidence_kind = models.CharField(
+        max_length=24, choices=ArchiveFloorEvidence, blank=True, default=""
+    )
+    evidence_reference = models.CharField(max_length=240, blank=True, default="")
+    verified_at = models.DateTimeField(null=True)
+    revision = models.PositiveBigIntegerField(default=1)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("mode", "model", "kind"), name="%(class)s_key_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    mode__in=tuple(Mode),
+                    model__in=tuple(Model),
+                    kind__in=("fixed_24h", "single_run"),
+                ),
+                name="%(class)s_product_chk",
+            ),
+            choices_check("status", ArchiveFloorStatus),
+            choices_check("evidence_kind", ArchiveFloorEvidence, blank=True),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="%(class)s_rev_chk"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status="unverified",
+                    floor_utc__isnull=True,
+                    evidence_kind="",
+                    evidence_reference="",
+                    verified_at__isnull=True,
+                )
+                | (
+                    models.Q(
+                        status="verified",
+                        floor_utc__isnull=False,
+                        verified_at__isnull=False,
+                        evidence_reference__regex=r"\S",
+                    )
+                    & ~models.Q(evidence_kind="")
+                    & (
+                        models.Q(kind="single_run", floor_utc__gte=date(2026, 4, 2))
+                        | models.Q(kind="fixed_24h", floor_utc__lte=date(2026, 4, 4))
+                    )
+                ),
+                name="%(class)s_state_chk",
+            ),
+        )
+
+
+class WeatherDiscoveryCursor(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    last_key = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = (models.CheckConstraint(condition=models.Q(id=1), name="%(class)s_one_chk"),)
+
+
+class DateRange(models.Func):
+    function = "DATERANGE"
+    output_field = DateRangeField()
+
+
+class WeatherExtensionSpan(WeatherPoint):
+    first_day = models.DateField()
+    until_day = models.DateField()
+    admitted_at = models.DateTimeField()
+
+    class Meta(WeatherPoint.Meta):
+        indexes = (models.Index(fields=POINT_FIELDS, name="weatherextensionspan_key_idx"),)
+        constraints = (
+            *WeatherPoint.Meta.constraints,
+            models.CheckConstraint(
+                condition=models.Q(until_day__gt=models.F("first_day")), name="%(class)s_span_chk"
+            ),
+            ExclusionConstraint(
+                name="%(class)s_span_excl",
+                expressions=[
+                    *((field, RangeOperators.EQUAL) for field in POINT_FIELDS),
+                    (DateRange("first_day", "until_day", RangeBoundary()), RangeOperators.OVERLAPS),
+                ],
+            ),
+        )
+
+
+class WeatherExtensionDayStatus(models.TextChoices):
+    AWAITING_PUBLICATION = "awaiting_publication"
+    TRANSIENT_FAILURE = "transient_failure"
+    CONFIRMED_ABSENCE = "confirmed_absence"
+    UNUSABLE_STORED = "unusable_stored"
+    CONFLICT_BLOCKED = "conflict_blocked"
+    REQUEST_REFUSED = "request_refused"
+    WITHDRAWN = "withdrawn"
+    PERMANENT_GAP = "permanent_gap"
+    RESOLVED = "resolved"
+
+
+class WeatherExtensionDay(WeatherPoint):
+    model = models.CharField(max_length=30)
+    kind = models.CharField(max_length=10)
+    first_hour = models.DateTimeField()
+    day = models.DateField()
+    status = models.CharField(max_length=20, choices=WeatherExtensionDayStatus)
+    last_attempt = models.ForeignKey(WeatherPurchaseAttempt, null=True, on_delete=models.PROTECT)
+    resolved_run = models.ForeignKey(HostedRun, null=True, on_delete=models.PROTECT)
+    resolved_contract_sha256 = models.CharField(max_length=64, blank=True, default="")
+    recorded_at = models.DateTimeField()
+    resolved_at = models.DateTimeField(null=True)
+
+    class Meta(WeatherPoint.Meta):
+        indexes = (
+            models.Index(fields=(*POINT_FIELDS, "status"), name="weatherextensionday_pt_idx"),
+        )
+        constraints = (
+            *WeatherPoint.Meta.constraints,
+            choices_check("status", WeatherExtensionDayStatus),
+            models.CheckConstraint(
+                condition=models.Q(model__in=tuple(Model), kind__in=("fixed_24h", "single_run")),
+                name="%(class)s_product_chk",
+            ),
+            models.UniqueConstraint(
+                fields=(*POINT_FIELDS, "model", "kind", "first_hour", "day"),
+                name="%(class)s_key_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status="resolved",
+                    resolved_run__isnull=False,
+                    resolved_at__isnull=False,
+                    resolved_contract_sha256__regex=r"^[0-9a-f]{64}$",
+                )
+                | (
+                    ~models.Q(status="resolved")
+                    & models.Q(
+                        resolved_run__isnull=True,
+                        resolved_at__isnull=True,
+                        resolved_contract_sha256="",
+                    )
+                ),
+                name="%(class)s_res_chk",
             ),
         )
