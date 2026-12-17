@@ -500,21 +500,37 @@ def listed(item: Check, window: Window) -> QuerySet[Any]:
 
 
 def _counts(window: Window) -> dict[str, int]:
+    counts: dict[str, int] = {}
     queries = []
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
+        if scope == "weather":
+            counts |= (
+                table()
+                .filter(reduce(or_, conditions.values()))
+                .annotate(
+                    **{
+                        f"matched_{item.key}": Case(When(condition, then=F("pk")))
+                        for item, condition in conditions.items()
+                    }
+                )
+                .aggregate(
+                    **{
+                        item.key: (
+                            Count(f"matched_{item.key}")
+                            + Case(When(weather_access_refused(), then=1), default=0)
+                            if item.key == "weather_history_stopped"
+                            else Count(f"matched_{item.key}")
+                        )
+                        for item in conditions
+                    }
+                )
+            )
+            continue
         totals = {
-            item.key: (
-                Count(
-                    Case(When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))),
-                    distinct=item.per_account,
-                )
-                + Case(When(weather_access_refused(), then=1), default=0)
-                if item.key == "weather_history_stopped"
-                else Count(
-                    Case(When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))),
-                    distinct=item.per_account,
-                )
+            item.key: Count(
+                Case(When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))),
+                distinct=item.per_account,
             )
             for item, condition in conditions.items()
         }
@@ -526,7 +542,6 @@ def _counts(window: Window) -> dict[str, int]:
             .annotate(totals=JSONObject(**totals))
             .values_list("totals", flat=True)
         )
-    counts: dict[str, int] = {}
     for result in queries[0].union(*queries[1:], all=True):
         counts.update(result)
     return {item.key: counts[item.key] for item in CHECKS}
