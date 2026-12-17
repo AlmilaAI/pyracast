@@ -957,6 +957,47 @@ def test_withdrawal_discards_a_saved_retry_snapshot(morning: Morning) -> None:
     assert old not in morning.rows().get(target_date=TOMORROW).inputs["weather_ids"]
 
 
+def test_withdrawn_retry_at_a_rowless_point_recovers_after_the_next_check(
+    morning: Morning,
+) -> None:
+    from pyracast.hosted_weather.models import MorningOpportunity, WeatherFeed
+    from pyracast.method_forecasts.gate import gate_run
+    from pyracast.method_forecasts.runtime import CheckAttempt
+    from tests.support.morning import GATE_ICON, ICON, TICK, WINDOW, hold_run
+
+    morning.hold_previous()
+    old = hold_run(ICON, GATE_ICON, REFERENCE - HOUR)
+    for member in Member:
+        hold_run(member, gate_run(member, REFERENCE), REFERENCE, version=2 if member == ICON else 1)
+    morning_version(morning)
+    WeatherFeed.objects.all().delete()
+    morning.cycle(REFERENCE, deliver=False)
+    job = morning.job()
+    job.status = "retry"
+    job.last_error = "method_error"
+    job.started_check_at = REFERENCE
+    job.check_retry = CheckAttempt(REFERENCE, REFERENCE, REFERENCE, (old,), (), {}).record()
+    job.available_at = WINDOW[1] + TICK
+    job.save(
+        update_fields=(
+            "status",
+            "last_error",
+            "started_check_at",
+            "check_retry",
+            "available_at",
+        )
+    )
+    morning.now = WINDOW[1] + TICK
+    withdraw(morning.system.admin, old, morning.now)
+    assert not MorningOpportunity.objects.exists()
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.check_retry is None
+    assert not MorningOpportunity.objects.exists()
+    assert morning.checks().get().check_at == WINDOW[1]
+    assert old not in morning.rows().get(target_date=TOMORROW).inputs["weather_ids"]
+
+
 @pytest.mark.parametrize("fixed", [False, True])
 def test_withdrawal_distinguishes_used_historical_weather_from_target_runs(
     morning: Morning, fixed: bool

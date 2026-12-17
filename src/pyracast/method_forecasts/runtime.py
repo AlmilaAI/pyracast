@@ -975,7 +975,7 @@ def _prepare_check(
         return Preparation()
     try:
         access = morning_opportunities.configured_access()
-        if job.check_retry is not None and not _withdrawn(job.check_retry["weather_ids"], now):
+        if job.check_retry is not None:
             return Preparation(access.mode)
         key = opportunity(
             rounded_point(region.latitude, region.longitude),
