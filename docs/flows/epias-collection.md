@@ -19,12 +19,13 @@
 - Restore rechecks the interrupted code; only an equivalent first match preserves consent. Changed
   evidence, absence or ambiguity ends it across retries and restorations; activation needs approval.
 - Platform disconnects hold codes until resolution or replacement; live rechecks stay private while
-  collection continues. Omitted settlement IDs carry only for the same meter. Ambiguous reconnects
-  require operator selection and confirmation, including held codes.
+  collection continues. Omitted settlement IDs carry only for the same meter. Manual reviews use
+  both directories. Ambiguous reconnects require operator selection and confirmation, including
+  held codes.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing or invalid credentials pause it; 429
-  pauses at least one cycle (respecting Retry-After or default) and 503 with Retry-After pauses it.
+  pauses at least one cycle (Retry-After or default); 503 with Retry-After pauses it.
   Mid-request revocation preserves pauses.
 - Morning-due work (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
@@ -54,7 +55,7 @@
 - Immutable evidence records effective and knowledge times; migration dates current heads only. New
   realtime IDs never inherit settlement. Missing or ambiguous settlement pauses new reads, keeps
   history and rechecks daily until confirmed. A changed established settlement ID holds settlement
-  until [operator verification](platform-console.md) of both IDs; changed realtime IDs require private
+  until [operator verification](platform-console.md) of both IDs; realtime changes require private
   platform review while service continues.
 - Schema failures create no edition; values over 10x the dated ceiling
   (`src/pyracast/metering/plausibility.py`) block plant updates. Both raise `market_response_changed`
@@ -63,8 +64,8 @@
   and match date empty, even after reconfirmation.
 
 ## Production plans
-- Plant and unit EICs identify links across renumbering and reconnection. Dated manual links take
-  precedence and check the dated catalogue on save or read; missing entries are allowed, ambiguity or
+- Plant and unit EICs identify links across renumbering and reconnection. Dated manual links win
+  and check the dated catalogue on save or read; missing entries are allowed, ambiguity or
   failure blocks the operation, and contradictions block saving or mask covered days until revocation,
   including shadowed automatic links.
 - First-version plan (KGÜP) totals require one response or proven edition across units and pages.
