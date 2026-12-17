@@ -37,11 +37,11 @@
   nor changes affect pairing, publication or spending.
 
 ## Shared purchases
-- Lock feed or `MorningOpportunity`, point spend, service, then item and attempt. One claim per
-  item; history skips busy items, morning joins unpaid within budget. Recheck authority, time and
-  need lock-free before sending. Unsent expiry refunds once; armed expiry stays charged until a
-  late answer resolves. Higher reported weight raises billing and blocks similar background buys
-  until verified; lower reports stay visible.
+- History locks feed and point spend; morning locks `MorningOpportunity`; then service, item,
+  attempt. One claim per item; history skips busy items, morning joins unpaid within budget.
+  Recheck authority, time and need lock-free before sending. Unsent expiry refunds once; armed
+  expiry stays charged until a late answer resolves. Higher reported weight raises billing and
+  blocks similar background buys until verified; lower reports stay visible.
 - Reference-open points get live gates regardless of plants, history stops or caps.
   `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
   Terminal rows resist deletion for two days; reconciliation prunes batches after seven.
