@@ -1026,7 +1026,8 @@ def test_only_an_authorized_operator_can_finish_a_pending_resolution(
             self, *, deadline: float | None = None
         ) -> tuple[EpiasPlant, ...]:
             result = super().list_settlement_plants(deadline=deadline)
-            assert User.objects.filter(pk=operator_id).update(is_superuser=False) == 1
+            revoked = User.objects.filter(pk=operator_id).update(is_superuser=False)
+            assert revoked == 1
             return result
 
     _publish_and_reconcile(Revoked(11, 22), night)
@@ -1231,7 +1232,8 @@ def test_a_hold_rejects_a_stale_resolution_and_preserves_another_code_proposal(
             settlement_plant_id=22,
         )
     assert conflict.value.code == ErrorCode.CONFLICT
-    assert PlantCodeProposal.objects.open().get(plant=link.plant) == proposal
+    open_proposal = PlantCodeProposal.objects.open().get(plant=link.plant)
+    assert open_proposal == proposal
     head = evidence_head(link)
     assert head == held
 

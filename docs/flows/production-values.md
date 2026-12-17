@@ -33,8 +33,8 @@ The plants application owns entered values and file imports.
   or run blocks writes and invalidates proposals.
 - Changes name the current revision; removals also name the post-undo outcome (`expected_revert_token`).
   Preview combined removals from one snapshot. Stale revisions or changed outcomes refuse the batch;
-  applied batches replay their original answer; mixing applied and new changes fails. New proposals
-  require current removable revisions; exact retries return the original by idempotency key.
+  applied batches replay their original answer; mixing applied and new changes fails. New member
+  proposals require current, removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 
 ## File imports
