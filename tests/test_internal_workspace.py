@@ -131,17 +131,49 @@ def test_internal_work_runs_only_on_residual_capacity_and_does_not_veto_ordinary
 def test_internal_morning_job_uses_held_data_only_and_makes_zero_provider_requests(
     morning: Morning,
 ) -> None:
+    from pyracast.hosted_weather.models import MorningOpportunity
+    from pyracast.method_forecasts.morning_opportunities import (
+        OpportunityBusy,
+        deliver_morning_opportunity,
+        ensure_sealed_opportunity,
+    )
+    from pyracast.method_forecasts.morning_schedule import (
+        opportunity,
+        schedule_morning_opportunities,
+    )
+    from pyracast.openmeteo.access import Mode, configured_access
+    from tests.support.hosted_weather import POINT
+
     morning_version(morning)
+    assert WeatherFeed.objects.exists()
     designate(morning.system.admin, morning.system.tenant.pk)
-    WeatherFeed.objects.all().delete()
     morning.transport()
     morning.hold_previous()
+    job = pending_slot(morning.plant, REFERENCE)
     for at in WINDOW:
-        morning.cycle(at + TICK)
+        morning.now = at + TICK
+        deliver_method_issue(job.pk)
+    assert not MorningOpportunity.objects.exists()
     assert not morning.received
+    assert not WeatherPurchaseAttempt.objects.exists()
+
+    morning.now = CATCH_UP[0] + TICK
+    schedule_morning_opportunities(morning.now)
+    pending = MorningOpportunity.objects.get(check_at=CATCH_UP[0])
+    assert pending.status == "pending"
+    deliver_method_issue(job.pk)
+    key = opportunity(POINT, Mode.PAID, morning.system.region.timezone, REFERENCE, CATCH_UP[0])
+    busy = ensure_sealed_opportunity(key, configured_access(), lambda: 0.0, may_collect=False)
+    assert isinstance(busy, OpportunityBusy)
+    pending.refresh_from_db()
+    assert (pending.status, pending.paid_budget_spent) == ("pending", False)
+    assert not morning.received
+    assert not WeatherPurchaseAttempt.objects.exists()
+
     for member in Member:
         hold_run(member, gate_run(member, REFERENCE), CATCH_UP[0])
-    morning.cycle(CATCH_UP[0] + TICK)
+    deliver_morning_opportunity(pending.pk)
+    deliver_method_issue(job.pk)
     assert not morning.received
     assert not WeatherPurchaseAttempt.objects.exists()
     assert (
