@@ -25,6 +25,8 @@ from pyracast.metering.market_priority import DIRECTORY, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasMeterEvidence,
     MarketAccount,
     ScheduleDiscoveryJob,
 )
@@ -42,7 +44,7 @@ from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
 from tests.support.market_directory import UNRELATED, publish
-from tests.support.meter_periods import Meter
+from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.trash_operations import (
@@ -288,13 +290,14 @@ def test_each_group_of_due_feeds_downloads_the_settlement_directory_once(
 ) -> None:
     system, first = make_plant(monkeypatch)
     for identifier in range(1, feed_count + 1):
-        EpiasConnection.objects.create(
+        feed = EpiasConnection.objects.create(
             plant=first if identifier == 1 else sibling_plant(system),
             provider_plant_id=identifier,
             eic=f"40X{identifier:013}",
             name=f"Meter {identifier}",
             connected_by=system.admin,
         )
+        seed_activation(feed)
     first_cycle = NOW + timedelta(hours=9)
     now = first_cycle
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -349,6 +352,7 @@ def test_due_connections_share_one_settlement_list_request(
         name="Other provider plant",
         connected_by=system.admin,
     )
+    seed_activation(second)
     EpiasConnection.objects.update(settlement_checked_at=None)
     lists: list[httpx.Request] = []
 
@@ -463,6 +467,8 @@ def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
         )
         for index, target in enumerate((plant, sibling_plant(system)), start=1)
     ]
+    seed_activation(first)
+    seed_activation(second)
     now = NEXT_NIGHT + timedelta(hours=1)
     requests = []
 
@@ -486,6 +492,8 @@ def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
                 },
             )
         if change == "feed_removed":
+            EpiasMeterEvidence.objects.filter(connection=first).delete()
+            EpiasConnectionRevision.objects.filter(connection=first).delete()
             EpiasConnection.objects.filter(pk=first.pk).delete()
         return httpx.Response(
             200,

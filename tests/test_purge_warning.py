@@ -203,10 +203,15 @@ def test_the_purge_happens_on_time_when_the_warning_mail_cannot_be_sent(
     recorder.failure = NotSentError("connection refused")
 
     deliver_mail(NOW)
+    assert OutboundMail.objects.get().status == "retry"
     purge_expired(NOW + LEAD)
 
     assert not Region.objects.filter(pk=region.pk).exists()
-    assert OutboundMail.objects.get().status == "retry"
+    assert OutboundMail.objects.values_list("status", "recipient", "context").get() == (
+        "skipped",
+        "",
+        {},
+    )
 
 
 def test_a_warning_that_cannot_be_written_never_holds_back_the_purge(
@@ -244,3 +249,186 @@ def test_a_region_restored_after_it_was_listed_is_not_warned() -> None:
 def test_a_warning_needs_an_aware_time() -> None:
     with pytest.raises(ValidationError):
         warn(NOW.replace(tzinfo=None))
+
+
+def test_demoted_administrator_does_not_receive_purge_warning(recorder: type[Recorder]) -> None:
+    region, admin = trashed("Due", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    Membership.objects.filter(tenant_id=region.tenant_id, user=admin).update(
+        role=WorkspaceRole.VIEWER
+    )
+    assert deliver_mail(NOW) == 0
+    assert recorder.sent == []
+    notice = OutboundMail.objects.get()
+    assert (notice.status, notice.last_error, notice.transmit_started_at) == (
+        "skipped",
+        "recipient_unavailable",
+        None,
+    )
+
+
+@pytest.mark.parametrize("change", ["unverified", "reused"])
+def test_purge_warning_requires_original_verified_active_administrator(
+    recorder: type[Recorder], change: str
+) -> None:
+    region, admin = trashed("Due", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    EmailAddress.objects.filter(user=admin).update(verified=False)
+    if change == "reused":
+        User.objects.filter(pk=admin.pk).update(username="former", email="former@example.com")
+        Membership.objects.filter(user=admin).delete()
+        administrator(region.tenant, admin.email)
+    assert deliver_mail(NOW) == 0
+    assert recorder.sent == []
+    notice = OutboundMail.objects.get()
+    assert (notice.recipient_user_id, notice.recipient, notice.status, notice.last_error) == (
+        admin.pk,
+        admin.email,
+        "skipped",
+        "recipient_unavailable",
+    )
+
+
+@pytest.mark.parametrize("change", ["deadline", "repeated", "restore"])
+def test_purge_warning_checks_current_bin_event_deadline_and_cancels_across_restore(
+    monkeypatch: pytest.MonkeyPatch, recorder: type[Recorder], change: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    region, admin = trashed("Due", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    original = OutboundMail.objects.get()
+    if change == "deadline":
+        Region.objects.filter(pk=region.pk).update(purge_not_before=NOW + LEAD + timedelta(days=1))
+    else:
+        restore_region(Member(admin), region.tenant_id, region.pk)
+        if change == "repeated":
+            trash_region(Member(admin), region.tenant_id, region.pk)
+            Region.objects.filter(pk=region.pk).update(deleted_at=region.deleted_at)
+            assert warn() == 1
+        else:
+            original.refresh_from_db()
+            assert original.status == "skipped"
+    assert deliver_mail(NOW) == int(change == "repeated")
+    original.refresh_from_db()
+    assert (original.status, original.last_error, original.transmit_started_at) == (
+        "skipped",
+        "subject_unavailable",
+        None,
+    )
+    assert len(recorder.sent) == int(change == "repeated")
+
+
+@pytest.mark.parametrize(
+    "change", ["removed", "inactive", "new_address", "older_marker", "started", "missing_event"]
+)
+def test_warning_checks_the_person_and_deletion_evidence_at_send(
+    recorder: type[Recorder],
+    change: str,
+) -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    region, admin = trashed("Waiting", NOW - RETENTION + LEAD)
+    if change == "missing_event":
+        AuditEvent.objects.filter(region=region, action=AuditAction.REGION_TRASHED).delete()
+        assert warn() == 0
+        assert not OutboundMail.objects.exists()
+        return
+    assert warn() == 1
+    reason = "recipient_unavailable"
+    if change == "removed":
+        Membership.objects.filter(user=admin).delete()
+    elif change == "inactive":
+        User.objects.filter(pk=admin.pk).update(is_active=False)
+    elif change == "new_address":
+        User.objects.filter(pk=admin.pk).update(email="new@example.com")
+    elif change == "started":
+        Region.objects.filter(pk=region.pk).update(
+            purge_started_at=NOW, purge_plant_ids=[], purge_bindings=[]
+        )
+        reason = "subject_unavailable"
+    else:
+        Region.objects.filter(pk=region.pk).update(purge_warning_sent_at=NOW - timedelta(minutes=1))
+        reason = "subject_unavailable"
+    assert deliver_mail(NOW) == 0
+    assert recorder.sent == []
+    assert OutboundMail.objects.values_list("status", "last_error").get() == ("skipped", reason)
+
+
+@pytest.mark.parametrize("result", ["sent", "failed", "uncertain", "before"])
+def test_restoring_during_a_warning_preserves_only_the_original_attempt(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    from pyracast.mail.errors import DeliveryUncertainError
+
+    now = timezone.now()
+    region, admin = trashed("Restored", now - RETENTION + LEAD)
+    assert warn(now) == 1
+    observed = []
+
+    def restore(_backend: Recorder, messages: Sequence[EmailMessage] | None = None) -> int:
+        mail = OutboundMail.objects.get()
+        token = mail.lease_token
+        restore_region(Member(admin), region.tenant_id, region.pk)
+        mail.refresh_from_db()
+        observed.append(
+            (mail.status, mail.lease_token == token, mail.transmit_started_at is not None)
+        )
+        if result == "failed":
+            raise NotSentError()
+        if result == "uncertain":
+            raise DeliveryUncertainError()
+        if messages:
+            recorder.sent.extend(messages)
+        return 1
+
+    monkeypatch.setattr(recorder, "open" if result == "before" else "send_messages", restore)
+    assert deliver_mail(now) == int(result == "sent")
+    assert observed == [
+        ("skipped", False, False) if result == "before" else ("uncertain", True, True)
+    ]
+    assert OutboundMail.objects.get().status == ("skipped" if result == "before" else result)
+    assert deliver_mail(now + timedelta(hours=1)) == 0
+    assert len(recorder.sent) == int(result == "sent")
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_purge_while_the_sender_is_finding_the_region_cancels_the_warning(
+    monkeypatch: pytest.MonkeyPatch, recorder: type[Recorder], when: str
+) -> None:
+    from pyracast.accounts.processes import lock_account
+    from pyracast.notifications import outbox
+
+    region, _ = trashed("Removed", NOW - RETENTION + LEAD)
+    assert warn() == 1
+
+    def purge(_backend: object) -> None:
+        assert purge_expired(NOW + LEAD)["regions"] == 1
+
+    def lock(user_id: int) -> None:
+        purge(user_id)
+        lock_account(user_id)
+
+    if when == "before":
+        monkeypatch.setattr(recorder, "open", purge)
+    else:
+        monkeypatch.setattr(outbox, "lock_account", lock)
+    assert deliver_mail(NOW) == 0
+    assert not Region.objects.filter(pk=region.pk).exists()
+    assert recorder.sent == []
+    warning = OutboundMail.objects.get()
+    assert (warning.status, warning.recipient, warning.lease_token) == ("skipped", "", None)
+
+
+def test_a_newer_bin_event_prevents_an_old_warning_even_with_identical_dates(
+    recorder: type[Recorder],
+) -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    region, admin = trashed("Again", NOW - RETENTION + LEAD)
+    assert warn() == 1
+    AuditEvent.objects.create(
+        actor=admin, region=region, action=AuditAction.REGION_TRASHED, revision=region.revision
+    )
+    assert deliver_mail(NOW) == 0
+    assert recorder.sent == []
+    assert OutboundMail.objects.get().last_error == "subject_unavailable"

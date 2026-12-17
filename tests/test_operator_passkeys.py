@@ -72,7 +72,7 @@ from tests.support.passkeys import (
     capture_mfa_failure_signals,
 )
 from tests.support.step_up import forget_authority, holds_current_authority, proofs, with_proof
-from tests.support.weather_loads import WeatherScenario, history_load
+from tests.support.weather_loads import WeatherScenario, weather_feed
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -637,17 +637,25 @@ def test_weather_retry_and_limit_changes_require_fresh_console_confirmation(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, factor: str
 ) -> None:
     plant = weather.plant()
-    load = history_load(plant, "stopped", calls=1, stop_reason="request_refused")
+    load = weather_feed(plant, "stopped", calls=1, stop_reason="request_refused")
     settings_path = reverse("admin:workspace_settings")
-    plant_path = reverse("admin:workspace_plant", args=(plant.region_id,))
+    from tests.support.weather_loads import charged
+
+    plant_path = settings_path
     limit = {
+        "calls_per_point_repair_month": 5,
+        "expected_calls_per_point_repair_month": 500,
         "action": "save_weather_history",
-        "expected_calls_per_load": 2500,
+        "expected_calls_per_point_entry": 2500,
         "expected_calls_per_month": 10000,
-        "calls_per_load": 7,
+        "calls_per_point_entry": 7,
         "calls_per_month": 11,
     }
-    retry = {"action": "retry_weather_history", "load_id": load.pk, "reason": "local"}
+    retry = {
+        "action": "retry_weather_feed",
+        "feed_id": load.pk,
+        "expected_generation": load.stop_generation,
+    }
     user = operator("weather-operator")
     if factor == "passkey":
         device = PasskeyDevice()
@@ -661,7 +669,7 @@ def test_weather_retry_and_limit_changes_require_fresh_console_confirmation(
     assert confirmed_page(console_post(client, plant_path, retry))
     assert WeatherHistorySettings.objects.get().calls_per_month == 10000
     load.refresh_from_db()
-    assert (load.status, load.calls) == ("stopped", 1)
+    assert (load.status, charged(load)) == ("stopped", 1)
     if factor == "passkey":
         assert device.verify(client, CONFIRM).status_code == 200
     else:
@@ -676,14 +684,17 @@ def test_weather_retry_and_limit_changes_require_fresh_console_confirmation(
     assert above_reserve.status_code == 400
     assert "calls_per_month" in above_reserve.context["weather_history_form"].errors
     assert WeatherHistorySettings.objects.get().calls_per_month == 10000
-    assert console_post(client, plant_path, retry | {"reason": "unknown"}).status_code == 400
+    assert (
+        console_post(client, plant_path, retry | {"expected_generation": "unknown"}).status_code
+        == 400
+    )
     load.refresh_from_db()
-    assert (load.status, load.calls) == ("stopped", 1)
+    assert (load.status, charged(load)) == ("stopped", 1)
     assert console_post(client, settings_path, limit).status_code == 302
     assert console_post(client, plant_path, retry).status_code == 302
     assert WeatherHistorySettings.objects.get().calls_per_month == 11
     load.refresh_from_db()
-    assert (load.status, load.calls) == ("queued", 1)
+    assert (load.status, charged(load)) == ("active", 1)
     assert not WeatherHistoryAllowance.objects.exists()
     assert weather.messages() == []
     assert weather.requests == []

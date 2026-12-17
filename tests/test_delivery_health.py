@@ -42,6 +42,7 @@ from tests.support.providers import replace_key
 from tests.support.restore_hold import hold, lift
 from tests.support.retrospective import held_issue
 from tests.support.weather_loads import (
+    ANNUAL_FLOOR,
     AS_OF,
     HOUR,
     TODAY,
@@ -341,17 +342,19 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     weather.connect(plant)
     horizon = complete_horizon(first)
     misses = set(sorted(horizon, key=lambda item: (item.first_hour, item.model))[:21])
-    seed_held(plant, horizon - misses, fetched_at=AS_OF - HOUR)
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - misses, fetched_at=AS_OF - HOUR)
     weather.reconcile()
-    load = weather.loads(plant).get()
-    assert load.planned == 21
+    load = weather.feeds(plant).get()
+    from pyracast.method_forecasts.weather_feed_planning import feed_plan
+
+    assert len(feed_plan(load, AS_OF).outstanding) == 21
     answering_broker(weather.monkeypatch)
 
     def healthy_dispatch() -> None:
         for phase in DispatcherPhase.values:
             record_dispatch_phase(phase, weather.clock.now)
 
-    issue = f"/admin/plants/?issue={key}"
+    issue = f"/admin/settings/?issue={key}"
     filtered_before_trip: list[list[int]] = []
 
     def refuse(request: httpx.Request) -> httpx.Response:
@@ -360,7 +363,7 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
             assert report.healthy
             assert report.counts.get(key, 0) == 0
             filtered = weather.client.get(issue)
-            filtered_before_trip.append([item.id for item in filtered.context["plants"]])
+            filtered_before_trip.append([item.id for item in filtered.context["weather_points"]])
         return missing_weather(request)
 
     weather.answer = refuse
@@ -373,31 +376,31 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     assert len(weather.requests) == 20
     assert filtered_before_trip == [[]]
     filtered = weather.client.get(issue)
-    assert [item.id for item in filtered.context["plants"]] == [plant.region_id]
+    assert [item.id for item in filtered.context["weather_points"]] == [load.pk]
 
-    rows = weather.loads(plant).filter(pk=load.pk)
+    rows = weather.feeds(plant).filter(pk=load.pk)
     load.refresh_from_db()
-    help_text = "At least 20 requests yielded no weather history. Check the archive requests."
-    assert "Next attempt: 10 Dec 2026, 09:00 UTC" in weather.page(plant)
+    help_text = "At least 20 requests yielded no weather data. Check the point in Settings."
+    assert "Next attempt: 10 Dec 2026, 11:00 UTC" in weather.page(plant)
     rows.update(next_attempt_at=weather.clock.now + 2 * HOUR)
     delayed = weather.page(plant)
-    assert "Next attempt: 10 Dec 2026, 10:00 UTC" in delayed
+    assert "Next attempt: 10 Dec 2026, 12:00 UTC" in delayed
     assert help_text in delayed
     rows.update(
-        status="loading", lease_token=uuid.uuid4(), lease_expires_at=weather.clock.now + HOUR
+        status="collecting", lease_token=uuid.uuid4(), lease_expires_at=weather.clock.now + HOUR
     )
     loading = weather.page(plant)
-    assert "Loading" in loading
+    assert "Collecting" in loading
     assert "Next attempt:" not in loading
     assert help_text in loading
-    rows.update(status="limit", lease_token=None, lease_expires_at=None)
+    rows.update(status="active", entry_limit_reached=True, lease_token=None, lease_expires_at=None)
     weather.limits(20, 10_000)
     limited = weather.page(plant)
-    assert "Load limit reached" in limited
+    assert "Initial limit reached" in limited
     assert help_text in limited
-    assert 'value="retry_weather_history"' not in limited
+    assert 'value="retry_weather_feed"' not in limited
     weather.limits(2500, 10_000)
-    rows.update(status="queued", next_attempt_at=load.next_attempt_at)
+    rows.update(status="active", entry_limit_reached=False, next_attempt_at=load.next_attempt_at)
 
     weather.clock.advance(HOUR)
     healthy_dispatch()
@@ -407,7 +410,7 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     assert warning["healthy"] is False
     assert warning["alarms"] == {key: 1}
     assert warning[key] == 1
-    assert [item.id for item in weather.client.get(issue).context["plants"]] == [plant.region_id]
+    assert [item.id for item in weather.client.get(issue).context["weather_points"]] == [load.pk]
     assert len(weather.requests) == 20
 
     def positive_trial(request: httpx.Request) -> httpx.Response:
@@ -426,7 +429,7 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     assert recovered["healthy"] is True
     assert recovered["alarms"] == {}
     assert recovered[key] == 0
-    assert weather.client.get(issue).context["plants"] == []
+    assert not weather.client.get(issue).context["weather_points"]
 
 
 @pytest.mark.django_db

@@ -1,9 +1,10 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
-import { PendingApproval } from "@/features/inbox/pending-approval";
+import { OutageApproval } from "./outage-approval";
+import type { ApprovalLink } from "./loss-placement";
 import { DisplayError } from "@/lib/api/errors";
-import { plantDay, toPlantInput } from "@/lib/format/time";
+import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -92,7 +93,8 @@ function OutageEffect({ outage }: { outage: Outage }) {
 export function OutageCard({
     outage,
     tenantId,
-    pendingRequestId,
+    pendingLink,
+    showResolveAction,
     timezone,
     direct,
     offered,
@@ -108,7 +110,8 @@ export function OutageCard({
 }: {
     outage: Outage;
     tenantId: number;
-    pendingRequestId: number | null;
+    pendingLink: ApprovalLink | null;
+    showResolveAction: boolean;
     timezone: string;
     direct: boolean;
     // Whether this card offers its proposal controls; they act only while nothing on the screen is being sent.
@@ -147,11 +150,11 @@ export function OutageCard({
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}
-            {pendingRequestId != null && (
-                <PendingApproval
+            {pendingLink && (
+                <OutageApproval
                     tenantId={tenantId}
-                    requestId={pendingRequestId}
-                    subject={outage.title}
+                    link={pendingLink}
+                    title={outage.title}
                 />
             )}
             {offered && (
@@ -165,24 +168,19 @@ export function OutageCard({
                     >
                         {direct ? t("editReport") : proposals("proposeUpdate")}
                     </button>
-                    {outage.status === "active" &&
-                        (!isPartial(outage.effect) ||
-                            toPlantInput(outage.starts_at, timezone).slice(
-                                0,
-                                10,
-                            ) < plantDay(timezone)) && (
-                            <button
-                                className="button secondary"
-                                data-opens="resolve"
-                                data-outage={outage.id}
-                                disabled={!controls.acts}
-                                onClick={() => onOpen("resolve")}
-                            >
-                                {direct
-                                    ? t("resolveOutage")
-                                    : proposals("proposeResolution")}
-                            </button>
-                        )}
+                    {showResolveAction && (
+                        <button
+                            className="button secondary"
+                            data-opens="resolve"
+                            data-outage={outage.id}
+                            disabled={!controls.acts}
+                            onClick={() => onOpen("resolve")}
+                        >
+                            {direct
+                                ? t("resolveOutage")
+                                : proposals("proposeResolution")}
+                        </button>
+                    )}
                 </div>
             )}
             {resolving && (
@@ -207,8 +205,9 @@ export function OutageCard({
                         aria-disabled={!controls.acts || undefined}
                         onClick={(event) => {
                             event.preventDefault();
-                            if (cancelling) onClose();
-                            else onOpen("cancel");
+                            if (cancelling) {
+                                if (controls.close) onClose();
+                            } else if (controls.acts) onOpen("cancel");
                         }}
                     >
                         {direct

@@ -30,6 +30,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
+from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
@@ -43,10 +44,10 @@ from pyracast.method_forecasts.scheduler import (
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
 from pyracast.method_forecasts.slots import due_slot_jobs, issuable
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
+from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
-    limited_history_regions,
-    stopped_history_loads,
-    tripped_history_loads,
+    attention_conditions,
+    weather_access_refused,
 )
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
@@ -74,7 +75,9 @@ RECENT_WINDOW = timedelta(days=1)
 STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
-type Scope = Literal["plants", "collections", "deliveries", "mail", "metering", "calibrations"]
+type Scope = Literal[
+    "weather", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
+]
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,7 @@ def _plants() -> QuerySet[Region]:
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
+    "weather": current_point_feeds,
     "plants": _plants,
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
@@ -206,7 +210,14 @@ def _failed_method_jobs(window: Window) -> Q:
     )
 
 
+def _meter_identity_contradictions(_window: Window) -> Q:
+    return Q(
+        Exists(unresolved_contradictions().filter(connection__plant__region_id=OuterRef("pk")))
+    )
+
+
 CHECKS: tuple[Check, ...] = (
+    Check("meter_identity_contradictions", "plants", _meter_identity_contradictions),
     Check(
         "invalid_reminder_recipients",
         "plants",
@@ -234,18 +245,18 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         "weather_history_stopped",
-        "plants",
-        lambda _: Q(Exists(stopped_history_loads().filter(plant__region_id=OuterRef("pk")))),
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_history_stopped"],
     ),
     Check(
         "weather_history_no_data",
-        "plants",
-        lambda _: Q(Exists(tripped_history_loads().filter(plant__region_id=OuterRef("pk")))),
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_history_no_data"],
     ),
     Check(
         "weather_history_load_limit",
-        "plants",
-        lambda window: Q(pk__in=limited_history_regions(window.now)),
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_history_load_limit"],
         alarm=False,
     ),
     Check(
@@ -476,7 +487,12 @@ def _counts(window: Window) -> dict[str, int]:
             )
             .aggregate(
                 **{
-                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
+                    item.key: (
+                        Count(f"matched_{item.key}")
+                        + Case(When(weather_access_refused(), then=1), default=0)
+                        if item.key == "weather_history_stopped"
+                        else Count(f"matched_{item.key}", distinct=item.per_account)
+                    )
                     for item in conditions
                 }
             )

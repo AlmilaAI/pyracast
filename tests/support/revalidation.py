@@ -14,9 +14,9 @@ from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_acco
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.timing import forecast_timing
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key, seed_binding
 from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect

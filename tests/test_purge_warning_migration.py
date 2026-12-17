@@ -8,7 +8,12 @@ from psycopg.errors import CheckViolation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
-from pyracast.accounts.models import OutboundMail, OutboundMailError, OutboundMailKind
+from pyracast.accounts.models import (
+    PLANT_NOTICE_MAIL,
+    OutboundMail,
+    OutboundMailError,
+    OutboundMailKind,
+)
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 from tests.support.domain import make_system
 from tests.support.migrations import forward, migrate
@@ -88,11 +93,21 @@ def test_an_upgrade_from_the_earlier_leaves_admits_both_vocabularies_and_no_othe
         stores(
             mail,
             kind=kind,
+            recipient_user_id=system.member.pk if kind in PLANT_NOTICE_MAIL else None,
+            tenant_id=system.tenant.pk if kind in PLANT_NOTICE_MAIL else None,
+            audit_event_id=event.pk if kind in PLANT_NOTICE_MAIL else None,
             invitation=mail.invitation if kind == OutboundMailKind.WORKSPACE_INVITATION else None,
         )
         for kind in OutboundMailKind.values
     )
     assert all(stores(mail, last_error=error) for error in OutboundMailError.values)
     assert not stores(event, action="xx")
-    assert not stores(mail, kind="xx", invitation=None)
+    assert not stores(
+        mail,
+        kind="xx",
+        invitation=None,
+        recipient_user_id=None,
+        tenant_id=None,
+        audit_event_id=None,
+    )
     assert not stores(mail, last_error="xx")

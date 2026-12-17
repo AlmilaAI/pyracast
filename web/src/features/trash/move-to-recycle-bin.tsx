@@ -1,6 +1,8 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { DecisionTarget } from "@/features/plant/decision-target";
+import { cleanLabel } from "@/lib/identity";
+import { useEffect, useId, useRef, useState } from "react";
 import type { RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { useErrorMessage } from "@/ui/form";
@@ -23,6 +25,9 @@ export function MoveToRecycleBin({
     onDeleted: () => void;
 }) {
     const t = useTranslations("RecycleBin");
+    const column = useTranslations("CsvFile.columns");
+    const headingId = useId();
+    const descId = useId();
     const errorMessage = useErrorMessage();
     const remember = useRememberDeletion();
     const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -51,11 +56,23 @@ export function MoveToRecycleBin({
         );
     const working = step.kind === "working";
     return (
-        <section className="notice" aria-label={t("deletePlantConfirmation")}>
-            <h2 ref={heading} tabIndex={-1}>
-                {t("confirmMove", { name })}
+        <section
+            className="notice"
+            aria-labelledby={headingId}
+            aria-describedby={descId}
+        >
+            <h2
+                id={headingId}
+                ref={heading}
+                tabIndex={-1}
+                style={{ overflowWrap: "anywhere" }}
+            >
+                {t("confirmMove", { name: cleanLabel(name, column("plant")) })}
             </h2>
-            <p>{t("deletionHelp")}</p>
+            <div id={descId}>
+                <DecisionTarget name={name} region={scope.region_id} />
+                <p>{t("deletionHelp")}</p>
+            </div>
             {step.kind === "failed" && (
                 <Notice error focus>
                     {step.message}
@@ -74,6 +91,7 @@ export function MoveToRecycleBin({
                 </button>
                 <button
                     className="button danger"
+                    aria-describedby={descId}
                     disabled={working}
                     onClick={() =>
                         void (async () => {

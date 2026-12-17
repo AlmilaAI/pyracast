@@ -6,7 +6,10 @@ from datetime import date, datetime
 from django.core.management.base import CommandError
 from django.db.models import OuterRef, QuerySet, Subquery
 
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.metering.models import EpiasSnapshot, MeterEdition, MeterWithdrawal
 from pyracast.plants.capacity import latest_capacity
+from pyracast.plants.measurements import MeterHourPolicy
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -14,9 +17,16 @@ from pyracast.plants.models import (
     Plant,
     PlantCapacity,
     PlantMethodFacts,
+    ProductionObservation,
 )
 
-from .inputs import latest_facts_in_cell, prepare_recorded_issue, recorded_inputs_match
+from .inputs import (
+    Prepared,
+    latest_facts_in_cell,
+    pinned_ids,
+    recorded_call,
+    recorded_inputs_match,
+)
 from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
@@ -145,12 +155,200 @@ def export_inputs(
 
 
 def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
-    replay = prepare_recorded_issue(rows[0])
+    issue = rows[0]
+    call = recorded_call(issue)
+    replay = call.prepare()
+    weather = HostedRun.objects.filter(pk__in=pinned_ids(issue.inputs["weather_ids"])).order_by(
+        "pk"
+    )
+    configuration = issue.configuration
     return {
         "target_days": replay.inputs.target_days,
         "inputs": asdict(replay.inputs),
+        "meter_evidence": _meter_evidence(replay, call.window.cutoff),
+        "weather_availability": _weather_availability(pinned_ids(replay.manifest["weather_ids"])),
+        "pins": issue.inputs,
+        "revisions": {
+            "configuration": (configuration.pk, configuration.revision, configuration.created_at)
+            if configuration
+            else None,
+            "facts": (issue.facts_id, issue.facts.revision, issue.facts.recorded_at),
+            "capacity": (issue.capacity_id, issue.capacity.revision, issue.capacity.recorded_at),
+        },
+        "units": {
+            "energy_mwh": "MWh",
+            "ghi_wm2": "W/m²",
+            "dni_wm2": "W/m²",
+            "dhi_wm2": "W/m²",
+            "temperature_c": "°C",
+            "wind_speed_ms": "m/s",
+            "altitude_m": "m",
+            "dc_mw": "MW",
+            "latitude": "degrees north",
+            "longitude": "degrees east",
+            "dc_share": "fraction",
+            "gcr": "fraction",
+            "gamma_pdc": "1/K",
+            "u_c": "W/(m² K)",
+            "u_v": "W/(m² K)/(m/s)",
+            "export_limit_mw": "MW",
+            "tilt": "degrees",
+            "azimuth": "degrees clockwise from north",
+            "axis_azimuth": "degrees clockwise from north",
+            "max_angle": "degrees",
+        },
+        "meter_sources": [
+            {
+                "start": row.starts_at,
+                "end": row.ends_at,
+                "observation": row.pk,
+                "snapshot": row.snapshot.pk if row.snapshot else None,
+                "available_at": row.snapshot.available_at if row.snapshot else row.recorded_at,
+                "recorded_at": row.recorded_at,
+                "energy_mwh": row.energy_mwh,
+                "quality": row.quality,
+            }
+            for row in replay.meter_sources
+        ],
+        "weather_sources": list(
+            weather.values(
+                "id",
+                "version",
+                "model",
+                "kind",
+                "first_hour",
+                "sha256",
+                "fetched_at",
+                "availability__available_at",
+                "evidence__received_at",
+                "evidence__contract_sha256",
+                "evidence__ghi_mask",
+                "evidence__dni_mask",
+                "evidence__dhi_mask",
+                "evidence__temperature_2m_mask",
+                "evidence__wind_speed_10m_mask",
+            )
+        ),
         "digests_equal": all(recorded_inputs_match(row, replay) for row in rows),
     }
+
+
+def _meter_evidence(replay: Prepared, cutoff: datetime) -> dict[str, object]:
+    manifest = replay.manifest
+    snapshots = pinned_ids(manifest["meter_snapshot_ids"])
+    withdrawals = pinned_ids(manifest.get("meter_withdrawal_ids", []))
+    sources = list(
+        EpiasSnapshot.objects.filter(pk__in=snapshots)
+        .select_related("meter_publication")
+        .defer("raw_payload")
+        .order_by("pk")
+    )
+    edition_ids = {
+        source.meter_publication.edition_id for source in sources if source.meter_publication
+    }
+    editions = {
+        row["id"]: row
+        for row in MeterEdition.objects.filter(pk__in=edition_ids).order_by("pk").values()
+    }
+    lineage = {}
+    for snapshot in sources:
+        publication = snapshot.meter_publication
+        edition: dict[str, object] = dict(editions[publication.edition_id]) if publication else {}
+        lineage[snapshot.pk] = {
+            "snapshot_id": snapshot.pk,
+            "publication_id": snapshot.meter_publication_id,
+            "published_at": publication.available_at if publication else None,
+            "edition_id": edition.get("id"),
+            "edition_key": edition.get("edition_key"),
+            "supplied_revision": edition.get("supplied_revision"),
+            "content_sha256": edition.get("content_sha256", snapshot.content_sha256),
+            "normalization_contract": snapshot.normalization_policy,
+            "receipt_id": publication.receipt_id if publication else None,
+            "acquired_at": snapshot.collected_at,
+            "available_at": snapshot.available_at,
+        }
+    intervals = []
+    observations: set[int] = set()
+    for row in replay.meter_sources:
+        ids = (row.pk,) if row.pk is not None else row.observation_ids
+        observations.update(ids)
+        intervals.append(
+            {
+                "starts_at": row.starts_at,
+                "ends_at": row.ends_at,
+                "energy_mwh": row.energy_mwh,
+                "unit": "MWh",
+                "missing": False,
+                "source": row.source,
+                "quality": row.quality,
+                "available_at": row.recorded_at,
+                "observation_id": row.pk,
+                "observation_ids": ids,
+                **(lineage[row.snapshot.pk] if row.snapshot else {}),
+            }
+        )
+    return {
+        "cutoff": cutoff,
+        "meter_known_by": manifest.get("meter_known_by", cutoff),
+        "meter_policy": manifest.get("meter_policy", MeterHourPolicy.WHOLE_HOURS.value),
+        "measurement_selection_policy": manifest["measurement_selection_policy"],
+        "meter_sha256": manifest["meter_sha256"],
+        "meter_snapshot_ids": snapshots,
+        "meter_withdrawal_ids": withdrawals,
+        "intervals": intervals,
+        "editions": list(editions.values()),
+        "snapshots": [
+            {
+                **lineage[source.pk],
+                "target_date": source.target_date,
+                "readings": source.readings,
+                "complete": source.complete,
+                "source": source.source_kind,
+                "unit": "MWh",
+            }
+            for source in sources
+        ],
+        "observations": list(
+            ProductionObservation.objects.filter(pk__in=observations)
+            .order_by("pk")
+            .values("id", "starts_at", "ends_at", "energy_mwh", "created_at", "quality", "source")
+        ),
+        "withdrawals": list(
+            MeterWithdrawal.objects.filter(pk__in=withdrawals).order_by("pk").values()
+        ),
+    }
+
+
+def _weather_availability(ids: list[int]) -> list[dict[str, object]]:
+    units = {
+        "ghi": "W/m²",
+        "dni": "W/m²",
+        "dhi": "W/m²",
+        "temperature_2m": "°C",
+        "wind_speed_10m": "m/s",
+    }
+    return [
+        {
+            "id": run.pk,
+            "model": run.model,
+            "kind": run.kind,
+            "version": run.version,
+            "first_hour": run.first_hour,
+            "run_time": run.run_time,
+            "sha256": run.sha256,
+            "available_at": run.availability.available_at,
+            "fetched_at": run.fetched_at,
+            "contract_version": run.evidence.contract_version,
+            "contract_sha256": run.evidence.contract_sha256,
+            "units": units,
+            "missing": {key: [v is None for v in getattr(run, key)] for key in units},
+            "values": {key: getattr(run, key) for key in units},
+        }
+        for run in HostedRun.objects.filter(pk__in=ids)
+        .select_related("availability", "evidence")
+        .defer("request")
+        .order_by("pk")
+    ]
 
 
 def _line(
@@ -196,8 +394,8 @@ def _stored_lines(plant: Plant, slots: Sequence[Slot]) -> Iterator[dict[str, obj
             yield _line(slot, None, reasons.get(slot), None)
         else:
             row.facts.plant = plant
-            replay = _replay((row,))
-            yield _line(slot, row, None, replay["inputs"], replay["digests_equal"])
+            replay = recorded_call(row).prepare()
+            yield _line(slot, row, None, asdict(replay.inputs), recorded_inputs_match(row, replay))
 
 
 def retrospective_lines(

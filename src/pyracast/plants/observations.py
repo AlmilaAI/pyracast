@@ -10,7 +10,11 @@ from pyracast.plants.models import ProductionObservation
 
 
 def manual_observation_scope(
-    plant_id: int, measurement_basis: str | Collection[str], code_run: int
+    plant_id: int,
+    measurement_basis: str | Collection[str],
+    code_run: int,
+    *,
+    unbound_floor: datetime | None = None,
 ) -> Q:
     basis_filter = (
         Q(measurement_basis=measurement_basis)
@@ -18,6 +22,8 @@ def manual_observation_scope(
         else Q(measurement_basis__in=measurement_basis)
     )
     run_filter = Q(code_run=0) if code_run == 0 else Q(code_run__in=(code_run, 0))
+    if code_run and unbound_floor is not None:
+        run_filter = Q(code_run=code_run) | Q(code_run=0, starts_at__gte=unbound_floor)
     return Q(plant_id=plant_id) & basis_filter & run_filter
 
 
@@ -35,7 +41,9 @@ def observation_heads(
     return eligible.filter(~Exists(successors))
 
 
-def run_values(heads: Sequence[ProductionObservation], run: int) -> list[ProductionObservation]:
+def run_values(
+    heads: Sequence[ProductionObservation], run: int, *, unbound_floor: datetime | None = None
+) -> list[ProductionObservation]:
     """Non-reverted heads of `run`, plus (when `run > 0`) non-reverted run-0 heads at intervals
     not overlapped by any non-reverted head of `run`."""
     live = [row for row in heads if row.code_run == run and not row.is_reverted]
@@ -50,6 +58,7 @@ def run_values(heads: Sequence[ProductionObservation], run: int) -> list[Product
         row
         for row in heads
         if row.code_run == 0
+        and (unbound_floor is None or row.starts_at >= unbound_floor)
         and not row.is_reverted
         and not any(
             ordered[index].ends_at > row.starts_at
@@ -88,10 +97,15 @@ def resolve_window_manual_observations(
     start: datetime,
     end: datetime,
     observation_id_cutoff: int | None = None,
+    unbound_floor: datetime | None = None,
 ) -> tuple[list[ProductionObservation], list[ProductionObservation]]:
     """Expand pre-fetched live candidates with boundary-overlapping active-run rows and return
     both the full candidate set (for revert preview) and the effective in-window rows."""
-    eligible = list(candidates)
+    eligible = [
+        row
+        for row in candidates
+        if not code_run or row.code_run or unbound_floor is None or row.starts_at >= unbound_floor
+    ]
     if code_run > 0:
         bounds = boundary_overlap_filter([row for row in eligible if row.code_run == 0], start, end)
         if bounds is not None:
@@ -122,10 +136,13 @@ def select_manual_observations(
     start: datetime | None = None,
     end: datetime | None = None,
     observation_id_cutoff: int | None = None,
+    unbound_floor: datetime | None = None,
 ) -> list[ProductionObservation]:
     heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     query = heads_query.filter(
-        manual_observation_scope(plant_id, measurement_basis, code_run),
+        manual_observation_scope(
+            plant_id, measurement_basis, code_run, unbound_floor=unbound_floor
+        ),
         is_reverted=False,
         ends_at__lte=cutoff,
     )
@@ -143,7 +160,8 @@ def select_manual_observations(
             cutoff,
             start=start,
             end=end,
+            unbound_floor=unbound_floor,
             observation_id_cutoff=observation_id_cutoff,
         )
         return selected
-    return run_values(eligible, code_run)
+    return run_values(eligible, code_run, unbound_floor=unbound_floor)

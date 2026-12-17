@@ -241,12 +241,12 @@ test("the downloads of Automatic and the best forecast are named by the update t
 
     await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 08:50");
     expect(await download()).toBe(
-        "pyracast-east-array-2026-11-11-20261110T0850-generation.csv",
+        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0850-generation.csv",
     );
     await times.selectOption("best");
     await expect(shown).toHaveText("Forecast data: 10 Nov 2026, 09:50");
     expect(await download()).toBe(
-        "pyracast-east-array-2026-11-11-20261110T0950-generation.csv",
+        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0950-generation.csv",
     );
 });
 

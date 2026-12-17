@@ -3,7 +3,7 @@ from typing import Literal, Self, TypedDict
 from django.apps import apps
 from django.conf import settings
 from django.db import connection, models
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from pyracast.accounts.acting import ActingRole
@@ -37,6 +37,7 @@ class ProposalResolution(models.TextChoices):
 class VerificationAction(models.TextChoices):
     CONNECT = "connect", "Connect"
     RECONNECT = "reconnect", "Reconnect"
+    RESOLVE_CONTRADICTION = "resolve_contradiction", "Resolve contradiction"
 
 
 class ProposalOrigin(models.TextChoices):
@@ -73,8 +74,22 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
                 disconnect_cause=DisconnectCause.OPERATOR,
             )
         )
+        offer_matches = Q(
+            offer_realtime_id=F("provider_plant_id"),
+            offer_registered_name=F("epias_name"),
+        ) & (
+            Q(offer_settlement_id=F("settlement_plant_id"))
+            | Q(offer_settlement_id=None, settlement_plant_id=None)
+        )
+        acceptance_matches = Q(
+            accepted_eic=F("eic"),
+            accepted_realtime_id=F("provider_plant_id"),
+            accepted_registered_name=F("epias_name"),
+        ) & (Q(accepted_settlement_id=None) | Q(accepted_settlement_id=F("settlement_plant_id")))
         matched_review = Q(outcome=LookupOutcome.MATCHED) & (
             Q(epias_name__regex=r"^\s*$")
+            | ~offer_matches
+            | (Q(accepted_at__isnull=False) & ~acceptance_matches)
             | Q(operator_verified=True)
             | Q(_rt_differs=True)
             | (Q(settlement_plant_id__isnull=False) & Q(_st_differs=True))
@@ -101,6 +116,29 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
         )
 
 
+OFFER_FIELDS = ("offer_realtime_id", "offer_settlement_id", "offer_registered_name")
+ACCEPTANCE_FIELDS = (
+    "accepted_by",
+    "accepted_at",
+    "accepted_origin",
+    "accepted_version",
+    "accepted_eic",
+    "accepted_realtime_id",
+    "accepted_settlement_id",
+    "accepted_registered_name",
+)
+
+
+def _identity_fields(prefix: str) -> Q:
+    return Q(
+        **{
+            f"{prefix}_realtime_id__isnull": False,
+            f"{prefix}_realtime_id__gte": 1,
+            f"{prefix}_registered_name__regex": r"\S",
+        }
+    ) & (Q(**{f"{prefix}_settlement_id__isnull": True}) | Q(**{f"{prefix}_settlement_id__gte": 1}))
+
+
 class PlantCodeProposal(models.Model):
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     eic = models.CharField(max_length=16)
@@ -115,6 +153,13 @@ class PlantCodeProposal(models.Model):
     accepted_at = models.DateTimeField(null=True)
     accepted_origin = models.CharField(max_length=20, choices=ProposalOrigin, blank=True)
     accepted_version = models.CharField(max_length=64, blank=True)
+    offer_realtime_id = models.PositiveBigIntegerField(null=True)
+    offer_settlement_id = models.PositiveBigIntegerField(null=True)
+    offer_registered_name = models.CharField(max_length=300, blank=True, default="")
+    accepted_eic = models.CharField(max_length=16, blank=True, default="")
+    accepted_realtime_id = models.PositiveBigIntegerField(null=True)
+    accepted_settlement_id = models.PositiveBigIntegerField(null=True)
+    accepted_registered_name = models.CharField(max_length=300, blank=True, default="")
     restored_from = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
     operator_verified = models.BooleanField(default=False)
     resolution = models.CharField(max_length=16, choices=ProposalResolution, blank=True)
@@ -140,6 +185,11 @@ class PlantCodeProposal(models.Model):
 
     objects = PlantCodeProposalQuerySet.as_manager()
 
+    def freeze_offer(self) -> None:
+        self.offer_realtime_id = self.provider_plant_id
+        self.offer_settlement_id = self.settlement_plant_id
+        self.offer_registered_name = self.epias_name
+
     def clear_acceptance(self) -> None:
         if self.accepted_at is None:
             return
@@ -147,9 +197,11 @@ class PlantCodeProposal(models.Model):
         self.accepted_at = None
         self.accepted_origin = ""
         self.accepted_version = ""
-        self.save(
-            update_fields=("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
-        )
+        self.accepted_eic = ""
+        self.accepted_realtime_id = None
+        self.accepted_settlement_id = None
+        self.accepted_registered_name = ""
+        self.save(update_fields=ACCEPTANCE_FIELDS)
 
     @staticmethod
     def lock_codes(*codes: str) -> None:
@@ -204,15 +256,43 @@ class PlantCodeProposal(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(
+                    offer_realtime_id__isnull=True,
+                    offer_settlement_id__isnull=True,
+                    offer_registered_name="",
+                )
+                | _identity_fields("offer"),
+                name="plantcodeproposal_offer_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    accepted_eic="",
+                    accepted_realtime_id__isnull=True,
+                    accepted_settlement_id__isnull=True,
+                    accepted_registered_name="",
+                )
+                | (Q(accepted_eic=F("eic")) & _identity_fields("accepted")),
+                name="plantcodeproposal_accepted_proof_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
                     accepted_by__isnull=True,
                     accepted_at__isnull=True,
                     accepted_origin="",
                     accepted_version="",
+                    accepted_realtime_id__isnull=True,
                 )
                 | (
                     Q(accepted_by__isnull=False, accepted_at__isnull=False)
                     & ~Q(accepted_origin="")
-                    & ~Q(accepted_version="")
+                    & (
+                        Q(accepted_version__regex=r"^[0-9a-f]{64}$")
+                        | Q(accepted_version="", restored_from__isnull=False)
+                    )
+                    # Retired decisions predate the separate identity fields.
+                    & (
+                        Q(retired_at__isnull=False)
+                        | Q(accepted_realtime_id__isnull=False, offer_realtime_id__isnull=False)
+                    )
                 ),
                 name="plantcodeproposal_accepted_chk",
             ),
@@ -249,7 +329,10 @@ class EicVerification(models.Model):
         PlantCodeProposal, on_delete=models.CASCADE, related_name="verification"
     )
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    action = models.CharField(max_length=10, choices=VerificationAction)
+    action = models.CharField(max_length=24, choices=VerificationAction)
+    contradiction = models.ForeignKey(
+        "metering.EpiasMeterEvidence", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     connection_revision = models.PositiveIntegerField(null=True)
     expected_eic = models.CharField(max_length=16)
     provider_plant_id = models.PositiveBigIntegerField()
@@ -268,6 +351,13 @@ class EicVerification(models.Model):
                 & (
                     Q(action=VerificationAction.CONNECT, connection_revision__isnull=True)
                     | Q(connection_revision__isnull=False, connection_revision__gte=1)
+                )
+                & (
+                    Q(action=VerificationAction.RESOLVE_CONTRADICTION, contradiction__isnull=False)
+                    | (
+                        ~Q(action=VerificationAction.RESOLVE_CONTRADICTION)
+                        & Q(contradiction__isnull=True)
+                    )
                 ),
                 name="eicverification_identity_chk",
             ),

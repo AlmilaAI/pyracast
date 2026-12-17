@@ -38,7 +38,7 @@ def test_existing_service_and_private_decisions_start_without_public_evidence(
     revision = EpiasConnectionRevision.objects.values().get(connection=linked)
     old = NOW - timedelta(hours=2)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    apps = migrate_schema(("metering", "0018_plant_code_proposal"))
+    apps = migrate_schema(("metering", "0022_meter_evidence"))
     for site in (pending, accepted, review, cleared):
         historical_rows(apps, PlantCodeProposal).filter(plant_id=site.pk).delete()
     code = PROVIDER_PLANT.eic
@@ -76,9 +76,14 @@ def test_existing_service_and_private_decisions_start_without_public_evidence(
             looked_up_at=old,
             provider_plant_id=7,
             epias_name=PROVIDER_PLANT.name,
+            offer_realtime_id=7,
+            offer_registered_name=PROVIDER_PLANT.name,
             accepted_by_id=member.pk if site == accepted else None,
             accepted_at=old if site == accepted else None,
             accepted_origin="workspace" if site == accepted else "",
+            accepted_eic=code if site == accepted else "",
+            accepted_realtime_id=7 if site == accepted else None,
+            accepted_registered_name=PROVIDER_PLANT.name if site == accepted else "",
             accepted_version="a" * 64 if site == accepted else "",
         )
     target = historical_create(
@@ -137,5 +142,5 @@ def test_existing_service_and_private_decisions_start_without_public_evidence(
     assert PlantCodeProposal.objects.get(pk=failed.pk).outcome == "matched"
     assert not EicVerification.objects.filter(pk=intent.pk).exists()
     assert EpiasConnection.objects.count() == 1
-    before = migrate_schema(("metering", "0018_plant_code_proposal"))
+    before = migrate_schema(("metering", "0022_meter_evidence"))
     assert historical_rows(before, EpiasConnection).get().pk == linked.pk

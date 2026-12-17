@@ -4,7 +4,7 @@ from pyracast.connections.models import SiteBinding
 from tests.support.admin_setup import admin_system, setup_input, setup_url
 from tests.support.api import verified_admin
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 GENERIC = "The setup could not be applied."
 

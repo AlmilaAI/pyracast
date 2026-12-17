@@ -10,7 +10,14 @@ from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import FIXED_PARAMS, FORECAST_PATH, HOSTS, Endpoint
 from pyracast.openmeteo.series import HOUR, VARIABLES, Model
 
-from .plan import LEAD_DAYS, Kind
+from .plan import (
+    FIXED_PURCHASE_KINDS,
+    FIXED_THROUGH,
+    LEAD_DAYS,
+    NAMED_PURCHASE_CYCLES,
+    SINGLE_RUNS_FROM,
+    Kind,
+)
 
 if TYPE_CHECKING:
     from .models import HostedRun
@@ -54,6 +61,21 @@ def _profile(mode: str, model: str, kind: str) -> dict[str, object]:
 @cache
 def contract_sha256(mode: str, model: str, kind: str) -> str:
     return _digest(_profile(mode, model, kind))
+
+
+def feed_contract_sha256(mode: Mode) -> str:
+    return _digest(
+        {
+            "items": sorted(
+                (model.value, kind, contract_sha256(mode, model, kind))
+                for model in Model
+                for kind in (*FIXED_PURCHASE_KINDS, "single_run")
+            ),
+            "cycles": NAMED_PURCHASE_CYCLES,
+            "from": SINGLE_RUNS_FROM.isoformat(),
+            "through": FIXED_THROUGH.isoformat(),
+        }
+    )
 
 
 def finite_mask(values: Sequence[float | None]) -> str:

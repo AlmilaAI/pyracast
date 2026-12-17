@@ -52,7 +52,8 @@ def test_schedule_pins_explicit_language_for_every_recipient_and_defaults_to_eng
     )
     schedule.language = "tr" if language != "tr" else "en"
     schedule.save(update_fields=["language"])
-    assert sorted(enqueue_due(SLOT)) == sorted(ids)
+    queued_ids = enqueue_due(SLOT)
+    assert sorted(queued_ids) == sorted(ids)
     assert set(NotificationDelivery.objects.values_list("language", flat=True)) == {
         language or "en"
     }
@@ -83,10 +84,11 @@ def test_missing_saved_data_is_reported_in_the_pinned_language_without_inventing
     schedule.save(update_fields=["language"])
     requests = RequestAttempt.objects.count()
     (delivery_id,) = enqueue_due(SLOT)
-    assert process_notification(delivery_id, SLOT)
+    delivered = process_notification(delivery_id, SLOT)
+    assert delivered
     (message,) = mail.outbox
     assert isinstance(message, EmailMultiAlternatives)
-    assert message.subject.endswith(subject)
+    assert message.subject == f"Site: {subject} · Tenant"
     assert missing in message.body
     assert missing in str(message.alternatives[0][0])
     assert "kWh/m²" not in message.body

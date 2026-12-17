@@ -222,7 +222,7 @@ for (const language of ["en", "tr"] as const) {
                         .getByRole("button", { name: words.download })
                         .click();
                     expect((await file).suggestedFilename()).toBe(
-                        `pyracast-east-array-${date}-20261110T0900-${words.file}`,
+                        `pyracast-w1-sunfield-energy-p11-east-array-${date}-20261110T0900-${words.file}`,
                     );
                 }
                 await assertNoOverflow(page);

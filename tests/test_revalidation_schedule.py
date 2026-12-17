@@ -6,8 +6,8 @@ from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region
 from pyracast.regions.models import Region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key

@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -28,14 +28,22 @@ from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, sele
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.capacity import Row, capacity_rows, history_start
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
     MEASUREMENT_POLICIES,
     MEASUREMENT_POLICY,
 )
-from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
+from pyracast.plants.measurements import (
+    Measurement,
+    MeterEvidence,
+    MeterHourPolicy,
+    meter_configuration_snapshot,
+    meter_configurations_at,
+    select_configuration_meter,
+    select_plant_meter,
+)
 from pyracast.plants.models import (
     MethodIssue,
     PlantCapacity,
@@ -88,6 +96,7 @@ class Prepared:
     target_runs: dict[str, dict[str, dict[str, object]]]
     elevations: dict[str, dict[str, float]]
     dropped_meter: int
+    meter_sources: tuple[Measurement, ...] = ()
 
 
 def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
@@ -195,9 +204,13 @@ class MeterWindow:
     cutoff: datetime
 
 
-def meter_window(site: WeatherSite, meter_known_by: datetime | None) -> MeterWindow:
+def meter_window(
+    site: WeatherSite, meter_known_by: datetime | None, *, rows: Sequence[Row] | None = None
+) -> MeterWindow:
     zone = site.plant.timezone
-    start, _ = local_day_bounds(history_start(site.facts.history_from, site.capacity), zone)
+    start, _ = local_day_bounds(
+        history_start(site.facts.history_from, site.capacity, rows=rows), zone
+    )
     slot_start, slot_end = local_day_bounds(slot_day(site.slot, zone), zone)
     if meter_known_by is None:
         return MeterWindow(start, slot_end, site.slot)
@@ -261,6 +274,8 @@ def prepare(
     errors: dict[str, str],
     *,
     snapshot_ids: list[int] | None = None,
+    meter_evidence_id_cutoff: int | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
     weather_ids: list[int] | None = None,
     target_days: tuple[date, ...] | None = None,
     meter_known_by: datetime | None = None,
@@ -281,13 +296,25 @@ def prepare(
     )
     revision_ids = sorted(row.revision_id for row in outages)
     plant = _plant_in_service(site, outages)
-    rows, dropped = select_plant_meter(
-        site.facts.plant,
+    if snapshot_ids is None and meter_evidence_id_cutoff is None:
+        configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
+            site.facts.plant, window.cutoff
+        )
+    else:
+        configurations = meter_configurations_at(
+            site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
+        )
+    evidence = MeterEvidence()
+    rows, dropped = select_configuration_meter(
+        configurations,
         window.start,
         window.end,
         window.cutoff,
         measurement_basis=site.measurement_basis,
         snapshot_ids=snapshot_ids,
+        evidence_id_cutoff=meter_evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
         incident_revision_ids=revision_ids,
         meter_policy=meter_policy,
         policy=measurement_selection_policy,
@@ -336,13 +363,18 @@ def prepare(
         "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
+    if meter_evidence_id_cutoff is not None:
+        manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
+    if evidence.snapshot_ids:
+        manifest["meter_snapshot_ids"] = sorted(evidence.snapshot_ids)
+        manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
         manifest["meter_policy"] = meter_policy.value
     if target_days is not None:
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
-    return Prepared(inputs, manifest, runs, elevations, dropped)
+    return Prepared(inputs, manifest, runs, elevations, dropped, tuple(rows))
 
 
 @dataclass(frozen=True)
@@ -356,6 +388,8 @@ class RecordedCall:
     meter_policy: MeterHourPolicy
     incident_revision_ids: list[int] | None
     measurement_selection_policy: str = LEGACY_MEASUREMENT_POLICY
+    meter_evidence_id_cutoff: int | None = None
+    meter_withdrawal_ids: list[int] | None = None
 
     @property
     def window(self) -> MeterWindow:
@@ -368,6 +402,8 @@ class RecordedCall:
             self.as_of,
             {},
             snapshot_ids=self.snapshot_ids,
+            meter_evidence_id_cutoff=self.meter_evidence_id_cutoff,
+            meter_withdrawal_ids=self.meter_withdrawal_ids,
             weather_ids=self.weather_ids,
             target_days=self.target_days,
             meter_known_by=self.meter_known_by,
@@ -426,6 +462,8 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
         pinned_ids(stored["incident_revision_ids"]) if pins_reads(stored) else None,
         policy,
+        stored.get("meter_evidence_id_cutoff"),
+        pinned_ids(stored["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in stored else None,
     )
 
 
@@ -460,7 +498,8 @@ def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
     if "layout_sha256" in row.inputs:
         digests.append("layout_sha256")
     return (
-        replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
+        replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
+        and replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
         and all(
             run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
         )

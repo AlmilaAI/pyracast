@@ -7,7 +7,7 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
-from pyracast.accounts.authorization import lock_platform_operator
+from pyracast.accounts.authorization import ActedBy, lock_platform_operator
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.errors import ErrorCode
 from pyracast.metering.directory_models import (
@@ -24,17 +24,22 @@ from pyracast.metering.market_directory import (
     negative_recheck_allowed,
     request_directory_refresh,
 )
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasConnection, MeterEvidenceSource
 from pyracast.metering.operations import (
+    VerifiedMeter,
+    _apply_connection_write,
     _retire_proposal,
+    evidence_head,
     lock_metering_codes,
     locked_connection,
     locked_metering_plant,
     locked_open_proposal,
     metering_configuration_is_current,
+    plan_connection_write,
     verification_is_current,
 )
 from pyracast.metering.plant_code_models import (
+    DirectoryCandidate,
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
@@ -47,7 +52,7 @@ from pyracast.metering.plant_codes import (
     automatic_result,
     record_proposal_result,
 )
-from pyracast.metering.scheduler import _open_night, enqueue_settlement_backfill
+from pyracast.metering.scheduler import _open_night
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import approved_at_current_revision
 
@@ -122,6 +127,7 @@ def _matching(heads: Heads) -> QuerySet[PlantCodeProposal]:
 def _requires_settlement() -> Q:
     return (
         (Q(verification__action=VerificationAction.CONNECT) & Q(_chosen=True))
+        | Q(verification__action=VerificationAction.RESOLVE_CONTRADICTION)
         | (
             (Q(verification__isnull=True) | Q(verification__action=VerificationAction.RECONNECT))
             & Q(_rt=True, _ambiguous=False)
@@ -135,7 +141,13 @@ def _waiting_for_realtime(rt: DirectoryEdition) -> Q:
     return Q(verification__isnull=True, requested_at__gt=rt.acquired_at, _rt=False) | (
         Q(verification__requested_at__gt=rt.acquired_at)
         & (
-            Q(verification__action=VerificationAction.CONNECT, _chosen=False)
+            Q(
+                verification__action__in=(
+                    VerificationAction.CONNECT,
+                    VerificationAction.RESOLVE_CONTRADICTION,
+                ),
+                _chosen=False,
+            )
             | Q(verification__action=VerificationAction.RECONNECT, _rt=False)
         )
     )
@@ -274,7 +286,8 @@ def _record_match(
         return
     requested = intent.requested_at if intent else proposal.requested_at
     realtime = entries(rt, proposal.eic)
-    selecting = intent is not None and intent.action == VerificationAction.CONNECT
+    resolving = intent is not None and intent.action == VerificationAction.RESOLVE_CONTRADICTION
+    selecting = intent is not None and (intent.action == VerificationAction.CONNECT or resolving)
     selected = (
         any(row.id == intent.provider_plant_id for row in realtime)
         if intent and selecting
@@ -283,9 +296,13 @@ def _record_match(
     if not selected and not edition_proves_absence(rt, now, requested):
         return
     manual_review = intent is None and proposal.manual_only
-    needs_settlement = manual_review or (
-        selected
-        and (selecting or len(realtime) == 1 or (intent is None and proposal.operator_verified))
+    needs_settlement = (
+        manual_review
+        or resolving
+        or (
+            selected
+            and (selecting or len(realtime) == 1 or (intent is None and proposal.operator_verified))
+        )
     )
     st = heads.get(ST) if needs_settlement else None
     if needs_settlement and st is None:
@@ -382,6 +399,12 @@ def _review_identity(
     proposal.settlement_plant_id = result.settlement_plant_id
     proposal.epias_name = result.name
     proposal.looked_up_at = now
+    if result.outcome == LookupOutcome.MATCHED and result.name.strip():
+        proposal.freeze_offer()
+    else:
+        proposal.offer_realtime_id = None
+        proposal.offer_settlement_id = None
+        proposal.offer_registered_name = ""
     if result.outcome == LookupOutcome.MATCHED and (
         result.settlement_plant_id is not None or connection.settlement_plant_id is None
     ):
@@ -407,31 +430,56 @@ def reconcile_established_identity(
     same = len(rt) == 1 and rt[0].id == connection.provider_plant_id
     known = connection.settlement_plant_id
     confirmed = len(st) == 1 and st[0].id == known
-    enrich = same and known is None and len(st) == 1
-    previous = connection.settlement_candidates
+    previous = (connection.settlement_plant_id, connection.settlement_candidates)
     connection.realtime_edition = realtime_edition
     connection.settlement_edition = settlement_edition
-    connection.settlement_checked_at = now
-    if enrich:
-        connection.settlement_plant_id = st[0].id
-    connection.settlement_candidates = (
-        DirectoryMatches((), st).candidates()
-        if len(st) > 1 or (known is not None and not confirmed)
-        else []
-    )
-    connection.save(
-        update_fields=(
-            "realtime_edition",
-            "settlement_edition",
-            "settlement_checked_at",
-            "settlement_plant_id",
-            "settlement_candidates",
+    if same or known is not None:
+        connection.save(update_fields=("realtime_edition", "settlement_edition"))
+        prior = evidence_head(connection)
+        identifier = st[0].id if len(st) == 1 else None
+        candidates = tuple(
+            DirectoryCandidate(directory="settlement", id=match.id, name=match.name)
+            for match in sorted(st, key=lambda item: item.id)
+            if len(st) > 1 or known not in (None, identifier)
         )
-    )
-    if open_proposal and (enrich or previous != connection.settlement_candidates):
-        open_proposal.clear_acceptance()
-    if enrich:
-        enqueue_settlement_backfill(connection, now)
+        meter = VerifiedMeter(
+            connection.eic, connection.provider_plant_id, identifier, connection.name
+        )
+        source = MeterEvidenceSource.SCHEDULED_SETTLEMENT
+        plan = plan_connection_write(
+            connection, meter, prior=prior, source=source, candidates=candidates
+        )
+        _apply_connection_write(
+            plant,
+            connection,
+            meter,
+            plan,
+            ActedBy.system(),
+            source=source,
+            observed_at=settlement_edition.acquired_at,
+            now=now,
+        )
+        if (
+            open_proposal is not None
+            and open_proposal.accepted_at is not None
+            and (connection.settlement_plant_id, connection.settlement_candidates) != previous
+            and connection.settlement_plant_id is not None
+            and open_proposal.eic == connection.eic
+            and (
+                open_proposal.settlement_plant_id not in (None, connection.settlement_plant_id)
+                or open_proposal.offer_settlement_id not in (None, connection.settlement_plant_id)
+            )
+        ):
+            open_proposal.clear_acceptance()
+    else:
+        connection.settlement_checked_at = settlement_edition.acquired_at
+        connection.save(
+            update_fields=(
+                "realtime_edition",
+                "settlement_edition",
+                "settlement_checked_at",
+            )
+        )
     _review_identity(
         plant,
         connection,

@@ -62,6 +62,7 @@ from tests.support.invariants import (
     OBSERVATION_LINEAGE_RULE,
     OPEN_INVITATION_RULE,
     PLANT_AUTOMATION_RULE,
+    PLANT_NOTICE_RULE,
     PROVIDER_ACCOUNT_RULE,
     REJECTION_REASON_RULE,
     REMINDER_TIMES_RULE,
@@ -639,8 +640,14 @@ BREACHES = [
     breach(
         "invitation-on-another-mail",
         (MAIL, MAIL_INVITATION_RULE),
-        changing(invitation_mail, kind="plant_approved"),
+        changing(invitation_mail, kind="account/email/password_changed"),
         check(MAIL, "outboundmail_invitation_chk"),
+    ),
+    breach(
+        "plant-notice-without-authority",
+        (MAIL, PLANT_NOTICE_RULE),
+        changing(invitation_mail, kind="plant_approved", invitation=None),
+        check(MAIL, "outboundmail_plant_notice_chk"),
     ),
     *(
         breach(

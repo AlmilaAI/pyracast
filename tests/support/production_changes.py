@@ -12,6 +12,7 @@ from pyracast.plants.production_changes import (
     change_production,
 )
 from tests.support.domain import System
+from tests.support.meter_periods import meter_source
 
 
 def write(
@@ -75,11 +76,4 @@ def revert_token(plant: Plant, start: datetime, *, minutes: int = 60) -> str:
 
 
 def provider(system: System, plant: Plant) -> EpiasConnection:
-    return EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
+    return meter_source(plant, system.member)

@@ -8,11 +8,11 @@ from pyracast.accounts.authorization import Member
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import MethodIssueStatus, ProductionObservation
+from tests.support.meter_periods import meter_source
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -83,14 +83,7 @@ def test_retrospective_meter_uses_the_request_vintage_and_stops_before_the_slot_
     configuration = plant.current_configuration
     assert configuration is not None
     member = configuration.created_by
-    provider = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=member,
-    )
+    provider = meter_source(plant, member)
     start, end = local_day_bounds(DAY, weather_site.plant.timezone)
     hour = timedelta(hours=1)
     known_by = RUN_SLOT + 4 * hour
@@ -151,14 +144,7 @@ def test_live_and_past_day_training_keep_meter_under_an_outage_of_unknown_capaci
     configuration = plant.current_configuration
     assert configuration is not None
     member = configuration.created_by
-    provider = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=member,
-    )
+    provider = meter_source(plant, member)
     acquisition((configuration, provider), values=["26"] * 3 + [None] * 21)
     start, _ = local_day_bounds(DAY, weather_site.plant.timezone)
     hour = timedelta(hours=1)

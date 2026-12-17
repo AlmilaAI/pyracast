@@ -41,7 +41,6 @@ from pyracast.metering.scheduler import (
 )
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Row, Values
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import MethodIssue, PlantConfiguration
@@ -49,10 +48,12 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import UNRELATED, publish
+from tests.support.meter_periods import seed_meter_evidence
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
 from tests.support.method_issues import enroll
@@ -125,14 +126,16 @@ def enabled_feed(
         name=PROVIDER_PLANT.name,
         connected_by=system.admin,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=connection.revision,
-        meter_period_start=connection.revision,
-        code_run_start=connection.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=now,
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=connection.revision,
+            meter_period_start=connection.revision,
+            code_run_start=connection.revision,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=now,
+        )
     )
     return system, connection
 
@@ -270,14 +273,16 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         name="Other provider plant",
         connected_by=system.admin,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=second,
-        revision=second.revision,
-        meter_period_start=second.revision,
-        code_run_start=second.revision,
-        provider_plant_id=second.provider_plant_id,
-        eic=second.eic,
-        connected_at=AFTERNOON,
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=second,
+            revision=second.revision,
+            meter_period_start=second.revision,
+            code_run_start=second.revision,
+            provider_plant_id=second.provider_plant_id,
+            eic=second.eic,
+            connected_at=AFTERNOON,
+        )
     )
     complete_plan_discovery(first, second)
     second_match = EpiasPlant(7002, second.eic, second.name, "Other")
@@ -846,3 +851,58 @@ def test_moving_the_start_later_supersedes_pending_and_delayed_jobs_at_save(
 
     assert set(jobs.values_list("pk", flat=True)) == old_job_ids
     assert set(jobs.values_list("status", flat=True)) == {EpiasJobStatus.SUPERSEDED}
+
+
+def test_settlement_keeps_the_complete_part_of_the_first_market_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.weather_history_eligibility import (
+        MeterEvidenceWindow,
+        batched_meter_evidence,
+    )
+    from pyracast.plants.measurements import select_plant_meter
+    from tests.support.meter_periods import job_for
+
+    day = date(2026, 6, 15)
+    _, link = enabled_feed(monkeypatch, day, first_capacity=day)
+    config = link.plant.current_configuration
+    assert config is not None
+    PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
+    config.refresh_from_db()
+    start, end = local_day_bounds(day, "Europe/Istanbul")
+    window = MeterEvidenceWindow(config.pk, "net_export", config.code_run, day, day, start, end)
+    month = month_data(SETTLEMENT, JUNE, JUNE_END)
+    first = (day.day - 1) * 24
+    for i, readings in enumerate((month.readings, month.readings[first : first + 8], ())):
+        at = AFTERNOON + timedelta(minutes=i)
+        job = job_for(
+            link,
+            config,
+            SETTLEMENT_INJECTION,
+            JUNE,
+            at,
+            period_end_day=JUNE_END,
+            retry_until=at + timedelta(hours=1),
+        )
+        data = replace(
+            month,
+            collected_at=at,
+            readings=readings,
+            raw_payload=json.dumps(
+                {"items": [{"date": r.timestamp.isoformat(), "total": 1.5} for r in readings]}
+            ),
+        )
+        assert run_admitted_epias_job(job.pk, fetch=lambda *_, answer=data: answer, now=at) == (
+            i == 0
+        )
+        snapshot = EpiasSnapshot.objects.get(job=job, target_date=day)
+        assert (snapshot.complete, len(snapshot.readings)) == (i == 0, (21, 5, 0)[i])
+        if not i:
+            original_id = snapshot.pk
+    cutoff = AFTERNOON + timedelta(hours=1)
+    evidence = batched_meter_evidence({link.plant_id: window}, cutoff, {link.plant_id: link.plant})
+    assert evidence[link.plant_id].expected == {day}
+    rows, ids = select_measurements(config, start, end, cutoff)
+    assert [r.starts_at for r in rows] == [start + timedelta(hours=h) for h in range(3, 24)]
+    assert ids == [original_id]
+    assert select_plant_meter(link.plant, start, end, cutoff) == (rows, 0)

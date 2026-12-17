@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from pyracast.epias import EpiasClient, EpiasPlant
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -76,8 +76,11 @@ def test_a_failed_event_write_leaves_no_revision(
     lookup = PlantCodeProposal.objects.open().get(plant=plant)
     if automatic:
         check_proposal(lookup.pk, client=cast(EpiasClient, FixtureClient()), now=NOW)
-        version = plant_code_state(plant).version
+        version = workspace_code_state(plant).version
         PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+            accepted_eic=lookup.eic,
+            accepted_realtime_id=PROVIDER_PLANT.id,
+            accepted_registered_name=PROVIDER_PLANT.name,
             accepted_by=system.member,
             accepted_at=NOW,
             accepted_origin="workspace",

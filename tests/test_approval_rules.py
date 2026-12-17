@@ -1,8 +1,11 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 import pytest
+from django.db import connections, transaction
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -10,10 +13,20 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
+from pyracast.db import read_snapshot
+from pyracast.epias import EpiasPlant
 from pyracast.forecasts.validation import validate_binding
+from pyracast.metering.models import EpiasConnection, PlantCodeProposal
+from pyracast.metering.plant_codes import (
+    DirectoryMatches,
+    connect_proposal,
+    record_proposal_result,
+    withdraw_proposal,
+    workspace_code_state,
+)
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.plants import approval
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Values, capacity_rows, current_capacity
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
@@ -23,7 +36,9 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.operations import configure_binding, request_location_change
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.meter_periods import Meter, attach
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -375,8 +390,14 @@ def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
     def edited_after_the_read(region_id: int) -> Any:
         rows = read(region_id)
         for capacity in edits:
-            customer_edit(
-                system, plant, measurement_basis="ac_generation", inverter_capacity_mw=capacity
+            _commit_separately(
+                partial(
+                    customer_edit,
+                    system,
+                    plant,
+                    measurement_basis="ac_generation",
+                    inverter_capacity_mw=capacity,
+                )
             )
         return rows
 
@@ -453,13 +474,34 @@ def test_a_review_page_whose_location_moved_to_the_trash_before_it_rendered_is_n
     system, _, _ = edited_while_approved_then_back_in_review()
     client, _ = verified_admin()
 
-    def trashed_after_the_page_loaded(region_id: int) -> Any:
+    def trashed_before_snapshot() -> Any:
         trash(system.region)
-        return approval.declarations(region_id)
+        return read_snapshot()
 
-    monkeypatch.setattr(plant_review, "declarations", trashed_after_the_page_loaded)
+    monkeypatch.setattr(plant_review, "read_snapshot", trashed_before_snapshot)
 
     assert client.get(plant_url(system.region)).status_code == 404
+
+
+def test_trash_during_review_takes_effect_on_the_next_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, _ = edited_while_approved_then_back_in_review()
+    client, _ = verified_admin()
+    url = plant_url(system.region)
+    original = page_actions(client, system.region)
+
+    def trash_after_page_load(region_id: int) -> approval.Declarations:
+        _commit_separately(partial(trash, system.region))
+        return approval.declarations(region_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(plant_review, "declarations", trash_after_page_load)
+        page = client.get(url)
+
+    assert page.status_code == 200
+    assert actions_of(page) == original
+    assert client.get(url).status_code == 404
 
 
 def test_an_approval_whose_location_moved_to_the_trash_while_it_waited_is_not_found(
@@ -487,7 +529,9 @@ def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_
 
     def renamed_after_the_read(region_id: int) -> Any:
         rows = approval.declarations(region_id)
-        customer_edit(system, plant, name="Renamed array", inverter_capacity_mw=150)
+        _commit_separately(
+            lambda: customer_edit(system, plant, name="Renamed array", inverter_capacity_mw=150)
+        )
         return rows
 
     monkeypatch.setattr(plant_review, "declarations", renamed_after_the_read)
@@ -639,3 +683,244 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
     )
     assert approved.status_code == 302
     assert status_of(system.region) == RegionStatus.APPROVED
+
+
+def _market_review(bound: bool) -> tuple[System, Plant, Client]:
+    system = admin_system()
+    if bound:
+        validated(system)
+    else:
+        system.binding.delete()
+    plant = submitted_plant(system)
+    admin, _ = verified_admin()
+    return system, plant, admin
+
+
+def _review_match(plant: Plant, code: str = "40W0000000000014") -> PlantCodeProposal:
+    row = PlantCodeProposal.objects.create(plant=plant, eic=code, available_at=NOW)
+    _answer_match(plant, row)
+    return row
+
+
+def _answer_match(
+    plant: Plant,
+    row: PlantCodeProposal,
+    realtime: int = 71,
+    settlement: int = 81,
+    name: str = "North registered",
+) -> None:
+    with transaction.atomic():
+        record_proposal_result(
+            plant,
+            EpiasConnection.objects.filter(plant=plant).first(),
+            row,
+            DirectoryMatches(
+                (EpiasPlant(realtime, row.eic, name, "N"),),
+                (EpiasPlant(settlement, row.eic, name, "N"),),
+            ),
+            NOW,
+        )
+
+
+def _confirm_match(system: System, plant: Plant, proposal: PlantCodeProposal) -> None:
+    connect_proposal(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        proposal.pk,
+        workspace_code_state(plant).version,
+    )
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize(
+    "change", ["replace", "withdraw", "name", "realtime", "settlement", "accept"]
+)
+def test_approval_refuses_stale_market_identity_on_both_paths(bound: bool, change: str) -> None:
+    system, plant, admin = _market_review(bound)
+    row = _review_match(plant)
+    url = plant_url(system.region)
+    seen = form_fields(admin.get(url).content, "approve")
+    if change in ("replace", "withdraw"):
+        withdraw_proposal(
+            Member(system.member),
+            system.tenant.pk,
+            plant.region_id,
+            plant.pk,
+            row.pk,
+            workspace_code_state(plant).version,
+        )
+        if change == "replace":
+            _review_match(plant, "40W000000000123R")
+    elif change == "accept":
+        _confirm_match(system, plant, row)
+    else:
+        _answer_match(
+            plant,
+            row,
+            72 if change == "realtime" else 71,
+            82 if change == "settlement" else 81,
+            "Changed" if change == "name" else "North registered",
+        )
+    response = admin.post(url, {**seen, "action": "approve"})
+    assert response.status_code == 400
+    assert DECLARATION_CHANGED in response.content.decode()
+    assert status_of(system.region) == RegionStatus.PENDING
+    assert not PlantConfiguration.objects.filter(plant=plant).exists()
+    events = AuditEvent.objects.filter(region=system.region, action=AuditAction.REGION_APPROVED)
+    assert not events.exists()
+    fresh = form_fields(response.content, "approve")
+    assert fresh == form_fields(admin.get(url).content, "approve")
+    assert admin.post(url, {**fresh, "action": "approve"}).status_code == 302
+    evidence = events.get().details["market_code"]
+    if change == "withdraw":
+        assert evidence is None
+    else:
+        current = PlantCodeProposal.objects.open().get(plant=plant)
+        assert evidence == {
+            "kind": "proposal",
+            "code": current.eic,
+            "proposal_id": current.pk,
+            "proposal_state": "accepted" if change == "accept" else "found",
+            "accepted_origin": "workspace" if change == "accept" else "",
+            "realtime_id": current.provider_plant_id,
+            "settlement_id": current.settlement_plant_id,
+            "registered_name": current.epias_name,
+        }
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_connected_e1_grounds_approval_while_pending_e2_is_shown_separately(
+    monkeypatch: pytest.MonkeyPatch,
+    bound: bool,
+) -> None:
+    system, plant, admin = _market_review(bound)
+    binding_id = system.binding.pk if bound else None
+    approve_region(system.admin, plant.region_id, binding_id, NOW, verified_market_code=False)
+    plant.refresh_from_db()
+    live = attach(monkeypatch, plant, system.admin, NOW, Meter(71, 81, "40W0000000000014"))
+    other = _review_match(plant, "40W000000000123R")
+    _confirm_match(system, plant, other)
+    assert decide_review(system.admin, plant.region_id, "suspend", reason="Check")
+    url = plant_url(system.region)
+    for language, basis, pending in (
+        (
+            "en",
+            "Connected market identity (rev. 1)",
+            "Pending replacement (not part of this approval)",
+        ),
+        (
+            "tr",
+            "Bağl\u0131 piyasa kimliği (sürüm 1)",
+            "Bekleyen değişiklik (bu onay\u0131n parças\u0131 değil)",
+        ),
+    ):
+        page = admin.get(url, headers={"Accept-Language": language})
+        html = page.content.decode()
+        summary = html.split('value="approve"')[0].split("production-state--approval")[-1]
+        assert basis in summary
+        assert live.eic in summary
+        assert live.name in summary
+        assert "· 71" in summary
+        assert "· 81" in summary
+        assert pending in summary
+        assert html.count(pending) == 2
+        assert other.eic in summary
+        assert other.epias_name in summary
+    seen = form_fields(page.content, "approve")
+    for outcome in ("pending", "not_found", "ambiguous", "matched"):
+        other.refresh_from_db()
+        other.clear_acceptance()
+        PlantCodeProposal.objects.filter(pk=other.pk).update(outcome=outcome)
+        current = admin.get(url)
+        assert form_fields(current.content, "approve") == seen
+        assert current.content.count(b"Pending replacement (not part of this approval)") == 2
+    assert admin.post(url, {**seen, "action": "approve"}).status_code == 302
+    assert AuditEvent.objects.filter(
+        region=system.region, action=AuditAction.REGION_APPROVED
+    ).latest("pk").details == {
+        "binding_id": binding_id,
+        "market_code": {
+            "kind": "connection",
+            "connection_revision": 1,
+            "code": live.eic,
+            "registered_name": live.name,
+            "realtime_id": 71,
+            "settlement_id": 81,
+        },
+    }
+
+
+def _commit_separately(write: Callable[[], object]) -> None:
+    def commit() -> None:
+        try:
+            write()
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(commit).result()
+
+
+def test_review_page_reads_declaration_and_market_identity_from_one_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, admin = _market_review(True)
+    proposal = _review_match(plant)
+    url = plant_url(system.region)
+    original = actions_of(admin.get(url))
+    render = plant_review._render
+    names = iter(("Second name", "Third name"))
+
+    def concurrent_change(region: int) -> approval.Declarations:
+        shown = approval.declarations(region)
+        name = next(names)
+        _commit_separately(
+            lambda: _answer_match(
+                plant, PlantCodeProposal.objects.open().get(plant=plant), name=name
+            )
+        )
+        return shown
+
+    def late_edit(*args: Any, **kwargs: Any) -> Any:
+        response = render(*args, **kwargs)
+        _commit_separately(lambda: Plant.objects.filter(pk=plant.pk).update(name="Late edit"))
+        return response
+
+    monkeypatch.setattr(plant_review, "declarations", concurrent_change)
+    monkeypatch.setattr(plant_review, "_render", late_edit)
+    page = admin.get(url)
+    assert proposal.epias_name in page.content.decode()
+    assert "Second name" not in page.content.decode()
+    assert "Late edit" not in page.content.decode()
+    assert actions_of(page) == original
+    refused = admin.post(url, {**original, "action": "approve"})
+    assert refused.status_code == 400
+    assert "Second name" in refused.content.decode()
+    assert "Third name" not in refused.content.decode()
+    assert actions_of(refused) != original
+
+
+def test_a_changed_connected_meter_refuses_reapproval_and_refreshes_the_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, admin = _market_review(False)
+    approve_region(system.admin, plant.region_id, None, NOW, verified_market_code=None)
+    plant.refresh_from_db()
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(71, None, "40W0000000000014"))
+    assert decide_review(system.admin, plant.region_id, "suspend", reason="Check")
+    url = plant_url(system.region)
+    seen = form_fields(admin.get(url).content, "approve")
+    EpiasConnection.objects.filter(pk=link.pk).update(settlement_plant_id=89)
+    refused = admin.post(url, {**seen, "action": "approve"})
+    assert refused.status_code == 400
+    assert status_of(system.region) == RegionStatus.SUSPENDED
+    assert "Settlement · 89" in refused.content.decode()
+    current = form_fields(refused.content, "approve")
+    assert current != seen
+    assert admin.post(url, {**current, "action": "approve"}).status_code == 302
+    event = AuditEvent.objects.filter(
+        region=system.region, action=AuditAction.REGION_APPROVED
+    ).latest("pk")
+    assert event.details["market_code"]["settlement_id"] == 89

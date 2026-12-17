@@ -1,14 +1,12 @@
 {
     "Forecast": {
-        "no_forecast_for_this_day_yet": "Bu gün için tahmin verisi yok.",
         "electrical_generation": "Üretim tahmini",
         "model_forecast": "Model tahmini",
         "model_forecast_basis": "Bir gün önceden bilinen verilerle hesaplandı.",
         "model_forecast_file": "model-tahmini",
-        "download_csv": "CSV indir",
         "generation_file": "uretim",
-        "outage_impact_is_unknown_for_some_intervals": "Kesintinin üretime etkisi bilinmiyor.",
-        "enter_capacity_in_the_outage_record": "Kesinti kaydına devre dışı istasyonları veya devrede kalan panel gücünü girin; sonraki tahmin bunu hesaba katar.",
+        "unknownImpact": "Kesintinin üretime etkisi bilinmiyor.",
+        "outageHelp": "Kesinti kaydına devre dışı istasyonları veya devrede kalan panel gücünü girin; sonraki tahmin bunu hesaba katar.",
         "no_daylight_on_this_date": "Bu tarihte gün ışığı yok.",
         "some_forecast_data_is_missing": "Bazı saatlerin verisi eksik.",
         "estimated_energy": "Günlük toplam",
@@ -23,19 +21,22 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "local_time": "Santral saati",
         "collected_at": "Tahmin verisi: {time}",
-        "stale_reason": {
-            "collection_overdue": "Daha yeni tahmin verisi alınamadı."
-        },
         "assumes": "Varsayım: {state}",
         "apartFromOutage": "Kayıtlı tam kesinti dışında: {state}",
         "stateSince": "{day} tarihinden beri {state}",
         "wholeWithStations": "santralin tamamı devrede ({count} inverter istasyonu, {panels} panel gücü)",
         "wholePanels": "santralin tamamı devrede ({panels} panel gücü)",
         "inServiceWithStations": "{count} inverter istasyonundan {working} tanesi ve {panels} panel gücü devrede",
-        "panelsInService": "{panels} panel gücü devrede"
+        "panelsInService": "{panels} panel gücü devrede",
+        "basis": {
+            "panelCapacity": "Panel gücü: {panels}",
+            "settingsAssumed": "Sonradan onaylanan santral ayarlarını kullanır.",
+            "planForecast": "Planla karşılaştırılan Pyracast tahmini — {basis}",
+            "history": "Kullanılan geçmiş",
+            "measured": "{count} ölçümlü gün"
+        }
     },
     "ForecastIntervals": {
-        "model_forecast": "Model tahmini",
         "data_unavailable": "Değer yok.",
         "_average_power_unavailable": " Ortalama güç: değer yok.",
         "time_interval": "Saat",

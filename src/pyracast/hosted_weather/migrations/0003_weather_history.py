@@ -7,12 +7,14 @@ from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
+from pyracast.db import stored_rows
+
 
 def seed_settings(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     database = schema_editor.connection.alias
-    apps.get_model("hosted_weather", "WeatherHistorySettings")._default_manager.using(
-        database
-    ).create(key=1, calls_per_load=2_500, calls_per_month=10_000)
+    stored_rows(apps, schema_editor, "hosted_weather.WeatherHistorySettings").create(
+        key=1, calls_per_load=2_500, calls_per_month=10_000
+    )
     apps.get_model("hosted_weather", "WeatherHistoryHold")._default_manager.using(database).create(
         key=1
     )

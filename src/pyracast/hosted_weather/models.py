@@ -236,27 +236,22 @@ def monthly_history_limit(configured: int) -> int:
     return min(configured, HISTORY_MAX_MONTHLY_CALLS)
 
 
-DEFAULT_HISTORY_LOAD_CALLS = 2_500
+DEFAULT_HISTORY_POINT_ENTRY_CALLS = 2_500
 DEFAULT_HISTORY_MONTHLY_CALLS = monthly_history_limit(10_000)
 HISTORY_NO_DATA_THRESHOLD = 20
-WEATHER_HISTORY_LATEST_FIRST = ("-created_at", "-pk")
+DEFAULT_HISTORY_POINT_REPAIR_CALLS = 500
 
 
-class WeatherHistoryStatus(models.TextChoices):
-    QUEUED = "queued"
-    LOADING = "loading"
-    LIMIT = "limit"
+class WeatherFeedStatus(models.TextChoices):
+    ACTIVE = "active"
+    COLLECTING = "collecting"
     STOPPED = "stopped"
-    FINISHED = "finished"
-    CANCELLED = "cancelled"
 
 
-OPEN_WEATHER_HISTORY_STATUSES = (
-    WeatherHistoryStatus.QUEUED,
-    WeatherHistoryStatus.LOADING,
-    WeatherHistoryStatus.LIMIT,
-    WeatherHistoryStatus.STOPPED,
-)
+class ChargeBucket(models.TextChoices):
+    ENTRY = "entry"
+    FORWARD = "forward"
+    REPAIR = "repair"
 
 
 class WeatherHistoryStop(models.TextChoices):
@@ -267,25 +262,75 @@ class WeatherHistoryStop(models.TextChoices):
     PROCESSING_FAILED = "processing_failed"
 
 
-class WeatherHistoryLoad(models.Model):
-    plant = models.ForeignKey(
-        "plants.Plant", related_name="weather_history_loads", on_delete=models.PROTECT
-    )
-    region_revision = models.PositiveIntegerField()
+class WeatherPoint(models.Model):
     latitude = models.DecimalField(max_digits=5, decimal_places=2)
     longitude = models.DecimalField(max_digits=5, decimal_places=2)
     mode = models.CharField(max_length=4, choices=[(mode.value, mode.value) for mode in Mode])
-    first_day = models.DateField()
-    until = models.DateTimeField()
-    production_days = ArrayField(models.DateField(), default=list)
-    planned = models.PositiveIntegerField()
+
+    class Meta:
+        abstract = True
+        constraints: ClassVar[tuple[models.BaseConstraint, ...]] = (
+            models.CheckConstraint(
+                condition=models.Q(mode__in=[mode.value for mode in Mode]),
+                name="%(class)s_mode_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(latitude__range=(-90, 90), longitude__range=(-180, 180)),
+                name="%(class)s_point_chk",
+            ),
+        )
+
+
+POINT_FIELDS = ("latitude", "longitude", "mode")
+
+
+class WeatherPointSpend(WeatherPoint):
+    entry_calls = models.PositiveIntegerField(default=0)
+
+    class Meta(WeatherPoint.Meta):
+        constraints = (
+            *WeatherPoint.Meta.constraints,
+            models.UniqueConstraint(fields=POINT_FIELDS, name="%(class)s_key_uniq"),
+        )
+
+
+class WeatherPointRepairAllowance(WeatherPoint):
+    month = models.DateField()
     calls = models.PositiveIntegerField(default=0)
+
+    class Meta(WeatherPoint.Meta):
+        constraints = (
+            *WeatherPoint.Meta.constraints,
+            models.UniqueConstraint(fields=(*POINT_FIELDS, "month"), name="%(class)s_key_uniq"),
+            models.CheckConstraint(condition=models.Q(month__day=1), name="%(class)s_month_chk"),
+        )
+
+
+class WeatherFeed(WeatherPoint):
+    contract_sha256 = models.CharField(max_length=64)
+    timezone = models.CharField(max_length=64)
+    opened_at = models.DateTimeField()
+    entry_first_day = models.DateField()
+    entry_until_day = models.DateField()
+    recent_entry_complete_at = models.DateTimeField(null=True)
+    entry_complete_at = models.DateTimeField(null=True)
+    forward_cursor = models.DateTimeField()
+    next_work_at = models.DateTimeField(null=True)
+    next_work_tier = models.PositiveSmallIntegerField(null=True)
+    entry_limit_reached = models.BooleanField(default=False)
+    repair_limit_month = models.DateField(null=True)
+    stop_generation = models.PositiveBigIntegerField(default=0)
+    stopped_at = models.DateTimeField(null=True)
+    last_served_at = models.DateTimeField(null=True)
+    pending_attempt_bucket = models.CharField(
+        max_length=7, choices=ChargeBucket, blank=True, default=""
+    )
     pending_attempt_token = models.UUIDField(null=True)
     pending_attempt_trial = models.BooleanField(default=False)
     pending_attempt_recheck = models.BooleanField(default=False)
     pending_attempt_prev_trial_at = models.DateTimeField(null=True)
     status = models.CharField(
-        max_length=9, choices=WeatherHistoryStatus, default=WeatherHistoryStatus.QUEUED
+        max_length=10, choices=WeatherFeedStatus, default=WeatherFeedStatus.ACTIVE
     )
     stop_reason = models.CharField(
         max_length=24, choices=WeatherHistoryStop, blank=True, default=""
@@ -297,37 +342,75 @@ class WeatherHistoryLoad(models.Model):
     dispatched_at = models.DateTimeField(null=True)
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
-    fenced_token = models.UUIDField(null=True)
-    fenced_until = models.DateTimeField(null=True)
     attempts = models.PositiveIntegerField(default=0)
-    created_at = models.DateTimeField()
-    finished_at = models.DateTimeField(null=True)
 
-    class Meta:
+    class Meta(WeatherPoint.Meta):
+        indexes = (
+            models.Index(
+                fields=("mode", "contract_sha256", "status", "next_work_at"),
+                name="weatherfeed_sched_idx",
+            ),
+        )
         constraints = (
+            *WeatherPoint.Meta.constraints,
             models.UniqueConstraint(
-                fields=("plant",),
-                condition=models.Q(status__in=OPEN_WEATHER_HISTORY_STATUSES),
-                name="%(class)s_open_plant_uniq",
+                fields=(*POINT_FIELDS, "contract_sha256"), name="%(class)s_point_contract_uniq"
+            ),
+            _digest_check("contract_sha256"),
+            choices_check("pending_attempt_bucket", ChargeBucket, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(
+                    pending_attempt_token__isnull=True,
+                    pending_attempt_bucket="",
+                    pending_attempt_trial=False,
+                    pending_attempt_recheck=False,
+                    pending_attempt_prev_trial_at__isnull=True,
+                )
+                | (
+                    models.Q(pending_attempt_token__isnull=False)
+                    & ~models.Q(pending_attempt_bucket="")
+                ),
+                name="%(class)s_pending_attempt_chk",
             ),
             models.CheckConstraint(
                 condition=(
                     models.Q(
-                        pending_attempt_token__isnull=True,
-                        pending_attempt_trial=False,
-                        pending_attempt_recheck=False,
-                        pending_attempt_prev_trial_at__isnull=True,
+                        status="stopped",
+                        stopped_at__isnull=False,
+                        stop_generation__gte=1,
+                        next_work_at__isnull=True,
                     )
-                    | models.Q(
-                        pending_attempt_token__isnull=False,
-                        status__in=OPEN_WEATHER_HISTORY_STATUSES,
-                    )
-                ),
-                name="%(class)s_pending_attempt_chk",
+                    & ~models.Q(stop_reason="")
+                )
+                | (~models.Q(status="stopped") & models.Q(stop_reason="", stopped_at__isnull=True)),
+                name="%(class)s_stop_state_chk",
             ),
-            choices_check("status", WeatherHistoryStatus),
+            models.CheckConstraint(
+                condition=models.Q(entry_until_day__gt=models.F("entry_first_day")),
+                name="%(class)s_entry_span_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(entry_complete_at__isnull=True)
+                | models.Q(recent_entry_complete_at__isnull=False),
+                name="%(class)s_recent_entry_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(next_work_at__isnull=True, next_work_tier__isnull=True)
+                | models.Q(
+                    next_work_at__isnull=False,
+                    next_work_tier__isnull=False,
+                    next_work_tier__in=(0, 1),
+                ),
+                name="%(class)s_next_work_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(repair_limit_month__isnull=True)
+                | models.Q(repair_limit_month__day=1),
+                name="%(class)s_repair_month_chk",
+            ),
+            choices_check("status", WeatherFeedStatus),
             choices_check("stop_reason", WeatherHistoryStop, blank=True),
-            lease_check((WeatherHistoryStatus.LOADING,)),
+            lease_check((WeatherFeedStatus.COLLECTING,)),
             models.CheckConstraint(
                 condition=models.Q(
                     no_data_count__range=(0, HISTORY_NO_DATA_THRESHOLD - 1),
@@ -335,23 +418,6 @@ class WeatherHistoryLoad(models.Model):
                 )
                 | models.Q(no_data_count=HISTORY_NO_DATA_THRESHOLD, next_trial_at__isnull=False),
                 name="%(class)s_trial_chk",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(fenced_token__isnull=True, fenced_until__isnull=True)
-                | models.Q(
-                    status=WeatherHistoryStatus.CANCELLED,
-                    fenced_token__isnull=False,
-                    fenced_until__isnull=False,
-                ),
-                name="%(class)s_fenced_chk",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(mode__in=[mode.value for mode in Mode]),
-                name="%(class)s_mode_chk",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(latitude__range=(-90, 90), longitude__range=(-180, 180)),
-                name="%(class)s_point_chk",
             ),
         )
 
@@ -518,14 +584,28 @@ class WeatherHistoryHold(models.Model):
     key = models.PositiveSmallIntegerField(primary_key=True, default=1)
     until = models.DateTimeField(null=True)
     access_refused = models.BooleanField(default=False)
+    refusal_generation = models.PositiveBigIntegerField(default=0)
+    access_refused_at = models.DateTimeField(null=True)
 
     class Meta:
-        constraints = (models.CheckConstraint(condition=models.Q(key=1), name="%(class)s_key_chk"),)
+        constraints = (
+            models.CheckConstraint(condition=models.Q(key=1), name="%(class)s_key_chk"),
+            models.CheckConstraint(
+                condition=models.Q(access_refused=False, access_refused_at__isnull=True)
+                | models.Q(
+                    access_refused=True, refusal_generation__gte=1, access_refused_at__isnull=False
+                ),
+                name="%(class)s_refusal_chk",
+            ),
+        )
 
 
 class WeatherHistorySettings(models.Model):
     key = models.PositiveSmallIntegerField(primary_key=True, default=1)
-    calls_per_load = models.PositiveIntegerField(default=DEFAULT_HISTORY_LOAD_CALLS)
+    calls_per_point_repair_month = models.PositiveIntegerField(
+        default=DEFAULT_HISTORY_POINT_REPAIR_CALLS
+    )
+    calls_per_point_entry = models.PositiveIntegerField(default=DEFAULT_HISTORY_POINT_ENTRY_CALLS)
     calls_per_month = models.PositiveIntegerField(default=DEFAULT_HISTORY_MONTHLY_CALLS)
 
     class Meta:
@@ -533,9 +613,17 @@ class WeatherHistorySettings(models.Model):
             models.CheckConstraint(condition=models.Q(key=1), name="%(class)s_key_chk"),
             models.CheckConstraint(
                 condition=models.Q(
-                    calls_per_load__gte=1, calls_per_load__lte=models.F("calls_per_month")
+                    calls_per_point_entry__gte=1,
+                    calls_per_point_entry__lte=models.F("calls_per_month"),
                 ),
-                name="%(class)s_load_calls_chk",
+                name="%(class)s_entry_calls_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    calls_per_point_repair_month__gte=1,
+                    calls_per_point_repair_month__lte=models.F("calls_per_month"),
+                ),
+                name="%(class)s_repair_calls_chk",
             ),
             models.CheckConstraint(
                 condition=models.Q(calls_per_month__range=(1, HISTORY_MAX_MONTHLY_CALLS)),

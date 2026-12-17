@@ -1363,3 +1363,160 @@ for (const language of ["en", "tr"] as const) {
         });
     }
 }
+
+test("forecast and comparison explain the issued basis and identify a fallback download", async ({
+    page,
+}) => {
+    const { routeHourlyForecast, retrospectiveForecast, retrospectiveDate } =
+        await import("./support/forecast-series");
+    const basis = {
+        panel_capacity_mwp: 90,
+        limit_mw: 70,
+        limit_kind: "export_limit" as const,
+        measurement_basis: "net_export" as const,
+        history_from: "2025-01-01",
+        history_through: "2026-10-31",
+        meter_days: 28,
+        simulated: false,
+        configuration_assumed: null,
+    };
+    for (const language of ["en", "tr"] as const) {
+        const data = comparisonWithPlan(1);
+        const tr = language === "tr";
+        const limit = tr
+            ? "Şebekeye veriş sınırı: 70 MW"
+            : "Grid export limit: 70 MW";
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            days: data.days.map((day) => ({ ...day, forecast_basis: basis })),
+        }));
+        await page.route("**/plants/21/performance/export/**", (route) =>
+            route.fulfill({
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: Buffer.from("workbook"),
+            }),
+        );
+        await page.goto(
+            `${plantPath}/production/?view=comparison&start=${data.start_date}&end=${data.end_date}`,
+        );
+        await expect(page.getByText(limit, { exact: false })).toBeVisible();
+        const download = page.waitForEvent("download");
+        await page
+            .getByRole("button", {
+                name: tr ? "Excel indir" : "Download Excel",
+                exact: true,
+            })
+            .click();
+        expect((await download).suggestedFilename()).toBe(
+            `pyracast-w1-sunfield-energy-p11-east-array-${data.start_date}-${data.end_date}-${tr ? "karsilastirma" : "comparison"}.xlsx`,
+        );
+        const assumed_state = {
+            panels_mwp: 90,
+            whole_plant: true,
+            stations_in_service: null,
+            station_count: null,
+            since: null,
+        };
+        const past = retrospectiveForecast(retrospectiveDate, 60);
+        await routeHourlyForecast(page, (query) =>
+            query.get("date") === retrospectiveDate
+                ? {
+                      ...past,
+                      retrospective: {
+                          ...past.retrospective,
+                          assumed_state,
+                          forecast_basis: {
+                              ...basis,
+                              simulated: true,
+                              configuration_assumed: true,
+                          },
+                      },
+                  }
+                : {
+                      ...publishedForecast(60),
+                      assumed_state,
+                      forecast_basis: basis,
+                  },
+        );
+        for (const date of [methodDate, retrospectiveDate]) {
+            await page.goto(`${plantPath}/forecast/?date=${date}`);
+            await expect(page.getByText(limit, { exact: false })).toBeVisible();
+            expect(
+                (await page.locator("main").innerText()).match(/90\s*MWp/g),
+            ).toHaveLength(1);
+        }
+    }
+});
+
+test("a stopped whole plant shows capacity once and the earlier plan has its own limit", async ({
+    page,
+}) => {
+    const { routeHourlyForecast } = await import("./support/forecast-series");
+    const basis = {
+        panel_capacity_mwp: 90,
+        limit_mw: 70,
+        limit_kind: "inverter_capacity" as const,
+        measurement_basis: "ac_generation" as const,
+        history_from: "2025-01-01",
+        history_through: null,
+        meter_days: null,
+        simulated: false,
+        configuration_assumed: null,
+    };
+    const data = comparisonWithPlan(1);
+    await mockHourlyComparison(page, "en", "admin", () => ({
+        ...data,
+        days: data.days.map((day) => ({
+            ...day,
+            forecast_basis: basis,
+            plan_comparison: day.plan_comparison && {
+                ...day.plan_comparison,
+                forecast_basis: { ...basis, limit_mw: 65 },
+            },
+        })),
+    }));
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
+    );
+    await expect(
+        page.getByText(
+            /Pyracast forecast compared with the plan — Inverter capacity: 65\s*MW$/,
+        ),
+    ).toBeVisible();
+    const forecast = publishedForecast(60);
+    await routeHourlyForecast(page, () => ({
+        ...forecast,
+        forecast_basis: basis,
+        assumed_state: {
+            panels_mwp: 90,
+            whole_plant: true,
+            station_count: 1,
+            stations_in_service: 1,
+            since: "2026-09-01",
+        },
+        outage_scenario: {
+            status: "estimated",
+            incidents: [],
+            result: {
+                ...forecast.result,
+                energy_mwh: 0,
+                intervals: forecast.result!.intervals!.map((row) => ({
+                    ...row,
+                    mean_power_mw: 0,
+                    energy_mwh: 0,
+                })),
+            },
+        },
+    }));
+    await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+    await expect(
+        page.getByText(/Apart from the recorded full outage:.*90\s*MWp/),
+    ).toBeVisible();
+    await expect(
+        page.getByText(/Inverter capacity: 70\s*MW.*History from:/),
+    ).toBeVisible();
+    expect(
+        (await page.locator("main").innerText()).match(/90\s*MWp/g),
+    ).toHaveLength(1);
+});

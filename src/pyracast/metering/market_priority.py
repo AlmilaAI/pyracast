@@ -9,6 +9,7 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
+from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
@@ -95,10 +96,14 @@ def delivery_days_open(now: datetime) -> Q:
     return Q(target_date__lte=latest)
 
 
+def pending_completion(now: datetime) -> Q:
+    return claimable(EpiasJobStatus.RUNNING, now) & Q(active_meter_request__receipt__isnull=False)
+
+
 def open_meter_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
     return EpiasCollectionJob.objects.filter(
         Q(status=EpiasJobStatus.PENDING) | claimable(EpiasJobStatus.RUNNING, now)
-    )
+    ).exclude(pending_completion(now))
 
 
 def due_epias_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
@@ -124,9 +129,9 @@ def matching_meter_identity() -> Q:
         configuration_id=F("plant__current_configuration_id"),
         configuration__region_id=F("plant__region_id"),
         configuration__region_revision=F("plant__region__revision"),
-    ) & ~Q(
-        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-        connection__settlement_plant_id__isnull=True,
+    ) & (
+        ~Q(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)
+        | Q(connection_id__in=settlement_connections().values("pk"))
     )
 
 

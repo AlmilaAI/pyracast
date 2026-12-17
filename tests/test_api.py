@@ -25,7 +25,7 @@ from pyracast.connections.operations import create_account
 from pyracast.forecasts.models import ForecastResult
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -36,6 +36,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import configure_binding, submit_region
 from tests.support.account_sessions import totp_clock
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import totp_code
 from tests.support.domain import plant_today, seed_binding
 from tests.support.jobs import collect

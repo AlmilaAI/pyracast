@@ -27,6 +27,7 @@ from pyracast.plants.measurements import (
     combine_with_incidents,
     revert_outcome,
     select_provider_measurements,
+    unbound_observation_floor,
 )
 from pyracast.plants.models import (
     ObservationQuality,
@@ -528,13 +529,17 @@ def effective_manual_after_changes(
     now: datetime,
     prepared: list[PreparedChange],
 ) -> list[ProductionObservation]:
+    floor = unbound_observation_floor(configuration.plant_id, now)
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
     heads = observation_heads(cutoff=now)
     existing = [
         row
         for row in heads.filter(
             manual_observation_scope(
-                configuration.plant_id, configuration.measurement_basis, configuration.code_run
+                configuration.plant_id,
+                configuration.measurement_basis,
+                configuration.code_run,
+                unbound_floor=floor,
             ),
             is_reverted=False,
             starts_at__lt=end,
@@ -572,7 +577,9 @@ def effective_manual_after_changes(
         for row in prepared
         if not row.reverted
     ]
-    effective = run_values([*existing, *boundary_active, *pending], configuration.code_run)
+    effective = run_values(
+        [*existing, *boundary_active, *pending], configuration.code_run, unbound_floor=floor
+    )
     return [row for row in effective if row.starts_at < end and row.ends_at > start]
 
 

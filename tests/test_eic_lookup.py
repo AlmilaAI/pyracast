@@ -93,7 +93,6 @@ from tests.support.concurrency import (
 )
 from tests.support.domain import make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.ob4 import site_free_approval
 from tests.support.official_schedule import stored_snapshot
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -316,7 +315,10 @@ def approve(plant: Plant, client: Client) -> None:
             checked_by=User.objects.filter(is_superuser=True).earliest("pk"),
             checked_at=NOW,
         )
-    response = client.post(plant_review(plant), site_free_approval(plant.region))
+    url = plant_review(plant)
+    response = client.post(
+        url, {**form_fields(client.get(url).content, "approve"), "action": "approve"}
+    )
     assert response.status_code == 302, response.content
     plant.refresh_from_db()
     assert plant.current_configuration is not None
@@ -486,7 +488,7 @@ def test_empty_eic_then_settings_edits_resubmission_and_operator_write(
         name=plant.name,
         eic=OTHER_EIC,
         replace_proposal=first.pk,
-        code_version=plant_code_state(plant).version,
+        code_version=workspace_code_state(plant).version,
         stdout=output,
     )
     plant.refresh_from_db()
@@ -1681,15 +1683,9 @@ def legacy_connection(
         name="Retained meter",
         connected_by=operator,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=link,
-        revision=link.revision,
-        meter_period_start=link.revision,
-        code_run_start=link.revision,
-        provider_plant_id=link.provider_plant_id,
-        eic=link.eic,
-        connected_at=link.updated_at,
-    )
+    from tests.support.meter_periods import seed_activation
+
+    seed_activation(link)
     return link
 
 
@@ -1825,12 +1821,16 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
     )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
-    initial = dict(jobs.values_list("pk", "status"))
+    expected = dict(jobs.values_list("pk", "status"))
+    if stored_settlement and new_settlement != stored_settlement:
+        [month] = jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)
+        assert expected[month.pk] == EpiasJobStatus.PENDING
+        expected[month.pk] = EpiasJobStatus.SUPERSEDED
     directories.realtime = (EpiasPlant(realtime_id, EIC, "New listing", "New"),)
     directories.settlement = (
         (EpiasPlant(new_settlement, EIC, "New settlement listing", "New"),)
         if new_settlement is not None
-        else ()
+        else (WRONG_CODE,)
     )
     queue_connection(admin, plant, action="epias_reconnect")
     lookup = current_lookup(plant)
@@ -1848,8 +1848,8 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
         plant=plant, action__in=("epias_connected", "epias_disconnected")
     ).exists()
     assert EpiasConnectionRevision.objects.filter(connection=linked).count() == 1
-    assert dict(jobs.filter(pk__in=initial).values_list("pk", "status")) == initial
-    assert list(jobs.exclude(pk__in=initial).values_list("source_kind", "target_date")) == (
+    assert dict(jobs.filter(pk__in=expected).values_list("pk", "status")) == expected
+    assert list(jobs.exclude(pk__in=expected).values_list("source_kind", "target_date")) == (
         [(EpiasSourceKind.SETTLEMENT_INJECTION, date(2026, 11, 1))]
         if stored_settlement is None
         else []

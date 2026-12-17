@@ -4,32 +4,37 @@ The plants application owns entered values and file imports.
 
 ## Which value counts
 
-- Entered values belong to a plant, measurement basis and code run. Re-approval with both unchanged
-  preserves edits and readings, including half-hour pairs spanning configurations. Other runs neither
-  count nor block edits. Overlapping values from another basis appear read-only under that basis's
-  name and never enter calculations.
-- A current entry hides overlapping provider hours. A pre-meter entry (`code_run == 0`) on the same
-  basis applies where the active run has no non-reverted entry. It also masks provider hours.
-  Corrections take precedence without superseding revisions across runs or bases.
-- Only `net_export` with an enabled EPİAŞ connection uses provider readings, including for training,
-  scores and eligibility. Only the current meter period counts. Settlement (UEVM) outranks real-time.
-  Renumbering the same code hides older provider readings until backfill, preserving entered values.
-- For each meter day and kind, the newest answer carrying readings wins, including zeros.
-  Empty attempts stay on record without hiding readings. An outage marks overlapping valid readings
-  as outages.
-- Production, calibration, outage detection and new forecasts share the v3 observation policy.
-  Legacy forecast and calibration replay keeps the recorded policy.
+- Entries belong to a plant, basis and code run; re-approval preserves edits and readings, including
+  half-hour pairs across configurations. Other runs neither count nor block edits. Other-basis overlaps
+  appear read-only by basis name and never enter calculations.
+- Current entries mask overlapping provider hours, including same-basis pre-meter entries (`code_run == 0`)
+  where the active run lacks one. Local replacements starting a code run exclude earlier pre-meter
+  intervals; first connection and same-code renumbering keep them. Corrections never supersede across
+  runs or bases.
+- Only `net_export` with EPİAŞ enabled uses provider readings. The meter period and evidence known at
+  cutoff apply; snapshot and job must match. Issues and replays use the last known code run at cutoff,
+  pinning equal-timestamp evidence. Settlement (UEVM) outranks real-time; renumbering hides prior
+  meter periods until backfill and keeps entries.
+- Per configuration, meter period, product and day, use the latest complete publication by cutoff,
+  else the latest partial with readings (including zeros). Keep all attempts; outages mark overlapping
+  valid readings.
+- Never combine editions except withdrawn hours. From withdrawal recording time, affected hours use
+  earlier eligible answers of the same kind, then real-time or a gap. Identical rereads cannot restore
+  withdrawn hours; repair checks each withdrawal once per connection.
+- Corrections show originals' intervals, values, sources and provisional status; the API includes
+  quality. Snapshot IDs, acquisition/availability times, payloads and digests stay private.
+- Production, calibration, outage detection and new forecasts share v4 policy; replay keeps pinned
+  publications and recorded policies (including v2 and v3).
 
 ## Entering and correcting values
 
-- Each save appends a revision naming the actor. Removal appends a reversion, revealing an eligible
-  pre-meter entry, a meter reading or a gap. Writes and pending proposals follow re-approvals with
-  unchanged basis and run. Changing either blocks writes and invalidates pending proposals.
-- Each change names the current revision. Removals also name the displayed outcome after undo
-  (`expected_revert_token`). Preview combined removals from one snapshot. A stale revision or changed
-  outcome refuses the batch. An applied batch replays its original answer. Mixing applied and new
-  changes fails. New member proposals require current, removable revisions. Exact retries return the
-  original proposal by idempotency key.
+- Saves append revisions naming the actor. Removals append reversions revealing eligible pre-meter
+  entries, meter readings or gaps. Re-approval preserves writes and pending proposals; changing basis
+  or run blocks writes and invalidates proposals.
+- Changes name the current revision; removals also name the post-undo outcome (`expected_revert_token`).
+  Preview combined removals from one snapshot. Stale revisions or changed outcomes refuse the batch;
+  applied batches replay their original answer; mixing applied and new changes fails. New proposals
+  require current removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 
 ## File imports
@@ -46,14 +51,14 @@ The plants application owns entered values and file imports.
   ending at midnight belong to the preceding day.
   A conflicting meter point stops import.
   English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
-- Support can review imports and download refused rows during a visit. Choosing a file and changing
-  an import require editing to be on.
+- Support can review imports and download refused rows during a visit. Choosing files and changing
+  imports require editing enabled.
 - Each local day uses dated capacity. Zero permitted export throughout stops export imports. On
   well-covered solar days a baseline-adjusted check refuses a median shift of at least an hour in
   raw readings. For panels alone, valid night readings become zero before plausibility checks.
   Daytime negatives within 0.5% of the interval ceiling become zero. Frozen readings become invalid
   only in daylight, allowing for clipping.
-- Confirmation names the review version. Before each group of local days the worker rechecks
+- Confirmation names the review version. Before each local-day group the worker rechecks
   configuration, code run, capacity and reviewed readings. Entered-value writes and cursor advance
   commit together. The table warns about edits during review and import. Progress retains
   processed days across requeues. Work continues after the page closes. Stopping a running

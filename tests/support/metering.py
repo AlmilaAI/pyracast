@@ -131,6 +131,9 @@ def connect(
             provider_plant_id=meter.provider_plant_id,
             settlement_plant_id=meter.settlement_plant_id,
             epias_name=meter.name or "Solar plant",
+            offer_realtime_id=meter.provider_plant_id,
+            offer_settlement_id=meter.settlement_plant_id,
+            offer_registered_name=meter.name or "Solar plant",
             available_at=now,
             looked_up_at=now,
         )

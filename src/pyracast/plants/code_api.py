@@ -10,13 +10,8 @@ from pyracast.api.errors import current_on_conflict
 from pyracast.api.serializers import InputSerializer
 from pyracast.db import read_snapshot
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
+from pyracast.metering.code_state import workspace_code_payload
 from pyracast.metering.plant_codes import (
-    CheckingProposal,
-    FoundProposal,
-    NeedsReviewProposal,
-    NoConnection,
-    NoProposal,
-    NotFoundProposal,
     PlantCodeState,
     StalePlantCodeError,
     connect_proposal,
@@ -139,54 +134,7 @@ class PlantCodeOperationInput(InputSerializer):
 
 
 def serialize_workspace_code(state: PlantCodeState) -> dict[str, Any]:
-    match state.connection:
-        case NoConnection():
-            connection: dict[str, Any] = {"state": "none"}
-        case live:
-            connection = {
-                "state": live.state,
-                "code": live.code,
-                "registered_name": live.registered_name,
-                "revision": live.revision,
-            }
-    match state.proposal:
-        case NoProposal():
-            proposal: dict[str, Any] = {"state": "none"}
-        case CheckingProposal():
-            proposal = {"id": state.proposal.id, "code": state.proposal.code, "state": "checking"}
-        case NotFoundProposal():
-            proposal = {
-                "id": state.proposal.id,
-                "code": state.proposal.code,
-                "state": "not_found",
-            }
-        case NeedsReviewProposal():
-            # Workspace roles receive no result, owner, candidate or error detail on review.
-            proposal = {
-                "id": state.proposal.id,
-                "code": state.proposal.code,
-                "state": "needs_review",
-            }
-        case FoundProposal():
-            proposal = {
-                "id": state.proposal.id,
-                "code": state.proposal.code,
-                "state": "found",
-                "registered_name": state.proposal.registered_name,
-            }
-        case accepted:
-            proposal = {
-                "id": accepted.id,
-                "code": accepted.code,
-                "state": "accepted",
-                "registered_name": accepted.registered_name,
-                "awaits_approval": accepted.awaits_approval,
-            }
-    return {
-        "connection": connection,
-        "proposal": proposal,
-        "version": state.version,
-    }
+    return workspace_code_payload(state.connection, state.proposal) | {"version": state.version}
 
 
 class PlantCodeView(ScopedView[Plant]):

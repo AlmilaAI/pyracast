@@ -40,7 +40,7 @@ def initialize_directories(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) 
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("metering", "0018_plant_code_proposal"),
+        ("metering", "0022_meter_evidence"),
         ("plants", "0034_production_import_job"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -754,5 +754,5 @@ class Migration(migrations.Migration):
                 name="directoryrefresh_terminal_chk",
             ),
         ),
-        *schema_objects.operations("metering", "0019_shared_market_directory"),
+        *schema_objects.operations("metering", "0023_shared_market_directory"),
     ]

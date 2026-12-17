@@ -1,13 +1,18 @@
-from typing import Self
+from datetime import datetime, timedelta
+from typing import Self, cast
 
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.db.models import DateTimeField, Expression, ExpressionWrapper, F
+from django.db.models.functions import Greatest
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.models import Tenant
 from pyracast.db import choices_check, json_shape_check
 
+RETENTION = timedelta(days=30)
+PURGE_WARNING_LEAD = timedelta(days=7)
 NAME_MAX_LENGTH = 200
 NAME_INVISIBLE_CHARACTER = gettext_lazy(
     "The plant name contains an invisible character. Type the name again."
@@ -187,6 +192,21 @@ class Region(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+def purge_due() -> Expression:
+    """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
+    ignores a null `purge_not_before`."""
+    return Greatest(
+        ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField()),
+        F("purge_not_before"),
+        output_field=DateTimeField(),
+    )
+
+
+def purge_due_of(region: Region) -> datetime:
+    due = cast(datetime, region.deleted_at) + RETENTION
+    return due if region.purge_not_before is None else max(due, region.purge_not_before)
 
 
 class RegionLocationChangeRequest(models.Model):

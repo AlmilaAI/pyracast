@@ -11,6 +11,7 @@ from pyracast.platform_admin.health import HealthCategory, summarize_health
 from tests.support.delivery_health import NOW
 
 COUNTERS = [
+    ("meter_identity_contradictions", "action", "plants"),
     ("invalid_reminder_recipients", "action", "plants"),
     ("tomorrow_missing", "action", "plants"),
     ("morning_weather_late", "review", "plants"),
@@ -96,16 +97,18 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
         (
             "en",
             "Market response changed",
-            "EPİAŞ answered in a form or with values the collection cannot use, so nothing was "
-            "stored. Run the market response check on the host and update the collection.",
+            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
+            "were not updated. Run the market response check on the host and check the "
+            "plant's capacity.",
             "Review production collection",
         ),
         (
             "tr",
             "Piyasa yan\u0131t\u0131 değişti",
-            "EPİAŞ toplaman\u0131n kullanamad\u0131ğ\u0131 bir biçimde ya da değerlerle "
-            "yan\u0131t verdi; hiçbir değer kaydedilmedi. Sunucuda piyasa yan\u0131t\u0131 "
-            "denetimini çal\u0131şt\u0131r\u0131n ve toplamay\u0131 güncelleyin.",
+            "EPİAŞ bu santralin kullanamad\u0131ğ\u0131 bir biçimde ya da değerlerle "
+            "yan\u0131t verdi; santralin değerleri güncellenmedi. Sunucuda "
+            "piyasa yan\u0131t\u0131 denetimini "
+            "çal\u0131şt\u0131r\u0131n ve santralin kapasitesini kontrol edin.",
             "EPİAŞ kay\u0131tlar\u0131n\u0131 aç",
         ),
     ],

@@ -1,4 +1,5 @@
 {% autoescape off %}{% if heading %}{{ heading }}
+{{ workspace }}
 
 {% endif %}{% if no_data %}{{ no_data }}
 {% else %}{% for day in days %}{{ day.word }} ({{ day.date }}): {% if day.value %}{{ day.value }} {{ unit }}{% else %}{{ day.gap }}{% endif %}{% for note in day.text_notes %}

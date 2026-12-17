@@ -331,3 +331,66 @@ def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan(
     with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
         collect_official_schedule(mapping.pk, RECONNECT_DAY, publication=publication)
     assert not OfficialScheduleSnapshot.objects.filter(target_date=RECONNECT_DAY).exists()
+
+
+def _revoke_on_second_unit(world: PlanLinkWorld, failure: EpiasError) -> OfficialScheduleMapping:
+    from tests.support.plan_link import ORGANIZATION, PLANT_CODE, SECOND_UNIT, UNIT
+
+    world.server.plant_units(PLANT_CODE, (ORGANIZATION, *UNIT), (ORGANIZATION, *SECOND_UNIT))
+    world.connect()
+    world.discover()
+    mapping = OfficialScheduleMapping.objects.get(plant=world.plant)
+
+    def revoke_after_first_unit() -> None:
+        if world.server.calls.count("dpp-first-version") == 2:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                assert pool.submit(
+                    _in_thread(lambda: revoke_official_schedule(mapping.pk, actor=world.operator))
+                ).result()
+            raise failure
+
+    world.clock.at(market_time(RECONNECT_DAY))
+    world.server.before_plan = revoke_after_first_unit
+    return mapping
+
+
+def test_revoke_during_failed_second_unit_prevents_partial_receipt_publication(
+    plan_link_world: PlanLinkWorld,
+) -> None:
+    world = plan_link_world
+    mapping = _revoke_on_second_unit(world, EpiasError("epias_request_failed"))
+    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
+        collect_official_schedule(mapping.pk, RECONNECT_DAY)
+    assert world.server.calls.count("dpp-first-version") == 2
+    assert not mapping.receipts.exists()
+    assert not OfficialScheduleSnapshot.objects.filter(mapping=mapping).exists()
+
+
+@pytest.mark.parametrize(("status", "minutes"), [(429, 15), (503, 60), (403, 15)])
+def test_revocation_during_second_unit_refusal_still_pauses_the_shared_account(
+    plan_link_world: PlanLinkWorld, status: int, minutes: int
+) -> None:
+    from pyracast.epias import CREDENTIALS_REJECTED, EpiasCall, EpiasCredentialsError
+
+    world = plan_link_world
+    refusal = (
+        EpiasCredentialsError(CREDENTIALS_REJECTED, call=EpiasCall.SIGN_IN, http_status=status)
+        if status == 403
+        else EpiasError(
+            "epias_request_failed",
+            call=EpiasCall.PLAN,
+            http_status=status,
+            retry_after_seconds=3600 if status == 503 else None,
+        )
+    )
+    mapping = _revoke_on_second_unit(world, refusal)
+    job = OfficialScheduleJob.objects.get(pk=world.run(PLAN))
+    assert world.server.calls.count("dpp-first-version") == 2
+    assert not mapping.receipts.exists()
+    assert job.status == EpiasJobStatus.SUPERSEDED
+    assert (job.last_call, job.last_call_status) == (refusal.call, str(status))
+    pause = MarketAccount.objects.get(pk=1).provider_pause_until
+    assert pause is not None
+    assert pause >= world.clock.now + timedelta(minutes=minutes)
+    assert job.provider_pause_until == pause
+    assert job.attempts == (1 if status == 503 else 0)

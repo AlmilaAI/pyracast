@@ -16,7 +16,6 @@ from pyracast.forecast_method.contract import ChainMatrices, Member
 from pyracast.forecast_method.open_blend import build_world, issue_day, world_hours
 from pyracast.method_forecasts.payloads import day_diagnostics
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import CapacityArray, Row
 from pyracast.plants.models import (
     ArrayPlacement,
@@ -28,6 +27,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_import_runtime import deliver_production_import
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import NOW
 from tests.support.method_issues import (
@@ -279,6 +279,12 @@ def test_first_live_forecast_and_alarm_follow_the_current_meter_basis(
     assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 0)
 
 
+def _complete_entry(plant: Plant) -> None:
+    from tests.support.weather_loads import weather_feed
+
+    weather_feed(plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
+
+
 def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
     monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
@@ -311,6 +317,7 @@ def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
         source="manual",
         recorded_by=other.member,
     )
+    _complete_entry(warming)
     plants = with_readiness(Plant.objects.all(), NOW).in_bulk([issuing.pk, warming.pk])
     with django_assert_num_queries(2):
         assert plants_forecast_reasons(list(plants.values()), now=NOW) == {
@@ -361,6 +368,10 @@ def test_only_committed_import_values_clear_the_production_data_reason(
     finished = deliver()
     assert finished["status"] == "succeeded"
     assert finished["progress"]["written"] == 1
+    assert [reason["code"] for reason in _forecast(client, plant)] == [
+        "downloading_weather_history"
+    ]
+    _complete_entry(plant)
     assert [reason["code"] for reason in _forecast(client, plant)] == ["gathering_history"]
 
 
@@ -373,23 +384,18 @@ def test_missing_readings_and_weather_are_independent(monkeypatch: pytest.Monkey
     assert [r["code"] for r in reasons] == ["no_production_data", "waiting_for_weather_data"]
     assert reasons[0]["remedy"] == "production_file_or_market_code"
     assert _forecast(client, plant) == reasons
-    from pyracast.hosted_weather.models import WeatherHistoryLoad
+    from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.regions.models import Region
 
     enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
-    WeatherHistoryLoad.objects.create(
-        plant=plant,
-        region_revision=system.region.revision,
-        latitude=39,
-        longitude=35,
-        mode="paid",
-        first_day=HISTORY_FROM,
-        until=NOW,
-        planned=1,
-        created_at=NOW,
-    )
+    from tests.support.weather_loads import weather_feed
+
+    weather_feed(plant)
+    assert WeatherFeed.objects.count() == 1
     downloading = _forecast(client, plant)
-    assert [r["code"] for r in downloading] == ["no_production_data", "downloading_weather_history"]
+    assert [r["code"] for r in downloading] == ["no_production_data"]
+    _complete_entry(plant)
+    assert downloading == _forecast(client, plant)
     assert downloading == _parameters(client, plant)["forecast_reasons"]
     for status in ("suspended", "rejected"):
         Region.objects.filter(pk=system.region.pk).update(status=status)
@@ -447,6 +453,7 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
             is_current=True,
         )
 
+    _complete_entry(plant)
     reading(NOW - timedelta(days=400))
     assert _forecast(client, plant)[0]["code"] == "no_production_data"
     head = reading(NOW - timedelta(days=2))
@@ -783,3 +790,42 @@ def test_joint_progress_needs_enough_members_and_respects_zero_gates() -> None:
     assert select_joint_member_progress(
         [(4, 34)], required_days=0, required_hours=0, min_members=1
     ) == (4, 34)
+
+
+@pytest.mark.parametrize(
+    "invalid", ["available_at", "collected_at", "empty", "normalization", "source"]
+)
+def test_only_published_admissible_days_supply_history(
+    monkeypatch: pytest.MonkeyPatch, invalid: str
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.method_forecasts.weather_history_eligibility import (
+        MeterEvidenceWindow,
+        batched_meter_evidence,
+    )
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import DAY, acquisition
+
+    system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    link = provider(system, plant)
+    options: dict[str, Any] = {}
+    if invalid in ("available_at", "collected_at"):
+        options[invalid] = NOW + timedelta(seconds=1)
+    elif invalid == "empty":
+        options["readings"] = []
+    elif invalid == "normalization":
+        options["normalization_policy"] = "unknown"
+    snapshot = acquisition((configuration, link), complete=True, **options)
+    if invalid == "source":
+        EpiasCollectionJob.objects.filter(pk=snapshot.job_id).update(
+            source_kind="settlement_injection"
+        )
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    window = MeterEvidenceWindow(
+        configuration.pk, configuration.measurement_basis, 0, DAY, DAY, start, end
+    )
+    evidence = batched_meter_evidence({plant.pk: window}, NOW, {plant.pk: plant})
+    assert evidence[plant.pk].expected == frozenset()

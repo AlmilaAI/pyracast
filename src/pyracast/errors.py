@@ -197,7 +197,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
         "This workspace already has a plant at this location. Open the existing plant."
     ),
     ErrorCode.CALCULATION_OUT_OF_RANGE: _("The forecast for this day could not be calculated."),
-    ErrorCode.TRASH_RETENTION_EXPIRED: _("The 30-day restore period has ended."),
+    ErrorCode.TRASH_RETENTION_EXPIRED: _("The restore period has ended."),
     ErrorCode.DATE_OUT_OF_RANGE: _(
         "The selected data is not available for this date. Choose another date."
     ),

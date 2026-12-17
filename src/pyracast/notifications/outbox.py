@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Case, Expression, F, Q, QuerySet, Value, When
+from django.db.models.functions import Coalesce
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.account_mail import compose_account_mail
@@ -15,13 +16,16 @@ from pyracast.accounts.models import (
     ANONYMOUS_MAIL,
     EVENT_MAIL,
     OPEN_MAIL,
+    PLANT_NOTICE_MAIL,
     REQUESTED_MAIL,
     InvitationDeliveryStatus,
     OutboundMail,
     OutboundMailError,
     OutboundMailStatus,
+    Tenant,
     WorkspaceInvitation,
 )
+from pyracast.accounts.processes import lock_account
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, PUBLISH_BATCH
@@ -38,6 +42,8 @@ from pyracast.mail.errors import (
 from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.transmitting import sender_at_work
+from pyracast.plants.approval import locked_plant_id
+from pyracast.regions.models import Region
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +207,37 @@ def _ended(mail: OutboundMail, now: datetime) -> bool:
     return False
 
 
+def _lock_for_transmission(mail_id: int) -> OutboundMail | None:
+    rows = OutboundMail.objects.filter(pk=mail_id)
+    hint = rows.values_list(
+        "kind",
+        "recipient_user_id",
+        "tenant_id",
+        "audit_event_id",
+        "plant_id",
+        "audit_event__region_id",
+    ).first()
+    if hint is None:
+        return None
+    kind, user_id, tenant_id, event_id, plant_id, region_id = hint
+    if kind in PLANT_NOTICE_MAIL and tenant_id is not None and region_id is not None:
+        # Never wait for an account or workspace while holding a notice that cleanup needs.
+        lock_account(user_id)
+        Tenant.objects.select_for_update(no_key=True).filter(pk=tenant_id).exists()
+        region = Region.objects.select_for_update(no_key=True).filter(pk=region_id).first()
+        if region is None:
+            return None
+        locked_plant_id(region)
+        rows = rows.filter(
+            recipient_user_id=user_id,
+            tenant_id=tenant_id,
+            audit_event_id=event_id,
+            plant_id=plant_id,
+            audit_event__region_id=region_id,
+        )
+    return rows.filter(kind=kind).select_for_update(of=("self",)).first()
+
+
 def _authorize(
     mail_id: int, token: uuid.UUID, clock: Callable[[], datetime], message: EmailMultiAlternatives
 ) -> bool:
@@ -208,7 +245,7 @@ def _authorize(
     the intent, renders the message in memory, checks them again on a fresh reading, since the
     budget lock and the composition may outlast the lease, and sets the transmit marker to it."""
     with transaction.atomic():
-        mail = OutboundMail.objects.select_for_update().filter(pk=mail_id).first()
+        mail = _lock_for_transmission(mail_id)
         now = clock()
         if mail is None or not carries(mail, token, OutboundMailStatus.SENDING):
             return False
@@ -300,6 +337,36 @@ def send_outbound_mail(mail_id: int, now: datetime) -> bool:
         else:
             outcome, code = OutboundMailStatus.SENT, ""
         return _record(mail_id, token, clock(), outcome, code)
+
+
+def notice_cancellation(now: datetime) -> dict[str, Expression]:
+    pending = Q(status__in=OPEN_MAIL)
+    unsent = pending & Q(transmit_started_at__isnull=True)
+    return {
+        "status": Case(
+            When(unsent, then=Value(OutboundMailStatus.SKIPPED)),
+            When(pending, then=Value(OutboundMailStatus.UNCERTAIN)),
+            default=F("status"),
+        ),
+        "last_error": Case(
+            When(pending, then=Value(OutboundMailError.SUBJECT_UNAVAILABLE)),
+            default=F("last_error"),
+        ),
+        "finished_at": Case(When(pending, then=Value(now)), default=Coalesce("finished_at", now)),
+        "lease_token": Case(When(unsent, then=None), default=F("lease_token")),
+        "lease_expires_at": Case(When(unsent, then=None), default=F("lease_expires_at")),
+    }
+
+
+def cancel_plant_notices(notices: QuerySet[OutboundMail], now: datetime) -> None:
+    ids = list(
+        notices.filter(status__in=OPEN_MAIL, kind__in=PLANT_NOTICE_MAIL)
+        .select_for_update(of=("self",))
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    if ids:
+        OutboundMail.objects.filter(pk__in=ids).update(**notice_cancellation(now))
 
 
 def end_expired_mail(now: datetime, limit: int = 100, *, eligible: Q | None = None) -> int:
