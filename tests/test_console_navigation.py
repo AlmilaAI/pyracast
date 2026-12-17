@@ -184,6 +184,7 @@ def test_the_console_rail_draws_the_brand_mark_beside_its_name() -> None:
     assert "Pyracast console" in rail
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_successful_plant_setup_reports_success() -> None:
     system = admin_system()
     client, _ = verified_admin()

@@ -10,7 +10,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, submit_production, withdraw_request
-from pyracast.incidents.operations import save_incident
+from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
@@ -25,6 +25,8 @@ from tests.support.change_request_boundaries import (
 )
 from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_groups import second_workspace
+from tests.support.outage_scan import local_midnight
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -355,3 +357,116 @@ def test_a_multi_interval_proposal_refusal_names_the_refused_item(
     assert response.status_code == 400, response.content
     assert set(response.json()["fields"]) == {"changes.1.energy"}
     assert not ChangeRequest.objects.exists()
+
+
+def _loss(case: RequestCase, days: int = 2) -> int:
+    values = {
+        **incident_values(),
+        "starts_at": local_midnight(case.plant, DAY - timedelta(days=days)),
+        "effect": "reduced_capacity",
+        "available_dc_mw": 1,
+    }
+    return save_incident(*case.scope(case.system.member), **values).pk
+
+
+def _return(case: RequestCase, outage: int) -> ChangeRequest:
+    return submit_incident(
+        *case.scope(case.proposer),
+        action="resolve",
+        idempotency_key=uuid4(),
+        incident_id=outage,
+        expected_revision=1,
+        ends_at=local_midnight(case.plant, DAY),
+    )
+
+
+def _loss_markers(
+    case: RequestCase, client: Client, scope: str, headers: dict[str, str] | None = None
+) -> dict[int, tuple[int | None, int | None]]:
+    _, tenant, region, plant = case.scope(case.proposer)
+    response = client.get(
+        f"/api/tenants/{tenant}/regions/{region}/plants/{plant}/outages/",
+        {"scope": scope},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.content
+    return {
+        row["id"]: (row["pending_request_id"], row["pending_return_request_id"])
+        for row in response.json()["results"]
+    }
+
+
+@pytest.mark.parametrize("scope", ["all", "open_partial"])
+def test_pending_returns_belong_to_one_membership_and_plant(
+    monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    case = make_request_case(monkeypatch)
+    loss = _loss(case)
+    own = _return(case, loss)
+    client = _signed_in(case.proposer)
+    sibling = sibling_plant(case.system)
+    other, plant = _other_workspace_plant(case)
+    for elsewhere in (
+        RequestCase(replace(case.system, region=sibling.region), sibling, case.proposer),
+        RequestCase(other, plant, case.proposer),
+    ):
+        other_loss = _loss(elsewhere, 0)
+        assert _loss_markers(elsewhere, client, scope) == {other_loss: (None, None)}
+    assert _loss_markers(case, client, scope) == {loss: (own.pk, own.pk)}
+    for actor in (_colleague(case), case.system.member):
+        assert _loss_markers(case, _signed_in(actor), scope) == {loss: (None, None)}
+    visitor, visit = operator_in_visit(case.system.tenant)
+    for editing in (False, True):
+        if editing:
+            editing_on(visitor, visit)
+        assert _loss_markers(case, visitor, scope, support_headers(visitor, visit)) == {
+            loss: (None, None)
+        }
+    Membership.objects.get(user=case.proposer, tenant=case.system.tenant).delete()
+    Membership.objects.create(user=case.proposer, tenant=case.system.tenant)
+    assert _loss_markers(case, _signed_in(case.proposer), scope) == {loss: (None, None)}
+
+
+@pytest.mark.parametrize("scope", ["all", "open_partial"])
+def test_pending_returns_keep_a_fixed_number_of_queries(
+    monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    case = make_request_case(monkeypatch)
+    client = _signed_in(case.proposer)
+    expected: dict[int, tuple[int | None, int | None]] = {}
+
+    def seed(count: int) -> None:
+        for _ in range(count):
+            loss = _loss(case, len(expected) + 1)
+            request = _return(case, loss)
+            expected[loss] = (request.pk, request.pk)
+
+    def listed() -> None:
+        assert _loss_markers(case, client, scope) == expected
+
+    assert_scale_invariant(seed, listed, small=1, large=10)
+
+
+@pytest.mark.parametrize("end", ["approve", "cancel", "change effect", "close"])
+def test_inactive_or_whole_plant_records_hide_pending_returns(
+    monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    case = make_request_case(monkeypatch)
+    client = _signed_in(case.proposer)
+    loss = _loss(case)
+    earlier = _return(case, loss)
+    admin = case.scope(case.system.member)
+    if end == "approve":
+        approve(case, _return(case, loss))
+    elif end == "change effect":
+        save_incident(*admin, incident_id=loss, expected_revision=1, **incident_values())
+    else:
+        finish_incident(
+            *admin,
+            incident_id=loss,
+            expected_revision=1,
+            cancel=end == "cancel",
+            ends_at=None if end == "cancel" else local_midnight(case.plant, DAY),
+        )
+    assert _loss_markers(case, client, "all") == {loss: (earlier.pk, None)}
+    assert _loss_markers(case, client, "open_partial") == {}

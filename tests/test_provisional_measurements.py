@@ -425,3 +425,256 @@ def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_
     assert [(row.starts_at, row.energy_mwh) for row in rows] == [
         (hour(index), 99.0 if index == 10 else 25.0) for index in range(24)
     ]
+
+
+def test_only_whole_publications_replace_a_complete_day(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    configuration, _ = source
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    acquisition(source, values=["1", "2"])
+    second = acquisition(source, minute=1, values=[None, None, "0", "3"])
+    empty = acquisition(source, minute=2, values=[])
+    for cutoff in (second.available_at, empty.available_at):
+        rows, ids = select_measurements(configuration, start, end, cutoff)
+        assert ids == [second.pk]
+        assert [(r.starts_at, r.energy_mwh) for r in rows] == [
+            (start + timedelta(hours=2), 0),
+            (start + timedelta(hours=3), 3),
+        ]
+    full = acquisition(source, minute=3, values=["20"] * 24, complete=True)
+    partial = acquisition(source, minute=4, values=["7"])
+    zeros = acquisition(source, minute=5, values=["0"] * 24, complete=True)
+    rows, ids = select_measurements(configuration, start, end, zeros.available_at)
+    assert ids == [zeros.pk]
+    assert [r.energy_mwh for r in rows] == [0] * 24
+    for version in ("v2", "v3"):
+        rows, ids = select_measurements(
+            configuration,
+            start,
+            end,
+            NOW,
+            production_snapshot_ids=[full.pk, partial.pk],
+            policy=f"manual-over-settlement-over-provisional-hour-{version}",
+        )
+        assert (ids, [r.energy_mwh for r in rows]) == ([partial.pk], [7])
+    rows, ids = select_measurements(configuration, start, end, partial.available_at)
+    assert (ids, [r.energy_mwh for r in rows]) == ([full.pk], [20] * 24)
+
+
+@pytest.mark.parametrize("invalid", ["normalization", "source", "id", "eic"])
+def test_an_inadmissible_publication_cannot_hide_the_last_valid_day(
+    source: tuple[PlantConfiguration, EpiasConnection], invalid: str
+) -> None:
+    configuration, _ = source
+    earlier = acquisition(source, complete=True, values=["20"] * 24)
+    later = acquisition(
+        source,
+        minute=1,
+        complete=True,
+        values=["7"] * 24,
+        normalization_policy="unknown"
+        if invalid == "normalization"
+        else earlier.normalization_policy,
+    )
+    jobs = EpiasCollectionJob.objects.filter(pk=later.job_id)
+    if invalid == "source":
+        jobs.update(source_kind="settlement_injection")
+    elif invalid in ("id", "eic"):
+        jobs.update(
+            provider_plant=later.provider_plant | {invalid: 9 if invalid == "id" else "OTHER"}
+        )
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    meter, dropped = select_plant_meter(configuration.plant, start, end, NOW)
+    hours = meter_hours_by_source(configuration.plant, start, end, NOW)
+    assert ([r.energy_mwh for r in rows], ids) == ([20] * 24, [earlier.pk])
+    assert (meter, dropped) == (rows, 0)
+    assert hours.provisional == {start + timedelta(hours=h): 20 for h in range(24)}
+    assert hours.settlement == {}
+
+
+def test_a_complete_publication_committing_during_a_partial_read_is_used_once_visible(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    from tests.support.concurrency import behind_open_transaction
+
+    configuration, _ = source
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    partial = acquisition(source, minute=1, values=["0"])
+    full, (rows, ids) = behind_open_transaction(
+        lambda: acquisition(source, complete=True),
+        lambda: select_measurements(configuration, start, end, NOW),
+        expect_waiter="returns",
+    )
+    assert ids == [partial.pk]
+    assert [r.energy_mwh for r in rows] == [0]
+    rows, ids = select_measurements(configuration, start, end, NOW)
+    assert ids == [full.pk]
+    assert [r.energy_mwh for r in rows] == [26] * 24
+
+
+def test_enriched_meter_retains_both_products_under_edits_reversals_and_outages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.operations import save_incident
+    from pyracast.plants.measurements import select_production_measurements
+    from pyracast.plants.models import ProductionImportJob
+    from pyracast.plants.production import production_history
+    from pyracast.plants.production_import_analysis import Reading
+    from pyracast.plants.production_import_reader import Record
+    from pyracast.plants.production_import_writes import Chunk, classify
+    from tests.support.plant_operations import make_plant
+    from tests.support.production_changes import edit, provider, revert_token, write
+
+    system, plant = make_plant(monkeypatch)
+    config = plant.current_configuration
+    link = provider(system, plant)
+    EpiasConnection.objects.filter(pk=link.pk).update(settlement_plant_id=None)
+    link.refresh_from_db()
+    pair = (config, link)
+    start, end = local_day_bounds(DAY, config.timezone)
+    hour = timedelta(hours=1)
+    acquisition(pair, values=["20"] * 24, complete=True)
+    acquisition(pair, minute=1, values=["0"])
+    EpiasConnection.objects.filter(pk=link.pk).update(settlement_plant_id=77)
+    link.refresh_from_db()
+    settled = acquisition(pair, "settlement_injection", values=["19"] * 24, complete=True)
+    acquisition(pair, "settlement_injection", minute=1, values=["0"])
+    restored = start + 12 * hour
+    revision = write(system, plant, [edit(restored, 7)])["ids"][0]
+    write(
+        system,
+        plant,
+        [
+            edit(
+                restored,
+                0,
+                revision_id=revision,
+                action="revert",
+                expected_revert_token=revert_token(plant, restored),
+            )
+        ],
+    )
+    for h, minutes, count in [(1, 60, 1), (2, 30, 2), (3, 30, 1), (4, 15, 4), (5, 15, 3)]:
+        for i in range(count):
+            begin = start + h * hour + timedelta(minutes=minutes * i)
+            ProductionObservation.objects.create(
+                plant=plant,
+                configuration=config,
+                measurement_basis=config.measurement_basis,
+                starts_at=begin,
+                ends_at=begin + timedelta(minutes=minutes),
+                energy_mwh=1,
+                source="meter",
+                recorded_by=system.member,
+            )
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Interruption",
+        notes="",
+        starts_at=start + 14 * hour,
+        ends_at=start + 15 * hour,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    rows, ids = select_measurements(config, start, end, NOW)
+    assert [(r.energy_mwh, r.source) for r in rows if r.starts_at == restored] == [
+        (19, "settlement_injection")
+    ]
+    assert ids == [settled.pk]
+    selected = select_production_measurements(plant, config, start, end, NOW).selection
+    assert selected.effective == rows
+    assert (selected.providers, ids) == select_provider_measurements(config, start, end, NOW)
+    assert [r.energy_mwh for r in selected.providers] == [19] * 24
+    meter, _ = select_plant_meter(plant, start, end, NOW)
+    assert {r.starts_at: r.energy_mwh for r in meter} == {
+        start + h * hour: {1: 1, 2: 2, 4: 4}.get(h, 19) for h in range(24) if h not in (3, 5, 14)
+    }
+    hours = meter_hours_by_source(plant, start, end, NOW)
+    assert hours.provisional == {start + h * hour: 20 for h in range(24)}
+    assert hours.settlement == {start + h * hour: 19 for h in range(24)}
+    history = production_history(plant, start_date=DAY, end_date=DAY)
+    assert history["intervals"][12]["effective"]["energy_mwh"] == 19
+    assert history["intervals"][14]["effective"]["quality"] == "outage"
+    incoming = Reading(
+        Record("", 1, ()),
+        restored.isoformat(),
+        "19",
+        restored,
+        restored + hour,
+        DAY,
+        19,
+        "valid",
+        "meter",
+    )
+    changes = classify(
+        ProductionImportJob(plant=plant, configuration=config), Chunk([incoming], 1), NOW
+    )
+    assert changes.counts["unchanged"] == 1
+
+
+def test_a_partial_day_in_a_new_configuration_overlays_only_its_own_hours(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    config, connection = source
+    acquisition(source, values=["20"] * 24, complete=True)
+    new = PlantConfiguration.objects.create(
+        production_start=config.production_start,
+        region_id=config.plant.region_id,
+        plant=config.plant,
+        binding=config.binding,
+        region_revision=config.region_revision,
+        latitude=config.latitude,
+        longitude=config.longitude,
+        timezone=config.timezone,
+        revision=config.revision + 1,
+        measurement_basis="net_export",
+        created_by=config.created_by,
+    )
+    acquisition((new, connection), minute=1, values=["0"])
+    start, end = local_day_bounds(DAY, config.timezone)
+    rows, dropped = select_plant_meter(config.plant, start, end, NOW)
+    assert dropped == 0
+    assert [r.energy_mwh for r in rows] == [0] + [20] * 23
+    assert meter_hours_by_source(config.plant, start, end, NOW).provisional == {
+        start + timedelta(hours=h): 20 if h else 0 for h in range(24)
+    }
+
+
+def test_change_review_compares_against_the_retained_settlement_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.change_requests.operations import submit_production
+    from pyracast.change_requests.preparation import production_context
+    from tests.support.change_request_boundaries import make_request_case
+    from tests.support.production_changes import edit, provider
+
+    case = make_request_case(monkeypatch)
+    config = case.plant.current_configuration
+    assert config is not None
+    pair = config, provider(case.system, case.plant)
+    acquisition(pair, "settlement_injection", complete=True)
+    acquisition(pair, "settlement_injection", minute=1, values=["0"])
+    start, _ = local_day_bounds(DAY, config.timezone)
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=config.pk,
+        unit="MWh",
+        changes=[edit(start + timedelta(hours=12), 3)],
+        reason="Meter check",
+        idempotency_key=uuid4(),
+    )
+    (item,) = production_context(request)
+    assert item["automatic"] is not None
+    assert item["automatic"]["energy_mwh"] == 26
+    assert item["automatic"]["source_kind"] == "settlement_injection"
+    assert item["current"] == item["automatic"]

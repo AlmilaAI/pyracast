@@ -3,7 +3,7 @@ import json
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from functools import reduce
@@ -12,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce
 
 from pyracast.db import JsonPathExists
 from pyracast.epias import TIMEZONE
@@ -21,7 +22,7 @@ from pyracast.forecasts.intraday import completed_actual_intervals
 from pyracast.forecasts.models import CollectionEndpoint
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.meter_periods import meter_identity_at
+from pyracast.metering.meter_periods import current_meter_period_start, meter_identity_at
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -29,6 +30,7 @@ from pyracast.metering.models import (
     EpiasMeterEvidence,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterWithdrawal,
     carries_reading,
 )
 from pyracast.plants.forecast_sources import compose_snapshots
@@ -42,6 +44,10 @@ from pyracast.plants.measurement_policy import (
 )
 from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
+)
+from pyracast.plants.measurement_policy import (
+    prefers_complete_meter_snapshots,
+    uses_scoped_manual_policy,
 )
 from pyracast.plants.models import (
     CalibrationRun,
@@ -67,6 +73,12 @@ def _source_kinds(policy: str) -> list[str]:
     raise ValueError("Unknown measurement selection policy")
 
 
+@dataclass
+class MeterEvidence:
+    snapshot_ids: set[int] = field(default_factory=set)
+    withdrawal_ids: set[int] = field(default_factory=set)
+
+
 @dataclass(frozen=True)
 class Measurement:
     starts_at: datetime
@@ -77,6 +89,7 @@ class Measurement:
     pk: int | None
     recorded_at: datetime
     snapshot: EpiasSnapshot | None = None
+    observation_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -122,13 +135,61 @@ def unbound_observation_floor(
     ).get(plant_id)
 
 
+# A JSON key lookup compares JSON values, so a column on the right-hand side is converted too.
+def _json(column: str) -> Func:
+    return Func(F(column), function="to_jsonb", output_field=JSONField())
+
+
+def _current_meter_identity() -> Q:
+    return Q(
+        Q(
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            provider_plant__id=_json("connection__provider_plant_id"),
+            job__provider_plant__id=_json("connection__provider_plant_id"),
+        )
+        | Q(
+            source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+            connection__settlement_plant_id__isnull=False,
+            provider_plant__id=_json("connection__settlement_plant_id"),
+            job__provider_plant__id=_json("connection__settlement_plant_id"),
+        ),
+        provider_plant__eic=_json("connection__eic"),
+        job__provider_plant__eic=_json("connection__eic"),
+    )
+
+
+def _published_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
+    return EpiasSnapshot.objects.filter(
+        carries_reading(),
+        available_at__lte=cutoff,
+        collected_at__lte=cutoff,
+        normalization_policy="hour-start-istanbul-v1",
+        job__source_kind=F("source_kind"),
+        job__configuration_id=F("configuration_id"),
+        job__connection_id=F("connection_id"),
+    )
+
+
+def current_meter_publications(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
+    return _published_snapshots(cutoff).filter(
+        _current_meter_identity(),
+        connection__enabled=True,
+        job__connection_revision__gte=Coalesce(
+            current_meter_period_start(), F("connection__revision")
+        ),
+        job__connection_revision__lte=F("connection__revision"),
+    )
+
+
 def _current_meter_snapshots(
     configurations: Sequence[PlantConfiguration],
     cutoff: datetime,
     policy: str,
     evidence_id_cutoff: int | None = None,
 ) -> QuerySet[EpiasSnapshot]:
-    net_export = [row for row in configurations if row.measurement_basis == "net_export"]
+    net_export = [
+        row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
+    ]
     if not net_export:
         return EpiasSnapshot.objects.none()
     plant_id = net_export[0].plant_id
@@ -148,23 +209,17 @@ def _current_meter_snapshots(
             ),
             source_kind="settlement_injection",
         )
-    return EpiasSnapshot.objects.filter(
+    return _published_snapshots(cutoff).filter(
         valid,
         configuration__in=net_export,
         configuration__plant_id=plant_id,
         source_kind__in=_source_kinds(policy),
-        available_at__lte=cutoff,
-        collected_at__lte=cutoff,
         connection_id=identity.connection_id,
-        job__connection_id=identity.connection_id,
         job__plant_id=plant_id,
-        job__configuration_id=F("configuration_id"),
-        job__source_kind=F("source_kind"),
         job__connection_revision__range=(identity.period_start, identity.revision),
         provider_plant__eic=identity.eic,
         job__provider_plant__eic=identity.eic,
         job__provider_plant__id=F("provider_plant__id"),
-        normalization_policy="hour-start-istanbul-v1",
     )
 
 
@@ -255,7 +310,7 @@ def latest_measurement_day(
     zone = ZoneInfo(configuration.timezone)
     run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    if policy == MEASUREMENT_POLICY:
+    if uses_scoped_manual_policy(policy):
         scope = manual_observation_scope(
             configuration.plant_id,
             configuration.measurement_basis,
@@ -287,7 +342,7 @@ def latest_measurement_day(
         else None
     )
     if (
-        policy == MEASUREMENT_POLICY
+        uses_scoped_manual_policy(policy)
         and configuration.measurement_basis != MeasurementBasis.NET_EXPORT
     ):
         return manual_day
@@ -441,6 +496,8 @@ def _select_sources(
     configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
     marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> dict[int, MeasurementSelection]:
@@ -458,7 +515,7 @@ def _select_sources(
             ends_at__lte=cutoff,
         ).order_by("starts_at", "id"):
             manual[observation.configuration_id].append(observation)
-    elif policy == MEASUREMENT_POLICY:
+    elif uses_scoped_manual_policy(policy):
         active_run = code_run if code_run is not None else _code_run_at(configurations[-1], cutoff)
         active_basis = configurations[-1].measurement_basis
         selected_manual = select_manual_observations(
@@ -510,7 +567,7 @@ def _select_sources(
                 fallback_manual.append(observation)
     if (
         not configuration_only
-        and policy == MEASUREMENT_POLICY
+        and uses_scoped_manual_policy(policy)
         and configurations[-1].measurement_basis != MeasurementBasis.NET_EXPORT
     ):
         providers: dict[int, tuple[list[Measurement], list[int]]] = {
@@ -523,6 +580,8 @@ def _select_sources(
             end,
             cutoff,
             production_snapshot_ids=production_snapshot_ids,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
             policy=policy,
         )
     incidents = (
@@ -782,6 +841,8 @@ def select_plant_meter(
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     return select_configuration_meter(
@@ -794,6 +855,8 @@ def select_plant_meter(
         evidence_id_cutoff=evidence_id_cutoff,
         incident_revision_ids=incident_revision_ids,
         meter_policy=meter_policy,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
         policy=policy,
     )
 
@@ -809,6 +872,8 @@ def select_configuration_meter(
     snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     _source_kinds(policy)
@@ -822,6 +887,8 @@ def select_configuration_meter(
             cutoff,
             production_snapshot_ids=snapshot_ids,
             incident_revision_ids=incident_revision_ids,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
             policy=policy,
             marks_outage=excludes_meter_hours,
         )
@@ -866,6 +933,8 @@ def select_configuration_meter(
                 cutoff,
                 production_snapshot_ids=snapshot_ids,
                 evidence_id_cutoff=evidence_id_cutoff,
+                meter_withdrawal_ids=meter_withdrawal_ids,
+                evidence=evidence,
                 policy=policy,
             )
             merged: dict[datetime, Measurement] = {}
@@ -938,6 +1007,7 @@ def _combine_intervals(hour: datetime, rows: list[Measurement]) -> Measurement |
         rows[0].source if len(sources) == 1 else "multiple_manual",
         None,
         max(row.recorded_at for row in rows),
+        observation_ids=tuple(row.pk for row in rows if row.pk is not None),
     )
 
 
@@ -968,6 +1038,8 @@ def _provider_selection(
     *,
     evidence_id_cutoff: int | None = None,
     production_snapshot_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
     kinds = _source_kinds(policy)
@@ -978,10 +1050,12 @@ def _provider_selection(
         cutoff,
         production_snapshot_ids=production_snapshot_ids,
         evidence_id_cutoff=evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
         policy=policy,
     )
     return {
-        pk: _provider_rows(rows, _readings_by_kind(pk, rows, start, end, cutoff), kinds)
+        pk: _provider_rows(rows, _readings_by_kind(rows, start, end, cutoff), kinds)
         for pk, rows in snapshots.items()
     }
 
@@ -994,6 +1068,8 @@ def _latest_meter_snapshots(
     *,
     evidence_id_cutoff: int | None = None,
     production_snapshot_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> dict[int, list[EpiasSnapshot]]:
     kinds = _source_kinds(policy)
@@ -1003,50 +1079,116 @@ def _latest_meter_snapshots(
     else:
         eligible = (
             [row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT]
-            if policy == MEASUREMENT_POLICY
+            if uses_scoped_manual_policy(policy)
             else configurations
         )
         if not eligible:
             return grouped
-        snapshots = EpiasSnapshot.objects.filter(
+        snapshots = _published_snapshots(cutoff).filter(
             configuration__in=eligible,
             source_kind__in=kinds,
-            available_at__lte=cutoff,
-            collected_at__lte=cutoff,
             pk__in=production_snapshot_ids,
         )
-    for snapshot in _effective_snapshots(snapshots, start, end):
+    for snapshot in _effective_snapshots(
+        snapshots, start, end, policy, cutoff, meter_withdrawal_ids, evidence
+    ):
         grouped[snapshot.configuration_id].append(snapshot)
     return grouped
 
 
 def _effective_snapshots(
-    snapshots: QuerySet[EpiasSnapshot], start: datetime, end: datetime
-) -> QuerySet[EpiasSnapshot]:
-    """Per configuration, market day and kind, the newest answer at or before the cutoff that
-    carries a reading counts; an answer without one never hides an earlier answer."""
-    return (
+    snapshots: QuerySet[EpiasSnapshot],
+    start: datetime,
+    end: datetime,
+    policy: str,
+    cutoff: datetime,
+    pinned_ids: list[int] | None,
+    evidence: MeterEvidence | None,
+) -> list[EpiasSnapshot]:
+    partition = ("configuration_id", "target_date", "source_kind")
+    priority = ("-complete",) if prefers_complete_meter_snapshots(policy) else ()
+    ranked = (
         snapshots.filter(
-            carries_reading(),
             target_date__gte=start.astimezone(TIMEZONE).date(),
             target_date__lte=(end - timedelta(microseconds=1)).astimezone(TIMEZONE).date(),
         )
-        .order_by(
-            "configuration_id",
-            "target_date",
-            "source_kind",
-            "-collected_at",
-            "-available_at",
-            "-pk",
-        )
-        .distinct("configuration_id", "target_date", "source_kind")
-        .select_related("job")
+        .order_by(*partition, *priority, "-collected_at", "-available_at", "-pk")
+        .select_related("job", "meter_publication")
         .defer("raw_payload")
     )
+    winners = list(ranked.distinct(*partition))
+    publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
+    if not publications:
+        return winners
+    notices = MeterWithdrawal.by_publication(publications, cutoff, pinned_ids)
+    if evidence is not None:
+        evidence.snapshot_ids.update(s.pk for s in winners)
+    affected = {}
+    for winner in winners:
+        if winner.meter_publication_id is None:
+            continue
+        windows = [
+            w
+            for w in notices.get(winner.meter_publication_id, [])
+            if w.overlaps_day(winner.target_date)
+        ]
+        if windows:
+            affected[(winner.configuration_id, winner.target_date, winner.source_kind)] = windows
+    if not affected:
+        return winners
+    scope = reduce(
+        or_,
+        (
+            Q(configuration_id=configuration, target_date=day, source_kind=kind)
+            for configuration, day, kind in affected
+        ),
+    )
+    candidates = list(ranked.filter(scope))
+    older = {
+        s.meter_publication_id for s in candidates if s.meter_publication_id is not None
+    } - publications
+    if older:
+        notices.update(MeterWithdrawal.by_publication(older, cutoff, pinned_ids))
+    result = [
+        s for s in winners if (s.configuration_id, s.target_date, s.source_kind) not in affected
+    ]
+    winning_ids = {s.pk for s in winners}
+    for snapshot in candidates:
+        windows = affected[(snapshot.configuration_id, snapshot.target_date, snapshot.source_kind)]
+        exclusions = notices.get(snapshot.meter_publication_id or 0, [])
+        if evidence is not None:
+            evidence.snapshot_ids.add(snapshot.pk)
+            evidence.withdrawal_ids.update(
+                w.pk for w in exclusions if w.overlaps_day(snapshot.target_date)
+            )
+        # Older snapshots may fill only explicitly withdrawn intervals, never ordinary gaps.
+        rows = []
+        for value in snapshot.readings:
+            hour = decode_provider_hour(value, snapshot.target_date, TIMEZONE)
+            if hour is None or any(w.overlaps(hour.start, hour.end) for w in exclusions):
+                continue
+            if snapshot.pk in winning_ids or any(w.overlaps(hour.start, hour.end) for w in windows):
+                rows.append(value)
+        if rows:
+            snapshot.readings = rows
+            result.append(snapshot)
+    return result
+
+
+def effective_connection_snapshots(
+    connection: EpiasConnection, configuration: PlantConfiguration, cutoff: datetime
+) -> list[EpiasSnapshot]:
+    # The console reports collection for either basis, even when generation uses entered values.
+    start, _ = local_day_bounds(configuration.production_start, configuration.timezone)
+    if not connection.enabled or start >= cutoff:
+        return []
+    snapshots = current_meter_publications(cutoff).filter(
+        connection=connection, configuration=configuration
+    )
+    return _effective_snapshots(snapshots, start, cutoff, MEASUREMENT_POLICY, cutoff, None, None)
 
 
 def _readings_by_kind(
-    configuration_id: int,
     snapshots: list[EpiasSnapshot],
     start: datetime,
     end: datetime,
@@ -1054,12 +1196,6 @@ def _readings_by_kind(
 ) -> dict[str, dict[datetime, Measurement]]:
     readings: defaultdict[str, dict[datetime, Measurement]] = defaultdict(dict)
     for snapshot in snapshots:
-        if (
-            snapshot.job.source_kind != snapshot.source_kind
-            or snapshot.job.configuration_id != configuration_id
-            or snapshot.normalization_policy != "hour-start-istanbul-v1"
-        ):
-            continue
         hours = readings[snapshot.source_kind]
         for row in _provider_measurements(snapshot, start, end, cutoff):
             hours.setdefault(row.starts_at, row)
@@ -1127,9 +1263,7 @@ def meter_hours_by_source(
     provisional: dict[datetime, float] = {}
     settlement: dict[datetime, float] = {}
     for configuration in configurations:
-        readings = _readings_by_kind(
-            configuration.pk, snapshots[configuration.pk], start, end, known_by
-        )
+        readings = _readings_by_kind(snapshots[configuration.pk], start, end, known_by)
         provisional |= _energies(readings.get(EpiasSourceKind.REALTIME_GENERATION, {}))
         settlement |= _energies(readings.get(EpiasSourceKind.SETTLEMENT_INJECTION, {}))
     return MeterHoursBySource(provisional, settlement)

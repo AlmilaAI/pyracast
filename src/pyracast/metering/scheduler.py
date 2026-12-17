@@ -28,11 +28,38 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterWithdrawal,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.plants.models import PlantConfiguration, active_plant
 from pyracast.plants.operations import configuration_is_current
 from pyracast.regions.models import approved_at_current_revision
+
+__all__ = [
+    "HISTORY_DAYS",
+    "HORIZON_DAYS",
+    "INITIAL_SETTLEMENT_MONTHS",
+    "MARKET_ZONE",
+    "REPAIRS_PER_NIGHT",
+    "REPAIR_NIGHTS",
+    "ROLLING_DAYS",
+    "ROLLING_MONTHS",
+    "SETTLEMENT_RECHECK",
+    "ProductionRange",
+    "due_settlement_connections",
+    "enqueue_connection",
+    "enqueue_due_epias_jobs",
+    "enqueue_initial_backfill",
+    "enqueue_settlement_backfill",
+    "production_range",
+    "provider_plant",
+    "record_knowledge",
+    "repair_connection",
+    "settlement_candidate",
+    "settlement_check_due",
+    "uncollected_initial_slots",
+]
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
 INITIAL_SETTLEMENT_MONTHS = 12
@@ -425,13 +452,25 @@ def repair_connection(
             )
         )
     )
-    collected = set(
-        _slots(
-            EpiasSnapshot.objects.filter(
-                job__in=jobs.values("pk"), target_date__gte=oldest
-            ).values_list(*kinds_and_dates)
-        )
+    snapshots = list(
+        EpiasSnapshot.objects.filter(
+            job__in=jobs.values("pk"), target_date__gte=oldest
+        ).values_list("source_kind", "target_date", "meter_publication_id", "available_at")
     )
+    notices = MeterWithdrawal.by_publication(
+        {pk for _, _, pk, _ in snapshots if pk is not None}, now
+    )
+    last_read: dict[tuple[str, date], datetime] = {}
+    withdrawn: dict[tuple[str, date], datetime] = {}
+    for kind, day, publication, available in snapshots:
+        key = _slot(kind, day)
+        last_read[key] = max(last_read.get(key, available), available)
+        for notice in notices.get(publication or 0, []):
+            if notice.overlaps_day(day):
+                withdrawn[key] = max(withdrawn.get(key, notice.effective_at), notice.effective_at)
+    collected = {
+        key for key, at in last_read.items() if key not in withdrawn or at >= withdrawn[key]
+    }
     failures = _failed_repairs(connection, jobs)
     candidates = sorted(
         (

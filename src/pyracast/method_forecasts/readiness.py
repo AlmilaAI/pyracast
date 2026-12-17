@@ -10,7 +10,6 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextCho
 from django.utils import timezone
 
 from pyracast.forecast_method import analog, blend, levels
-from pyracast.hosted_weather.models import OPEN_WEATHER_HISTORY_STATUSES, WeatherHistoryLoad
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
@@ -37,6 +36,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .inputs import facts_in_cell_queryset
+from .weather_feeds import active_feeds
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     MeterEvidenceWindow,
@@ -473,10 +473,10 @@ def with_readiness(
         .filter(plant_id=OuterRef("pk"))
         .order_by("-revision")
     )
-    history = WeatherHistoryLoad.objects.filter(
-        plant_id=OuterRef("pk"),
-        region_revision=OuterRef("region__revision"),
-        status__in=OPEN_WEATHER_HISTORY_STATUSES,
+    history = active_feeds().filter(
+        latitude=OuterRef("cell_latitude"),
+        longitude=OuterRef("cell_longitude"),
+        entry_complete_at__isnull=False,
     )
     plants = with_latest_regime(with_latest_capacity(with_meter_period(plants)))
     return (
@@ -491,7 +491,7 @@ def with_readiness(
             facts_pk=Subquery(facts.values("pk")[:1]),
             history_start=Subquery(facts.values("history_from")[:1]),
             issued=Exists(ever_issued_live_paid(now)),
-            downloading=Exists(history),
+            downloading=~Exists(history),
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
         )
@@ -539,7 +539,7 @@ def plants_forecast_reasons(
             market_code=codes[pk],
             has_ever_issued=plant.issued,
             has_facts_in_cell=plant.facts_pk is not None,
-            has_open_weather_history=plant.downloading,
+            has_open_weather_history=False,
         )
         if states[pk].has_live_forecast or (
             not plant.has_observations and codes[pk].connection_state != "connected"
@@ -563,7 +563,11 @@ def plants_forecast_reasons(
         )
     evidence = batched_meter_evidence(windows, now, details)
     for pk, meter in evidence.items():
-        states[pk] = replace(states[pk], has_meter_evidence=meter.has_evidence)
+        states[pk] = replace(
+            states[pk],
+            has_meter_evidence=meter.has_evidence,
+            has_open_weather_history=meter.has_evidence and details[pk].downloading,
+        )
     warming = [
         pk
         for pk, state in states.items()

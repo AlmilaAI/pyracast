@@ -12,11 +12,13 @@ from django.utils.translation import ngettext
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.errors import MESSAGES, ErrorCode
-from pyracast.metering.code_state import SettlementContradiction
+from pyracast.metering.code_state import (
+    SettlementContradiction,
+    reviewed_market_code_from_review,
+)
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasJobError,
-    PlantCodeProposal,
 )
 from pyracast.metering.operations import (
     RECHECK_BLOCKED_BY_PROPOSAL,
@@ -36,6 +38,7 @@ from pyracast.metering.plant_codes import (
     code_review,
 )
 from pyracast.metering.status import connection_reading_days
+from pyracast.plants.approval import ReviewedMarketCode
 from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.observations import manual_observation_scope
@@ -65,6 +68,13 @@ class Recovery:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingReplacementSummary:
+    code: str
+    registered_name: str
+    state: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProductionReview:
     state: str
     version: str = ""
@@ -82,6 +92,8 @@ class ProductionReview:
     can_remove_held: bool = False
     held_code: str = ""
     connection: EpiasConnection | None = None
+    approval_market_code: ReviewedMarketCode | None = None
+    pending_replacement: PendingReplacementSummary | None = None
 
 
 def _imported_days(plant: Plant, now: datetime | None = None) -> int:
@@ -372,9 +384,55 @@ def _needs_review(
     )
 
 
-def _open_proposal_origin(plant: Plant) -> tuple[str, str]:
-    row = PlantCodeProposal.objects.open().filter(plant=plant).values_list("eic", "origin").first()
-    return (row[0], row[1]) if row is not None else ("", "")
+def _production_summary(
+    code_state: PlantCodeState,
+    proposal_part: ProductionReview | None,
+    detail: str,
+    connection_recovery: tuple[Recovery, ...],
+    reviews_connection: bool,
+    shows_connection_status: bool,
+) -> ProductionReview:
+    if proposal_part is not None:
+        live = code_state.connection
+        if (
+            isinstance(live, LiveConnection)
+            and live.state == "connected"
+            and proposal_part.eic != live.code
+        ):
+            pending = PendingReplacementSummary(
+                proposal_part.eic,
+                getattr(code_state.proposal, "registered_name", ""),
+                proposal_part.state,
+            )
+            proposal_part = replace(
+                proposal_part, state=_("Connected"), eic=live.code, pending_replacement=pending
+            )
+        return replace(
+            proposal_part,
+            detail=detail,
+            shows_connection_status=shows_connection_status,
+            reviews_connection=proposal_part.reviews_connection or reviews_connection,
+        )
+    if isinstance(code_state.connection, LiveConnection):
+        if code_state.connection.state == "connected":
+            state_label = (
+                _("Connected · Review EIC match") if reviews_connection else _("Connected")
+            )
+            return ProductionReview(
+                state_label,
+                eic=code_state.connection.code,
+                detail=detail,
+                recovery=connection_recovery,
+                reviews_connection=reviews_connection,
+                shows_connection_status=True,
+            )
+        else:
+            return ProductionReview(
+                _("Disconnected"),
+                eic=code_state.connection.code,
+                shows_connection_status=True,
+            )
+    return ProductionReview(_("Not connected"))
 
 
 def _resolution_options(
@@ -447,8 +505,12 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
                     for entry in live.settlement_candidates
                 )
             if approved:
-                open_eic, open_origin = _open_proposal_origin(plant)
-                if open_eic and open_eic != live.code and open_origin != ActingRole.PLATFORM:
+                other = reviewed.proposal
+                if (
+                    other is not None
+                    and other.eic != live.code
+                    and other.origin != ActingRole.PLATFORM
+                ):
                     recheck_blocked_message = str(RECHECK_BLOCKED_BY_PROPOSAL)
                 elif not (
                     isinstance(code_state.proposal, CheckingProposal)
@@ -511,35 +573,14 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         if not resolving or (hold and hold.pending_reactivation) or verification_feedback
         else None
     )
-    if proposal_part is not None:
-        review = replace(
-            proposal_part,
-            detail=detail,
-            shows_connection_status=shows_connection_status,
-            reviews_connection=proposal_part.reviews_connection or reviews_connection,
-        )
-    elif isinstance(code_state.connection, LiveConnection):
-        if code_state.connection.state == "connected":
-            state_label = (
-                _("Connected · Review EIC match") if reviews_connection else _("Connected")
-            )
-            review = ProductionReview(
-                state_label,
-                eic=code_state.connection.code,
-                detail=detail,
-                recovery=connection_recovery,
-                reviews_connection=reviews_connection,
-                shows_connection_status=True,
-            )
-        else:
-            review = ProductionReview(
-                _("Disconnected"),
-                eic=code_state.connection.code,
-                shows_connection_status=True,
-            )
-    else:
-        review = ProductionReview(_("Not connected"))
-
+    review = _production_summary(
+        code_state,
+        proposal_part,
+        detail,
+        connection_recovery,
+        reviews_connection,
+        shows_connection_status,
+    )
     recovery = review.recovery
     if hold and resolving:
         recovery = () if hold.pending_reactivation else _resolution_options(code_state, hold)
@@ -554,6 +595,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     return replace(
         review,
         version=code_state.version,
+        approval_market_code=reviewed_market_code_from_review(plant, reviewed),
         recovery=recovery,
         imported=imported,
         contradiction=hold,

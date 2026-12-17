@@ -94,7 +94,7 @@ def seed_evidence(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("metering", "0018_plant_code_proposal"),
+        ("metering", "0021_market_confirmation"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -487,5 +487,5 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(seed_evidence, migrations.RunPython.noop),
-        *schema_objects.operations("metering", "0021_meter_evidence"),
+        *schema_objects.operations("metering", "0022_meter_evidence"),
     ]

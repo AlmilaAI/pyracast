@@ -32,6 +32,7 @@ from pyracast.method_forecasts.capacity_save import (
     revise_plant_declaration,
     save_capacity,
 )
+from pyracast.method_forecasts.issue_basis import forecast_basis_by_id, forecast_basis_payload
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.readiness import (
     forecast_wait_reasons,
@@ -257,6 +258,7 @@ class PerformanceView(ScopedView[Plant]):
         result = plant_production_comparison(
             *scope,
             verify_plan_replays=verified_plan_replays,
+            forecast_basis_by_id=forecast_basis_by_id,
             official_plan_read=OFFICIAL_PLAN_READ,
             **data.validated_data,
         )
@@ -285,6 +287,7 @@ class PerformanceExportView(ScopedView[Plant]):
             plant_production_comparison(
                 *scope,
                 verify_plan_replays=verified_plan_replays,
+                forecast_basis_by_id=forecast_basis_by_id,
                 official_plan_read=OFFICIAL_PLAN_READ,
                 **query.validated_data,
             ),
@@ -311,6 +314,7 @@ class PlantForecastView(ScopedView[Plant]):
         result = plant_outlook(
             *scope,
             assumed_state=assumed_state_payload,
+            forecast_basis=forecast_basis_payload,
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
             target_date=values["date"],
@@ -332,7 +336,13 @@ class PlantDaysView(ScopedView[Plant]):
         if not _days_read.acquire(blocking=False):
             raise Throttled(wait=DAYS_READ_RETRY_SECONDS)
         try:
-            data = PlantDaysOutput(plant_days(*self.scope())).data
+            data = PlantDaysOutput(
+                plant_days(
+                    *self.scope(),
+                    assumed_state=assumed_state_payload,
+                    forecast_basis=forecast_basis_payload,
+                )
+            ).data
         finally:
             _days_read.release()
         return Response(data)

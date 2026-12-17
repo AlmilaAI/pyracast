@@ -19,9 +19,12 @@ from pyracast.metering.models import (
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_knowledge import (
+    complete_receipts,
+    reconcile_official_schedule_availability,
 )
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
@@ -96,7 +99,7 @@ def jobs_blocked_by_mapping_change(daily_jobs: Q) -> Q:
 
 
 def _unarchived_without_mapping_change() -> Q:
-    archived = OfficialScheduleSnapshot.objects.filter(
+    archived = complete_receipts().filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
     )
     changed = OfficialScheduleMapping.objects.filter(
@@ -182,9 +185,9 @@ def _history_jobs(
         else {}
     )
     archived = set(
-        OfficialScheduleSnapshot.objects.filter(
-            mapping=mapping, target_date__range=(first_covered, last_covered)
-        ).values_list("target_date", flat=True)
+        complete_receipts()
+        .filter(mapping=mapping, target_date__range=(first_covered, last_covered))
+        .values_list("target_date", flat=True)
     )
     today = now.astimezone(TIMEZONE).date()
     rows = []
@@ -209,6 +212,7 @@ def _history_jobs(
 
 
 def enqueue_official_schedule_jobs(now: datetime) -> None:
+    reconcile_official_schedule_availability()
     today = now.astimezone(TIMEZONE).date()
     available_at = _collection_available_at(today, now)
     expires_at = _daily_retry_until(today)
@@ -228,9 +232,11 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
                 available_at=available_at,
                 retry_until=expires_at,
             )
-            for identifier in mappings.exclude(collection_jobs__target_date=today).values_list(
-                "pk", flat=True
+            for identifier in mappings.exclude(collection_jobs__target_date=today)
+            .exclude(
+                Exists(complete_receipts().filter(mapping_id=OuterRef("pk"), target_date=today))
             )
+            .values_list("pk", flat=True)
         ),
         ignore_conflicts=True,
     )
@@ -405,7 +411,7 @@ def queue_official_schedule_backfill(
     existing = OfficialScheduleJob.objects.filter(
         mapping_id__in=mapping_ids, target_date__range=(first, last)
     )
-    archived = OfficialScheduleSnapshot.objects.filter(
+    archived = complete_receipts().filter(
         mapping_id__in=mapping_ids, target_date__range=(first, last)
     )
     completed = set(archived.values_list("mapping_id", "target_date"))
@@ -460,7 +466,7 @@ def request_official_schedule_recheck(
     )
     if (
         mapping is None
-        or not OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=target).exists()
+        or not complete_receipts().filter(mapping=mapping, target_date=target).exists()
     ):
         raise ValidationError(_("Choose a saved day with a current verified mapping."))
     job, created = OfficialScheduleJob.objects.select_for_update().get_or_create(

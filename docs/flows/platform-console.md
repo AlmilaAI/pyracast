@@ -21,8 +21,9 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 
 ## Changing settings and workspaces
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
-- Creating or renaming a workspace, changing a platform limit and retrying a weather-history load write the
-  admin history; plant changes leave [audit events](audit-trail.md).
+- Creating or renaming a workspace, changing a platform limit and retrying weather access or a stopped point write the
+  admin history. Settings shows only points needing attention. A stale retry cannot clear a later stop.
+  Plant pages show local coverage. Plant changes leave [audit events](audit-trail.md).
 - Only the platform administrator may confirm a new plant code whose only fault is its check character, because a
   few codes in the official registry fail that check; it waives no other rule and the plant's history records it.
   The console offers that confirmation, retrying failed lookups, disconnecting and removing a held code for any
@@ -31,14 +32,16 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   proposal of another code is open; an open platform-origin proposal is retired) require a current approved
   configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant go through an
   editing support visit ([support-visit](support-visit.md)).
+- Both approval forms identify the connected meter or qualifying proposal by code, registered name,
+  real-time and settlement IDs. A connection includes its revision. A proposal shows whether the customer
+  confirmed it. Production data and the approval summary list a pending replacement separately.
 - Production data shows paused settlement reads and the recorded IDs and times for a contradiction.
-  Outside a support visit, verify a pair against both directories. A mismatch refreshes choices and
+  Outside a support visit, verify a pair against both directories; a mismatch refreshes choices and
   keeps the hold. The console shows checks in progress and verification errors. Restoring a plant
-  reserves its code, but automatic reconnection waits for the operator to verify both identities.
-  Confirmation resumes the same meter. Replacement starts a new period. After a
-  workspace removes its code, verification closes the hold without reconnecting it. If the
-  workspace requests the same code again, the console leaves that request in place. Its verified
-  activation closes the hold.
+  reserves its code, while automatic reconnection waits for operator verification of both identities.
+  Confirmation resumes the same meter; replacement starts a new period. After workspace code removal,
+  verification closes the hold without reconnecting; a new workspace request for that code stays in
+  place and its verified activation closes the hold.
 - Production data links to a separate read-only holder check for the local proposal or current code.
   It includes held and binned plants. Approval summaries never identify another plant. During a support
   visit all sessions of that operator lose the check and console connection actions.

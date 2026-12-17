@@ -91,7 +91,6 @@ from tests.support.concurrency import (
 )
 from tests.support.domain import make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.ob4 import site_free_approval
 from tests.support.official_schedule import stored_snapshot
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -312,7 +311,10 @@ def approve(plant: Plant, client: Client) -> None:
             checked_by=User.objects.filter(is_superuser=True).earliest("pk"),
             checked_at=NOW,
         )
-    response = client.post(plant_review(plant), site_free_approval(plant.region))
+    url = plant_review(plant)
+    response = client.post(
+        url, {**form_fields(client.get(url).content, "approve"), "action": "approve"}
+    )
     assert response.status_code == 302, response.content
     plant.refresh_from_db()
     assert plant.current_configuration is not None
@@ -470,7 +472,7 @@ def test_empty_eic_then_settings_edits_resubmission_and_operator_write(
         name=plant.name,
         eic=OTHER_EIC,
         replace_proposal=first.pk,
-        code_version=plant_code_state(plant).version,
+        code_version=workspace_code_state(plant).version,
         stdout=output,
     )
     plant.refresh_from_db()

@@ -5,18 +5,14 @@ from zoneinfo import ZoneInfo
 
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
-from django.utils.translation import ngettext
 
 from pyracast.incidents.models import OutageEffect
-from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.formats import (
-    assumed_day,
     day_text,
     energy_number,
     file_name,
     long_day,
     moment_text,
-    panel_power_number,
     subject_day,
     utc_offset,
     with_edition,
@@ -30,10 +26,10 @@ from pyracast.notifications.presentation import (
     figure,
     present_report,
 )
+from pyracast.notifications.report_notes import NBSP, day_notes
 from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import DisplayUnits
-
-NBSP = "\u00a0"
+from pyracast.plants.report_identity import MailIdentity
 
 
 @dataclass(frozen=True)
@@ -49,10 +45,21 @@ def text_heading(plant: str) -> str:
     return _("%(plant)s: generation forecast") % {"plant": plant}
 
 
-def no_forecast_subject(plant: str, day: date, edition: str | None) -> str:
+def _subject_values(identity: MailIdentity, day: date) -> dict[str, str]:
+    return {
+        "plant": identity.mail_plant(short=True),
+        "workspace": identity.mail_workspace(short=True),
+        "date": subject_day(day),
+    }
+
+
+def workspace_line(identity: MailIdentity) -> str:
+    return _("Workspace: %(workspace)s") % {"workspace": identity.mail_workspace()}
+
+
+def no_forecast_subject(plant: MailIdentity, day: date, edition: str | None) -> str:
     return with_edition(
-        _("%(plant)s: no forecast for %(date)s")
-        % {"plant": " ".join(plant.split()), "date": subject_day(day)},
+        _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day),
         edition,
     )
 
@@ -66,12 +73,12 @@ def no_forecast_sentence(day: date) -> str:
 def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
     tomorrow = report.days[-1]
     if shown.gap == "missing":
-        return no_forecast_subject(report.plant_name, tomorrow.day, edition)
-    values = {"plant": " ".join(report.plant_name.split()), "date": subject_day(tomorrow.day)}
+        return no_forecast_subject(report, tomorrow.day, edition)
+    values = _subject_values(report, tomorrow.day)
     if shown.gap == "incomplete":
-        subject = _("%(plant)s: forecast for %(date)s is incomplete")
+        subject = _("%(plant)s: forecast for %(date)s is incomplete · %(workspace)s")
     else:
-        subject = _("%(plant)s: forecast for %(date)s")
+        subject = _("%(plant)s: forecast for %(date)s · %(workspace)s")
     return with_edition(subject % values, edition)
 
 
@@ -97,41 +104,6 @@ def _gap(shown: Figure) -> str:
     return _("No forecast data for this day.")
 
 
-def _assumption(state: AssumedState, units: DisplayUnits, stopped: bool) -> str:
-    number = panel_power_number(
-        state.panels_mwp, scale=units.scale, decimals=units.summary_decimals
-    )
-    panels = f"{number}{NBSP}{units.dc_power}"
-    count = state.station_count
-    if state.whole_plant and not stopped:
-        if count is None:
-            detail = _("whole plant in service (%(panels)s of panel capacity)")
-        else:
-            detail = ngettext(
-                "whole plant in service (%(count)d inverter station, %(panels)s of panel capacity)",
-                "whole plant in service (%(count)d inverter stations, "
-                "%(panels)s of panel capacity)",
-                count,
-            )
-    elif count is None:
-        detail = _("%(panels)s of panel capacity in service")
-    else:
-        detail = ngettext(
-            "%(working)d of %(count)d inverter station and %(panels)s of panel capacity in service",
-            "%(working)d of %(count)d inverter stations and "
-            "%(panels)s of panel capacity in service",
-            count,
-        )
-    text = detail % {"count": count, "working": state.stations_in_service, "panels": panels}
-    if state.since:
-        day = assumed_day(state.since).replace(" ", NBSP)
-        text = _("%(state)s since %(day)s") % {"state": text, "day": day}
-    prefix = (
-        _("Apart from the recorded full outage: %(state)s") if stopped else _("Assumes: %(state)s")
-    )
-    return prefix % {"state": text}
-
-
 def _loss_prompt(effects: tuple[str, ...], mail: ForecastMail) -> dict[str, object]:
     lines = []
     if OutageEffect.STATIONS_OUT in effects:
@@ -155,14 +127,11 @@ def _loss_prompt(effects: tuple[str, ...], mail: ForecastMail) -> dict[str, obje
     }
 
 
-def _day(
-    day: ReportDay, word: str, units: DisplayUnits, state: AssumedState | None
-) -> dict[str, object]:
+def _day(day: ReportDay, word: str, units: DisplayUnits) -> dict[str, object]:
     shown = figure(day)
     notes = _notes(shown, units, NBSP)
     text_notes = _notes(shown, units, " ")
-    if state:
-        line = _assumption(state, units, shown.outage == "included")
+    for line in day_notes(day, units):
         notes.append(line)
         text_notes.append(line.replace(NBSP, " "))
     return {
@@ -188,14 +157,16 @@ def _data_line(slot_at: datetime | None, timezone: str) -> str:
 
 
 def render_no_forecast(
-    plant: str, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
+    plant: MailIdentity, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
 ) -> dict[str, str]:
+    label = plant.mail_plant()
     context = {
         **_loss_prompt(open_losses, mail),
         "subject": no_forecast_subject(plant, tomorrow, mail.edition),
-        "heading": text_heading(plant),
+        "heading": text_heading(label),
+        "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
-        "plant": plant,
+        "plant": label,
         "no_data": no_forecast_sentence(tomorrow),
         "due_line": mail.due_line,
         "action_label": _("Open plant in Pyracast"),
@@ -219,25 +190,25 @@ def render_forecast(
     report = present_report(report_context, prepared_at=prepared_at, stale=stale)
     today, tomorrow = report.days
     if all(figure(day).gap == "missing" for day in report.days):
-        rendered = render_no_forecast(report.plant_name, tomorrow.day, mail, report.open_losses)
+        rendered = render_no_forecast(report, tomorrow.day, mail, report.open_losses)
         return {"format": PreparedMessageFormat.XLSX, **rendered}
     subject = _subject(report, figure(tomorrow), mail.edition)
     shared_slot = report.shared_slot_at
     days = [
         {
-            **_day(
-                day, label, report.display_units, report.assumed_state if day is tomorrow else None
-            ),
+            **_day(day, label, report.display_units),
             "data_line": _data_line(day.slot_at, report.timezone) if shared_slot is None else "",
         }
         for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))
     ]
+    label = report.mail_plant()
     template_context = {
         **_loss_prompt(report.open_losses, mail),
         "subject": subject,
-        "heading": text_heading(report.plant_name),
+        "heading": text_heading(label),
+        "workspace": workspace_line(report),
         "kind": _("Generation forecast"),
-        "plant": report.plant_name,
+        "plant": label,
         "days": days,
         "unit": report.unit,
         "stale": _("Newer forecast data was not available.") if report.stale else "",
@@ -253,6 +224,6 @@ def render_forecast(
         "subject": subject,
         "body": render_to_string("notifications/forecast.txt", template_context).strip(),
         "html": render_to_string("notifications/forecast.html", template_context),
-        "attachment_name": file_name(report.plant_name, tomorrow.day, mail.edition),
+        "attachment_name": file_name(report, tomorrow.day, mail.edition),
         "attachment_base64": b64encode(build_workbook(report)).decode("ascii"),
     }

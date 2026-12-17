@@ -1,6 +1,6 @@
 # Forecast email
 
-Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`).
+Daily recipients and timing (`src/pyracast/notifications/`).
 
 ## Settings
 - Email can be switched on only for a plant approved at its current location; one back in review sends none.
@@ -41,16 +41,22 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   unknown effect is only said to be left out; how to enter it stays on the Forecast screen, as the email may
   reach addresses outside the workspace. Without the morning forecast it uses the newest issued one or says none
   is available.
-- The selected forecast names the plant state it assumes before any full outage. Each kind of open
-  partial loss known at composition gets one return reminder, even without a forecast. Recipients
-  outside the workspace see no record details. One Outages link requires ordinary sign-in and access.
-  Damaged evidence logs a fault and omits the affected text. Both additions freeze in
-  `prepared_message["report_context"]`. The workbook and emergency fallback stay unchanged.
+- Subject and body, including fallback, name plant and workspace. They add the plant number only
+  for duplicate shortened subject names within the workspace, ignoring case and binned plants.
+  Attachment filenames and workbooks retain both numbers to distinguish identically named workspaces.
+- Each day describes the assumed state before full outages and the issue's recorded capacity,
+  limit, meter point and history. Spreadsheets combine identical notes but separate different
+  history dates. Each open partial loss type known at composition gets one return reminder,
+  even without a forecast. External recipients see no record details. One Outages link requires
+  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Context freezes in
+  `prepared_message["report_context"]`.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
   while composing still ends failed instead of coming back forever; only a wait for the morning forecast
   spends none.
+- Deletion cancels waiting mail. The sender's delivery lock defers purge, preserving late
+  results. Restore resumes future slots only.
 - An address placed in Bcc never appears in To or Cc: the composed message is checked against the placement
   before sending, and a mismatch skips the email.
 - `pyracast preview_forecast_email` sends the exact scheduled composition to the platform administrator's own

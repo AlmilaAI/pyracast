@@ -12,7 +12,6 @@ from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import log_failure
 from pyracast.epias import EpiasError, EpiasPlant
 from pyracast.metering.client import get_epias_client
-from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.eic_directory import matching_plants
 from pyracast.metering.market_admission import (
     finish_permit,
@@ -125,16 +124,19 @@ def apply_settlement_directory_matches(
     meter = VerifiedMeter(row.eic, row.provider_plant_id, identifier, row.name)
     source = MeterEvidenceSource.SCHEDULED_SETTLEMENT
     plan = plan_connection_write(row, meter, prior=prior, source=source, candidates=candidates)
-    previous = row.settlement_plant_id, row.settlement_candidates
     _apply_connection_write(
         plant, row, meter, plan, ActedBy.system(), source=source, observed_at=clock.entered, now=now
     )
-    if previous != (row.settlement_plant_id, row.settlement_candidates):
+    if row.settlement_plant_id is not None:
         proposal = locked_open_proposal(plant)
         if (
             proposal is not None
             and proposal.accepted_at is not None
-            and workspace_code_state(plant, as_unaccepted=True).version != proposal.accepted_version
+            and proposal.eic == row.eic
+            and (
+                proposal.settlement_plant_id not in (None, row.settlement_plant_id)
+                or proposal.offer_settlement_id not in (None, row.settlement_plant_id)
+            )
         ):
             proposal.clear_acceptance()
 

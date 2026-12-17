@@ -391,7 +391,6 @@ def test_weather_planning_rechecks_for_confirmation_after_selecting_the_plant(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
-    from pyracast.method_forecasts.weather_history_reconcile import _Planner
 
     day = TODAY - timedelta(days=10)
     plant = weather.plant()
@@ -410,10 +409,9 @@ def test_weather_planning_rechecks_for_confirmation_after_selecting_the_plant(
     deliver(saved["id"])
     job = send(client, root, f"Start,End,MW\n{day} 12:00,{day} 13:00,20\n".encode())
     deliver(job["id"])
-    planner = _Planner()
-    candidate = planner.candidate(weather.clock.now)
+    candidate = weather.feeds(plant).first()
     assert candidate is not None
-    assert candidate.plant_id == plant.pk
+    assert candidate.opened_at == weather.clock.now
     path = f"{root}{job['id']}/"
     assert (
         client.post(
@@ -421,11 +419,11 @@ def test_weather_planning_rechecks_for_confirmation_after_selecting_the_plant(
         ).status_code
         == 200
     )
-    planner.reconcile(candidate, weather.clock.now)
-    assert not weather.loads(plant).exists()
+    weather.reconcile()
+    assert weather.feeds(plant).get() == candidate
     assert client.post(path + "cancel/", {}, content_type="application/json").status_code == 200
-    planner.reconcile(candidate, weather.clock.now)
-    assert weather.loads(plant).exists()
+    weather.reconcile()
+    assert weather.feeds(plant).get() == candidate
     assert not weather.requests
 
 

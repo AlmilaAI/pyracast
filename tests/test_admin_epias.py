@@ -30,7 +30,11 @@ from pyracast.epias import (
 )
 from pyracast.errors import ErrorCode
 from pyracast.metering import lookup as lookup_module
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import (
+    plant_code_state,
+    reviewed_market_code,
+    workspace_code_state,
+)
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
@@ -45,7 +49,6 @@ from pyracast.metering.plant_codes import propose_code
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.operations import create_plant
@@ -58,6 +61,7 @@ from pyracast.plants.production_changes import (
 from pyracast.platform_admin.read_models import waiting_step_actions
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System, make_system
 from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
@@ -114,6 +118,7 @@ def _not_found(plant: Plant) -> None:
     lookup = _lookup_for(plant)
     lookup.outcome = "not_found"
     lookup.looked_up_at = NOW
+    lookup.freeze_offer()
     lookup.save()
 
 
@@ -524,6 +529,7 @@ def test_both_approval_forms_show_current_eic_without_controlling_approval(
             if outcome == "matched":
                 lookup.provider_plant_id = PROVIDER_PLANT.id
                 lookup.epias_name = LONG_DIRECTORY_NAME.strip()
+                lookup.freeze_offer()
             elif outcome == "ambiguous":
                 lookup.candidates = [
                     {"directory": "realtime", "id": item.id, "name": item.name}
@@ -535,12 +541,22 @@ def test_both_approval_forms_show_current_eic_without_controlling_approval(
     assert page.status_code == 200, page.content
     assert page.content.count(b'value="approve"') == 1
     html = unescape(page.content.decode())
-    assert html.count(message) == (1 if outcome == "blank" else 2)
-    approval_link = f'<a href="#production-data-title">Production data: {message}</a>'
-    if outcome == "blank":
-        assert 'href="#production-data-title"' not in html
+    if outcome == "matched":
+        assert html.count(message) == 1
+        assert html.count(LONG_DIRECTORY_NAME.strip()) == 2
+        summary = html.split('<a href="#production-data-title">', 1)[1].split("</a>", 1)[0]
+        assert " ".join(summary.split()) == (
+            f"Production data: Matched market proposal · {CONSOLE_EIC} · "
+            f"{LONG_DIRECTORY_NAME.strip()} "
+            f"· Real-time · {PROVIDER_PLANT.id} · Settlement · —"
+        )
     else:
-        assert approval_link in html
+        assert html.count(message) == (1 if outcome == "blank" else 2)
+        approval_link = f'<a href="#production-data-title">Production data: {message}</a>'
+        if outcome == "blank":
+            assert 'href="#production-data-title"' not in html
+        else:
+            assert approval_link in html
     assert _production_controls(html) == (["epias_retry"] if outcome == "failed" else [])
     assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
     fields = form_fields(page.content, "approve")
@@ -587,6 +603,7 @@ def test_console_submits_verification_before_any_directory_work(
         lookup = _lookup_for(plant)
         lookup.outcome = "not_found"
         lookup.looked_up_at = NOW
+        lookup.freeze_offer()
         lookup.save()
         page = client.get(url)
         assert b"EIC not found" in page.content
@@ -636,6 +653,7 @@ def test_console_retry_returns_to_checking_without_reading_the_directory(
     lookup.outcome = "failed"
     lookup.attempts = 6
     lookup.looked_up_at = NOW
+    lookup.freeze_offer()
     lookup.save()
     provider = FixtureClient(lambda: pytest.fail("Retry must submit without a directory request."))
     monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
@@ -839,6 +857,7 @@ def test_console_links_only_the_plant_holding_the_code(
         lookup.provider_plant_id = PROVIDER_PLANT.id
         lookup.epias_name = PROVIDER_PLANT.name
         lookup.looked_up_at = NOW
+        lookup.freeze_offer()
         lookup.save()
     if owner_connected:
         EpiasConnection.objects.create(
@@ -883,6 +902,7 @@ def test_console_reviews_conflicting_verified_identity_without_changing_the_feed
     lookup.provider_plant_id = 916
     lookup.epias_name = OTHER_PLANT.name
     lookup.looked_up_at = NOW
+    lookup.freeze_offer()
     lookup.save()
 
     page = client.get(url)
@@ -1003,6 +1023,7 @@ def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operat
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     html = client.get(url).content.decode()
     assert "Review EIC match" in html
+    assert reviewed_market_code(plant) is None
     for value in (81, 82):
         assert f'name="epias-settlement_plant_id" value="{value}"' in html
     response = client.post(
@@ -1095,24 +1116,41 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
         provider_plant_id=716,
         settlement_plant_id=None,
         epias_name="Renamed Solar",
+        offer_realtime_id=716,
+        offer_settlement_id=None,
+        offer_registered_name="Renamed Solar",
         available_at=NOW,
         looked_up_at=NOW,
     )
 
     EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=None)
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import connections
+
+    def enrich() -> None:
+        try:
+            EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=888)
+        finally:
+            connections.close_all()
+
     enriched = False
 
     def enrich_between_reads(target: Any, moment: datetime) -> Any:
         nonlocal enriched
         if not enriched:
             enriched = True
-            EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=888)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(enrich).result()
         return real_review(target, moment)
 
     monkeypatch.setattr(plant_review_module, "production_review", enrich_between_reads)
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     page = client.get(url)
     assert enriched is True
+    assert "Settlement · 888" not in unescape(page.content.decode())
+    page = client.get(url)
     html = unescape(page.content.decode())
     candidate_block = html.split('id="production-candidate-1"', 1)[1].split("</div>", 1)[0]
     candidate_text = " ".join(strip_tags(candidate_block).split())
@@ -1147,6 +1185,8 @@ def test_only_local_ambiguity_needs_a_console_decision(
         outcome="matched",
         provider_plant_id=PROVIDER_PLANT.id,
         epias_name=PROVIDER_PLANT.name,
+        offer_realtime_id=PROVIDER_PLANT.id,
+        offer_registered_name=PROVIDER_PLANT.name,
         looked_up_at=NOW,
     )
     if other == "released":
@@ -1206,8 +1246,9 @@ def test_code_wait_keeps_the_holder_on_a_separate_operator_page(
     proposal.provider_plant_id = PROVIDER_PLANT.id
     proposal.epias_name = PROVIDER_PLANT.name
     proposal.looked_up_at = NOW
+    proposal.freeze_offer()
     proposal.save()
-    version = plant_code_state(a).version
+    version = workspace_code_state(a).version
     attach(monkeypatch, b, other.admin, NOW)
     client, operator = verified_admin()
     UserLanguagePreference.objects.create(user=operator, language=language)
@@ -1223,6 +1264,9 @@ def test_code_wait_keeps_the_holder_on_a_separate_operator_page(
     assert html.count(holder) == 1
     assert html.index('id="production-data-title"') < html.index(holder)
     assert ("Kod tutucusunu kontrol et" if tr else "Check code holder") in html
+    proposal.accepted_eic = proposal.eic
+    proposal.accepted_realtime_id = proposal.provider_plant_id
+    proposal.accepted_registered_name = proposal.epias_name
     proposal.accepted_by = system.member
     proposal.accepted_at = NOW
     proposal.accepted_origin = "workspace"

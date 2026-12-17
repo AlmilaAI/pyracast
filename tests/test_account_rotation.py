@@ -11,9 +11,9 @@ from pyracast.connections.models import ProviderAccount
 from pyracast.connections.operations import create_account, replace_api_key
 from pyracast.connections.secrets import decrypt_api_key
 from pyracast.forecasts.models import RequestAttempt
-from pyracast.plants.approval import approve_region
 from pyracast.regions.models import AuditAction, AuditEvent
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, make_system
 from tests.support.providers import replace_key
 

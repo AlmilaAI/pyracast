@@ -20,7 +20,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.epias import AUTH_URL, EpiasClient
 from pyracast.metering import client as market_client
-from pyracast.metering.code_state import FoundProposal, plant_code_state
+from pyracast.metering.code_state import FoundProposal, plant_code_state, workspace_code_state
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasConnection,
@@ -276,7 +276,7 @@ class PlanLinkWorld:
             self.actors[LOOKUP](open_proposal.pk)
         reconcile_production()
         self.plant.refresh_from_db()
-        state = plant_code_state(self.plant)
+        state = workspace_code_state(self.plant)
         if isinstance(state.proposal, FoundProposal):
             connect_proposal(
                 Member(self.system.member),
@@ -323,7 +323,7 @@ class PlanLinkWorld:
             target.region_id,
             target.pk,
             code=self.connection(target).eic,
-            expected_version=plant_code_state(target).version,
+            expected_version=workspace_code_state(target).version,
         )
 
     def operator_reconnect(self, hour: int = 11, day: date = RECONNECT_DAY) -> None:

@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -35,7 +36,7 @@ from pyracast.epias import (
     response_changed,
 )
 from pyracast.metering import market_checks, official_schedules
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -73,7 +74,13 @@ from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, connected
 from tests.support.method_issues import enroll, neutral_plant
-from tests.support.official_schedule import automatic_mapping, permit_without_job_lease
+from tests.support.official_schedule import (
+    automatic_mapping,
+    permit_without_job_lease,
+    record_link,
+    single_page_kgup_day,
+    stored_snapshot,
+)
 from tests.support.plan_link import (
     FIRST_DAY,
     ORGANIZATION,
@@ -206,7 +213,7 @@ class DatedCatalog(EpiasClient):
         self.deadlines.append(deadline)
         self.plan_reads.append((target_date, organization_id, uevcb_id))
         start = datetime.combine(target_date, datetime.min.time(), TIMEZONE).astimezone(UTC)
-        return OfficialKgupDay(
+        return single_page_kgup_day(
             organization_id,
             uevcb_id,
             target_date,
@@ -238,8 +245,9 @@ def test_automatic_history_uses_the_verified_owner_and_unit_id_for_the_delivery_
     }
     provider.deadlines.clear()
 
-    snapshot = collect_official_schedule(mapping.pk, PAST, client=provider)
-
+    receipt = collect_official_schedule(mapping.pk, PAST, client=provider)
+    assert receipt is not None
+    snapshot = receipt.snapshot
     assert snapshot is not None
     assert provider.plan_reads == [(PAST, PAST_OWNER, transferred.id)]
     assert provider.roster_reads == [TODAY, PAST]
@@ -438,7 +446,7 @@ class PlantCatalogueStub(DatedCatalog):
         self.before_plan()
         start = datetime.combine(target_date, datetime.min.time(), TIMEZONE).astimezone(UTC)
         noon = self.noon_mwh_by_day.get(target_date)
-        return OfficialKgupDay(
+        return single_page_kgup_day(
             organization_id,
             uevcb_id,
             target_date,
@@ -607,7 +615,7 @@ def _disconnected_with_code(
             system.region.pk,
             plant.pk,
             code=plant_eic,
-            expected_version=plant_code_state(plant).version,
+            expected_version=workspace_code_state(plant).version,
         )
         plant.refresh_from_db()
     return system, plant
@@ -625,6 +633,8 @@ def _switch_code_via_proposal(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=provider_plant_id,
         epias_name="Switched solar plant",
+        offer_realtime_id=provider_plant_id,
+        offer_registered_name="Switched solar plant",
         available_at=NOW,
         looked_up_at=NOW,
     )
@@ -634,7 +644,7 @@ def _switch_code_via_proposal(
         system.region.pk,
         plant.pk,
         proposal_id=proposal.pk,
-        expected_version=plant_code_state(plant).version,
+        expected_version=workspace_code_state(plant).version,
     )
     assert connect_accepted_proposal(proposal.pk)
     remove_code(
@@ -643,7 +653,7 @@ def _switch_code_via_proposal(
         system.region.pk,
         plant.pk,
         code=new_eic,
-        expected_version=plant_code_state(plant).version,
+        expected_version=workspace_code_state(plant).version,
     )
     plant.refresh_from_db()
 
@@ -1272,9 +1282,7 @@ def test_plan_matches_meter_sql_truth_table_and_matches_meter_field(
             measurement_basis=MeasurementBasis.NET_EXPORT,
             plant_eic=code,
         )
-        snapshot = OfficialScheduleSnapshot.objects.create(
-            mapping=mapping, target_date=TODAY, retrieved_at=NOW, content_sha256="a" * 64
-        )
+        snapshot = stored_snapshot(mapping, TODAY, NOW, digest="a" * 64)
         OfficialScheduleHour.objects.create(
             snapshot=snapshot, interval_start=start, planned_mwh=Decimal("1.0")
         )
@@ -1282,6 +1290,8 @@ def test_plan_matches_meter_sql_truth_table_and_matches_meter_field(
         assert len(hours) == 1
         assert hours[0].matches_meter is expected
         OfficialScheduleHour.objects.filter(snapshot=snapshot).delete()
+        snapshot.receipts.all().delete()
+        mapping.states.all().delete()
         snapshot.delete()
         mapping.delete()
 
@@ -2077,9 +2087,7 @@ def test_contradicted_manual_link_masks_shadowed_automatic_link_until_revoked(
         system, plant, d1, NOW, plant_eic=PLANT_CODE, unit=SECOND_UNIT_INPUT
     )
     for target in (d1, d2):
-        snapshot = OfficialScheduleSnapshot.objects.create(
-            mapping=automatic, target_date=target, retrieved_at=NOW, content_sha256="b" * 64
-        )
+        snapshot = stored_snapshot(automatic, target, NOW, digest="b" * 64)
         start = datetime.combine(target, time.min, TIMEZONE).astimezone(UTC)
         OfficialScheduleHour.objects.bulk_create(
             OfficialScheduleHour(
@@ -2115,6 +2123,8 @@ def test_contradicted_manual_link_masks_shadowed_automatic_link_until_revoked(
 
     manual.ends_before = d2
     manual.save(update_fields=("ends_before",))
+    manual.refresh_from_db()
+    record_link(manual)
     after_close = official_schedule_hours(plant, d1_start, d2_end, known_by=NOW)
     assert {h.interval_start.astimezone(TIMEZONE).date() for h in after_close} == {d2}
     assert {h.mapping_id for h in after_close} == {automatic.pk}
@@ -2425,3 +2435,100 @@ def test_automatic_daily_job_treats_blank_unit_eic_beside_matching_unit_as_ambig
         "power-plant-list-by-organization-id",
         "uevcb-list-by-power-plant-id",
     ]
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_withheld_plan_uses_company_only_for_wholly_unavailable_ranges_in_api_and_workbook(
+    monkeypatch: pytest.MonkeyPatch, role: str, language: str
+) -> None:
+    def workbook_date(value: object) -> date:
+        assert isinstance(value, datetime)
+        return value.date()
+
+    read, viewer = _comparison_plant(monkeypatch)
+    client = _client_for(read, viewer, role)
+    first, last = local_day(-3), local_day(-2)
+    company_plan(read, -2, {12: 41}, priced=True)
+    provider = PlantCatalogueStub()
+    for offset, day, units, inputs, noon in (
+        (-3, first, (UNIT,), (UNIT_INPUT,), "23"),
+        (-2, last, (UNIT, SECOND_UNIT), (UNIT_INPUT, SECOND_UNIT_INPUT), "29"),
+    ):
+        _seed_day_forecast_and_meter(read, offset)
+        provider.units[day] = {OWNER: units}
+        provider.physical[day] = units
+        provider.noon_mwh_by_day[day] = Decimal(noon)
+        mapping = configure_official_schedule(
+            read.plant.pk,
+            actor=read.system.admin,
+            starts_on=day,
+            ends_before=day + timedelta(days=1),
+            units=inputs,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            client=provider,
+        )
+        receipt = collect_official_schedule(mapping.pk, day, client=provider)
+        assert receipt is not None
+        assert receipt.outcome == ("coherent" if day == first else "withheld")
+    headers = {"Accept-Language": language}
+    for mode in ("live", "historical", "automatic"):
+        if mode == "historical":
+            submitted = "Plan simülasyonu" if language == "tr" else "Plan simulation"
+            official = "İlk KGÜP simülasyonu" if language == "tr" else "First KGÜP simulation"
+        else:
+            submitted = "Bildirilen plan" if language == "tr" else "Submitted plan"
+            official = "İlk KGÜP" if language == "tr" else "First KGÜP"
+        for mixed, explicit in ((True, False), (False, False), (False, True)):
+            if explicit and mode == "automatic":
+                continue
+            query = {
+                "start_date": (first if mixed else last).isoformat(),
+                "end_date": last.isoformat(),
+                "plan_mode": mode,
+            }
+            if explicit:
+                query["plan_source"] = "first_kgup"
+            response = client.get(read.path("performance"), query, headers=headers)
+            assert response.status_code == 200, response.content
+            body = response.json()
+            plans = {day["date"]: day["plan_comparison"] for day in body["days"]}
+            company = not mixed and not explicit and mode != "automatic"
+            if company:
+                assert plans[last.isoformat()]["source"] == "company"
+            else:
+                assert plans[last.isoformat()] is None
+            if mixed:
+                assert plans[first.isoformat()]["planned_energy_mwh"] == 23
+            if not company and not mixed:
+                assert body["plan_comparison"]["availability"] == "missing_plan"
+            export = client.get(read.path("performance/export"), query, headers=headers)
+            assert export.status_code == 200, export.content
+            with closing(load_workbook(BytesIO(export.content))) as workbook:
+                assert (official in workbook.sheetnames) == (mixed and mode != "automatic")
+                assert (submitted in workbook.sheetnames) == company
+                if mixed and mode == "automatic":
+                    daily, hourly, basis = workbook.worksheets
+                    assert "ForecastBasis" in basis.tables
+                    assert {workbook_date(row[0]): row[3] for row in list(daily.values)[1:]} == {
+                        first: 23,
+                        last: None,
+                    }
+                    assert {
+                        workbook_date(row[0])
+                        for row in list(hourly.values)[1:]
+                        if row[4] is not None
+                    } == {first}
+                elif mixed:
+                    assert {
+                        workbook_date(row[0])
+                        for row in list(workbook[official].values)[1:]
+                        if isinstance(row[0], datetime)
+                    } == {first}
+                if company:
+                    assert any(row[1] == 41 for row in workbook[submitted].values)
+                    if role == "viewer":
+                        assert workbook[submitted].max_column == 7
+            for value in (29.0, 58.0):
+                assert not _workbook_contains_number(export.content, value)
+            assert _workbook_contains_number(export.content, 41.0) == company

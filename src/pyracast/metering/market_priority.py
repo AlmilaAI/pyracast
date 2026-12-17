@@ -92,10 +92,14 @@ def delivery_days_open(now: datetime) -> Q:
     return Q(target_date__lte=latest)
 
 
+def pending_completion(now: datetime) -> Q:
+    return claimable(EpiasJobStatus.RUNNING, now) & Q(active_meter_request__receipt__isnull=False)
+
+
 def open_meter_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
     return EpiasCollectionJob.objects.filter(
         Q(status=EpiasJobStatus.PENDING) | claimable(EpiasJobStatus.RUNNING, now)
-    )
+    ).exclude(pending_completion(now))
 
 
 def due_epias_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:

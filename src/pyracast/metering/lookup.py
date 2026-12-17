@@ -276,12 +276,6 @@ def _complete_verification(
         "manual_last_call_status",
         "operator_verified",
     ]
-    if error and proposal.accepted_at is not None:
-        proposal.accepted_by = None
-        proposal.accepted_at = None
-        proposal.accepted_origin = ""
-        proposal.accepted_version = ""
-        update_fields.extend(("accepted_by", "accepted_at", "accepted_origin", "accepted_version"))
     proposal.save(update_fields=tuple(update_fields))
     intent.delete()
 
@@ -342,12 +336,4 @@ def _record_failure(
             "last_call",
             "last_call_status",
         ]
-        if work.accepted_at is not None:
-            work.accepted_by = None
-            work.accepted_at = None
-            work.accepted_origin = ""
-            work.accepted_version = ""
-            update_fields.extend(
-                ("accepted_by", "accepted_at", "accepted_origin", "accepted_version")
-            )
         work.save(update_fields=tuple(update_fields))

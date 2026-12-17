@@ -76,6 +76,7 @@ from tests.support.metering import (
     day_data,
     run_admitted_epias_job,
 )
+from tests.support.official_schedule import stored_snapshot
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
     MOVED_UNIT,
@@ -674,9 +675,7 @@ def test_archived_terminal_or_unavailable_job_reconciles_without_a_provider_call
     far_past = TODAY - 6 * DAY
     queue_official_schedule_backfill(system.admin, plant.pk, far_past, TODAY - DAY, now=NOW)
     rows = list(OfficialScheduleJob.objects.filter(mapping=mapping).order_by("target_date"))
-    OfficialScheduleSnapshot.objects.create(
-        mapping=mapping, target_date=rows[0].target_date, retrieved_at=NOW, content_sha256="0" * 64
-    )
+    stored_snapshot(mapping, rows[0].target_date, NOW, digest="0" * 64)
     rows[1].status = EpiasJobStatus.AWAITING_PUBLICATION
     rows[1].last_error = EpiasJobError.PARTIAL_DATA
     rows[1].save()

@@ -15,7 +15,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
@@ -28,6 +27,7 @@ from pyracast.regions.operations import (
     submit_region,
 )
 from pyracast.trash import purge_expired, restore_region, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.sites import submit_site

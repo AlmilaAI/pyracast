@@ -41,6 +41,7 @@ from pyracast.metering.models import (
 from pyracast.metering.models import (
     SettlementEvidenceOutcome as Outcome,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -639,10 +640,11 @@ def plan_connection_write(
     source: MeterEvidenceSource = MeterEvidenceSource.ACTIVATION,
     candidates: tuple[DirectoryCandidate, ...] = (),
     resolves: int | None = None,
+    retained_settlement_id: int | None = None,
 ) -> ConnectionWrite:
     previous = prior.revision
     if connection is None:
-        return NewRevisionWrite(1, meter.settlement_plant_id, 1, 1)
+        return NewRevisionWrite(1, meter.settlement_plant_id or retained_settlement_id, 1, 1)
     unchanged = NoConnectionWrite(connection.revision, connection.settlement_plant_id)
     same_code = connection.eic == meter.eic
     same_meter = same_code and connection.provider_plant_id == meter.provider_plant_id
@@ -669,12 +671,17 @@ def plan_connection_write(
     elif resolves is not None:
         raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
 
+    identifier = (
+        settlement
+        if settlement is not None
+        else (retained_settlement_id if retained_settlement_id is not None else retained)
+    )
     reason: str
     if not same_code:
         reason = LocalReplacementReason.EIC_CHANGED
     elif not same_meter:
         reason = LocalReplacementReason.REALTIME_CHANGED
-    elif retained is not None and settlement is not None and retained != settlement:
+    elif retained is not None and identifier is not None and retained != identifier:
         reason = LocalReplacementReason.SETTLEMENT_CHANGED
     else:
         reason = ""
@@ -688,7 +695,6 @@ def plan_connection_write(
         if settlement is not None
         else (Outcome.AMBIGUOUS if candidates else Outcome.ABSENT)
     )
-    identifier = settlement if settlement is not None else retained
     if connection.enabled and not reason:
         latest = prior.latest
         if (
@@ -778,6 +784,7 @@ def _apply_connection_write(
             operator=by.user or accepted_by,
             resolves_id=plan.resolves,
         )
+        record_knowledge(plant.pk)
         enqueue_initial_backfill(connection, timezone.now())
         return True
 
@@ -855,6 +862,7 @@ def disconnect_epias(
         changed = connection.disable(
             by=ActedBy(operator, ActingRole.PLATFORM), cause=DisconnectCause.OPERATOR
         )
+        record_knowledge(plant.pk)
         if changed and proposal is not None and proposal.retired_at is None:
             proposal.clear_acceptance()
         return changed

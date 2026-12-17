@@ -18,7 +18,7 @@ from pyracast.plants.availability import actual_power_intervals
 from pyracast.plants.calibration_runs import calibration_rows
 from pyracast.plants.capacity import covering, limit_changes, local_day
 from pyracast.plants.forecasting import power_limit
-from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
+from pyracast.plants.measurement_policy import uses_scoped_manual_policy
 from pyracast.plants.measurements import (
     Measurement,
     production_identity_current,
@@ -346,7 +346,7 @@ def build_calibration_dataset(
     zone = ZoneInfo(configuration.timezone)
     start, _ = local_day_bounds(run.window_start, str(zone))
     _, end = local_day_bounds(run.window_end, str(zone))
-    if run.measurement_selection_policy == MEASUREMENT_POLICY and run.code_run is not None:
+    if uses_scoped_manual_policy(run.measurement_selection_policy) and run.code_run is not None:
         candidates = ProductionObservation.objects.filter(
             manual_observation_scope(
                 run.plant_id,

@@ -37,9 +37,10 @@ export function LossQuestions({
     // Keep the announcement mounted when the last answer removes its record.
     const [opened, setOpened] = useState(false);
     if (!opened) {
-        if (!items.length || resource.error) return null;
+        if (!props.returnOutcome && (!items.length || resource.error))
+            return null;
         setOpened(true);
     }
-    const Check = props.onEditing ? OutagesCheck : ForecastCheck;
+    const Check = props.surface === "outages" ? OutagesCheck : ForecastCheck;
     return <Check {...props} resource={resource} items={items} />;
 }

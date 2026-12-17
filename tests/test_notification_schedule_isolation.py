@@ -22,9 +22,9 @@ from pyracast.notifications import scheduler as notification_scheduler
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, invalid_recipient_region_ids
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.approval import approve_region
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.notification_recipient_validation import recipient
 from tests.support.notifications import (

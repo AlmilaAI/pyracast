@@ -1,8 +1,27 @@
-{% load i18n %}
+{% load i18n l10n %}
 <p class="production-state{% if approval_summary %} production-state--approval{% endif %}">
   {% if approval_summary %}
-    <a href="#production-data-title">{% translate "Production data" %}: {{ production.state }}</a>
+    {% with basis=production.approval_market_code %}
+      <a href="#production-data-title">{% translate "Production data" %}: {% if basis %}
+        {% if basis.kind == "connection" %}
+          {% blocktranslate with revision=basis.connection_revision|unlocalize %}Connected market identity (rev. {{ revision }}){% endblocktranslate %}
+        {% elif basis.proposal_state == "accepted" %}
+          {% translate "Accepted market proposal" %}
+        {% else %}
+          {% translate "Matched market proposal" %}
+        {% endif %}
+        · {{ basis.code }} · {{ basis.registered_name }} · {% translate "Real-time" %} · {{ basis.realtime_id|unlocalize }}
+        · {% translate "Settlement" %} · {{ basis.settlement_id|default_if_none:"—"|unlocalize }}
+      {% else %}{{ production.state }}{% endif %}</a>
+    {% endwith %}
   {% else %}
     {{ production.state }}
   {% endif %}
 </p>
+{% with pending=production.pending_replacement %}
+  {% if pending %}
+    <p class="row-meta">
+      {% translate "Pending replacement (not part of this approval)" %} · {{ pending.code }} · {{ pending.state }}{% if pending.registered_name and pending.registered_name not in pending.state %} · {{ pending.registered_name }}{% endif %}
+    </p>
+  {% endif %}
+{% endwith %}

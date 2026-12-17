@@ -8,21 +8,19 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
     BooleanField,
-    DateTimeField,
     Exists,
-    Expression,
     ExpressionWrapper,
     F,
     OuterRef,
     Q,
     QuerySet,
 )
-from django.db.models.functions import Greatest
 from django.db.models.lookups import GreaterThan, LessThan, LessThanOrEqual
 from django.utils import timezone
 
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.event_mail import REVIEW_MAIL
+from pyracast.accounts.models import OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.errors import DomainError, ErrorCode
@@ -43,7 +41,7 @@ from pyracast.incidents.models import (
     OutageCandidateEvidence,
     PlantIncident,
 )
-from pyracast.metering.code_state import is_bin_reservation
+from pyracast.metering.code_state import acceptance_matches, is_bin_reservation
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -60,6 +58,15 @@ from pyracast.metering.models import (
     PlantCodeProposal,
     ProposalResolution,
     ScheduleDiscoveryJob,
+    ScheduleKnowledge,
+    ScheduleReceipt,
+    ScheduleState,
+)
+from pyracast.metering.official_schedule_knowledge import record_knowledge
+from pyracast.metering.operations import (
+    lock_metering_codes,
+    locked_connection,
+    locked_open_proposal,
 )
 from pyracast.metering.plant_codes import propose_restored_code
 from pyracast.method_forecasts.models import (
@@ -69,17 +76,19 @@ from pyracast.method_forecasts.models import (
     RetrospectiveRequest,
     RetrospectiveUnit,
 )
-from pyracast.method_forecasts.weather_history_state import cancel_region_weather_loads
 from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
     NotificationDeliveryError,
+    NotificationDeliveryStatus,
     ReminderMemberRole,
     ReminderRecipient,
     ReminderRecipientTie,
     ReminderSchedule,
 )
+from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
+from pyracast.notifications.transmitting import try_lock_delivery_sender
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
@@ -110,6 +119,12 @@ from pyracast.plants.models import (
 from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import (
+    PURGE_WARNING_LEAD as PURGE_WARNING_LEAD,
+)
+from pyracast.regions.models import (
+    RETENTION as RETENTION,
+)
+from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
     Region,
@@ -117,9 +132,13 @@ from pyracast.regions.models import (
     RegionStatus,
     location_coordinate,
 )
+from pyracast.regions.models import (
+    purge_due as purge_due,
+)
+from pyracast.regions.models import (
+    purge_due_of as purge_due_of,
+)
 
-RETENTION = timedelta(days=30)
-PURGE_WARNING_LEAD = timedelta(days=7)
 PURGE_BATCH_SIZE = 100
 PURGE_CHUNK_SIZE = 500
 PURGE_STATEMENT_BUDGET = 200
@@ -149,21 +168,6 @@ def with_restore_facts(regions: QuerySet[Region]) -> QuerySet[Region]:
         )
     )
     return located.annotate(location_taken=Exists(occupants))
-
-
-def purge_due() -> Expression:
-    """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
-    ignores a null `purge_not_before`."""
-    return Greatest(
-        ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField()),
-        F("purge_not_before"),
-        output_field=DateTimeField(),
-    )
-
-
-def purge_due_of(region: Region) -> datetime:
-    due = cast(datetime, region.deleted_at) + RETENTION
-    return due if region.purge_not_before is None else max(due, region.purge_not_before)
 
 
 def postpone_purges(now: datetime) -> list[int]:
@@ -206,8 +210,9 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         now = timezone.now()
         region.deleted_at = now
         region.save(update_fields=("deleted_at",))
-        for plant in plants:
-            _disable_plant_meter(plant, ActedBy.of(access))
+        interrupted, source = (
+            _disable_plant_meter(plants[0], ActedBy.of(access)) if plants else (None, None)
+        )
         # Without its earlier refusal, a job ended here is never taken for a planned skip.
         CollectionJob.objects.filter(
             binding__region=region,
@@ -220,15 +225,22 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
             status=CollectionJobStatus.STALE, last_error="", lease_token=None, lease_expires_at=None
         )
         cancel_region_imports(region_id, now)
-        cancel_region_weather_loads(region_id, now)
         _cancel_calibrations([plant.pk for plant in plants], now)
+        cancel_plant_notices(
+            OutboundMail.objects.filter(audit_event__region=region, kind__in=REVIEW_MAIL.values()),
+            now,
+        )
         cancel_open_deliveries(
             NotificationDelivery.objects.filter(schedule__region=region),
             NotificationDeliveryError.DEFINITION_TRASHED,
             now,
         )
         record_audit(
-            actor=actor, region=region, action=AuditAction.REGION_TRASHED, revision=region.revision
+            actor=actor,
+            region=region,
+            action=AuditAction.REGION_TRASHED,
+            revision=region.revision,
+            details={"interrupted_proposal_id": interrupted, "acceptance_source_id": source},
         )
         return region
 
@@ -257,6 +269,12 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         )
         for plant in plants:
             _restore_plant_code(plant, by)
+        cancel_plant_notices(
+            OutboundMail.objects.filter(
+                audit_event__region=region, kind=OutboundMailKind.PURGE_WARNING
+            ),
+            now,
+        )
         if region.approved_binding_id is not None:
             queue_revalidation(region.approved_binding_id, now)
         ReminderSchedule.objects.filter(region=region).update(
@@ -268,58 +286,109 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         return region
 
 
-def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
-    held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-    if not held:
-        return
-    PlantCodeProposal.lock_codes(held)
-    connection = EpiasConnection.objects.select_for_update().get(plant=plant)
-    if (
-        not is_bin_reservation(connection)
-        or PlantCodeProposal.objects.open().filter(plant=plant).exists()
-    ):
-        return
-    source = (
-        PlantCodeProposal.objects.filter(
-            plant=plant,
-            eic=connection.eic,
-            resolution=ProposalResolution.CONNECTED,
-            connected_revision=connection.revision,
-            accepted_by__isnull=False,
-        )
+def _accepted(plant: Plant, code: str) -> QuerySet[PlantCodeProposal]:
+    return PlantCodeProposal.objects.filter(
+        plant=plant, eic=code, accepted_by__isnull=False, accepted_at__isnull=False
+    ).exclude(accepted_origin="")
+
+
+def _connected_source(meter: EpiasConnection) -> PlantCodeProposal | None:
+    return (
+        _accepted(meter.plant, meter.eic)
+        .filter(resolution=ProposalResolution.CONNECTED, connected_revision=meter.revision)
         .order_by("-pk")
         .first()
     )
-    propose_restored_code(plant, connection.eic, by=by, restored_from=source)
 
 
-def _disable_plant_meter(plant: Plant, by: ActedBy) -> None:
-    held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
-    open_eic = (
-        PlantCodeProposal.objects.open().filter(plant=plant).values_list("eic", flat=True).first()
+def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
+    details = (
+        AuditEvent.objects.filter(region_id=plant.region_id, action=AuditAction.REGION_TRASHED)
+        .order_by("-pk")
+        .values_list("details", flat=True)
+        .first()
+        or {}
     )
-    PlantCodeProposal.lock_codes(held or "", open_eic or "")
-    if held is not None:
-        meter = EpiasConnection.objects.select_for_update().get(plant=plant)
-        if not meter.disable(by=by, cause=DisconnectCause.BIN, require_reconnect=True):
+    admitted = ""
+    if (interrupted := details.get("interrupted_proposal_id")) is not None:
+        candidate = (
+            PlantCodeProposal.objects.filter(
+                pk=interrupted,
+                plant=plant,
+                resolution=ProposalResolution.SUPERSEDED,
+                manual_only=False,
+            )
+            .values_list("eic", flat=True)
+            .first()
+        )
+        if candidate is None:
+            return
+        admitted = candidate
+    lock_metering_codes(plant, admitted)
+    meter = locked_connection(plant)
+    if PlantCodeProposal.objects.open().filter(plant=plant).exists():
+        return
+    if admitted:
+        code = admitted
+    elif meter is not None and is_bin_reservation(meter):
+        code = meter.eic
+    else:
+        return
+    if meter is not None and "interrupted_proposal_id" not in details:
+        # A reservation without bin evidence cannot prove continuity past another proposal.
+        source = _connected_source(meter)
+        if source and PlantCodeProposal.objects.filter(plant=plant, pk__gt=source.pk).exists():
+            source = None
+    else:
+        source_id = details.get("acceptance_source_id")
+        source = _accepted(plant, code).filter(pk=source_id).first() if source_id else None
+    propose_restored_code(plant, code, by=by, restored_from=source, admitted_code=admitted)
+
+
+def _interrupted_acceptance(
+    plant: Plant, meter: EpiasConnection | None, proposal: PlantCodeProposal | None
+) -> PlantCodeProposal | None:
+    if proposal is None:
+        return _connected_source(meter) if meter is not None and meter.enabled else None
+    if proposal.accepted_at is None:
+        if proposal.looked_up_at is not None or proposal.restored_from_id is None:
+            return None
+        return _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
+    return proposal if acceptance_matches(plant, meter, proposal) else None
+
+
+def _disable_plant_meter(plant: Plant, by: ActedBy) -> tuple[int | None, int | None]:
+    lock_metering_codes(plant)
+    meter = locked_connection(plant)
+    proposal = locked_open_proposal(plant)
+    interrupted = proposal if proposal is not None and not proposal.manual_only else None
+    source = _interrupted_acceptance(plant, meter, interrupted)
+    if meter is not None:
+        if meter.disable(by=by, cause=DisconnectCause.BIN, require_reconnect=True):
+            record_knowledge(plant.pk)
+        else:
             meter.supersede_open_jobs()
-    if open_eic is not None:
+    if proposal:
         PlantCodeProposal.cancel_plant_work(plant.pk)
-        PlantCodeProposal.objects.open().filter(plant=plant).update(
+        PlantCodeProposal.objects.filter(pk=proposal.pk).update(
             retired_at=timezone.now(),
             resolution=ProposalResolution.SUPERSEDED,
-            lease_token=None,
-            lease_expires_at=None,
             operator_verified=False,
         )
+    return interrupted.pk if interrupted else None, source.pk if source else None
 
 
 class _BudgetSpentError(Exception):
     pass
 
 
+class _DeliveryBusyError(Exception):
+    pass
+
+
 class _Budget:
-    def __init__(self, statements: int) -> None:
+    def __init__(self, statements: int, moment: datetime) -> None:
+        self.moment = moment
         self.statements = statements
 
     def spend(self) -> None:
@@ -368,6 +437,9 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
+    _delete(ScheduleReceipt.objects.filter(knowledge__plant=plant), budget)
+    _delete(ScheduleState.objects.filter(knowledge__plant=plant), budget)
+    _delete(ScheduleKnowledge.objects.filter(plant=plant), budget)
     _delete(OfficialScheduleHour.objects.filter(snapshot__mapping__plant=plant), budget)
     _delete(OfficialScheduleSnapshot.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleUnit.objects.filter(mapping__plant=plant), budget)
@@ -388,7 +460,6 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
     from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
 
-    _delete(plant.weather_history_loads.all(), budget)
     _delete(ProductionChangeItem.objects.filter(request__plant=plant), budget)
     _delete(IncidentChange.objects.filter(request__plant=plant), budget)
     _delete(ChangeRequest.objects.filter(plant=plant), budget)
@@ -439,8 +510,29 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(Plant.objects.filter(pk=plant.pk), budget)
 
 
+def _settle_transmissions(region: Region, budget: _Budget) -> None:
+    marked = (
+        NotificationDelivery.objects.filter(
+            schedule__region=region, transmit_started_at__isnull=False, lease_token__isnull=False
+        )
+        .select_for_update(of=("self",))
+        .order_by("pk")
+    )
+    while ids := list(marked.values_list("pk", flat=True)[:PURGE_CHUNK_SIZE]):
+        if not all(try_lock_delivery_sender(pk) for pk in ids):
+            raise _DeliveryBusyError
+        budget.spend()
+        NotificationDelivery.objects.filter(pk__in=ids).update(
+            status=NotificationDeliveryStatus.UNCERTAIN,
+            last_error=NotificationDeliveryError.INTERRUPTED_SEND,
+            lease_token=None,
+            lease_expires_at=None,
+        )
+
+
 def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
     """Delete children before parents, so every committed prefix of the purge is consistent."""
+    _settle_transmissions(region, budget)
     accounts = ProviderAccount.objects.filter(sitebinding__region=region).order_by("pk").distinct()
     list(
         ProviderAccount.objects.select_for_update()
@@ -450,6 +542,21 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
     )
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete(NotificationDelivery.objects.filter(schedule__region=region), budget)
+    _detach(
+        OutboundMail.objects.filter(
+            Q(plant_id__in=[plant.pk for plant in plants]) | Q(audit_event__region=region)
+        )
+        .select_for_update(of=("self",))
+        .order_by("pk"),
+        budget,
+        recipient="",
+        context={},
+        recipient_user=None,
+        tenant_id=None,
+        plant=None,
+        audit_event=None,
+        **notice_cancellation(budget.moment),
+    )
     for plant in plants:
         _purge_plant(plant, budget)
     _delete(ReminderRecipientTie.objects.filter(recipient__schedule__region=region), budget)
@@ -502,7 +609,7 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
         .order_by(waiting, "pk")
         .values_list("pk", flat=True)[:PURGE_BATCH_SIZE]
     )
-    budget = _Budget(PURGE_STATEMENT_BUDGET)
+    budget = _Budget(PURGE_STATEMENT_BUDGET, moment)
     purged = isolate(
         takewhile(lambda _: budget.statements > 0, regions),
         partial(_purge_expired_region, moment=moment, budget=budget),
@@ -529,7 +636,7 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
         record = _purge_record(region)
         try:
             _purge_region(region, plants, budget)
-        except _BudgetSpentError:
+        except _BudgetSpentError, _DeliveryBusyError:
             return None
         transaction.on_commit(lambda: logger.info(record))
         return len(cast(list[int], region.purge_plant_ids))

@@ -55,7 +55,6 @@ from pyracast.method_forecasts.scheduler import (
     missing_tomorrow_reference,
     unreadable_weather,
 )
-from pyracast.method_forecasts.weather_history_progress import stopped_history_reasons
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -100,7 +99,6 @@ from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsF
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import region_records
-from pyracast.platform_admin.weather_history import HISTORY_ANCHOR, stopped_reason
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -164,8 +162,6 @@ LISTED_BECAUSE = {
         "The latest market answer did not match what the collection reads."
     ),
     "provider_cooldowns": gettext_lazy("Provider delay until"),
-    "weather_history_no_data": PRESENTATION["weather_history_no_data"].help,
-    "weather_history_load_limit": gettext_lazy("Load limit reached"),
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
     "failed_method_jobs": gettext_lazy("The morning update failed."),
@@ -318,13 +314,6 @@ def unreadable_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return result
 
 
-def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
-    return {
-        region_id: (stopped_reason(reason),)
-        for region_id, reason in stopped_history_reasons().items()
-    }
-
-
 def _history_text(progress: HistoryProgress) -> str:
     preliminary = progress.basis == ProgressBasis.PRELIMINARY
     if progress.meter_hours < progress.required_meter_hours:
@@ -470,7 +459,6 @@ def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 
 
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
-    "weather_history_stopped": stopped_weather_reasons,
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "weather_grid_cell_changed": grid_changes_by_region,
@@ -585,16 +573,7 @@ def summarize_plant(
         review_url=reverse(
             "admin:workspace_plant",
             args=(region.pk,),
-            fragment="production-data-title"
-            if issue == "meter_identity_contradictions"
-            else HISTORY_ANCHOR
-            if issue
-            in {
-                "weather_history_stopped",
-                "weather_history_no_data",
-                "weather_history_load_limit",
-            }
-            else None,
+            fragment="production-data-title" if issue == "meter_identity_contradictions" else None,
         ),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
