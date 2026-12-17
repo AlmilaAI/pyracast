@@ -107,6 +107,7 @@ def test_a_double_submitted_provider_wait_clearance_reports_it_once() -> None:
     assert AuditEvent.objects.filter(action=AuditAction.PROVIDER_COOLDOWN_CLEARED).count() == 1
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_refused_provider_setup_names_its_reason() -> None:
     system = admin_system()
     client, _ = verified_admin()

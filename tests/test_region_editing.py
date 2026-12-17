@@ -17,7 +17,6 @@ from pyracast.connections.models import SiteBinding
 from pyracast.connections.operations import create_account
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import (
     approve_location_change,
@@ -27,6 +26,7 @@ from pyracast.regions.operations import (
 )
 from pyracast.regions.review import SETUP_CHANGED
 from pyracast.trash import purge_expired, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.errors import raises_code
 

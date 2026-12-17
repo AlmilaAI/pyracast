@@ -32,7 +32,12 @@ from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
 from tests.support.domain import NOW
 from tests.support.metering import connected
-from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule import (
+    automatic_mapping,
+    record_basis,
+    record_link,
+    stored_snapshot,
+)
 from tests.support.plant_operations import make_plant
 
 if TYPE_CHECKING:
@@ -106,12 +111,14 @@ def _record(
     assert revision is not None
     operator = revision.connection.connected_by
     assert operator is not None
-    return OfficialScheduleBasis.objects.create(
-        mapping=mapping,
-        starts_on=day,
-        measurement_basis=basis,
-        confirmed_by=operator,
-        confirmed_at=when,
+    return record_basis(
+        OfficialScheduleBasis.objects.create(
+            mapping=mapping,
+            starts_on=day,
+            measurement_basis=basis,
+            confirmed_by=operator,
+            confirmed_at=when,
+        )
     )
 
 
@@ -312,6 +319,7 @@ def test_effective_periods_agree_with_the_basis_used_for_each_stored_hour(
     if closed:
         mapping.ends_before = end
         mapping.save(update_fields=("ends_before",))
+        record_link(mapping)
     for offset, basis, when in (
         (0, GRID, NOW),
         (10, GRID, NOW),
@@ -526,6 +534,7 @@ def test_each_automatic_mapping_has_its_own_basis_item_and_confirmation(
     client, url, closed = console
     closed.ends_before = TODAY - 2 * DAY
     closed.save(update_fields=("ends_before",))
+    record_link(closed)
     current = OfficialScheduleMapping.objects.create(
         plant=closed.plant,
         starts_on=closed.ends_before,

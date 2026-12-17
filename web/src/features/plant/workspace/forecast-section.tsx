@@ -1,9 +1,10 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useState } from "react";
-import type { PlantScope } from "@/lib/api";
+import type { Forecast, PlantScope } from "@/lib/api";
 import { LossQuestions } from "../loss-questions";
-import { cadence, useApiList } from "@/lib/api/query";
+import type { ReturnOutcome } from "../outage/loss-placement";
+import { cadence, useApiList, type Loaded } from "@/lib/api/query";
 import type { PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
@@ -61,12 +62,6 @@ export function ForecastSection({
     const best = offersBest && forecast === "best";
     const query: ForecastQuery = { ...read, forecastId, best };
     const shown = useForecastRead(query, inRange);
-    const ask = inRange && date >= today;
-    const losses = useApiList(
-        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
-        { path: scope, query: { scope: "open_partial" } },
-        { enabled: ask, poll: cadence.live },
-    );
     const refused = shown.invalidFields.some(
         (field) => field === "forecast_id" || field === "selection_mode",
     );
@@ -193,17 +188,11 @@ export function ForecastSection({
                     })}
                 </Notice>
             ) : (
-                <PlantForecast
-                    afterSummary={
-                        ask && (
-                            <LossQuestions
-                                resource={losses}
-                                scope={scope}
-                                timezone={timezone}
-                                onChanged={onChanged}
-                            />
-                        )
-                    }
+                <ForecastWithLosses
+                    ask={date >= today}
+                    scope={scope}
+                    timezone={timezone}
+                    onChanged={onChanged}
                     key={`${date}-${forecastId}-${best}-${configurationId}`}
                     resource={
                         refused && navigationPending
@@ -215,5 +204,44 @@ export function ForecastSection({
                 />
             )}
         </>
+    );
+}
+
+function ForecastWithLosses({
+    ask,
+    scope,
+    timezone,
+    onChanged,
+    resource,
+}: {
+    ask: boolean;
+    scope: PlantScope;
+    timezone: string;
+    onChanged: () => Promise<unknown>;
+    resource?: Loaded<Forecast>;
+}) {
+    const losses = useApiList(
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
+        { path: scope, query: { scope: "open_partial" } },
+        { enabled: ask, poll: cadence.live },
+    );
+    const [outcome, setOutcome] = useState<ReturnOutcome | null>(null);
+    return (
+        <PlantForecast
+            resource={resource}
+            afterSummary={
+                ask && (
+                    <LossQuestions
+                        surface="forecast"
+                        resource={losses}
+                        scope={scope}
+                        timezone={timezone}
+                        onChanged={onChanged}
+                        returnOutcome={outcome}
+                        onReturnOutcome={setOutcome}
+                    />
+                )
+            }
+        />
     );
 }

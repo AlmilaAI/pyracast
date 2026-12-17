@@ -31,6 +31,7 @@ LEASE_RULES = {
         " AND (lease_token IS NOT NULL) = (status IN ('analysing','writing'))"
     ),
     "forecasts_collectionjob": _held_only_while(CollectionJobStatus.RUNNING),
+    "metering_directoryrefresh": _held_only_while("running"),
     "metering_epiascollectionjob": _held_only_while(EpiasJobStatus.RUNNING),
     "plants_calibrationrun": _held_only_while(CalibrationStatus.RUNNING),
     "notifications_notificationdelivery": (
@@ -167,6 +168,15 @@ SEALED_CODE_RULE = (
     + ", ".join(f"'{status}'" for status in OPEN_MAIL)
     + "))"
 )
+PLANT_NOTICE_RULE = """CASE WHEN kind IN
+    ('plant_approved','plant_rejected','plant_suspended','plant_purge_warning')
+    THEN context = '{}'::jsonb AND CASE WHEN recipient = '' THEN
+        status NOT IN ('pending','retry','sending') AND finished_at IS NOT NULL
+        AND num_nonnulls(recipient_user_id, tenant_id, audit_event_id, plant_id) = 0
+    ELSE num_nonnulls(recipient_user_id, tenant_id, audit_event_id) = 3 END
+    ELSE recipient <> ''
+        AND num_nonnulls(recipient_user_id, tenant_id, audit_event_id, plant_id) = 0
+    END"""
 MAIL_INVITATION_RULE = "(kind = 'workspace_invitation') = (invitation_id IS NOT NULL)"
 MAIL_CONTEXT_RULE = """CASE WHEN jsonb_typeof(context) = 'object' THEN NOT EXISTS (
     SELECT 1 FROM jsonb_each(context) AS entry
@@ -217,6 +227,7 @@ STORED_RULES: tuple[tuple[str, str], ...] = (
     ("notifications_outboundmail", SEALED_CODE_RULE),
     ("notifications_outboundmail", MAIL_INVITATION_RULE),
     ("notifications_outboundmail", MAIL_CONTEXT_RULE),
+    ("notifications_outboundmail", PLANT_NOTICE_RULE),
     ("regions_auditevent", AUDIT_DETAILS_RULE),
     ("forecasts_collectionjob", IMPORT_SHAPE_RULE),
     ("forecasts_collectionjob", NATIVE_SLOT_RULE),

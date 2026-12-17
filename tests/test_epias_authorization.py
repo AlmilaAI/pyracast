@@ -43,7 +43,7 @@ def test_connection_operations_require_admin_before_lookup_or_provider_access(
             is_active=identity != "inactive_admin",
         )
     provider = FixtureClient()
-    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: provider)
     assert PROVIDER_PLANT.eic is not None
     for plant_id in (plant.pk, -1):
         with pytest.raises(PermissionDenied):

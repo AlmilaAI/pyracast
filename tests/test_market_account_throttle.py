@@ -11,18 +11,19 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import claim_epias_job, run_epias_job
-from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import grant, may_claim, next_unit_turn, reserve
+from pyracast.metering.market_directory import run_market_directory_refresh
 from pyracast.metering.market_priority import DISCOVERY, PLAN, PUBLICATION
 from pyracast.metering.models import (
+    DirectoryRefresh,
     EpiasCollectionJob,
     MarketAccount,
     OfficialRequest,
     OfficialScheduleJob,
     OfficialScheduleMapping,
-    PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_publication_runtime import run_official_publication
@@ -126,7 +127,7 @@ def test_repeated_throttling_bounds_all_market_requests(
         system.region.pk,
         plant.pk,
         code="40W0000000000014",
-        expected_version=plant_code_state(plant).version,
+        expected_version=workspace_code_state(plant).version,
     )
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     mapping = manual_mapping(system, plant)
@@ -186,7 +187,8 @@ def test_repeated_throttling_bounds_all_market_requests(
         )
         enqueue_discovery(current)
         discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=feed)
-        lookup = PlantCodeProposal.objects.open().get(plant=plant)
+        reconcile_market_directory(current)
+        lookup = DirectoryRefresh.objects.get(scope="realtime")
 
         for _ in range(2):
             deadline = current + timedelta(seconds=seconds)
@@ -197,7 +199,7 @@ def test_repeated_throttling_bounds_all_market_requests(
             assert not run_official_schedule_job(other_plan.pk, now=current)
             assert not run_epias_job(reading.pk, now=current, fetch=client.fetch_day)
             assert not run_official_schedule_discovery(discovery.pk, now=current)
-            run_eic_lookup(lookup.pk, client=client)
+            assert not run_market_directory_refresh(lookup.pk, now=current, client=client)
             with pytest.raises(EpiasError, match="market_account_unavailable"):
                 verify()
             assert len(requests) == count

@@ -629,7 +629,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         legend: "Left bar: without full outage. Right bar: with full outage.",
         baseColumn: '<th scope="col">Without full outage (MWh)</th>',
         column: '<th scope="col">With full outage (MWh)</th>',
-        heading: "<h1>North field</h1>",
+        heading: "<h1><bdi>North field</bdi></h1>",
         caption: "<caption>Energy per interval</caption>",
     },
     tr: {
@@ -644,7 +644,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
         baseColumn: '<th scope="col">Tam kesinti olmadan (MWh)</th>',
         column: '<th scope="col">Tam kesinti dahil (MWh)</th>',
-        heading: "<h1>North field</h1>",
+        heading: "<h1><bdi>North field</bdi></h1>",
         caption: "<caption>Aralık başına enerji</caption>",
     },
 };
@@ -1230,7 +1230,7 @@ if (workerState === "figures")
                     plantAddress("production", date),
                     copy({ days: [productionDay(date, { rows })] }),
                 );
-                expect(body).toContain("<h1>North field</h1>");
+                expect(body).toContain("<h1><bdi>North field</bdi></h1>");
                 expect(body).toContain("Plant local time · UTC");
                 expect(body).toContain('<p class="mark">Incomplete day</p>');
                 expect(body).toContain(totalText("Day total", "0.75"));
@@ -1445,6 +1445,39 @@ if (workerState === "figures")
         });
 
         test.describe("stored text on a saved page", () => {
+            test("isolates both names and replaces empty labels in the saved language", async () => {
+                for (const [language, name, workspace, heading, company] of [
+                    [
+                        "en",
+                        "North\u001cfield\u202e",
+                        "\u0080",
+                        "North field",
+                        "Workspace",
+                    ],
+                    ["tr", "\u2066\u0001", "=Delta\u202e", "Santral", "=Delta"],
+                ] as const) {
+                    const records = () =>
+                        copy({
+                            holder: holder({ language }),
+                            plants: [plant({ name, workspace })],
+                        });
+                    const detail = await savedPage(plantAddress(), records());
+                    const list = await savedPage(routes.entry(), records());
+                    for (const body of [detail, list]) {
+                        expect(body).toContain(
+                            `<bdi>${company}</bdi> (#3) · #5`,
+                        );
+                        expect(body).not.toContain(name);
+                        expect(body).not.toContain(workspace);
+                    }
+                    expect(detail).toContain(`<h1><bdi>${heading}</bdi></h1>`);
+                    expect(detail).toContain(`<title>${heading}: `);
+                    expect(list).toContain(
+                        `<bdi><a href="${plantAddress()}">${heading}</a></bdi>`,
+                    );
+                }
+            });
+
             test("is escaped in content and in attributes", async () => {
                 const name = '<img src=x>"North" & field';
                 const workspace = '<b>"Solar" & Co</b>';
@@ -1488,7 +1521,7 @@ if (workerState === "figures")
                 expect(list).not.toContain(name);
                 expect(list).toContain(`>${escaped(name)}</a>`);
                 expect(list).toContain(
-                    `<p class="workspace">${escaped(workspace)}</p>`,
+                    `<p class="workspace"><bdi>${escaped(workspace)}</bdi> (#3) · #5</p>`,
                 );
             });
         });
@@ -1882,6 +1915,9 @@ if (workerState === "figures")
 
             test("shows the days of a days-read answer as the backend emits them", async () => {
                 const answer: DaysAnswer = {
+                    workspace_name: "Solar Co",
+                    tenant_id: KEY.tenant,
+                    region_id: KEY.site,
                     plant_id: KEY.plant,
                     name: "North field",
                     today: "2026-11-11",
@@ -1896,6 +1932,8 @@ if (workerState === "figures")
                             unavailable_reason: null,
                             issue: forecastIssue,
                             rule: "latest",
+                            forecast_basis: null,
+                            assumed_state: null,
                             total_mwh: 1.5,
                             partial: false,
                             affected: null,
@@ -2191,7 +2229,9 @@ if (workerState === "figures")
                         plantAddress("forecast", "2026-11-11"),
                         database,
                     );
-                    expect(body.includes("<h1>North field</h1>")).toBe(shown);
+                    expect(
+                        body.includes("<h1><bdi>North field</bdi></h1>"),
+                    ).toBe(shown);
                     expect(database.plants()).toHaveLength(1);
                     expect(database.days()).toHaveLength(1);
                 });
@@ -2785,4 +2825,108 @@ test.describe("the in-memory saved database", () => {
         await database.idle();
         expect(order).toEqual(["A", "B aborted", "C", "D"]);
     });
+});
+
+test("a saved forecast names the workspace and its measured history", async () => {
+    for (const language of ["en", "tr"]) {
+        const date = "2026-11-11";
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({
+                holder: holder({ language }),
+                days: [
+                    forecastDay(date, {
+                        assumed_state: {
+                            panels_mwp: 90,
+                            whole_plant: true,
+                            stations_in_service: null,
+                            station_count: null,
+                            since: null,
+                        },
+                        forecast_basis: {
+                            panel_capacity_mwp: 90,
+                            limit_mw: 70,
+                            limit_kind: "inverter_capacity",
+                            measurement_basis: "ac_generation",
+                            history_from: "2025-01-01",
+                            history_through: "2026-10-31",
+                            meter_days: 28,
+                            simulated: false,
+                            configuration_assumed: null,
+                        },
+                    }),
+                ],
+            }),
+        );
+        expect(body).toContain("<bdi>Solar Co</bdi> (#3) · #5");
+        expect(body).toContain(
+            language === "en" ? "Inverter capacity" : "İnverter gücü",
+        );
+        expect(body).toContain(
+            language === "en" ? "28 measured days" : "28 ölçümlü gün",
+        );
+        expect(body.match(/90(?:\s|&nbsp;)*MWp/g)).toHaveLength(1);
+    }
+});
+
+test("a saved partial outage distinguishes working panels and omits unknown history", async () => {
+    const date = "2026-11-11";
+    const day = forecastDay(date, {
+        assumed_state: {
+            panels_mwp: 0.4,
+            whole_plant: false,
+            station_count: 2,
+            stations_in_service: 1,
+            since: "2026-11-01",
+        },
+        forecast_basis: {
+            panel_capacity_mwp: 0.8,
+            limit_mw: 0.6,
+            limit_kind: "export_limit",
+            measurement_basis: "net_export",
+            history_from: "2026-11-10",
+            history_through: null,
+            meter_days: null,
+        },
+    });
+    const body = await savedPage(
+        plantAddress("forecast", date),
+        copy({
+            plants: [plant({ displayUnits: unlicensed800KwUnits })],
+            days: [day],
+        }),
+    );
+    expect(body).toContain("400 kWp of panel capacity in service");
+    expect(body).toContain(
+        "1 of 2 inverter stations in service since November 1, 2026",
+    );
+    expect(body).toContain("Panel capacity: 800 kWp");
+    expect(body).toContain("Grid export limit: 600 kW");
+    expect(body).toContain("History from: November 10, 2026");
+    expect(body).not.toContain("measured days");
+});
+
+test("a saved whole plant names the stations once", async () => {
+    const date = "2026-11-11";
+    const day = forecastDay(date, {
+        assumed_state: {
+            whole_plant: true,
+            panels_mwp: 90,
+            station_count: 28,
+            stations_in_service: 28,
+            since: null,
+        },
+    });
+    for (const language of ["en", "tr"]) {
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({ holder: holder({ language }), days: [day] }),
+        );
+        expect(body).toContain(
+            language === "en"
+                ? "whole plant in service (28 inverter stations, 90 MWp"
+                : "santralin tamamı devrede (28 inverter istasyonu, 90 MWp",
+        );
+        expect(body).not.toContain("28 of 28");
+    }
 });

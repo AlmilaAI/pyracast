@@ -460,3 +460,21 @@ def test_multipart_bounds_and_cleans_the_saved_filename(
     screen = Screen(monkeypatch)
     body = screen.upload(history([(STAMP, 10)]), name)
     assert body["file_name"] == saved
+
+
+@pytest.mark.parametrize("minutes", [15, 30, 60])
+def test_import_after_a_code_switch_does_not_displace_pre_meter_values(
+    monkeypatch: pytest.MonkeyPatch, minutes: int
+) -> None:
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+
+    screen = Screen(monkeypatch)
+    write(screen.system, screen.plant, [edit(STAMP, 1)])
+    attach(monkeypatch, screen.plant, screen.system.admin, NOW)
+    attach(monkeypatch, screen.plant, screen.system.admin, NOW, Meter(12, code=OTHER_CODE))
+    screen.upload(
+        history([(STAMP + timedelta(minutes=i), 20) for i in range(0, 120, minutes)], minutes)
+    )
+    review = screen.deliver().review
+    assert review["displaced_earlier_entered"] == 0
+    assert screen.finish().progress["written"] == 120 // minutes

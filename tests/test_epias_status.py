@@ -198,3 +198,124 @@ def test_connection_days_count_only_reported_nonnegative_energy_with_valid_bound
     )
 
     assert connection_reading_days(connection, batch) == {day}
+
+
+@pytest.mark.parametrize("state", ["disabled", "previous", "invalid", "outside", "generation"])
+def test_console_reading_days_follow_the_enabled_meter_period_independently_of_basis(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.weather_history_eligibility import (
+        MeterEvidenceWindow,
+        batched_meter_evidence,
+    )
+    from pyracast.plants.measurements import (
+        meter_hours_by_source,
+        select_measurements,
+        select_plant_meter,
+    )
+    from pyracast.plants.models import PlantConfiguration
+    from tests.support.domain import NOW
+    from tests.support.method_issues import neutral_plant
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
+
+    system, plant = neutral_plant(monkeypatch)
+    link = provider(system, plant)
+    config = plant.current_configuration
+    assert config is not None
+    pair = (config, link)
+    if state == "generation":
+        PlantConfiguration.objects.filter(pk=config.pk).update(measurement_basis="ac_generation")
+        config.refresh_from_db()
+    acquisition(
+        pair,
+        complete=True,
+        normalization_policy="unknown" if state == "invalid" else "hour-start-istanbul-v1",
+    )
+    if state == "disabled":
+        EpiasConnection.objects.filter(pk=link.pk).update(enabled=False)
+    if state == "previous":
+        from pyracast.metering.models import EpiasConnectionRevision
+        from tests.support.meter_periods import seed_meter_evidence
+
+        EpiasConnection.objects.filter(pk=link.pk).update(revision=2)
+        link.refresh_from_db()
+        seed_meter_evidence(
+            EpiasConnectionRevision.objects.create(
+                connection=link,
+                revision=link.revision,
+                meter_period_start=link.revision,
+                code_run_start=1,
+                provider_plant_id=link.provider_plant_id,
+                eic=link.eic,
+                connected_at=NOW,
+            )
+        )
+    if state == "generation":
+        acquisition(pair, minute=1, values=["0"])
+    if state == "outside":
+        acquisition(pair, minute=1, readings=hourly_readings(["0"], DAY + timedelta(days=1)))
+    link.refresh_from_db()
+    start, end = local_day_bounds(DAY, config.timezone)
+    if state in ("previous", "disabled", "generation"):
+        assert select_measurements(config, start, end, NOW) == ([], [])
+        assert select_plant_meter(plant, start, end, NOW) == ([], 0)
+        assert not meter_hours_by_source(plant, start, end, NOW).provisional
+    if state == "generation":
+        window = MeterEvidenceWindow(config.pk, config.measurement_basis, 0, DAY, DAY, start, end)
+        assert not batched_meter_evidence({plant.pk: window}, NOW, {plant.pk: plant})[
+            plant.pk
+        ].expected
+    assert connection_reading_days(link, NOW) == (
+        {DAY} if state in ("outside", "generation") else set()
+    )
+
+
+@pytest.mark.parametrize("basis", ["net_export", "ac_generation"])
+def test_console_shows_collected_days_in_both_languages_for_each_basis(
+    monkeypatch: pytest.MonkeyPatch, basis: str
+) -> None:
+    from django.urls import reverse
+
+    from pyracast.plants.models import PlantConfiguration
+    from tests.support.api import verified_admin
+    from tests.support.plant_operations import make_plant
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import acquisition
+
+    system, plant = make_plant(monkeypatch)
+    config = plant.current_configuration
+    PlantConfiguration.objects.filter(pk=config.pk).update(measurement_basis=basis)
+    config.refresh_from_db()
+    pair = config, provider(system, plant)
+    acquisition(pair, complete=True)
+    acquisition(pair, minute=1, values=["0"])
+    admin, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    for language, summary in (("en", "1 day · latest 1"), ("tr", "1 gün · son gün 1")):
+        page = admin.get(url, headers={"Accept-Language": language})
+        assert page.status_code == 200
+        assert summary in page.content.decode()
+
+
+def test_console_counts_only_local_days_since_production_began() -> None:
+    from pyracast.plants.models import PlantConfiguration
+    from tests.support.provisional_measurements import hourly_readings
+
+    source = Source()
+    link = source.connect()
+    config = source.plant.current_configuration
+    assert config is not None
+    PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
+    config.refresh_from_db()
+    first = config.production_start
+    cutoff = datetime.combine(first, time(12), UTC)
+    source.job(
+        first,
+        "succeeded",
+        cutoff,
+        complete=False,
+        readings=[*hourly_readings(["0"] * 4, first)],
+    )
+    assert connection_reading_days(link, cutoff) == {first}

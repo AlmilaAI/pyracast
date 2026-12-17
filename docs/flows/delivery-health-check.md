@@ -16,6 +16,10 @@ command and the console, which only reads it ([platform-console.md](platform-con
 - Each check is one entry in `pyracast.orchestration.delivery_health.CHECKS`, whose one condition serves the
   count and the console list, so they cannot disagree. Make it an alarm only when the operator must act: a
   customer's own empty or over-limit recipient list never pages.
+- Weather checks stay active even with no plants. A stopped point or a refusal of account access
+  raises `weather_history_stopped`, one count per retry action. Repeated empty replies raise
+  `weather_history_no_data`. The advisory `weather_history_load_limit` counts points blocked by
+  their entry or repair limit. All three link to the affected items in Settings.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
   below: the restore that set it has already told its operator. A delivery recorded as skipped after a
@@ -34,6 +38,9 @@ command and the console, which only reads it ([platform-console.md](platform-con
   or method facts adds no step to `steps_waiting_for_platform_admin`.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
+- `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
+  Follow the plant link to Production data. Only a recorded resolution clears the contradiction.
+  Disconnect, removal, retries and later directory reads leave it open.
 - An unresolved plant code requires a local check problem. Another plant's live or held connection
   never raises this step. A confirmed code waiting to connect requires no operator action.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in

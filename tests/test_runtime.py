@@ -167,7 +167,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         issue_method_forecast=lambda _: method_actor,
         compute_retrospective_unit=lambda _: retrospective_actor,
         import_production_history=lambda _: import_actor,
-        load_weather_history=lambda _: weather_actor,
+        deliver_weather_feed=lambda _: weather_actor,
         detect_outages=lambda _: outage_actor,
         evaluate_outage_shadow=lambda _: shadow_actor,
     )
@@ -236,7 +236,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         issue_method_forecast=method_registration,
         compute_retrospective_unit=retrospective_registration,
         import_production_history=MagicMock(),
-        load_weather_history=weather_registration,
+        deliver_weather_feed=weather_registration,
         detect_outages=outages_registration,
         evaluate_outage_shadow=shadow_registration,
     )

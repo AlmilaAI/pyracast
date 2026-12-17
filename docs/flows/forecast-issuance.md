@@ -8,7 +8,7 @@ per plant for today and the following two days.
   `pyracast.plants.layout.layout_refusal` with computable fixed arrays with declared azimuth or single-axis
   arrays, compatible equipment and a valid meter cap. Unknown equipment is assumed absent.
 - Before the first live paid issue, `src/pyracast/method_forecasts/readiness.py` explains delays to
-  customers, the console and delivery health. Missing production follows the planner's `meter_evidence`
+  customers, the console and delivery health. Missing production follows `meter_evidence`
   in `weather_history_eligibility.py`. Evidence can precede usable hours.
 - Outside live priority, `reconcile` takes the first [eligible altitude](hosted-weather.md) and starts history
   365 days before local approval or plant creation, whichever came later, bounded by production and first
@@ -55,6 +55,8 @@ per plant for today and the following two days.
   (`layout_sha256`, checked on replay when present) and outage revisions known at the meter cutoff
   (live slot or estimate request time). A station count change alone adds no dated fact. Replays read
   pinned outage revisions or, for older issues without pins, the records known at the cutoff.
+  Issues using meter editions pin withdrawals too, including an empty set. Later notices cannot change
+  replay. The input export includes meter lineage and weather availability.
 - Every check, retry and reclaim reads the same outage revisions: claims and outage writers lock the plant row
   (`lock_incident_plant`) so no revision stamped by the slot appears after the first claim. A capacity save
   takes the same lock, as it is checked against partial outages. A writer that skips that lock breaks this.

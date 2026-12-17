@@ -7,7 +7,8 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
-from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.market_directory import deliver_market_directory
+from pyracast.metering.market_priority import DIRECTORY, ExtraLiveDue
 from pyracast.metering.official_publication_runtime import deliver_official_publication
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
@@ -15,7 +16,6 @@ from pyracast.metering.official_schedule_discovery import (
 )
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
-from pyracast.metering.settlement_directory import deliver_settlement_directory
 from pyracast.method_forecasts.background_admission import (
     admit_production,
     admit_production_import,
@@ -25,7 +25,7 @@ from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.method_forecasts.weather_history_delivery import deliver_weather_history
+from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.plants.publication import PUBLICATION
@@ -53,14 +53,7 @@ METERING = JobKind(
 )
 
 
-def deliver_lookup(lookup_id: int) -> None:
-    run_eic_lookup(lookup_id)
-
-
-EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup)
-SETTLEMENT_DIRECTORY = JobKind(
-    "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
-)
+MARKET_DIRECTORY = JobKind(DIRECTORY, METERING.queue, deliver_market_directory)
 OFFICIAL_PUBLICATION = JobKind(
     "collect_official_publication", METERING.queue, deliver_official_publication
 )
@@ -82,13 +75,12 @@ PRODUCTION_IMPORT = JobKind(
         mark_served=mark_background_served,
     ),
 )
-WEATHER_HISTORY = JobKind("load_weather_history", "retrospective", deliver_weather_history)
+WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed)
 OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection)
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
 MARKET_KINDS = (
     METERING,
-    EIC_LOOKUP,
-    SETTLEMENT_DIRECTORY,
+    MARKET_DIRECTORY,
     OFFICIAL_SCHEDULE,
     OFFICIAL_PUBLICATION,
     OFFICIAL_SCHEDULE_DISCOVERY,
@@ -102,7 +94,7 @@ KINDS = (
     REVALIDATION,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
-    WEATHER_HISTORY,
+    WEATHER_FEED,
     PRODUCTION_IMPORT,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
@@ -112,5 +104,19 @@ QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 
-def register_actors(broker: Broker) -> dict[str, Actor[[int], None]]:
-    return {kind.actor: kind.make_actor(broker) for kind in KINDS}
+def register_actors(
+    broker: Broker, *, extra_live_due: ExtraLiveDue | None = None
+) -> dict[str, Actor[[int], None]]:
+    actors = {}
+    for kind in KINDS:
+        if extra_live_due is not None and kind in (METERING, MARKET_DIRECTORY):
+            deliver_job = (
+                partial(
+                    deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
+                )
+                if kind == METERING
+                else partial(deliver_market_directory, extra_live_due=extra_live_due)
+            )
+            kind = JobKind(kind.actor, kind.queue, deliver_job)
+        actors[kind.actor] = kind.make_actor(broker)
+    return actors

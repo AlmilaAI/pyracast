@@ -1,8 +1,10 @@
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
@@ -35,7 +37,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import activate_submitted_plants
 from pyracast.plants.parameters import declaration, without_negative_zero
 from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
-from pyracast.regions.audit import record_audit
+from pyracast.regions.audit import OPTIONAL_MARKET_CODE_EVIDENCE, record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus
 from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
 
@@ -98,6 +100,41 @@ DECISIONS = {
 
 
 @dataclass(frozen=True)
+class ReviewedMarketCode:
+    kind: Literal["connection", "proposal"]
+    code: str
+    realtime_id: int
+    settlement_id: int | None
+    registered_name: str
+    connection_revision: int | None = None
+    proposal_id: int | None = None
+    proposal_state: Literal["", "found", "accepted"] = ""
+    accepted_origin: str = ""
+
+    def __post_init__(self) -> None:
+        if not OPTIONAL_MARKET_CODE_EVIDENCE.accepts(self.audit_details()):
+            raise ValueError("Invalid reviewed market identity.")
+
+    def audit_details(self) -> dict[str, object]:
+        details: dict[str, object] = {
+            "kind": self.kind,
+            "code": self.code,
+            "realtime_id": self.realtime_id,
+            "settlement_id": self.settlement_id,
+            "registered_name": self.registered_name,
+        }
+        if self.connection_revision is not None:
+            details["connection_revision"] = self.connection_revision
+        if self.proposal_id is not None or self.proposal_state != "" or self.accepted_origin != "":
+            details.update(
+                proposal_id=self.proposal_id,
+                proposal_state=self.proposal_state,
+                accepted_origin=self.accepted_origin,
+            )
+        return details
+
+
+@dataclass(frozen=True)
 class ReviewSnapshot:
     status: str
     revision: int
@@ -146,7 +183,7 @@ def _regime_fingerprint(plant: Plant) -> list[dict[str, object]] | None:
     return [regime_details(row) for row in loaded[1]]
 
 
-def fingerprint_of(rows: Declarations) -> str:
+def fingerprint_of(rows: Declarations, *, market_code: ReviewedMarketCode | None = None) -> str:
     """Hashes the values, not the rows holding them: equal values are an equal declaration."""
     values = [
         [
@@ -164,11 +201,14 @@ def fingerprint_of(rows: Declarations) -> str:
         ]
         for plant, record in rows
     ]
-    return hashlib.sha256(json.dumps(values, cls=DjangoJSONEncoder).encode()).hexdigest()
+    evidence = (values, market_code.audit_details() if market_code else None)
+    return hashlib.sha256(json.dumps(evidence, cls=DjangoJSONEncoder).encode()).hexdigest()
 
 
-def declaration_fingerprint(region_id: int) -> str:
-    return fingerprint_of(declarations(region_id))
+def declaration_fingerprint(
+    region_id: int, *, market_code: ReviewedMarketCode | None = None
+) -> str:
+    return fingerprint_of(declarations(region_id), market_code=market_code)
 
 
 def _require_seen(region: Region, seen: ReviewSnapshot | None) -> None:
@@ -193,6 +233,19 @@ def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool)
     return bool(declared - evidenced)
 
 
+type ApprovalHook = Callable[[Region, tuple[Plant, ...], datetime], None]
+
+
+def locked_plant_id(region: Region) -> int | None:
+    return (
+        Plant.objects.select_for_update(no_key=True)
+        .filter(region=region)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
 def approve_region(
     actor: User,
     region_id: int,
@@ -201,9 +254,13 @@ def approve_region(
     *,
     seen: ReviewSnapshot | None = None,
     credential_revision: int | None = None,
-    verified_market_code: bool,
+    verified_market_code: ReviewedMarketCode | Literal[False] | None,
+    on_approved: ApprovalHook | None = None,
 ) -> Approval:
     require_platform_admin(actor)
+    market_code = None if verified_market_code is False else verified_market_code
+    if market_code is not None and not isinstance(market_code, ReviewedMarketCode):
+        raise TypeError("A market exemption requires a reviewed identity.")
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     with transaction.atomic():
@@ -237,30 +294,46 @@ def approve_region(
             return Approval(job, False)
         if seen is not None:
             require_seen_status(region, seen.status)
-        list(Plant.objects.select_for_update().filter(region=region))
+        plant_id = locked_plant_id(region)
         records = declarations(region.pk)
-        if seen is not None and seen.declaration != fingerprint_of(records):
+        if seen is not None and seen.declaration != fingerprint_of(
+            records, market_code=market_code
+        ):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
         if regime_evidence_missing(
             [plant.pk for plant, _ in records],
-            verified_market_code=verified_market_code,
+            verified_market_code=market_code is not None,
         ):
             raise ConflictError(
                 ErrorCode.CONFLICT, BLOCKER_MESSAGES[ApprovalBlocker.REGIME_EVIDENCE_REQUIRED]
             )
         if binding is None and not any(record is not None for _, record in records):
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
+        if records and on_approved is None:
+            raise ValueError("Plant approval requires an on_approved hook.")
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
         reconcile_subscriptions(now, region_id=region.pk)
+        if on_approved is not None and records:
+            activated = tuple(
+                Plant.objects.filter(region=region)
+                .select_related("current_configuration", "region")
+                .order_by("pk")
+            )
+            on_approved(region, activated, now)
         event = record_audit(
             actor=actor,
             region=region,
             action=AuditAction.REGION_APPROVED,
             revision=region.revision,
-            details={"binding_id": binding_id},
+            details={
+                "binding_id": binding_id,
+                "market_code": market_code.audit_details() if market_code else None,
+            },
         )
-        enqueue_review_mail(region.tenant_id, event.pk, RegionStatus.APPROVED, now)
+        enqueue_review_mail(
+            region.tenant_id, event.pk, RegionStatus.APPROVED, now, plant_id=plant_id
+        )
         if binding is None:
             return Approval(None, True)
         job, _ = CollectionJob.objects.get_or_create(
@@ -306,6 +379,7 @@ def decide_review(
         if region.status == target:
             return False
         _require_seen(region, seen)
+        plant_id = locked_plant_id(region)
         set_review_status(region, target)
         event = record_audit(
             actor=actor,
@@ -314,7 +388,7 @@ def decide_review(
             revision=region.revision,
             details={"reason": reason},
         )
-        enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now())
+        enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now(), plant_id=plant_id)
     return True
 
 

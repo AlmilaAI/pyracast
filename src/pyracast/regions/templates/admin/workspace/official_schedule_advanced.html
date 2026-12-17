@@ -212,6 +212,7 @@
       <div role="status">
         <dl class="facts">
           <div><dt>{% translate "Archived days" %}</dt><dd>{{ progress.archived }} / {{ progress.requested }}</dd></div>
+          {% if progress.withheld %}<div><dt>{% translate "Saved days without a usable total" %}</dt><dd>{{ progress.withheld }}</dd></div>{% endif %}
           {% if progress.queued %}<div><dt>{% translate "Queued or running" %}</dt><dd>{{ progress.queued }}</dd></div>{% endif %}
           {% if progress.unavailable %}<div><dt>{% translate "Unpublished or incomplete" %}</dt><dd>{{ progress.unavailable }}</dd></div>{% endif %}
           {% if progress.failed %}<div><dt>{% translate "Failed" %}</dt><dd>{{ progress.failed }}</dd></div>{% endif %}
@@ -229,7 +230,7 @@
       {% endif %}
     </section>
   {% endif %}
-  {% if latest_archive or recheck_form.errors or recheck_job %}
+  {% if has_saved_plans or recheck_form.errors or recheck_job %}
   <section class="panel panel--narrow" aria-labelledby="recheck-title">
     <h2 id="recheck-title" tabindex="-1">{% translate "Verify a saved day again" %}</h2>
     <p>{% translate "Request a fresh market check for one archived day. A verified correction is saved as a new revision." %}</p>

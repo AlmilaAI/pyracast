@@ -76,6 +76,9 @@
             {% blocktranslate count total=coverage.expected with received=coverage.received first=coverage.first|date:"j M Y" %}Received {{ received }} of {{ total }} day since {{ first }}.{% plural %}Received {{ received }} of {{ total }} days since {{ first }}.{% endblocktranslate %}
           {% endif %}
         </p>
+        {% if coverage.withheld %}
+          <p>{% blocktranslate count count=coverage.withheld %}{{ count }} saved day has no usable total because a single publication could not be verified.{% plural %}{{ count }} saved days have no usable total because a single publication could not be verified.{% endblocktranslate %}</p>
+        {% endif %}
         {% if show_progress %}
           <progress value="{{ coverage.received|unlocalize }}" max="{{ coverage.expected|unlocalize }}" aria-label="{% translate 'Plans received' %}" aria-describedby="plans-received"></progress>
           <p>{% translate "Collection continues in the background." %}</p>

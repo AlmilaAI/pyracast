@@ -20,11 +20,11 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
 )
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import official_schedule_catalog
+from tests.support.approvals import approve_region
 from tests.support.browser import run_spec, seed_accounts
 from tests.support.domain import FakeAdapter, plant_today
 from tests.support.gateway import Gateway

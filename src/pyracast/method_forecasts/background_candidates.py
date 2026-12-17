@@ -1,21 +1,21 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, TypedDict
 
 from django.db.models import Case, F, OuterRef, Q, QuerySet, When
 from django.utils import timezone
 
+from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.hosted_weather.models import (
-    WeatherHistoryLoad,
+    WeatherFeed,
+    WeatherFeedStatus,
     WeatherHistorySettings,
-    WeatherHistoryStatus,
     monthly_history_limit,
 )
 from pyracast.metering.jobs import due_background_epias_jobs
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER
+from pyracast.metering.market_priority import METER, ExtraLiveDue
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import (
@@ -30,15 +30,8 @@ from pyracast.update_clock import in_update_window
 from .background_admission import BackgroundKind, quiet
 from .models import RetrospectiveUnit, UnitStatus
 from .retrospective import due_units
-from .weather_history_planning import has_recent_weather
+from .weather_feeds import active_feeds
 from .weather_history_spending import allowance_used, history_hold, hold_blocks
-
-if TYPE_CHECKING:
-    from django_stubs_ext import WithAnnotations
-
-
-class _IssueFlag(TypedDict):
-    has_live_issue: bool
 
 
 def _current_issue() -> Case:
@@ -49,7 +42,7 @@ def _current_issue() -> Case:
 class Candidate:
     kind: BackgroundKind
     job_id: int
-    plant_id: int
+    entity_id: int
     tier: int
     issued: bool
     served_at: datetime | None
@@ -60,48 +53,36 @@ class Candidate:
             self.tier == 0 and self.issued,
             self.served_at is not None,
             self.served_at,
-            self.plant_id,
+            self.entity_id,
             self.kind == BackgroundKind.PRODUCTION,
         )
 
 
-def _ready_weather(now: datetime) -> QuerySet[WeatherHistoryLoad]:
-    return WeatherHistoryLoad.objects.filter(
-        active_plant("plant__"),
-        Q(status__in=(WeatherHistoryStatus.QUEUED, WeatherHistoryStatus.LIMIT))
-        | claimable(WeatherHistoryStatus.LOADING, now),
-    ).filter(
+def _ready_weather(now: datetime) -> QuerySet[WeatherFeed]:
+    return active_feeds().filter(
+        Q(status=WeatherFeedStatus.ACTIVE) | claimable(WeatherFeedStatus.COLLECTING, now),
         Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
         Q(next_trial_at__isnull=True) | Q(next_trial_at__lte=now),
+        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+        next_work_at__lte=now,
+        next_work_tier__in=(0, 1),
     )
 
 
 def _weather_candidate(now: datetime) -> Candidate | None:
-    rows = _ready_weather(now)
-    if not rows.exists() or hold_blocks(history_hold(), now):
+    row = (
+        _ready_weather(now)
+        .order_by("next_work_tier", F("last_served_at").asc(nulls_first=True), "pk")
+        .first()
+    )
+    if row is None or row.next_work_tier is None or hold_blocks(history_hold(), now):
         return None
     settings = WeatherHistorySettings.objects.get(pk=1)
     if allowance_used(now) >= monthly_history_limit(settings.calls_per_month):
-        rows = rows.exclude(status=WeatherHistoryStatus.LIMIT)
-    else:
-        rows = rows.exclude(status=WeatherHistoryStatus.LIMIT, calls__gte=settings.calls_per_load)
-    rows_with_issue: QuerySet[WithAnnotations[WeatherHistoryLoad, _IssueFlag]] = (
-        rows.select_related("plant__region")
-        .alias(current_issue=latest_current_issue_at(OuterRef("plant__region_id")))
-        .annotate(has_live_issue=_current_issue())
+        return None
+    return Candidate(
+        BackgroundKind.WEATHER, row.pk, row.pk, row.next_work_tier, False, row.last_served_at
     )
-    candidates = [
-        Candidate(
-            BackgroundKind.WEATHER,
-            load.pk,
-            load.plant_id,
-            0 if has_recent_weather(load, load.plant, now) else 1,
-            load.has_live_issue,
-            load.plant.last_background_served_at,
-        )
-        for load in rows_with_issue
-    ]
-    return min(candidates, key=Candidate.rank, default=None)
 
 
 def _production_candidate(now: datetime) -> Candidate | None:
@@ -177,19 +158,20 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
         yield past_day
 
 
-def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
+def reserve_background_candidate(
+    candidate: Candidate, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     if (
         candidate.kind == BackgroundKind.PRODUCTION
-        and reserve(now, METER, background_meter_id=candidate.job_id) is None
+        and reserve(now, METER, background_meter_id=candidate.job_id, extra_live_due=extra_live_due)
+        is None
     ):
         return False
     due: dict[
         BackgroundKind,
         Callable[
             [datetime],
-            QuerySet[
-                WeatherHistoryLoad | EpiasCollectionJob | RetrospectiveUnit | ProductionImportJob
-            ],
+            QuerySet[WeatherFeed | EpiasCollectionJob | RetrospectiveUnit | ProductionImportJob],
         ],
     ] = {
         BackgroundKind.PRODUCTION_IMPORT: _ready_production_imports,
@@ -212,13 +194,7 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
 
 
 def has_background_candidates() -> bool:
-    weather = WeatherHistoryLoad.objects.filter(
-        status__in=(
-            WeatherHistoryStatus.QUEUED,
-            WeatherHistoryStatus.LOADING,
-            WeatherHistoryStatus.LIMIT,
-        )
-    )
+    weather = _ready_weather(timezone.now())
     production = EpiasCollectionJob.objects.filter(
         background=True, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
     )

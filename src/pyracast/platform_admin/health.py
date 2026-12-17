@@ -55,7 +55,7 @@ METERING = gettext_lazy("Review production collection")
 CALIBRATIONS = gettext_lazy("Review calibrations")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
-    "At least 20 requests yielded no weather history. Check the archive requests."
+    "At least 20 requests yielded no weather data. Check the point in Settings."
 )
 
 PRESENTATION: Mapping[str, Presentation] = {
@@ -68,6 +68,15 @@ PRESENTATION: Mapping[str, Presentation] = {
     "invalid_reminder_recipients": Presentation(
         gettext_lazy("Invalid forecast email recipients"),
         gettext_lazy("Ask the workspace administrator to correct the saved recipient addresses."),
+        PLANTS,
+        "action",
+    ),
+    "meter_identity_contradictions": Presentation(
+        gettext_lazy("Meter settlement ID contradiction"),
+        gettext_lazy(
+            "EPİAŞ reported a different settlement ID for a connected plant. "
+            "Settlement collection is paused until you verify both identities."
+        ),
         PLANTS,
         "action",
     ),
@@ -121,22 +130,22 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "weather_history_stopped": Presentation(
-        gettext_lazy("Weather history stopped"),
-        gettext_lazy("Open the plant and choose Retry."),
-        PLANTS,
+        gettext_lazy("Weather collection stopped"),
+        gettext_lazy("Open Settings to inspect the stopped point or access hold and choose Retry."),
+        gettext_lazy("Review weather collection"),
         "action",
     ),
     "weather_history_no_data": Presentation(
-        gettext_lazy("Weather history requests returned no data"),
+        gettext_lazy("Weather collection requests returned no data"),
         WEATHER_HISTORY_NO_DATA_HELP,
-        PLANTS,
+        gettext_lazy("Review weather collection"),
         "action",
         recent=False,
     ),
     "weather_history_load_limit": Presentation(
-        gettext_lazy("Weather history at load limit"),
-        gettext_lazy("Open the plant to review the load limit."),
-        PLANTS,
+        gettext_lazy("Weather collection at point limit"),
+        gettext_lazy("Open Settings to review the point entry or monthly repair limit."),
+        gettext_lazy("Review weather collection"),
         "review",
         recent=False,
     ),
@@ -193,8 +202,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "market_response_changed": Presentation(
         gettext_lazy("Market response changed"),
         gettext_lazy(
-            "EPİAŞ answered in a form or with values the collection cannot use, so nothing was "
-            "stored. Run the market response check on the host and update the collection."
+            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
+            "were not updated. Run the market response check on the host and check the "
+            "plant's capacity."
         ),
         METERING,
         "action",
@@ -360,6 +370,8 @@ PRESENTATION: Mapping[str, Presentation] = {
 
 def action_url(key: str) -> str:
     scope = check(key).scope
+    if scope == "weather":
+        return f"{reverse('admin:workspace_settings')}?issue={key}#weather-history"
     if scope == "plants":
         return f"{reverse('admin:workspace_plants')}?issue={key}"
     if key == "uncertain_outbound_mail":

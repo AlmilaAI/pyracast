@@ -4,7 +4,9 @@ from datetime import date, datetime
 from typing import Any, Literal, cast
 
 from pyracast.method_forecasts.assumed_state import AssumedState
+from pyracast.method_forecasts.issue_basis import ForecastBasis
 from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.report_identity import MailIdentity
 
 
 @dataclass(frozen=True)
@@ -30,17 +32,17 @@ class ReportDay:
     has_outage: bool
     intervals: tuple[ReportInterval, ...]
     outage_status: str | None = None
+    assumed_state: AssumedState | None = None
+    forecast_basis: ForecastBasis | None = None
 
 
 @dataclass(frozen=True)
-class ForecastReport:
-    plant_name: str
+class ForecastReport(MailIdentity):
     timezone: str
     prepared_at: datetime
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
-    assumed_state: AssumedState | None = None
     open_losses: tuple[str, ...] = ()
 
     @property
@@ -144,9 +146,27 @@ def _day(
     *,
     slot_at: str | None,
     outage_status: str | None,
+    state: dict[str, Any] | None,
+    basis: dict[str, Any] | None,
 ) -> ReportDay:
     summary, alternative = report_summary(normal), report_summary(outage)
     return ReportDay(
+        assumed_state=AssumedState(
+            **{**state, "since": date.fromisoformat(state["since"]) if state["since"] else None}
+        )
+        if state
+        else None,
+        forecast_basis=ForecastBasis(
+            **{
+                **basis,
+                **{
+                    key: date.fromisoformat(basis[key]) if basis[key] else None
+                    for key in ("history_from", "history_through")
+                },
+            }
+        )
+        if basis
+        else None,
         day=day,
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         total=cast(float | None, summary.get("energy_mwh")),
@@ -174,22 +194,18 @@ def present_report(
             cast(dict[str, object] | None, row["outage"]),
             slot_at=cast(str | None, row["slot_at"]),
             outage_status=cast(str | None, row.get("outage_status")),
+            state=cast(dict[str, Any] | None, row["assumed_state"]),
+            basis=cast(dict[str, Any] | None, row["forecast_basis"]),
         )
         for row in cast(list[dict[str, object]], context["days"])
     ]
-    state = cast(dict[str, Any] | None, context.get("assumed_state"))
     return ForecastReport(
-        assumed_state=AssumedState(
-            stations_in_service=state["stations_in_service"],
-            station_count=state["station_count"],
-            panels_mwp=state["panels_mwp"],
-            since=date.fromisoformat(state["since"]) if state["since"] else None,
-            whole_plant=state["whole_plant"],
-        )
-        if state
-        else None,
+        tenant_id=cast(int, context["tenant_id"]),
+        workspace_name=cast(str, context["workspace_name"]),
+        region_id=cast(int, context["region_id"]),
         open_losses=tuple(cast(list[str], context.get("open_losses", []))),
         plant_name=cast(str, context["plant_name"]),
+        show_plant_id=cast(bool, context["show_plant_id"]),
         timezone=cast(str, context["timezone"]),
         prepared_at=prepared_at,
         days=tuple(days),

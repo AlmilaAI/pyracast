@@ -29,6 +29,19 @@ class OfficialScheduleCall(models.TextChoices):
     PLAN = "plan", "Plan"
 
 
+class EpiasJobError(models.TextChoices):
+    COHERENCE_UNPROVEN = "coherence_unproven", gettext_lazy("Plan revision unproven")
+    CAPACITY_REFUSED = "capacity_refused", gettext_lazy("Exceeds plant capacity")
+    RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
+    ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
+    PROVIDER_FAILURE = "epias_provider_failure", gettext_lazy("Epias provider failure")
+    CREDENTIALS_MISSING = "epias_credentials_missing", gettext_lazy("EPIAS credentials missing")
+    CREDENTIALS_REJECTED = "epias_credentials_rejected", gettext_lazy("EPIAS credentials rejected")
+    UNPUBLISHED_DATA = "unpublished_data", gettext_lazy("Unpublished data")
+    PARTIAL_DATA = "partial_data", gettext_lazy("Partial data")
+    RESPONSE_CHANGED = "epias_response_changed", gettext_lazy("Market response changed")
+
+
 def refusal_constraints(
     calls: type[models.TextChoices] = MarketCall,
 ) -> tuple[models.CheckConstraint, ...]:
@@ -46,8 +59,6 @@ def refusal_constraints(
             name="%(class)s_last_call_pair_chk",
         ),
     )
-
-
 class EpiasJobStatus(models.TextChoices):
     PENDING = "pending", gettext_lazy("Pending")
     RUNNING = "running", gettext_lazy("Running")

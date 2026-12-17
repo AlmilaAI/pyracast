@@ -486,3 +486,64 @@ def test_unsafe_response_names_its_call_without_notifying_observer() -> None:
     assert error.value.call == EpiasCall.PLANT_LIST
     assert error.value.received is False
     assert observed == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_multi_page_single_unit_response_retains_page_evidence_and_is_withheld_without_common_proof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.official_schedules import (
+        OfficialScheduleUnitInput,
+        collect_official_schedule,
+        configure_official_schedule,
+        official_schedule_hours,
+    )
+    from tests.support.plant_operations import make_plant
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        if request.url.path.endswith("/uevcb-list"):
+            return httpx.Response(200, json={"items": [{"id": UNIT, "eic": EIC}]})
+        page = json.loads(request.content)["page"]
+        start = (page["number"] - 1) * page["size"]
+        value = 1 if start == 0 else 3
+        rows = [
+            kgup_row(i, gunes=value, toplam=value)
+            for i in range(start, min(start + page["size"], 24))
+        ]
+        return httpx.Response(
+            200, json={"items": rows, "page": page | {"total": 24}, "edition": "undocumented"}
+        )
+
+    system, plant = make_plant(monkeypatch)
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD, page_size=12)
+        day = client.first_kgup(ORG, UNIT, DAY)
+        assert [page.number for page in day.pages] == [1, 2]
+        assert day.publication_proof is None
+        assert [page.hours[0].planned_mwh for page in day.pages] == [1, 3]
+        assert all(
+            page.total == 24 and page.size == 12 and len(page.content_sha256) == 64
+            for page in day.pages
+        )
+        mapping = configure_official_schedule(
+            plant.pk,
+            actor=system.admin,
+            starts_on=DAY,
+            ends_before=None,
+            units=(OfficialScheduleUnitInput(ORG, UNIT, EIC),),
+            client=client,
+        )
+        receipt = collect_official_schedule(mapping.pk, DAY, client=client)
+        assert receipt is not None
+        assert receipt.outcome == "withheld"
+        assert receipt.snapshot_id is None
+        assert len(receipt.unit_evidence[0]["pages"]) == 2
+        start, end = epias.kgup_day_bounds(DAY)
+        assert official_schedule_hours(plant, start, end) == []
+        single = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        coherent = collect_official_schedule(mapping.pk, DAY, client=single)
+        assert coherent is not None
+        assert coherent.proof_kind == "single_response"
+        assert len(official_schedule_hours(plant, start, end)) == 24

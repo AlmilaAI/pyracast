@@ -39,9 +39,11 @@ test("weather history controls fit both languages and show mobile action results
             preparation: "Preparation",
             history: "Weather history",
             stopped: "Stopped: The weather service is not responding",
-            retry: "Retry",
-            detail: /calls in this load$/,
-            load: "Call limit per load",
+            retry: "Retry point",
+            manage: "Manage in settings",
+            repair: "Monthly repair call limit per point",
+            detail: /records ready$/,
+            load: "Initial call limit per point",
             month: "Monthly call limit",
             rechecks: [
                 "2 records awaiting recheck",
@@ -51,17 +53,19 @@ test("weather history controls fit both languages and show mobile action results
                 "Calls in previous load: 2",
                 "Calls in previous load: 20",
             ],
-            next: /^Next attempt: .*08:00 UTC$/,
-            alarm: "Weather history requests returned no data",
-            help: "At least 20 requests yielded no weather history. Check the archive requests.",
+            next: /^Next attempt: .*10:00 UTC$/,
+            alarm: "Weather collection requests returned no data",
+            help: "At least 20 requests yielded no weather data. Check the point in Settings.",
         },
         {
             preparation: "Hazırlık",
             history: "Hava geçmişi",
             stopped: "Durdu: Hava servisi yanıt vermiyor",
-            retry: "Yeniden dene",
-            detail: /Bu yüklemede .* çağrı$/,
-            load: "Yükleme başına çağrı sınırı",
+            retry: "Noktayı yeniden dene",
+            manage: "Ayarlarda yönet",
+            repair: "Nokta başına aylık onarım çağrı sınırı",
+            detail: /tanesi hazır$/,
+            load: "Nokta başına başlangıç çağrı sınırı",
             month: "Aylık çağrı sınırı",
             rechecks: [
                 "2 kayıt yeniden kontrol edilmeyi bekliyor",
@@ -71,9 +75,9 @@ test("weather history controls fit both languages and show mobile action results
                 "Önceki yüklemedeki çağrı sayısı: 2",
                 "Önceki yüklemedeki çağrı sayısı: 20",
             ],
-            next: /^Sonraki deneme: .*08:00 UTC$/,
-            alarm: "Hava geçmişi isteklerinden veri alınamadı",
-            help: "En az 20 istekte hava geçmişi alınamadı. Arşiv isteklerini kontrol edin.",
+            next: /^Sonraki deneme: .*10:00 UTC$/,
+            alarm: "Hava verisi toplama isteklerinden veri alınamadı",
+            help: "En az 20 istekte hava verisi alınamadı. Ayarlar'dan noktayı kontrol edin.",
         },
     ] as const) {
         if (labels.history === "Hava geçmişi") {
@@ -94,8 +98,8 @@ test("weather history controls fit both languages and show mobile action results
                 panel.getByText(labels.stopped, { exact: true }),
             );
             const detail = await visibleBox(panel.getByText(labels.detail));
-            const retry = panel.getByRole("button", {
-                name: labels.retry,
+            const retry = panel.getByRole("link", {
+                name: labels.manage,
                 exact: true,
             });
             const action = await visibleBox(retry);
@@ -122,7 +126,10 @@ test("weather history controls fit both languages and show mobile action results
             await expectPageFits(page, width);
 
             await page.goto("/admin/settings/#weather-history");
-            for (const field of [labels.load, labels.month]) {
+            await visibleBox(
+                page.getByRole("button", { name: labels.retry, exact: true }),
+            );
+            for (const field of [labels.load, labels.repair, labels.month]) {
                 const accessibleName = new RegExp(`^${field}:?$`);
                 const input = await visibleBox(page.getByLabel(accessibleName));
                 const label = await visibleBox(
@@ -144,9 +151,9 @@ test("weather history controls fit both languages and show mobile action results
             const panel = page.getByRole("region", {
                 name: labels.preparation,
             });
-            await expect(
-                panel.getByText(labels.lastCalls[index]),
-            ).toBeVisible();
+            await expect(panel.getByText(labels.lastCalls[index])).toHaveCount(
+                0,
+            );
             await expect(
                 panel.getByText(labels.rechecks[index], { exact: true }),
             ).toBeVisible();
@@ -160,7 +167,7 @@ test("weather history controls fit both languages and show mobile action results
             await expectPageFits(page, 390);
         }
 
-        await page.goto("/admin/plants/?issue=weather_history_no_data");
+        await page.goto("/admin/settings/?issue=weather_history_no_data");
         await expect(
             page.getByText(labels.alarm, { exact: true }),
         ).toBeVisible();
@@ -168,20 +175,23 @@ test("weather history controls fit both languages and show mobile action results
             page.getByText(labels.help, { exact: true }),
         ).toBeVisible();
         await expect(
-            page.getByRole("link", {
-                name: "Weather history without data",
-                exact: true,
-            }),
-        ).toHaveAttribute("href", `/admin/plants/${tripped}/#weather-history`);
+            page.getByText("39.00, 35.20", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByText("Weather history without data", { exact: true }),
+        ).toHaveCount(0);
         await expectPageFits(page, 390);
     }
 
     await page.setViewportSize({ width: 390, height: 900 });
     await page.getByRole("button", { name: "English" }).click();
     await page.goto(plant);
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByRole("link", { name: "Manage in settings" }).click();
+    await page
+        .getByRole("button", { name: "Retry point", exact: true })
+        .click();
     const retryNotice = page.getByRole("status").filter({
-        hasText: "Weather history will try again.",
+        hasText: "Weather collection for this point will try again.",
     });
     await expect(retryNotice).toBeInViewport();
     const rail = await visibleBox(page.locator(".rail"));
@@ -191,11 +201,11 @@ test("weather history controls fit both languages and show mobile action results
 
     await page.goto("/admin/settings/#weather-history");
     await page
-        .getByRole("spinbutton", { name: /^Call limit per load:?$/ })
+        .getByRole("spinbutton", { name: /^Initial call limit per point:?$/ })
         .fill("1");
     await page.getByRole("button", { name: "Save call limits" }).click();
     const saveNotice = page.getByRole("status").filter({
-        hasText: "Weather history call limits saved.",
+        hasText: "Weather collection call limits saved.",
     });
     await expect(page).toHaveURL(/\/admin\/settings\/#weather-history$/);
     await expect(saveNotice).toBeInViewport();

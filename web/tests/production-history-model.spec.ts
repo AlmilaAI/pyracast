@@ -18,10 +18,6 @@ const provider = (starts_at: string, ends_at: string, energy_mwh: number) => ({
     energy_mwh,
     quality: "valid",
     source_kind: "settlement_injection",
-    snapshot_id: 1,
-    collected_at: "2026-11-10T00:00:00Z",
-    available_at: "2026-11-10T00:00:00Z",
-    content_sha256: "",
     provisional: false,
 });
 

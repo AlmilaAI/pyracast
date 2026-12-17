@@ -127,6 +127,7 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
                 )
             )
     changes.counts["writable"] = len(changes.sets)
+    changes.counts["displaced_earlier_entered"] = 0
     for m, indices in affected:
         if not any(i in changed for i in indices):
             continue

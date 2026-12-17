@@ -9,10 +9,10 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.management.commands import fixture_demo
 from pyracast.forecasts.models import CollectionJob, ForecastResult
-from pyracast.plants.approval import approve_region
 from pyracast.plants.models import ForecastIssuance, Plant
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW
 
 pytestmark = pytest.mark.django_db

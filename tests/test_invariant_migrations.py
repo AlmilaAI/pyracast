@@ -36,6 +36,7 @@ from tests.support.invariants import (
     OBSERVATION_CODE_RUN_LINEAGE_RULE,
     OBSERVATION_LINEAGE_RULE,
     PLANT_AUTOMATION_RULE,
+    PLANT_NOTICE_RULE,
     PROVIDER_ACCOUNT_RULE,
     SITE_BINDING_RULE,
     STORED_RULES,
@@ -120,9 +121,18 @@ METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
 CODE_RUNS = ("metering", "0018_plant_code_proposal")
 OBSERVATION_CODE_RUNS = ("plants", "0029_plant_code_run")
 IMPORT_JOBS = "plants_productionimportjob"
+DIRECTORY_REFRESHES = "metering_directoryrefresh"
 # A stored rule holds from the migration that adds its table or column.
 RULE_MIGRATIONS = {
+    ("notifications_outboundmail", PLANT_NOTICE_RULE): (
+        "notifications",
+        "0023_plant_notice_authority",
+    ),
     (IMPORT_JOBS, LEASE_RULES[IMPORT_JOBS]): ("plants", "0034_production_import_job"),
+    (DIRECTORY_REFRESHES, LEASE_RULES[DIRECTORY_REFRESHES]): (
+        "metering",
+        "0023_shared_market_directory",
+    ),
     (REVISIONS, METER_PERIOD_RULE): METER_PERIODS,
     (REVISIONS, CODE_RUN_RULE): CODE_RUNS,
     ("plants_productionobservation", OBSERVATION_CODE_RUN_LINEAGE_RULE): OBSERVATION_CODE_RUNS,
@@ -330,8 +340,10 @@ def test_invariant_migrations_repair_the_named_rows_and_reverse() -> None:
     )
     backfilled = dict(Plant.objects.filter(pk=plant_id).values().get())
     assert backfilled["calibration_preparation_due_at"] is not None
-    assert backfilled.pop("parameters_revision") == 1
-    assert backfilled.pop("last_background_served_at") is None
+    parameters_revision = backfilled.pop("parameters_revision")
+    assert parameters_revision == 1
+    last_background_served_at = backfilled.pop("last_background_served_at")
+    assert last_background_served_at is None
     assert {**backfilled, "calibration_preparation_due_at": None} == {
         **stored_plant,
         "calibration_preparation_due_at": None,
@@ -816,3 +828,15 @@ def test_the_meter_period_rule_is_audited_from_the_migration_that_adds_its_colum
         )
         assert set(audit()) == {f"{REVISIONS}: {METER_PERIOD_RULE}"}
         transaction.set_rollback(True)
+
+
+@pytest.mark.usefixtures("leaf")
+def test_the_plant_notice_rule_is_audited_only_after_its_links_exist() -> None:
+    rule = ("notifications_outboundmail", PLANT_NOTICE_RULE)
+    migrate(("notifications", "0022_restored_delivery_and_mail"))
+    assert rule not in _held_rules()
+    assert audit() == {}
+
+    migrate(("notifications", "0023_plant_notice_authority"))
+    assert rule in _held_rules()
+    assert audit() == {}

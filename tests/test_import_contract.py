@@ -317,6 +317,29 @@ def test_only_the_replay_loads_candidate_versions() -> None:
     }
 
 
+def test_region_approval_always_supplies_the_platform_hook() -> None:
+    calls = []
+    for path in PACKAGE.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = {"approve_region"} | {
+            alias.asname
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+            if alias.name == "approve_region" and alias.asname
+        }
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call):
+                continue
+            target = call.func
+            if (isinstance(target, ast.Name) and target.id in names) or (
+                isinstance(target, ast.Attribute) and target.attr == "approve_region"
+            ):
+                calls.append((path, call.lineno))
+                assert any(kw.arg == "on_approved" for kw in call.keywords), calls[-1]
+    assert calls
+
+
 def platform_constructions() -> set[str]:
     return {
         module

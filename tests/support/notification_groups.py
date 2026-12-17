@@ -8,8 +8,8 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
-from pyracast.plants.approval import approve_region
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.notifications import member_set
 

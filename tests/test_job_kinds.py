@@ -19,8 +19,8 @@ from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_
 from tests.support.domain import NOW
 
 
-@pytest.mark.parametrize("name", ["look_up_eic", "refresh_settlement_directory"])
-def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str) -> None:
+def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease() -> None:
+    name = "refresh_market_directory"
     actors = register_actors(StubBroker())
 
     assert name in actors
@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 17
+    assert len(actors) == 16
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
     for kind in KINDS:
         assert actors[kind.actor].queue_name == kind.queue
@@ -58,12 +58,12 @@ def test_weather_history_uses_the_bounded_retrospective_worker() -> None:
     assert (timedelta(seconds=600), timedelta(seconds=660)) == (DRAIN, STOP_GRACE)
     assert actors["import_production_history"].queue_name == "retrospective"
     assert ACTORS["import_production_history"] == ActorBound(LEASE, TIME_LIMIT)
-    assert "load_weather_history" in actors
-    actor = actors["load_weather_history"]
+    assert "deliver_weather_feed" in actors
+    actor = actors["deliver_weather_feed"]
     assert actor.queue_name == "retrospective"
     assert actor.options["max_retries"] == 0
     assert actor.options["time_limit"] == 210_000
-    assert ACTORS["load_weather_history"] == ActorBound(LEASE, TIME_LIMIT)
+    assert ACTORS["deliver_weather_feed"] == ActorBound(LEASE, TIME_LIMIT)
 
 
 def test_the_dispatcher_routes_actors_through_their_stored_phases(
@@ -130,8 +130,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "dispatch_calibrations": ["calibrate_plant"],
         "dispatch_epias": [
             "collect_epias",
-            "look_up_eic",
-            "refresh_settlement_directory",
+            "refresh_market_directory",
             "collect_first_kgup",
             "collect_official_publication",
             "discover_first_kgup",
@@ -139,7 +138,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "reconcile": [],
         "dispatch_background": [
             "import_production_history",
-            "load_weather_history",
+            "deliver_weather_feed",
             "collect_epias",
             "compute_retrospective_unit",
         ],
@@ -148,10 +147,12 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
     }
 
 
+@pytest.mark.django_db(transaction=True)
 def test_kgup_dispatch_failure_preserves_production_publications(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     actors = register_actors(StubBroker())
+    monkeypatch.setattr(dispatcher, "reconcile_market_directory", MagicMock())
     nightly = MagicMock()
     monkeypatch.setattr(dispatcher, "enqueue_due_epias_jobs", nightly)
     for name in ("reconcile_production", "expire_meter_jobs"):
@@ -161,7 +162,7 @@ def test_kgup_dispatch_failure_preserves_production_publications(
     )
     discovery = MagicMock()
     monkeypatch.setattr(dispatcher, "enqueue_discovery", discovery)
-    monkeypatch.setattr(dispatcher, "reserve", lambda now: (kinds.METERING.actor, 42))
+    monkeypatch.setattr(dispatcher, "reserve", lambda now, **kwargs: (kinds.METERING.actor, 42))
     monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
     metering = dict(dispatcher.phases(actors, NOW))["metering"]
     with pytest.raises(ItemsFailedError) as failed:
@@ -171,6 +172,7 @@ def test_kgup_dispatch_failure_preserves_production_publications(
     discovery.assert_called_once_with(NOW)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_an_unexpected_market_scheduler_failure_allows_busy_phases_to_finish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -180,10 +182,11 @@ def test_an_unexpected_market_scheduler_failure_allows_busy_phases_to_finish(
     )
     for name in ("enqueue_due_epias_jobs", "enqueue_official_schedule_jobs", "enqueue_discovery"):
         monkeypatch.setattr(dispatcher, name, MagicMock())
+    monkeypatch.setattr(dispatcher, "reconcile_market_directory", MagicMock())
     expiry = MagicMock()
     monkeypatch.setattr(dispatcher, "expire_meter_jobs", expiry)
     monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
-    monkeypatch.setattr(dispatcher, "reserve", lambda now: (kinds.METERING.actor, 42))
+    monkeypatch.setattr(dispatcher, "reserve", lambda now, **kwargs: (kinds.METERING.actor, 42))
     with pytest.raises(ItemsFailedError) as failed:
         dispatcher.dispatch_epias(actors, now=NOW)
     expiry.assert_called_once_with(NOW)

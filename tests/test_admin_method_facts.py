@@ -18,7 +18,6 @@ from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import (
     DeclareLayout,
     OtherGenerationSpec,
@@ -33,6 +32,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import FakeAdapter, System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run

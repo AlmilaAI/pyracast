@@ -719,3 +719,70 @@ def test_range_errors_do_not_link_to_hidden_fields_when_collection_is_unavailabl
     assert b"Fetch missing days" not in response.content
     assert b'href="' + url.encode() + b'#history-title"' in response.content
     assert b'id="history-title" tabindex="-1">Action needed' in client.get(url).content
+
+
+def test_withheld_days_settle_without_alarms_show_received_and_allow_recheck(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    from django.test import Client
+
+    from pyracast.metering.official_schedule_status import (
+        latest_schedule_archive,
+        schedule_collection_facts,
+        schedule_progress,
+        schedule_steps,
+        unconfirmed_plan_days,
+    )
+
+    system, plant, provider = setup
+    provider.known_units = (UNIT, MOVED_UNIT)
+    mapping = configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=TODAY,
+        ends_before=None,
+        units=provider.known_units,
+        client=provider,
+    )
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=NOW)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    coverage = schedule_collection_facts(plant, TODAY).coverage
+    assert coverage is not None
+    assert coverage.received == coverage.expected == 1
+    assert coverage.withheld == 1
+    assert coverage.waiting == 0
+    progress = schedule_progress(plant, TODAY, TODAY)
+    assert (progress.archived, progress.withheld, progress.missing) == (0, 1, 0)
+    assert latest_schedule_archive(plant) is None
+    assert not unconfirmed_plan_days(plant)
+    steps = schedule_steps(plant, NOW)
+    assert not (steps.basis)
+    assert not (steps.review)
+    assert not (steps.missed)
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    member = Client()
+    member.force_login(system.member)
+    assert member.get(url).status_code == 302
+    client, _ = verified_admin()
+    assert "Plant schedule (KGÜP)" not in client.get(reverse("admin:index")).content.decode()
+    day = TODAY.isoformat()
+    for language, notice, label in (
+        ("en", "1 saved day has no usable total", "Saved days without a usable total"),
+        (
+            "tr",
+            "1 kay\u0131tl\u0131 günün kullan\u0131labilir toplam\u0131 yok",
+            "Kullan\u0131labilir toplam\u0131 olmayan kay\u0131tl\u0131 günler",
+        ),
+    ):
+        headers = {"Accept-Language": language}
+        primary = client.get(url, headers=headers).content.decode()
+        assert notice in primary
+        assert 'id="plans-received"' in primary
+        advanced = client.get(
+            url, {"advanced": "1", "first": day, "last": day}, headers=headers
+        ).content.decode()
+        assert label in advanced
+        assert 'id="recheck-title"' in advanced
+    assert client.post(url, {"action": "recheck", "day": day}).status_code == 302
+    job.refresh_from_db()
+    assert job.recheck_requested_at == NOW

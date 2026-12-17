@@ -30,8 +30,9 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.json_transforms import KT
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_controls import RECHECK_WAIT
-from pyracast.metering.market_priority import LOOKUP, METER
+from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobError,
@@ -58,7 +59,6 @@ from pyracast.method_forecasts.scheduler import (
     missing_tomorrow_reference,
     unreadable_weather,
 )
-from pyracast.method_forecasts.weather_history_progress import stopped_history_reasons
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -103,7 +103,6 @@ from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsF
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import region_records
-from pyracast.platform_admin.weather_history import HISTORY_ANCHOR, stopped_reason
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -151,6 +150,10 @@ OPERATION_SCOPES: frozenset[Scope] = frozenset(
     {"collections", "deliveries", "metering", "calibrations", "official_schedules"}
 )
 LISTED_BECAUSE = {
+    "meter_identity_contradictions": gettext_lazy(
+        "Settlement ID changed in EPİAŞ; settlement collection is paused until both identities "
+        "are verified."
+    ),
     "invalid_reminder_recipients": gettext_lazy(
         "A saved forecast email recipient is not a valid address."
     ),
@@ -164,8 +167,6 @@ LISTED_BECAUSE = {
         "The latest market answer did not match what the collection reads."
     ),
     "provider_cooldowns": gettext_lazy("Provider delay until"),
-    "weather_history_no_data": PRESENTATION["weather_history_no_data"].help,
-    "weather_history_load_limit": gettext_lazy("Load limit reached"),
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
     "failed_method_jobs": gettext_lazy("The morning update failed."),
@@ -318,13 +319,6 @@ def unreadable_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return result
 
 
-def stopped_weather_reasons(_: Window) -> dict[int, tuple[str, ...]]:
-    return {
-        region_id: (stopped_reason(reason),)
-        for region_id, reason in stopped_history_reasons().items()
-    }
-
-
 def _history_text(progress: HistoryProgress) -> str:
     preliminary = progress.basis == ProgressBasis.PRELIMINARY
     if progress.meter_hours < progress.required_meter_hours:
@@ -470,7 +464,6 @@ def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 
 
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
-    "weather_history_stopped": stopped_weather_reasons,
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "weather_grid_cell_changed": grid_changes_by_region,
@@ -585,14 +578,7 @@ def summarize_plant(
         review_url=reverse(
             "admin:workspace_plant",
             args=(region.pk,),
-            fragment=HISTORY_ANCHOR
-            if issue
-            in {
-                "weather_history_stopped",
-                "weather_history_no_data",
-                "weather_history_load_limit",
-            }
-            else None,
+            fragment="production-data-title" if issue == "meter_identity_contradictions" else None,
         ),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
@@ -726,15 +712,10 @@ def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, 
         state = _("Market request waiting for a worker")
     else:
         return "", ""
-    work_by_kind: dict[str, QuerySet[EpiasCollectionJob] | QuerySet[PlantCodeProposal]] = {
-        METER: EpiasCollectionJob.objects.all(),
-        LOOKUP: PlantCodeProposal.objects.all(),
-    }
-    work = work_by_kind.get(account.kind)
-    if work is None:
+    if account.kind != METER:
         return state, ""
     region_id = (
-        work.filter(active_plant("plant__"), pk=account.work_id)
+        EpiasCollectionJob.objects.filter(active_plant("plant__"), pk=account.work_id)
         .values_list("plant__region_id", flat=True)
         .first()
     )
@@ -745,7 +726,6 @@ def _production_attention(
     lookups: PlantCodeProposalQuerySet[PlantCodeProposal],
 ) -> tuple[MarketProductionAttention, ...]:
     reasons: dict[str, str] = {
-        LookupOutcome.FAILED: _("EIC check failed"),
         LookupOutcome.NOT_FOUND: _("EIC not found"),
         LookupOutcome.AMBIGUOUS: _("EIC matches several plants"),
         LookupOutcome.MATCHED: _("EIC needs review"),
@@ -779,15 +759,14 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
     )
     lookups = PlantCodeProposal.objects.open().filter(active_plant("plant__"))
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
-    running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
-    check_counts = lookups.filter(live).aggregate(
-        running=Count("pk", filter=running), waiting=Count("pk", filter=~running)
-    )
+    running = DirectoryRefresh.objects.filter(
+        status=DirectoryRefreshStatus.RUNNING, lease_expires_at__gt=now
+    ).count()
     counts = (
         (_("Production jobs waiting"), production["waiting"]),
         (_("Production jobs running"), production["running"]),
-        (_("EIC checks waiting"), check_counts["waiting"]),
-        (_("EIC checks running"), check_counts["running"]),
+        (_("EIC checks waiting"), lookups.filter(live).count()),
+        (_("EIC checks running"), running),
     )
     pause = account.provider_pause_until if account is not None else None
     request, request_url = _market_request(account, now)

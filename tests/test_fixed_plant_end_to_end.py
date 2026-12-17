@@ -258,11 +258,13 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     _seed_year_observations(plant, configuration, recorder, start_day, date(2026, 12, 9))
 
     weather.reconcile()
-    loads = list(weather.loads(plant))
+    loads = list(weather.feeds(plant))
     assert len(loads) == 1
     load = loads[0]
-    assert load.planned > 1000
-    assert load.status == "queued"
+    from pyracast.method_forecasts.weather_feed_planning import feed_plan
+
+    assert len(feed_plan(load, weather.clock.now).outstanding) > 1000
+    assert load.status == "active"
 
     weather.slice(load.pk)
     assert len(weather.requests) == 20
@@ -307,15 +309,17 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     assert all(row.version == "open-blend-v4" for row in rows_a2)
     assert all(row.status == MethodIssueStatus.SHORT_ANALOG_HISTORY for row in rows_a2)
 
-    # (b) Backfill covers the full year -> automatic load finishes and morning issues open-blend-v4.
     weather.clock.now = day_b - timedelta(hours=1)
-    remaining = list(quote_weather_history(plant, weather.clock.now).keys)
+    remaining = list(feed_plan(load, weather.clock.now).deliverable(load, weather.clock.now))
     assert len(remaining) > 5
     _seed_solar_items(plant, remaining[:-5], weather.clock.now - timedelta(minutes=5))
     weather.reconcile()
+    before_b = len(weather.requests)
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert load.status == "finished"
+    assert len(weather.requests) == before_b + 5
+    assert load.status == "active"
+    assert load.entry_complete_at is not None
 
     _run_morning_slot(weather, day_b)
     slot_b = day_b.replace(second=0)

@@ -27,6 +27,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, Plant
 from pyracast.plants.plan_source import day_ahead_decision_cutoff
 from tests.support.domain import System
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.meter_periods import meter_source
 from tests.support.method_issues import (
     FACTS,
     LIVE_SLOT,
@@ -303,14 +304,7 @@ def replay_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Rep
     facts = enroll(system, plant, monkeypatch, rows=FACTS)
     configuration = plant.current_configuration
     assert configuration is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Meter",
-        connected_by=system.member,
-    )
+    connection = meter_source(plant, system.member, name="Meter")
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
     return ReplayPlant(system, plant, facts, configuration, connection, monkeypatch)

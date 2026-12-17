@@ -1,26 +1,31 @@
 import hashlib
 import json
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
-from typing import Literal
+from copy import copy
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, Literal
 
 from django.db.models import Q
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.meter_periods import unresolved_contradictions
+from pyracast.metering.models import EpiasConnection, EpiasMeterEvidence
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
+    ProposalOrigin,
+    ProposalResolution,
 )
+from pyracast.plants.approval import ReviewedMarketCode
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
 
 type ReviewReason = Literal[
     "ambiguous",
-    "failed",
     "manual_error",
     "not_found",
     "unnamed",
@@ -52,6 +57,7 @@ class LiveConnection:
     realtime_id: int
     settlement_id: int | None
     settlement_candidates: tuple[DirectoryCandidate, ...] = ()
+    settlement_outcome: str = ""
 
 
 type ConnectionState = NoConnection | LiveConnection
@@ -151,10 +157,24 @@ class MarketCodeReadiness:
 
 
 @dataclass(frozen=True)
+class SettlementContradiction:
+    evidence_id: int
+    eic: str
+    realtime_id: int
+    retained_settlement_id: int
+    candidates: tuple[DirectoryCandidate, ...]
+    observed_at: datetime
+    known_at: datetime
+    connection_released: bool
+    pending_reactivation: bool
+
+
+@dataclass(frozen=True)
 class PlantCodeState:
     connection: ConnectionState
     proposal: ProposalState
     version: str
+    contradiction: SettlementContradiction | None = None
 
 
 class StalePlantCodeError(ConflictError):
@@ -179,9 +199,15 @@ def is_hidden_operator_check(
         proposal is not None
         and proposal.manual_only
         and connection is not None
-        and connection.enabled
         and connection.eic == proposal.eic
+        and (
+            connection.enabled or unresolved_contradictions().filter(connection=connection).exists()
+        )
     )
+
+
+def is_released_connection(connection: EpiasConnection) -> bool:
+    return not connection.enabled and not connection.reconnect_required
 
 
 def is_bin_reservation(connection: EpiasConnection | None) -> bool:
@@ -266,6 +292,39 @@ def _is_approved(plant: Plant) -> bool:
     return configuration is not None and configuration_is_current(configuration)
 
 
+def realtime_only_match(proposal: PlantCodeProposal) -> bool:
+    # The returned directory stays the same even if the stored identity later drifts.
+    match proposal.candidates:
+        case [{"directory": "realtime"}]:
+            return proposal.outcome == LookupOutcome.MATCHED
+        case _:
+            return False
+
+
+def intact_identity(proposal: PlantCodeProposal) -> bool:
+    retained = (
+        proposal.resolution == ProposalResolution.CONNECTED
+        and proposal.settlement_plant_id is None
+        and (
+            proposal.accepted_settlement_id == proposal.offer_settlement_id
+            if proposal.accepted_origin == ProposalOrigin.PLATFORM
+            else realtime_only_match(proposal)
+        )
+    )
+    if (
+        proposal.offer_realtime_id != proposal.provider_plant_id
+        or proposal.offer_registered_name != proposal.epias_name
+        or (not retained and proposal.offer_settlement_id != proposal.settlement_plant_id)
+    ):
+        return False
+    return proposal.accepted_at is None or (
+        proposal.accepted_eic == proposal.eic
+        and proposal.accepted_realtime_id == proposal.provider_plant_id
+        and proposal.accepted_registered_name == proposal.epias_name
+        and proposal.accepted_settlement_id in (None, proposal.offer_settlement_id)
+    )
+
+
 def _proposal_state(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -293,8 +352,8 @@ def _proposal_state(
             code=proposal.eic,
             manual_only=False,
         )
+    candidates = () if realtime_only_match(proposal) else tuple(proposal.candidates)
     if proposal.manual_error:
-        candidates = tuple(proposal.manual_candidates or proposal.candidates)
         return NeedsReviewProposal(
             id=proposal.pk,
             code=proposal.eic,
@@ -302,7 +361,7 @@ def _proposal_state(
             registered_name=proposal.epias_name,
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
-            candidates=candidates,
+            candidates=tuple(proposal.manual_candidates) or candidates,
             manual_error=proposal.manual_error,
             manual_only=proposal.manual_only,
         )
@@ -323,17 +382,17 @@ def _proposal_state(
             registered_name=proposal.epias_name,
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
-            candidates=tuple(proposal.candidates),
+            candidates=candidates,
             manual_only=proposal.manual_only,
         )
-    if proposal.outcome == LookupOutcome.FAILED:
-        return NeedsReviewProposal(
-            id=proposal.pk,
-            code=proposal.eic,
-            review_reason="failed",
-            manual_only=proposal.manual_only,
+    if (
+        proposal.outcome != LookupOutcome.MATCHED
+        or proposal.provider_plant_id is None
+        or (
+            (proposal.offer_realtime_id is not None or proposal.epias_name.strip())
+            and not intact_identity(proposal)
         )
-    if proposal.outcome != LookupOutcome.MATCHED or proposal.provider_plant_id is None:
+    ):
         return NeedsReviewProposal(
             id=proposal.pk,
             code=proposal.eic,
@@ -349,7 +408,7 @@ def _proposal_state(
             registered_name=proposal.epias_name,
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
-            candidates=tuple(proposal.candidates),
+            candidates=candidates,
             manual_only=proposal.manual_only,
         )
     if proposal.accepted_at is not None and not as_unaccepted:
@@ -385,7 +444,60 @@ def _matched_review_reason(
     return None
 
 
-def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
+def workspace_code_payload(
+    connection_state: ConnectionState, proposal_state: ProposalState
+) -> dict[str, Any]:
+    match connection_state:
+        case NoConnection():
+            connection: dict[str, Any] = {"state": "none"}
+        case live:
+            connection = {
+                "state": live.state,
+                "code": live.code,
+                "registered_name": live.registered_name,
+                "revision": live.revision,
+            }
+    match proposal_state:
+        case NoProposal():
+            proposal: dict[str, Any] = {"state": "none"}
+        case CheckingProposal():
+            proposal = {"id": proposal_state.id, "code": proposal_state.code, "state": "checking"}
+        case NotFoundProposal():
+            proposal = {
+                "id": proposal_state.id,
+                "code": proposal_state.code,
+                "state": "not_found",
+            }
+        case NeedsReviewProposal():
+            # Workspace roles receive no result, owner, candidate or error detail on review.
+            proposal = {
+                "id": proposal_state.id,
+                "code": proposal_state.code,
+                "state": "needs_review",
+            }
+        case FoundProposal():
+            proposal = {
+                "id": proposal_state.id,
+                "code": proposal_state.code,
+                "state": "found",
+                "registered_name": proposal_state.registered_name,
+            }
+        case accepted:
+            proposal = {
+                "id": accepted.id,
+                "code": accepted.code,
+                "state": "accepted",
+                "registered_name": accepted.registered_name,
+                "awaits_approval": accepted.awaits_approval,
+            }
+    return {"connection": connection, "proposal": proposal}
+
+
+def _state_version(
+    connection: ConnectionState,
+    proposal: ProposalState,
+    hold: SettlementContradiction | None = None,
+) -> str:
     match connection:
         case NoConnection():
             conn_payload: dict[str, object] = {"state": "none"}
@@ -399,6 +511,10 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
                 "registered_name": live.registered_name,
                 "settlement_candidates": _canonical_candidates(live.settlement_candidates),
             }
+            if live.settlement_outcome in ("absent", "ambiguous") and live.settlement_id:
+                conn_payload["paused"] = live.settlement_outcome
+    if hold:
+        conn_payload["contradiction"] = hold.evidence_id
     match proposal:
         case NoProposal():
             prop_payload: dict[str, object] = {"state": "none"}
@@ -479,45 +595,130 @@ def _state_version(connection: ConnectionState, proposal: ProposalState) -> str:
 class CodeReview:
     state: PlantCodeState
     connection: EpiasConnection | None
+    proposal: PlantCodeProposal | None
 
 
 def _load_connection_and_proposal(
-    plant: Plant,
+    plant: Plant, *, lock: bool = False
 ) -> tuple[EpiasConnection | None, PlantCodeProposal | None]:
-    connection = EpiasConnection.objects.filter(plant=plant).first()
+    connections = EpiasConnection.objects.filter(plant=plant)
+    proposals = PlantCodeProposal.objects.open().select_related("verification").filter(plant=plant)
+    if lock:
+        connections = connections.select_for_update()
+        proposals = proposals.select_for_update(of=("self",))
+    connection = connections.first()
     if connection is not None:
         connection.plant = plant
-    proposal = (
-        PlantCodeProposal.objects.open().select_related("verification").filter(plant=plant).first()
-    )
-    return connection, proposal
+    return connection, proposals.first()
 
 
-def _code_state(
-    plant: Plant,
-    connection: EpiasConnection | None,
-    proposal: PlantCodeProposal | None,
-    *,
-    as_unaccepted: bool,
-) -> PlantCodeState:
-    conn_state = _connection_state(connection)
-    prop_state = _proposal_state(plant, connection, proposal, as_unaccepted=as_unaccepted)
-    return PlantCodeState(conn_state, prop_state, _state_version(conn_state, prop_state))
+def code_review(plant: Plant, *, lock: bool = False) -> CodeReview:
+    connection, proposal = _load_connection_and_proposal(plant, lock=lock)
+    live = _connection_state(connection)
+    offer = _proposal_state(plant, connection, proposal, as_unaccepted=False)
+    hold = None
+    if connection:
+        row = (
+            unresolved_contradictions()
+            .filter(connection=connection)
+            .select_related("connection_revision")
+            .first()
+        )
+        if row and row.settlement_plant_id is not None:
+            released = is_released_connection(connection)
+            hold = SettlementContradiction(
+                row.pk,
+                row.connection_revision.eic,
+                row.connection_revision.provider_plant_id,
+                row.settlement_plant_id,
+                tuple(row.settlement_candidates),
+                row.observed_at,
+                row.known_at,
+                connection_released=released,
+                pending_reactivation=(
+                    released
+                    and proposal is not None
+                    and proposal.eic == row.connection_revision.eic
+                    and not proposal.manual_only
+                ),
+            )
+        if isinstance(live, LiveConnection):
+            outcome = (
+                EpiasMeterEvidence.objects.filter(
+                    connection=connection, connection_revision__revision=connection.revision
+                )
+                .order_by("-effective_at", "-known_at", "-pk")
+                .values_list("outcome", flat=True)
+                .first()
+            )
+            live = replace(live, settlement_outcome=outcome or "")
+    state = PlantCodeState(live, offer, _state_version(live, offer, hold), hold)
+    return CodeReview(state, connection, proposal)
 
 
-def code_review(plant: Plant) -> CodeReview:
-    connection, proposal = _load_connection_and_proposal(plant)
-    return CodeReview(_code_state(plant, connection, proposal, as_unaccepted=False), connection)
+def plant_code_state(plant: Plant) -> PlantCodeState:
+    return code_review(plant).state
 
 
-def plant_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
-    return _code_state(plant, *_load_connection_and_proposal(plant), as_unaccepted=as_unaccepted)
+def acceptance_matches(
+    plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
+) -> bool:
+    # A retry keeps the last match and its decision until another lookup completes.
+    if proposal.outcome == LookupOutcome.PENDING:
+        proposal = copy(proposal)
+        proposal.outcome = LookupOutcome.MATCHED
+    state = _proposal_state(plant, connection, proposal, as_unaccepted=True)
+    return isinstance(state, FoundProposal) and intact_identity(proposal)
 
 
-def workspace_code_state(plant: Plant, *, as_unaccepted: bool = False) -> PlantCodeState:
+def workspace_code_state(plant: Plant) -> PlantCodeState:
     connection, proposal = _load_connection_and_proposal(plant)
     visible = None if is_hidden_operator_check(connection, proposal) else proposal
-    return _code_state(plant, connection, visible, as_unaccepted=as_unaccepted)
+    live = _connection_state(connection)
+    offer = _proposal_state(plant, connection, visible, as_unaccepted=False)
+    payload = workspace_code_payload(live, offer)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return PlantCodeState(live, offer, hashlib.sha256(encoded).hexdigest())
+
+
+def reviewed_market_code_from_review(plant: Plant, review: CodeReview) -> ReviewedMarketCode | None:
+    live = review.state.connection
+    if isinstance(live, LiveConnection) and live.state == "connected":
+        if not live.registered_name.strip():
+            return None
+        return ReviewedMarketCode(
+            "connection",
+            live.code,
+            live.realtime_id,
+            live.settlement_id,
+            live.registered_name,
+            connection_revision=live.revision,
+        )
+    proposal = review.state.proposal
+    if plant.current_configuration_id is not None or not isinstance(
+        proposal, (FoundProposal, AcceptedProposal)
+    ):
+        return None
+    return ReviewedMarketCode(
+        "proposal",
+        proposal.code,
+        proposal.realtime_id,
+        proposal.settlement_id,
+        proposal.registered_name,
+        proposal_id=proposal.id,
+        proposal_state=proposal.state,
+        accepted_origin=review.proposal.accepted_origin if review.proposal else "",
+    )
+
+
+def reviewed_market_code(plant: Plant) -> ReviewedMarketCode | None:
+    return reviewed_market_code_from_review(plant, code_review(plant))
+
+
+def locked_reviewed_market_code(plant: Plant | None) -> ReviewedMarketCode | None:
+    if plant is None:
+        return None
+    return reviewed_market_code_from_review(plant, code_review(plant, lock=True))
 
 
 def batched_workspace_code_readiness(
