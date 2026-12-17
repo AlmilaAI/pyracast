@@ -1389,3 +1389,59 @@ def test_reconciling_a_concurrently_revoked_mapping_enrolls_nothing(
     )
     assert not OfficialResource.objects.exists()
     assert not OfficialSubscription.objects.exists()
+
+
+def test_plans_continues_past_unit_failure_binds_by_identity_and_stops_on_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.metering.official_acquisition import Acquisition
+    from pyracast.metering.official_evidence import UnitIdentity
+    from pyracast.metering.official_publications import OfficialPublications
+
+    _, _, provider, job = _job(monkeypatch, 0, 1)
+    OfficialScheduleJob.objects.filter(pk=job.pk).update(status="superseded")
+    identities = (
+        UnitIdentity(UNIT.organization_id, UNIT.uevcb_id, UNIT.uevcb_eic),
+        UnitIdentity(MOVED_UNIT.organization_id, MOVED_UNIT.uevcb_id, MOVED_UNIT.uevcb_eic),
+    )
+    original = provider.first_kgup
+    unit_errors: dict[int, EpiasError] = {}
+
+    def failing(
+        org: int, unit: int, day: date, *, deadline: float | None = None
+    ) -> OfficialKgupDay:
+        if unit in unit_errors:
+            provider.sent.append(unit)
+            raise unit_errors[unit]
+        return original(org, unit, day, deadline=deadline)
+
+    monkeypatch.setattr(provider, "first_kgup", failing)
+
+    # Deadline on the first unit stops before sending the second unit.
+    unit_errors[UNIT.uevcb_id] = EpiasError("epias_deadline_exceeded")
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError, match="epias_deadline_exceeded"):
+        publications.plans(identities, TODAY, None)
+    assert provider.sent == [UNIT.uevcb_id]
+    assert not OfficialEdition.objects.filter(product="plan").exists()
+
+    # A unit-local failure on the first unit still commits the second unit and keeps the failure.
+    provider.sent.clear()
+    unit_errors[UNIT.uevcb_id] = EpiasError("epias_official_schedule_partial")
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        publications.plans(identities, TODAY, None)
+    assert provider.sent == [UNIT.uevcb_id, MOVED_UNIT.uevcb_id]
+    assert list(
+        OfficialEdition.objects.filter(product="plan").values_list("uevcb_eic", flat=True)
+    ) == [MOVED_UNIT.uevcb_eic]
+
+    # Retry reuses the committed sibling and binds editions back to their requested unit identity.
+    provider.sent.clear()
+    unit_errors.clear()
+    editions = OfficialPublications(provider, Acquisition(Clock(NOW + HOUR))).plans(
+        identities, TODAY, None
+    )
+    assert provider.sent == [UNIT.uevcb_id]
+    assert [ed.uevcb_eic for ed in editions] == [UNIT.uevcb_eic, MOVED_UNIT.uevcb_eic]
+    assert not job.mapping.receipts.exists()

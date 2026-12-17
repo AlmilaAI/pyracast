@@ -432,13 +432,16 @@ def _revoke_on_second_unit(world: PlanLinkWorld, failure: EpiasError) -> Officia
 def test_revoke_during_failed_second_unit_prevents_partial_receipt_publication(
     plan_link_world: PlanLinkWorld,
 ) -> None:
+    from pyracast.metering.models import OfficialEdition
+
     world = plan_link_world
     mapping = _revoke_on_second_unit(world, EpiasError("epias_request_failed"))
-    with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
-        collect_official_schedule(mapping.pk, RECONNECT_DAY)
+    job = OfficialScheduleJob.objects.get(pk=world.run(PLAN))
     assert world.server.calls.count("dpp-first-version") == 2
+    assert job.status == EpiasJobStatus.SUPERSEDED
     assert not mapping.receipts.exists()
     assert not OfficialScheduleSnapshot.objects.filter(mapping=mapping).exists()
+    assert OfficialEdition.objects.filter(product="plan").count() == 1
 
 
 @pytest.mark.parametrize(("status", "minutes"), [(429, 15), (503, 60), (403, 15)])

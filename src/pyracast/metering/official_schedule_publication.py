@@ -33,7 +33,6 @@ class ScheduleRead:
     dated_units: tuple[OfficialScheduleUnitInput, ...]
     days: tuple[OfficialKgupDay, ...]
     pms_id: int | None
-    error: EpiasError | None
     editions: tuple[OfficialEdition, ...] = ()
 
 
@@ -102,15 +101,6 @@ def _edition(read: ScheduleRead) -> str | None:
     return token
 
 
-def validate_unit(read: ScheduleRead, index: int, configuration: PlantConfiguration | None) -> None:
-    day = read.days[index]
-    _check_day(read.dated_units[index], day, read.target_date)
-    if configuration is not None and day.hours:
-        refuse_implausible_energy(
-            configuration, ((h.interval_start, h.planned_mwh) for h in day.hours), EpiasCall.PLAN
-        )
-
-
 def validated_plan_publication(
     read: ScheduleRead, configuration: PlantConfiguration | None
 ) -> PlanPublication:
@@ -122,8 +112,6 @@ def validated_plan_publication(
         or len({unit.uevcb_eic for unit in units}) != len(units)
     ):
         raise EpiasError("invalid_epias_schedule_mapping", retryable=False)
-    if read.error:
-        raise read.error
     if len(days) != len(units):
         raise EpiasError("epias_official_schedule_partial")
     for index in range(len(days)):

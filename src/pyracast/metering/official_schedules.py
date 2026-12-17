@@ -1,5 +1,5 @@
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
 from uuid import UUID
@@ -38,7 +38,7 @@ from pyracast.epias import (
     kgup_day_bounds,
 )
 from pyracast.metering.client import get_epias_client
-from pyracast.metering.market_admission import manual_request, owns_permit, provider_cooldown
+from pyracast.metering.market_admission import manual_request, owns_permit
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -77,7 +77,6 @@ from pyracast.metering.official_schedule_publication import (
     evidence,
     series_digest,
     unit_series,
-    validate_unit,
     validated_plan_publication,
 )
 from pyracast.metering.official_schedule_publication import (
@@ -802,24 +801,13 @@ def read_official_schedule(
             dated_units,
             read_days,
             pms_id,
-            None,
             editions=editions,
         )
-    days: list[OfficialKgupDay] = []
-    failure = None
-    for unit in dated_units:
-        try:
-            days.append(
-                provider.first_kgup(
-                    unit.organization_id, unit.uevcb_id, target_date, deadline=deadline
-                )
-            )
-        except EpiasError as error:
-            if not days:
-                raise
-            failure = error
-            break
-    return ScheduleRead(mapping, target_date, units, dated_units, tuple(days), pms_id, failure)
+    days = tuple(
+        provider.first_kgup(unit.organization_id, unit.uevcb_id, target_date, deadline=deadline)
+        for unit in dated_units
+    )
+    return ScheduleRead(mapping, target_date, units, dated_units, days, pms_id)
 
 
 def current_schedule_mapping(plant_id: int, target_date: date) -> OfficialScheduleMapping | None:
@@ -904,10 +892,7 @@ def collect_official_schedule(
     finally:
         if publication:
             publication.retry_at = acquisition.retry_at
-    result = _publish_schedule(read, publication)
-    if isinstance(result, EpiasError):
-        raise result
-    return result
+    return _publish_schedule(read, publication)
 
 
 def _lock_preferred_mapping(
@@ -942,37 +927,6 @@ def _record_catalogue_contradiction(
         current.catalogue_contradicted_on = target_date
         current.save(update_fields=("catalogue_contradicted_on",))
         record_mapping_state(record_knowledge(current.plant_id), current)
-
-
-def _retain_siblings(
-    read: ScheduleRead, configuration: PlantConfiguration | None, error: EpiasError
-) -> None:
-    rows = []
-    valid = False
-    attempted = read.dated_units[: len(read.days) + 1]
-    for i, unit in enumerate(attempted):
-        if i < len(read.days):
-            try:
-                validate_unit(read, i, configuration)
-            except EpiasError as refused:
-                rows.append(asdict(unit) | {"status": str(refused)})
-                continue
-            if read.days[i].hours:
-                rows.append(evidence(read, i))
-                valid = True
-                continue
-        rows.append(asdict(unit) | {"status": str(error)})
-    if valid and any(row["status"] != "validated" for row in rows):
-        ScheduleReceipt.objects.create(
-            knowledge=record_knowledge(read.mapping.plant_id),
-            mapping=read.mapping,
-            target_date=read.target_date,
-            completeness="incomplete",
-            outcome="partial",
-            proof_kind="unproven",
-            retrieved_at=timezone.now(),
-            unit_evidence=rows,
-        )
 
 
 def _snapshot(
@@ -1081,7 +1035,7 @@ class CapacityRefusalError(EpiasError):
 @transaction.atomic
 def _publish_schedule(
     read: ScheduleRead, publication: SchedulePublication | None
-) -> ScheduleReceipt | EpiasError | None:
+) -> ScheduleReceipt | None:
     mapping = read.mapping
     current = _lock_preferred_mapping(mapping, read.target_date, publication)
     if (
@@ -1093,8 +1047,6 @@ def _publish_schedule(
         or not _mapping_source_current(current)
         or (publication is not None and not publication.lock_current_job())
     ):
-        if read.error is not None and provider_cooldown(timezone.now(), read.error)[0] is not None:
-            raise read.error
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if current.catalogue_contradicted_on is not None:
         raise CatalogueContradictionError
@@ -1111,9 +1063,7 @@ def _publish_schedule(
     except EpiasError as error:
         if configuration and str(error) == "epias_energy_implausible":
             raise CapacityRefusalError(configuration) from error
-        # Commit valid siblings before the caller raises the failure to the job.
-        _retain_siblings(read, configuration, error)
-        return error
+        raise
     if isinstance(plan, UnpublishedPlan):
         return None
     if isinstance(plan, CoherentPlan):

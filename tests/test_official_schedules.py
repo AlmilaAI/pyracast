@@ -638,10 +638,15 @@ def test_two_unit_transfer_in_both_orders_is_withheld_without_common_proof(
 def test_partial_sibling_failure_retains_validated_unit_and_preserves_valid_edition(
     site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, plant = site
+    from pyracast.metering.models import EpiasJobStatus, OfficialEdition, OfficialScheduleJob
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedule_scheduler import request_official_schedule_recheck
+
+    system, plant = site
     provider = ScheduleProvider()
     provider.revision = "first"
-    mapping = configure(site, provider, units=(FIRST, SECOND))
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
     original = provider.first_kgup
     failure = ""
 
@@ -657,26 +662,62 @@ def test_partial_sibling_failure_retains_validated_unit_and_preserves_valid_edit
         )
 
     monkeypatch.setattr(provider, "first_kgup", response)
-    assert collect_official_schedule(mapping.pk, DAY, client=provider)
-    before = official_schedule_hours(plant, START, END)
-    assert len(before) == 24
-    for index, failure in enumerate(("empty", "partial", "energy", "identity", "transport"), 1):
+    mapping = configure(site, provider, units=(FIRST, SECOND), starts_on=DAY - timedelta(days=5))
+    failures = ("empty", "partial", "energy", "identity", "transport")
+    baselines = {}
+    for index, _ in enumerate(failures, 1):
+        target = DAY - timedelta(days=5 - index)
+        start = datetime.combine(target, datetime.min.time(), TIMEZONE).astimezone(UTC)
+        end = start + timedelta(days=1)
+        provider.values = {841: Decimal("1.375"), 842: Decimal("2.750")}
+        provider.revision = f"base-{index}"
+        assert collect_official_schedule(mapping.pk, target, client=provider)
+        before = official_schedule_hours(plant, start, end)
+        assert len(before) == 24
+        baselines[target] = (start, end, before)
+    for index, failure in enumerate(failures, 1):
+        target = DAY - timedelta(days=5 - index)
+        start, end, before = baselines[target]
         provider.retrieved_at += timedelta(minutes=1)
+        provider.revision = f"rev-{index}"
+        provider.values[841] = Decimal(index + 2)
         provider.present = {841} if failure == "empty" else None
         provider.partial = 842 if failure == "partial" else None
         provider.values[842] = Decimal("-1" if failure == "energy" else "2")
-        with pytest.raises(EpiasError) as error:
-            collect_official_schedule(mapping.pk, DAY, client=provider)
-        receipts = mapping.receipts.filter(
-            outcome="partial", completeness="incomplete", snapshot=None
+        assert request_official_schedule_recheck(
+            system.admin, plant.pk, target, now=provider.retrieved_at
         )
-        assert receipts.count() == index
-        sibling, refused = receipts.latest("pk").unit_evidence
-        assert sibling["uevcb_id"] == 841
-        assert len(sibling["pages"][0]["hours"]) == 24
-        assert refused["uevcb_id"] == 842
-        assert refused["status"] == str(error.value)
-        assert official_schedule_hours(plant, START, END) == before
+        job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=target)
+        assert not run_official_schedule_job(job.pk, now=provider.retrieved_at)
+        job.refresh_from_db()
+        assert job.status != EpiasJobStatus.SUCCEEDED
+        assert not mapping.receipts.filter(outcome="partial").exists()
+        assert not mapping.receipts.filter(completeness="incomplete").exists()
+        sibling = (
+            OfficialEdition.objects.filter(
+                product="plan", target_date=target, uevcb_eic=FIRST.uevcb_eic
+            )
+            .order_by("-edition_number")
+            .first()
+        )
+        assert sibling is not None
+        assert sibling.provider_revision_token == f"rev-{index}"
+        assert Decimal(sibling.payload[0][1]) == Decimal(index + 2)
+        assert official_schedule_hours(plant, start, end) == before
+    # Recovery on the last day reuses the committed sibling edition and fetches only unit 842.
+    failure = ""
+    provider.present = None
+    provider.partial = None
+    provider.values[842] = Decimal("2")
+    provider.requests.clear()
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=DAY)
+    assert job.status == EpiasJobStatus.PENDING
+    provider.retrieved_at = job.available_at
+    assert run_official_schedule_job(job.pk, now=provider.retrieved_at)
+    assert provider.requests == [(SECOND.organization_id, SECOND.uevcb_id, DAY)]
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("9")
+    }
 
 
 @pytest.mark.parametrize("previous_pages", [1, 2])

@@ -121,7 +121,7 @@ class OfficialPublications:
     def plans(
         self, identities: tuple[UnitIdentity, ...], day: date, deadline: float | None
     ) -> tuple[OfficialEdition, ...]:
-        results = []
+        by_unit: dict[str, OfficialEdition] = {}
         failure = None
         for index, identity in enumerate(identities):
             if index and self.acquisition.token:
@@ -133,18 +133,22 @@ class OfficialPublications:
                 if (
                     pause
                     or isinstance(error, EpiasCredentialsError)
+                    or str(error) == "epias_deadline_exceeded"
                     or str(error).startswith("market_")
                 ):
                     raise
-                failure = error
+                if failure is None:
+                    failure = error
             else:
                 if result:
-                    results.append(result)
+                    if result.uevcb_eic != identity.uevcb_eic:
+                        raise EpiasError(IDENTITY, retryable=False)
+                    by_unit[identity.uevcb_eic] = result
         if failure:
             raise failure
-        if results and len(results) != len(identities):
+        if by_unit and len(by_unit) != len(identities):
             raise EpiasError("epias_official_schedule_partial")
-        return tuple(results)
+        return tuple(by_unit[identity.uevcb_eic] for identity in identities) if by_unit else ()
 
     def plan(
         self, identity: UnitIdentity, day: date, deadline: float | None
