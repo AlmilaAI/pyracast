@@ -54,6 +54,7 @@ from .inputs import (
     site_epoch_facts_queryset,
     valid_site_facts_queryset,
 )
+from .weather_extension_discovery import admit_plant
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     history_capacity,
@@ -290,12 +291,13 @@ def _valid_altitude(altitude_m: float) -> bool:
 
 
 def _lock_facts_plant(tenant_id: int, region_id: int, plant_id: int) -> Plant:
-    Tenant.objects.select_for_update(nowait=True).get(pk=tenant_id)
+    tenant = Tenant.objects.select_for_update(nowait=True).get(pk=tenant_id)
     region = (
         Region.objects.active()
         .select_for_update(nowait=True)
         .get(pk=region_id, tenant_id=tenant_id)
     )
+    region.tenant = tenant
     plant = (
         Plant.objects.select_for_update(nowait=True, of=("self",))
         .select_related("current_configuration")
@@ -349,7 +351,7 @@ def store_facts(
                     % {"date": date_format(record.production_start, "j F Y")},
                     field="history_from",
                 )
-            return PlantMethodFacts.objects.create(
+            facts = PlantMethodFacts.objects.create(
                 plant=plant,
                 site_location_change_id=current_site_location_change_id(region.pk),
                 revision=revision + 1,
@@ -363,6 +365,8 @@ def store_facts(
                 actor=actor,
                 reason=reason,
             )
+            admit_plant(plant, recorded_at)
+            return facts
     except (Tenant.DoesNotExist, Region.DoesNotExist, Plant.DoesNotExist) as missing:
         raise DomainError(ErrorCode.NOT_FOUND, _("The plant is no longer active.")) from missing
     except OperationalError as error:

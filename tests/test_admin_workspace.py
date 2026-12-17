@@ -150,6 +150,7 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
         "pending": 1,
         "approved": 0,
         "suspended": 21,
+        "distinct_observed_plants": 22,
         "rejected": 0,
         "location_changes": 0,
         "needs_attention": 0,

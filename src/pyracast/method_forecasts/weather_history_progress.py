@@ -1,18 +1,13 @@
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 
 from pyracast.hosted_weather.capacity import (
     account_refusal,
-    capacity,
-    estimated_weight,
     history_guard,
-    item_spec,
     weather_credential_condition,
 )
 from pyracast.hosted_weather.models import (
@@ -30,18 +25,20 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations
-from pyracast.plants.models import Plant, PlantConfiguration
-from pyracast.update_clock import qualified_zone
+from pyracast.plants.models import Plant
+from pyracast.regions.models import RegionLocationChangeRequest
 
-from .weather_feed_planning import feed_plan
+from .weather_extension_estimate import PointExtensionEstimate, estimate_point_weather
+from .weather_extension_preview import WeatherEstimate
+from .weather_extension_preview import initial_requests as extension_estimate
 from .weather_feeds import (
     PointFields,
     active_feeds,
     current_point_feeds,
-    new_feed,
+    point_fields,
     qualifying_feed_site,
+    technically_qualifying_feed_site,
 )
-from .weather_history_eligibility import history_capacity
 from .weather_history_planning import quote_weather_history
 from .weather_history_spending import allowance_used, month_start, next_month_start
 
@@ -139,58 +136,30 @@ def _point(plant: Plant) -> PointFields:
 
 
 @dataclass(frozen=True)
-class WeatherEstimate:
+class InternalWeatherEstimate:
     active: bool
-    calls: int
-    spent: int
-    weight: Decimal = Decimal(0)
-    notice: str = ""
-    rolling: bool = False
-    protected: bool = False
+    calls: int = 0
+    spent: int = 0
 
 
-def initial_requests(shown: Declarations, now: datetime) -> WeatherEstimate | None:
-    for plant, record in shown:
-        zone = plant.region.timezone
-        if (
-            not record
-            or not qualified_zone(zone)
-            or (
-                isinstance(record, PlantConfiguration)
-                and record.region_revision == plant.region.revision
-                and record.timezone != zone
-            )
-            or not history_capacity(plant, now.astimezone(ZoneInfo(zone)).date(), record)
-        ):
-            continue
-        point = _point(plant)
-        service = WeatherService.objects.select_related("active_terms").get(mode="paid")
-        terms = service.active_terms
-        if not terms:
-            return None
-        if active_feeds().filter(**point).exists():
-            return WeatherEstimate(True, 0, 0)
-        plan = feed_plan(new_feed(point, zone, now), now)
-        costs = [
-            estimated_weight(terms, item_spec(work.item.kind))
-            for work in plan.outstanding
-            if work.priority in {1, 2} and work.available_at and work.available_at <= now
-        ]
-        spent = (
-            WeatherPointSpend.objects.filter(**point).values_list("entry_calls", flat=True).first()
+def initial_requests(
+    shown: Declarations, now: datetime, *, move: RegionLocationChangeRequest | None = None
+) -> WeatherEstimate | InternalWeatherEstimate | None:
+    estimate = extension_estimate(shown, now, move=move)
+    if not estimate or not shown[0][0].region.tenant.is_internal:
+        return estimate
+    target = move or shown[0][0].region
+    active = (
+        estimate.active
+        and active_feeds()
+        .filter(
+            latitude=coordinate_decimal(target.latitude),
+            longitude=coordinate_decimal(target.longitude),
         )
-        room = capacity(service, terms, now)
-        weight = sum(costs, Decimal(0))
-        return WeatherEstimate(
-            False,
-            len(costs),
-            spent or 0,
-            weight,
-            account_refusal(service),
-            room.rolling,
-            weight > room.other or weight + room.history_weight > room.guard,
-        )
-    return None
+        .exclude(status=WeatherFeedStatus.STOPPED)
+        .exists()
+    )
+    return InternalWeatherEstimate(active)
 
 
 type PreparationState = Literal[
@@ -220,11 +189,15 @@ class WeatherHistoryProgress:
 
 
 def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHistoryProgress:
-    if not plant or not qualifying_feed_site(plant, now):
+    if not plant or not technically_qualifying_feed_site(plant, now):
         return WeatherHistoryProgress("not_needed")
-    quote = quote_weather_history(plant, now)
     feed = current_point_feeds().filter(**_point(plant)).first()
+    if plant.region.tenant.is_internal and (
+        feed is None or feed.status == WeatherFeedStatus.STOPPED
+    ):
+        return WeatherHistoryProgress("not_needed")
     service = WeatherService.objects.get(mode="paid")
+    quote = quote_weather_history(plant, now, first_floor=feed.entry_first_day if feed else None)
 
     def progress(
         state: PreparationState, at: datetime | None = None, reason: str = ""
@@ -276,12 +249,45 @@ def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHisto
     return progress("next_attempt", due) if due > now else progress("queued")
 
 
+def earlier_progress(plant: Plant | None, now: datetime) -> PointExtensionEstimate | None:
+    if not plant or not qualifying_feed_site(plant, now):
+        return None
+    estimate = estimate_point_weather(_point(plant), now)
+    return estimate if estimate.days_wanted else None
+
+
+def extension_progress_groups(
+    now: datetime,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    attention: list[dict[str, object]] = []
+    waiting: list[dict[str, object]] = []
+    for spend in WeatherPointSpend.objects.filter(
+        extension_revision__gt=0, extension_complete_at__isnull=True
+    ).order_by("latitude", "longitude"):
+        point = point_fields(spend)
+        feed = active_feeds().filter(**point).first()
+        if feed:
+            estimate = estimate_point_weather(point, now)
+            passive = (
+                estimate.eta_reason == "unverified"
+                and not estimate.marginal_calls
+                and not estimate.days_failed
+                and not spend.extension_next_trial_at
+            )
+            rows = waiting if passive else attention
+            rows.append({"feed": feed, "spend": spend, "estimate": estimate})
+    return attention, waiting
+
+
 def attention_context(now: datetime, issue: str) -> dict[str, object]:
+    attention, waiting = extension_progress_groups(now) if not issue else ([], [])
     return {
         "pending_review": WeatherHistorySettings.objects.filter(
             monthly_guard_review__in=("seeded_default", "pending_review")
         ).exists(),
         "weather_hold": account_refusal(WeatherService.objects.get(mode="paid")),
         "weather_points": attention_points(now, issue),
+        "extension_attention": attention,
+        "extension_waiting": waiting,
         "weather_month": month_start(now),
     }

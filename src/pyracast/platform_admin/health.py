@@ -146,11 +146,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_grid_cell_changed": Presentation(
         gettext_lazy("Weather grid cell or height changed"),
         gettext_lazy(
-            "The weather service changed the grid cell or height it uses for these plants' "
-            "locations. "
-            "Stored data stays as it is and forecasts continue."
+            "The weather service changed the grid cell or reported height for a weather series. "
+            "Open occurrences stay visible until reviewed."
         ),
-        PLANTS,
+        gettext_lazy("Review grid changes"),
         "review",
         recent=False,
     ),
@@ -336,6 +335,8 @@ PRESENTATION: Mapping[str, Presentation] = {
 
 def action_url(key: str) -> str:
     scope = check(key).scope
+    if scope == "grid":
+        return reverse("admin:workspace_weather_grid")
     if scope == "weather":
         return f"{reverse('admin:workspace_settings')}?issue={key}#weather-history"
     if scope == "plants":
@@ -455,7 +456,5 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     if "delay" in categories:
         return HealthSummary(_("Provider delay"), "delay", tuple(checks), report.checked_at)
     if "review" in categories:
-        return HealthSummary(
-            _("Recent outcomes need review"), "review", tuple(checks), report.checked_at
-        )
+        return HealthSummary(_("Outcomes need review"), "review", tuple(checks), report.checked_at)
     return HealthSummary(_("Healthy"), "healthy", (), report.checked_at)

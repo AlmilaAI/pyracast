@@ -271,6 +271,8 @@ def compose_invitation(
     )
     if invitation is None:
         return OutboundMailError.INVITATION_UNAVAILABLE
+    if invitation.tenant.is_internal:
+        return OutboundMailError.RECIPIENT_UNAVAILABLE
     token = secrets.token_urlsafe(32)
     invitation.token_hash = invitation_digest(token)
     invitation.save(update_fields=["token_hash"])

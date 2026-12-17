@@ -34,6 +34,7 @@ from ...assemble import canonical_json
 from ...inputs import latest_site_facts
 from ...models import RetrospectiveUnit
 from ...retrospective_reconcile import WAITING
+from ...weather_extension_estimate import estimate_point_weather
 from ...weather_feed_planning import feed_plan
 from ...weather_feeds import active_feeds, point_fields
 from ...weather_history_progress import history_budget
@@ -128,9 +129,17 @@ def rehearsal(now: datetime) -> dict[str, object]:
             stops.append(f"entry limit at feed {feed.pk}")
         if repairs > repair_room:
             stops.append(f"monthly repair limit at feed {feed.pk}")
+        extension = estimate_point_weather(point, now)
         points.append(
             {
                 "feed_id": feed.pk,
+                "extension_summary": {
+                    "marginal_calls": extension.marginal_calls,
+                    "admissible_calls": extension.admissible_calls,
+                    "deferred_calls": extension.deferred_calls,
+                    "days_unverified_floor": extension.days_unverified_floor,
+                    "eta_status": extension.eta_status,
+                },
                 "latitude": str(feed.latitude),
                 "longitude": str(feed.longitude),
                 "mode": feed.mode,

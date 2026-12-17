@@ -6,6 +6,7 @@ from typing import TypedDict
 
 from django.db import transaction
 
+from pyracast.accounts.models import Tenant
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.weather_selection import RunSummary
@@ -174,6 +175,12 @@ class Fetches:
     yielded: set[HistoryItem] = field(default_factory=set)
     outcomes: dict[str, str] = field(default_factory=dict)
 
+    def _internal(self) -> bool:
+        # lease_deadline has locked this workspace through the end of claim or arm.
+        return Tenant.objects.filter(
+            pk=self.site.facts.plant.region.tenant_id, is_internal=True
+        ).exists()
+
     def _held(self, item: HistoryItem, days: tuple[date, ...]) -> HeldItem:
         return evaluate_held_weather(
             self.site.point,
@@ -280,6 +287,8 @@ class Fetches:
         deadline = self.lease_deadline()
         if deadline is None:
             return Observation(lost=True)
+        if self._internal():
+            return Observation(yielded=True)
         service = lock_service(self.access.mode, self.access)
         receipt = lock_item(self.site.point, self.access.mode, item)
         held = self._held(item, days)
@@ -328,6 +337,8 @@ class Fetches:
         sampled = self.clock()
         if deadline is None or sampled >= deadline:
             veto = Observation(lost=True)
+        elif self._internal():
+            veto = Observation(yielded=True)
         if arm_attempt(
             attempt,
             sampled,

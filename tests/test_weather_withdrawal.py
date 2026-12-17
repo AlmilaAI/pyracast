@@ -1283,3 +1283,115 @@ def test_response_armed_before_withdrawal_preserves_the_bounded_repair(
     )
     assert settled.item.cause == RecheckCause.WITHDRAWN_REPAIR
     assert settled.item.due_at == now
+
+
+def test_withdrawing_extension_runs_updates_days_wakes_spend_and_handles_repeat_and_recheck(
+    weather: WeatherScenario,
+) -> None:
+    from datetime import date
+
+    from django.db import transaction
+
+    from pyracast.hosted_weather.models import (
+        AttemptOutcome,
+        WeatherArchiveFloor,
+        WeatherExtensionDay,
+        WeatherExtensionDayStatus,
+        WeatherFeed,
+        WeatherPointSpend,
+        WeatherPurchaseAttempt,
+    )
+    from pyracast.hosted_weather.rechecks import DeliveryOutcome
+    from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+    from pyracast.method_forecasts.weather_feeds import point_fields
+    from pyracast.method_forecasts.weather_history_attempts import reconcile_pending_feed_attempt
+    from pyracast.method_forecasts.weather_history_operations import record_weather_archive_floor
+    from tests.support.weather_loads import MIDNIGHT_MODELS
+
+    plant = weather.plant()
+    now = weather.clock.now
+    feed = weather_feed(
+        plant, recent_entry_complete_at=now, entry_complete_at=now, forward_cursor=now
+    )
+    WeatherFeed.objects.filter(pk=feed.pk).update(entry_first_day=date(2026, 4, 5))
+    feed.refresh_from_db()
+    point = point_fields(feed)
+    assert admit_extension_spans(point, [(date(2026, 4, 4), date(2026, 4, 5))], now)
+    weather.reconcile()
+    weather.slice(feed.pk)
+    resolved_days = WeatherExtensionDay.objects.filter(
+        status=WeatherExtensionDayStatus.RESOLVED, kind="single_run", resolved_run__isnull=False
+    ).order_by("pk")
+    assert resolved_days.count() >= 2
+    first_day, second_day = resolved_days[0], resolved_days[1]
+    assert first_day.resolved_run_id
+    assert second_day.resolved_run_id
+    first_run = HostedRun.objects.get(pk=first_day.resolved_run_id)
+    WeatherPointSpend.objects.filter(**point).update(
+        extension_complete_at=now, extension_next_work_at=None
+    )
+
+    withdraw(weather.admin, first_run.pk, now + HOUR)
+    withdrawn_first = WeatherExtensionDay.objects.get(pk=first_day.pk)
+    assert withdrawn_first.status == WeatherExtensionDayStatus.WITHDRAWN
+    assert withdrawn_first.resolved_run_id is None
+    spend = WeatherPointSpend.objects.get(**point)
+    assert spend.extension_complete_at is None
+    assert spend.extension_next_work_at == now + HOUR
+
+    WeatherExtensionDay.objects.filter(pk=first_day.pk).update(
+        status=WeatherExtensionDayStatus.UNUSABLE_STORED
+    )
+    weather.clock.now = now + HOUR
+    weather.reconcile()
+    first_day.refresh_from_db()
+    assert first_day.status == WeatherExtensionDayStatus.WITHDRAWN
+    weather.reconcile()
+    first_day.refresh_from_db()
+    assert first_day.status == WeatherExtensionDayStatus.WITHDRAWN
+
+    weather.slice(feed.pk)
+    assert WeatherPurchaseAttempt.objects.filter(outcome=AttemptOutcome.WITHDRAWN_REPEAT).exists()
+    first_day.refresh_from_db()
+    assert first_day.status == WeatherExtensionDayStatus.WITHDRAWN
+
+    second_run = HostedRun.objects.get(pk=second_day.resolved_run_id)
+    withdraw(weather.admin, second_run.pk, weather.clock.now + HOUR)
+    recheck_attempt = WeatherPurchaseAttempt.objects.filter(stored_run=second_run).first()
+    assert recheck_attempt
+    WeatherFeed.objects.filter(pk=feed.pk).update(
+        pending_attempt_token=recheck_attempt.token,
+        pending_attempt_bucket="repair",
+        pending_attempt_is_extension=True,
+        pending_attempt_recheck=True,
+    )
+    feed.refresh_from_db()
+    with transaction.atomic():
+        assert reconcile_pending_feed_attempt(feed, recheck_attempt) is DeliveryOutcome.NEUTRAL
+
+    floor, _ = WeatherArchiveFloor.objects.get_or_create(
+        mode=feed.mode, model=MIDNIGHT_MODELS[0], kind="fixed_24h"
+    )
+    record_weather_archive_floor(
+        Platform(weather.admin),
+        floor.mode,
+        floor.model,
+        floor.kind,
+        date(2025, 12, 1),
+        "archive_audit",
+        "Verified fixed coverage",
+        expected_revision=floor.revision,
+        now=weather.clock.now,
+    )
+    assert admit_extension_spans(point, [(date(2025, 12, 8), date(2025, 12, 9))], weather.clock.now)
+    weather.reconcile()
+    weather.slice(feed.pk)
+    fixed_day = WeatherExtensionDay.objects.filter(
+        status=WeatherExtensionDayStatus.RESOLVED, kind="fixed_24h", resolved_run__isnull=False
+    ).first()
+    assert fixed_day
+    assert fixed_day.resolved_run_id
+    withdraw(weather.admin, fixed_day.resolved_run_id, weather.clock.now + 2 * HOUR)
+    withdrawn_fixed = WeatherExtensionDay.objects.get(pk=fixed_day.pk)
+    assert withdrawn_fixed.status == WeatherExtensionDayStatus.PERMANENT_GAP
+    assert withdrawn_fixed.resolved_run_id is None

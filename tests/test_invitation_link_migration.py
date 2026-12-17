@@ -9,7 +9,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
-from tests.support.migrations import forward, migrate
+from tests.support.migrations import forward, historical_rows, historical_state, migrate
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -48,7 +48,7 @@ def _invitation(
 
 @pytest.mark.usefixtures("at_previous_state")
 def test_the_link_migration_expires_only_the_invitations_still_open() -> None:
-    tenant = Tenant.objects.create(name="Linked workspace")
+    tenant = historical_rows(historical_state(PREVIOUS), Tenant).create(name="Linked workspace")
     sender = User.objects.create_user(username="sender")
     now = timezone.now()
     open_viewer = _invitation(tenant, sender, "open@example.com", now + timedelta(days=6))
@@ -86,7 +86,7 @@ def test_the_link_migration_expires_only_the_invitations_still_open() -> None:
 
 @pytest.mark.usefixtures("at_previous_state")
 def test_the_link_expiry_runs_before_the_token_is_minted_at_send_and_keeps_every_hash() -> None:
-    tenant = Tenant.objects.create(name="Linked workspace")
+    tenant = historical_rows(historical_state(PREVIOUS), Tenant).create(name="Linked workspace")
     sender = User.objects.create_user(username="sender")
     now = timezone.now()
     open_row = _invitation(tenant, sender, "open@example.com", now + timedelta(days=6))

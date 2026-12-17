@@ -1,17 +1,17 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import or_
 from typing import Any, Literal
 
-from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value, When
-from django.db.models.functions import Coalesce, Greatest, Least
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce, Greatest, JSONObject, Least
 from django.db.models.lookups import LessThan
 
-from pyracast.accounts.models import OutboundMail, OutboundMailStatus
+from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.background.failures import log_failure
@@ -32,7 +32,7 @@ from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.metering.status import regions_with_changed_market_responses
-from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
@@ -50,6 +50,7 @@ from pyracast.method_forecasts.weather_history_progress import (
 )
 from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
+from pyracast.notifications.mail_queue import scoped_mail
 from pyracast.notifications.models import (
     PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
@@ -63,7 +64,7 @@ from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
 from pyracast.plants.layout import LAYOUT_REFUSALS
-from pyracast.plants.models import CalibrationRun, CalibrationStatus, Plant, active_plant
+from pyracast.plants.models import CalibrationRun, CalibrationStatus, active_plant
 from pyracast.regions.models import Region, RegionStatus, active_region
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,7 @@ STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
 type Scope = Literal[
-    "weather", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
+    "grid", "weather", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
 ]
 
 
@@ -127,13 +128,14 @@ def _plants() -> QuerySet[Region]:
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
+    "grid": grid_change_queryset,
     "weather": current_point_feeds,
     "plants": _plants,
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
     ),
-    "mail": OutboundMail.objects.all,
+    "mail": scoped_mail,
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
 }
@@ -259,11 +261,8 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         "weather_grid_cell_changed",
-        "plants",
-        lambda window: Q(
-            Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
-            Exists(grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude"))),
-        ),
+        "grid",
+        lambda _: open_grid_change_condition(),
         alarm=False,
     ),
     Check(
@@ -459,11 +458,26 @@ def check(key: str) -> Check:
 
 
 def listed(item: Check, window: Window) -> QuerySet[Any]:
-    return TABLES[item.scope]().filter(item.condition(window))
+    return TABLES[item.scope]().filter(item.condition(window), ~_internal(item.scope))
 
 
-def _counts(window: Window) -> dict[str, int]:
+def _internal(scope: Scope) -> Q:
+    fields = {
+        "plants": "tenant__is_internal",
+        "collections": "binding__region__tenant__is_internal",
+        "deliveries": "schedule__region__tenant__is_internal",
+        "metering": "plant__region__tenant__is_internal",
+        "calibrations": "plant__region__tenant__is_internal",
+        "mail": "internal_mail",
+    }
+    return Q(**{fields[scope]: True}) if scope in fields else Q(pk__in=[])
+
+
+def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
+    # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
+    # independent of other scopes while reading them in one statement.
     counts: dict[str, int] = {}
+    scopes = []
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
         if scope == "weather":
@@ -471,25 +485,44 @@ def _counts(window: Window) -> dict[str, int]:
                 {item.key: condition for item, condition in conditions.items()}
             )
             continue
-        counts |= (
-            table()
-            .filter(reduce(or_, conditions.values()))
-            .annotate(
-                **{
-                    f"matched_{item.key}": Case(
-                        When(condition, then=F(f"{ACCOUNT}id" if item.per_account else "pk"))
+        internal = _internal(scope)
+        totals = {
+            item.key: Count(
+                f"{ACCOUNT}id" if item.per_account else "pk",
+                distinct=item.per_account,
+                filter=condition & ~internal,
+            )
+            for item, condition in conditions.items()
+        }
+        if scope != "grid":
+            totals.update(
+                {
+                    f"internal_{item.key}": Count(
+                        f"{ACCOUNT}id" if item.per_account else "pk",
+                        distinct=item.per_account,
+                        filter=condition & internal,
                     )
                     for item, condition in conditions.items()
                 }
             )
-            .aggregate(
-                **{
-                    item.key: Count(f"matched_{item.key}", distinct=item.per_account)
-                    for item in conditions
-                }
-            )
+        scopes.append(
+            table()
+            .filter(reduce(or_, conditions.values()))
+            .order_by()
+            .values(scope=Value(scope))
+            .annotate(totals=JSONObject(**totals))
+            .values_list("totals", flat=True)
         )
-    return {item.key: counts[item.key] for item in CHECKS}
+    for row in scopes[0].union(*scopes[1:], all=True):
+        counts.update(row)
+    return (
+        {item.key: counts[item.key] for item in CHECKS},
+        {
+            item.key: counts[f"internal_{item.key}"]
+            for item in CHECKS
+            if item.scope not in ("weather", "grid")
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -600,6 +633,7 @@ class HealthReport:
     broker: BrokerState | None = None
     # While a restore hold stands, no scheduled work runs and only requested mail goes out.
     restore_hold: RestoreHold | None = None
+    internal_counts: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -657,6 +691,7 @@ class HealthReport:
             "missing_queues": self.missing_queues,
             "unconsumed_queues": self.unconsumed_queues,
             "alarms": self.alarms,
+            "internal": dict(self.internal_counts),
             **self.counts,
             "provider_requests_max_binding_today": max(
                 (item.today for item in self.requests), default=0
@@ -686,10 +721,12 @@ def delivery_health(
     broker: BrokerState | None = None,
 ) -> HealthReport:
     window = Window(now, lag)
+    counts, internal = _counts(window)
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
-        counts=_counts(window),
+        counts=counts,
+        internal_counts=internal,
         requests=_requests(window),
         broker=broker,
         restore_hold=standing_hold(),

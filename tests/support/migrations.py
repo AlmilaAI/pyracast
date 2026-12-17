@@ -209,7 +209,7 @@ def migrate(*targets: tuple[str, str]) -> None:
     for migration, backwards in plan:
         if backwards and (migration.app_label, migration.name) == (
             "hosted_weather",
-            "0008_weather_accounts",
+            "0014_weather_accounts",
         ):
             from django.db.models import Sum
             from django.db.models.functions import TruncMonth
@@ -231,7 +231,7 @@ def migrate(*targets: tuple[str, str]) -> None:
         if (
             backwards
             and migration.app_label == "hosted_weather"
-            and migration.name in ("0007_weather_feeds", "0008_weather_accounts")
+            and migration.name in ("0007_weather_feeds", "0014_weather_accounts")
         ):
             operations = migration.operations
             assert isinstance(operations, list)

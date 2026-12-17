@@ -33,7 +33,7 @@ from tests.support.weather_acquisitions import FIXED, NAMED, POINT, purchase
 from tests.support.weather_loads import AS_OF, DAY, HOUR, WeatherScenario, weather_feed
 from tests.support.weather_loads import weather as weather
 
-BEFORE = ("hosted_weather", "0007_weather_feeds")
+BEFORE = ("hosted_weather", "0013_weather_grid_changes")
 
 
 @pytest.mark.django_db(transaction=True)
@@ -135,7 +135,7 @@ def test_latest_refusal_blocks_rehearsal_and_unlogged_lower_limit_needs_review(
 
 
 def test_only_actual_monthly_edits_prove_a_deliberate_guard() -> None:
-    changed = import_module("pyracast.hosted_weather.migrations.0008_weather_accounts").monthly_edit
+    changed = import_module("pyracast.hosted_weather.migrations.0014_weather_accounts").monthly_edit
     for template in (
         "Weather history call limits changed from 1 per load and 12 per month "
         "to 2 per load and {} per month.",

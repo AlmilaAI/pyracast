@@ -121,6 +121,8 @@ PAGES = (
     ("index", (), 200),
     ("workspace_plants", (), 200),
     ("workspace_operations", (), 200),
+    ("workspace_weather_grid", (), 200),
+    ("workspace_weather_grid_change", ("change_id",), 200),
     ("workspace_settings", (), 200),
     ("workspace_weather_runs", (), 200),
     ("workspace_weather_withdraw", ("run_id",), 200),
@@ -137,6 +139,7 @@ PAGES = (
     ("workspace_tenant_new", (), 200),
     ("workspace_tenant", ("tenant_id",), 200),
     ("workspace_tenant_name", ("tenant_id",), 200),
+    ("workspace_tenant_designation", ("tenant_id",), 200),
     ("workspace_tenant_administrator", ("tenant_id",), 200),
     ("workspace_invitation_new", ("tenant_id",), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
@@ -187,6 +190,7 @@ def console_pages(
     system = records.system
     arguments = {
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
+        "change_id": records.change_id,
         "region_id": system.region.pk,
         "pending_region_id": pending_region_id,
         "entry": 1,
@@ -755,6 +759,19 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
     proposal.looked_up_at = NOW
     proposal.save()
     for session in (client, operator_session(visit.user)):
+        with CaptureQueriesContext(connection) as protected:
+            assert session.get("/admin/weather-grid/").status_code == 403
+            assert session.get("/admin/weather-grid/1/").status_code == 403
+            refused = session.post("/admin/weather-grid/1/", {"reason": "invalid"})
+            assert refused.status_code == 403
+            assert (
+                "destek ziyaretini bitirin" if tr else "End the active support visit"
+            ) in refused.content.decode()
+        assert not any(
+            table in query["sql"]
+            for query in protected
+            for table in ("hosted_weather_weathergrid", "plants_plant", "regions_region")
+        )
         with CaptureQueriesContext(connection) as queries:
             refusal = session.get(holder)
         assert refusal.status_code == 403

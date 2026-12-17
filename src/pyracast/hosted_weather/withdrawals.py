@@ -15,11 +15,15 @@ from .models import (
     HostedRunRecheck,
     HostedRunWithdrawal,
     RecheckCause,
+    WeatherExtensionDay,
+    WeatherExtensionDayStatus,
+    WeatherExtensionStatus,
     WeatherFeed,
     WeatherFeedStatus,
+    WeatherPointSpend,
 )
 from .models import WithdrawalReplacementState as State
-from .plan import DAY, SINGLE_RUNS_FROM, HistoryItem, Kind, candidate_days
+from .plan import DAY, SINGLE_RUNS_FROM, HistoryItem, Kind, candidate_days, ordinary_start
 from .selection import (
     HeldItem,
     admissible_runs,
@@ -101,10 +105,36 @@ def record_run_withdrawal(
     state: str,
     feed: WeatherFeed | None,
     now: datetime,
+    *,
+    spend: WeatherPointSpend | None = None,
 ) -> HostedRunWithdrawal:
     decision = HostedRunWithdrawal.objects.create(
         run=run, actor=actor, reason=reason, replacement_state=state, withdrawn_at=now
     )
+    in_extension = bool(
+        feed
+        and run.first_hour < ordinary_start(feed.entry_first_day, ZoneInfo(feed.timezone), run.kind)
+    )
+    if in_extension and state != State.COVERED:
+        day_status = (
+            WeatherExtensionDayStatus.PERMANENT_GAP
+            if state in (State.FIXED, State.ARCHIVE)
+            else WeatherExtensionDayStatus.WITHDRAWN
+        )
+        WeatherExtensionDay.objects.filter(
+            latitude=run.latitude,
+            longitude=run.longitude,
+            mode=run.mode,
+            model=run.model,
+            kind=run.kind,
+            first_hour=run.first_hour,
+            resolved_run_id=run.pk,
+        ).update(
+            status=day_status,
+            resolved_run_id=None,
+            resolved_at=None,
+            resolved_contract_sha256="",
+        )
     repair = state == State.REPAIR_QUEUED
     if not repair and receipt.cause != RecheckCause.WITHDRAWN_REPAIR:
         return decision
@@ -113,8 +143,15 @@ def record_run_withdrawal(
     receipt.recorded_at = now
     receipt.save(update_fields=("cause", "due_at", "recorded_at"))
     if repair and feed and feed.status != WeatherFeedStatus.STOPPED:
-        feed.next_work_at = min(feed.next_work_at or now, now)
-        if feed.next_work_tier != 0:
-            feed.next_work_tier = 1
-        feed.save(update_fields=("next_work_at", "next_work_tier"))
+        if in_extension:
+            if spend and spend.extension_revision > 0:
+                spend.extension_complete_at = None
+                if spend.extension_status == WeatherExtensionStatus.ACTIVE:
+                    spend.extension_next_work_at = min(spend.extension_next_work_at or now, now)
+                spend.save(update_fields=("extension_complete_at", "extension_next_work_at"))
+        else:
+            feed.next_work_at = min(feed.next_work_at or now, now)
+            if feed.next_work_tier != 0:
+                feed.next_work_tier = 1
+            feed.save(update_fields=("next_work_at", "next_work_tier"))
     return decision

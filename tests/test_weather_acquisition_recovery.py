@@ -804,7 +804,9 @@ def test_quiet_closure_revalidates_candidates(weather: WeatherScenario, barrier:
             purge_expired(now + RETENTION + timedelta(seconds=1))
         if barrier == "closed":
             weather.feeds(plant).update(
-                entry_complete_at=now - DAY, recent_entry_complete_at=now - DAY
+                entry_complete_at=now - DAY,
+                entry_remaining_items=0,
+                recent_entry_complete_at=now - DAY,
             )
         if barrier == "revision":
             from pyracast.regions.models import Region

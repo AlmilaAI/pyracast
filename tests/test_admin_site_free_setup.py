@@ -550,13 +550,14 @@ def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weathe
     site_free: SiteFree,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.platform_admin import plant_review
-    from pyracast.platform_admin.weather_history import ApprovalEstimate
+    from pyracast.platform_admin import weather_history
 
     monkeypatch.setattr(
-        plant_review,
-        "approval_estimate",
-        lambda _shown, _now: ApprovalEstimate("Approving starts 2 weather history calls."),
+        weather_history,
+        "_initial_notice",
+        lambda _estimate, _now: weather_history.ApprovalEstimate(
+            "Approving starts 2 weather history calls."
+        ),
     )
     member_client = Client()
     member_client.force_login(site_free.member)

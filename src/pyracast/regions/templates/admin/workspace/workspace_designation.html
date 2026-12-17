@@ -1,0 +1,10 @@
+{% extends "admin/workspace/form.html" %}
+{% load i18n %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_tenant' tenant.pk %}">{{ tenant.name }}</a>{% endblock %}
+{% block fields %}
+  {% include "admin/workspace/field.html" with field=form.is_internal %}
+  <p><strong>{% translate "Ordinary" %}</strong> · {% translate "Standard customer workspace with ordinary scheduling, mail, and shared weather collection." %}</p>
+  <p><strong>{% translate "Internal" %}</strong> · {% translate "Runs only on spare capacity, never opens or advances shared weather collection, sends workspace mail only to platform administrators, and stays separate from ordinary totals." %}</p>
+{% endblock %}
+{% block submit %}{% translate "Save workspace type" %}{% endblock %}
+{% block cancel %}{% url 'admin:workspace_tenant' tenant.pk %}{% endblock %}

@@ -1,5 +1,7 @@
 # Delivery health
 
+Internal workspace counters are separate from ordinary alarms. Shared spending and personal mail stay visible.
+
 One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog, the `check_delivery_health`
 command and the console, which only reads it ([platform-console.md](platform-console.md)).
 
@@ -18,6 +20,8 @@ command and the console, which only reads it ([platform-console.md](platform-con
   console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
   below: the restore that set it has already told its operator. A delivery recorded as skipped after a
   restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
+- `weather_grid_cell_changed` counts open occurrences once each, regardless of age, plants or active
+  feeds. It never pages. Review the evidence at `/admin/weather-grid/`.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
 - Overdue checks compare a job's due time with the lag. Work that waits by design moves its due time while
   it waits, as a reminder waiting for the morning forecast and a collection held for it do; a check never

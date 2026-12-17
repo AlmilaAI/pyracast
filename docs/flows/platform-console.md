@@ -19,8 +19,29 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - The overview, plant list and operations pages only read, without provider or mail calls; their counts
   come from the [health report](delivery-health-check.md).
 
+## Weather grid review
+- Operations links to `/admin/weather-grid/` even when all changes have been reviewed. Counts distinguish
+  occurrences from distinct series. The detail page compares the two stored versions. For a fixed lead,
+  the first hour starts the stored window. The model run time is unknown. Plant links show current
+  matches at the rounded request point, which cannot establish past use.
+- Each occurrence stays open until a platform administrator records a reason against that exact pair.
+  The disposition, actor and time are permanent. Deactivating a reviewer keeps their username visible.
+  Erasing the account changes the displayed name to “Support”. During a support visit all sessions of
+  that operator lose read and write access to these pages.
+- Run `pyracast inspect_weather_grid_changes --json` to inspect retained transitions without making
+  requests. Date filters apply to the later initialisation in UTC. Current neighbours can differ from
+  recorded pairs after a late insert. The archive cannot establish upstream reconstruction.
+
 ## Changing settings and workspaces
+- Outside a support visit, a confirmed operator can change a workspace between ordinary and internal.
+  The change is revision-checked and logged. Internal work uses spare capacity. Operations shows
+  it separately from ordinary alarms. The overview counts a shared plant once by market code,
+  falling back to its registered place when uncoded. Different codes at one place remain distinct.
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
+- Approval and location review show the initial calls and any additional earlier weather at
+  the requested point. Reload the review if the signed estimate no longer covers the work.
+  Preparation shows earlier days separately. Settings shows shared stops and allows a platform
+  administrator to retry [earlier history](weather-extensions.md) independently.
 - Workspace changes, account edits, incident resolutions and point retries write admin history.
   In Settings a platform administrator checks spending and remaining weight, records verified terms,
   opening balances or an exposure estimate, and resolves a specific incident with dated evidence.

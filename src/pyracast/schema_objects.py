@@ -1109,7 +1109,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Weather withdrawals are immutable' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0009_weather_withdrawals"),
+        ("hosted_weather", "0015_weather_withdrawals"),
     ),
     RowTrigger(
         "hostedrunwithdrawal_time_guard",
@@ -1127,7 +1127,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0009_weather_withdrawals"),
+        ("hosted_weather", "0015_weather_withdrawals"),
     ),
     _immutable(
         "plants_plantmethodfacts",
@@ -1296,6 +1296,57 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         """,
         ("hosted_weather", "0006_weather_acquisition_coordination"),
     ),
+    *(
+        RowTrigger(
+            f"{table}_immutable",
+            f"hosted_weather_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Weather grid changes and dispositions are immutable'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+            ("hosted_weather", "0013_weather_grid_changes"),
+        )
+        for table in ("weathergridchange", "weathergriddisposition")
+    ),
+    RowTrigger(
+        "weathergridchange_insert_guard",
+        "hosted_weather_weathergridchange",
+        "BEFORE INSERT",
+        "guard_weathergridchange_insert",
+        """
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM hosted_weather_hostedrunevidence ea
+                JOIN hosted_weather_hostedrun a ON a.id = ea.run_id
+                JOIN hosted_weather_hostedrunevidence eb
+                  ON (ea.contract_version, ea.contract_sha256) =
+                     (eb.contract_version, eb.contract_sha256)
+                JOIN hosted_weather_hostedrun b ON b.id = eb.run_id
+                WHERE ea.run_id = NEW.before_id AND eb.run_id = NEW.after_id
+                  AND (a.latitude, a.longitude, a.mode, a.model, a.kind) =
+                      (b.latitude, b.longitude, b.mode, b.model, b.kind)
+                  AND EXTRACT(HOUR FROM a.first_hour AT TIME ZONE 'UTC') =
+                      EXTRACT(HOUR FROM b.first_hour AT TIME ZONE 'UTC')
+                  AND (a.first_hour, a.version) < (b.first_hour, b.version)
+                  AND a.cell_latitude BETWEEN -90 AND 90 AND b.cell_latitude BETWEEN -90 AND 90
+                  AND a.cell_longitude BETWEEN -180 AND 180
+                  AND b.cell_longitude BETWEEN -180 AND 180
+                  AND a.elevation_m >= -12000 AND a.elevation_m < 44331
+                  AND b.elevation_m >= -12000 AND b.elevation_m < 44331
+                  AND (a.cell_latitude, a.cell_longitude, a.elevation_m) <>
+                      (b.cell_latitude, b.cell_longitude, b.elevation_m)
+            ) THEN
+                RAISE EXCEPTION 'Invalid weather grid comparison' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0013_weather_grid_changes"),
+    ),
     RowTrigger(
         "weatherterms_lifecycle",
         "hosted_weather_weatherterms",
@@ -1306,7 +1357,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Weather terms are immutable' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0008_weather_accounts"),
+        ("hosted_weather", "0014_weather_accounts"),
     ),
     RowTrigger(
         "weatherreceipt_lifecycle",
@@ -1338,7 +1389,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0008_weather_accounts"),
+        ("hosted_weather", "0014_weather_accounts"),
     ),
     RowTrigger(
         "weatherincident_lifecycle",
@@ -1364,7 +1415,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0008_weather_accounts"),
+        ("hosted_weather", "0014_weather_accounts"),
     ),
     RowTrigger(
         "supportvisit_close_once",

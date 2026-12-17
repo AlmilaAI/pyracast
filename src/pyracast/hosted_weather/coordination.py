@@ -21,6 +21,7 @@ from .accounting import (
 )
 from .capacity import reservation_current
 from .contracts import contract_sha256
+from .extension_evidence import record_extension_result
 from .models import (
     ACTIVE_CLAIMS,
     AttemptBuyer,
@@ -155,6 +156,7 @@ def expire_weather_claim(attempt_id: int, *, clock: Clock) -> bool:
             attempt.status = AttemptStatus.EXPIRED_IN_FLIGHT
             attempt.save(update_fields=("status", "expired_at"))
             release_claim(attempt)
+            record_extension_result(attempt, now)
         return True
 
 

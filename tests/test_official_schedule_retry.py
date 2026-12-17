@@ -555,15 +555,16 @@ def test_expired_daily_jobs_from_two_plants_are_reserved_once_each_after_shared_
     assert not run_official_schedule_job(cooling.pk, now=started)
     resume = started + timedelta(minutes=1)
     assert reserve_official_schedule_jobs(resume - timedelta(microseconds=1)) == []
-    for job in (first, second):
+    # Both deadlines expired, and the cooling job took the first plant's history turn.
+    for job in (second, first):
         assert reserve_official_schedule_jobs(resume) == [job.pk]
         assert run_official_schedule_job(job.pk, now=resume)
         job.refresh_from_db()
         assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.SUCCEEDED, 1, None)
     assert calls == [
         (cooling.mapping_id, cooling.target_date),
-        (first.mapping_id, first.target_date),
         (second.mapping_id, second.target_date),
+        (first.mapping_id, first.target_date),
     ]
     assert reserve_official_schedule_jobs(resume) == []
     assert OfficialScheduleJob.objects.count() == 3

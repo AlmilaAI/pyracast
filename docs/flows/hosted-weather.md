@@ -5,32 +5,36 @@
 ## Access and requests
 - Production requires `PYRACAST_OPENMETEO_API_KEY`. Only debug without a key uses free hosts.
   Paid readers exclude free runs. Scrub keys from logs and reject echoes.
-- Each exchange reserves weight using [pricing](https://open-meteo.com/en/pricing) and account terms.
-  Paid operations (morning and satellite) retain a fifth. History and diagnostics share the rest.
+- Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
+  Paid operations (morning, satellite) keep a fifth; history and diagnostics share the rest.
   Free usage has rolling minute, hour and day limits.
 
 ## Which weather is held
 - Derive the zone at six decimals and the request point at hundredths. Round ties away from zero
   and discard zero signs.
-- Reuse requires the same request point, access mode and versioned contract. Contracts pin product,
-  model, domains, endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
-  Multi-domain responses cannot identify individual hours’ domains.
-- Immutable runs keep their numerical digests. Separate immutable evidence binds the returned cell,
-  height, receipt and contract to that digest. Altitude comes from the first compatible run in the
-  configured mode, by availability then ID, with valid metadata and a daylight hour holding all
-  required values (any such hour in polar night); it stays protected while referenced.
-- Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
-  then records availability no earlier than receipt. Dispatch recovers missing publications.
-  An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
-  Platform administrators can withdraw an observation after reviewing affected forecasts and mail.
-  Issued forecasts, frozen mail and replay survive. Recheck dependent automatic altitudes before reuse.
-  A named gap allows one budgeted repair. Other withdrawals preserve existing rechecks.
-  Repeated withdrawn values and fixed leads stay gaps.
-- Per-variable bit masks record finite values. For each named run and required local day, choose
-  the newest available version covering every daylight hour with all three radiation components
-  and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
-  Repairs use the request point and returned height. Forecasts use the actual site and altitude,
-  keeping any additional gaps. Fixed leads retain their partial hours in private history.
+- Reuse requires the same point, mode and versioned contract pinning product, model, domains,
+  endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
+  Multi-domain replies omit per-hour domains.
+- Immutable runs keep numerical digests; separate immutable evidence binds cell, height, receipt
+  and contract to that digest. Altitude comes from the first compatible run in the configured mode
+  (by availability, then ID) with valid metadata and a daylight hour holding all required values
+  (any such hour in polar night), protected while referenced.
+- Request start, receipt and availability are distinct. After commit, readers observe evidence and
+  record availability no earlier than receipt. Dispatch recovers missing publications. Unpublished
+  or late answers prevent duplicate purchases without qualifying at cutoff. Platform administrators
+  may withdraw an observation after reviewing affected forecasts and mail; issued forecasts, frozen
+  mail and replay survive. Dependent automatic altitudes recheck before reuse. Named gaps allow one
+  budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads
+  stay gaps.
+- Per-variable bit masks record finite values. For each named run and local day, choose the newest
+  available version covering every daylight hour with all three radiation components and temperature;
+  never join two versions. Zero counts; wind is optional. Repairs use the request point and returned
+  height; forecasts use the actual site and altitude, keeping extra gaps. Fixed leads keep partial
+  hours in private history.
+- Within a point, mode, contract, model, kind and UTC cycle, inserts compare adjacent initialisations
+  and versions under a series lock. Only valid cells and heights with matching stored requests qualify.
+  Each movement or height change commits with the run. Late arrivals add comparisons. Neither reviews
+  nor changes affect pairing, publication or spending.
 
 ## Shared purchases
 - Lock consumer and point spend, service, then shared item and attempt. One claim per item.
@@ -42,17 +46,17 @@
   31 days plus today's usage and a prior exposure buffer (initially 100,000 of 5,000,000).
   Clearing the buffer pauses discretionary spending. History also obeys a UTC monthly guard,
   lifetime point entry and monthly point repair limits. Settings preserves lower limits.
-
-- Platform evidence survives consumer loss. Equal eligible answers confirm freshness without duplicating a version
-  or changing past availability. A late named reply competing with a newer acquisition must preserve
-  all known values and grid provenance and add usable daylight hours. Other conflicts stay outside
-  selection. Fixed slots remain final, including incompatible ones.
+- Platform evidence survives consumer loss. Equal eligible answers confirm freshness without
+  duplicating versions or changing availability. A late named reply competing with a newer
+  acquisition must preserve known values and grid provenance and add usable daylight hours; other
+  conflicts stay unselected. Fixed slots remain final, including incompatible ones.
 
 ## Point feeds
-- The first approved, supported layout opens a paid feed at the rounded location, immediately or
-  on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
-  named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
-  imports and meter readings cannot change purchases. A move leaves the original feed running.
+- For supported ordinary sites, approval or quiet discovery opens a paid feed at the rounded point.
+  Entry covers 365 preceding local days and named runs published through opening. Later approvals
+  share it and may add [earlier days](weather-extensions.md). Internal workspaces read only held
+  runs, including mornings. Moves, reclassification, suspension, trash, purge, imports and readings
+  leave feeds running without changing coverage or purchases.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.

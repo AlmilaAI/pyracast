@@ -30,8 +30,10 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 - A writer locks the workspace row and rereads the membership under it, so a removal or administrator change
   cannot interleave; reads take no workspace lock.
 - Lock order, against deadlocks: account row, then workspace, location, plant and the row under change
-  (`tests/test_lock_order.py`). Weather purchases lock the feed, point spend and repair allowance, then shared
-  limits or feedback, then the item and attempt. Staff use workspace routes only in a [support visit](flows/support-visit.md).
+  (`tests/test_lock_order.py`). Weather purchases lock the feed, point spend and repair allowance, then
+  the weather service, settings, archive floors and accounting rows, then the item, attempt and grid series.
+  Span changes lock the feed and point spend first. Floor changes lock affected points in coordinate order.
+  Claims update service cursors last, lane before workspace. Staff use workspace routes only in a [support visit](flows/support-visit.md).
 
 ## Authentication and sessions
 

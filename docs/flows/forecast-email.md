@@ -16,6 +16,8 @@ Who gets a plant's daily forecast email, and when (`src/pyracast/notifications/`
   deletes no one: a plant over it skips its emails, never sent later, until its list fits.
 
 ## Sending
+- Internal workspace recipients must also be active platform administrators with a unique verified
+  primary address. Both checks narrow the original list again just before sending. No redirection.
 - Each slot gets one delivery, retried and sent at most once
   ([ARCHITECTURE](../ARCHITECTURE.md#background-work)): an attempt that may have gone is never repeated, and
   reaching an inbox is not promised. It is sent only within the slot's plant-local day

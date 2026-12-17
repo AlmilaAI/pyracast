@@ -14,7 +14,12 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.contracts import VALUE_ARRAYS
-from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WithdrawalReplacementState
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    WeatherFeed,
+    WeatherPointSpend,
+    WithdrawalReplacementState,
+)
 from pyracast.hosted_weather.models import HostedRunWithdrawal as HostedRunWithdrawal
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.hosted_weather.selection import summaries, summary
@@ -275,11 +280,20 @@ def withdraw_hosted_run(
     run = HostedRun.objects.get(pk=run_id)
     _lock_plants(run)
     feed = _feed(run).select_for_update().first()
+    spend = (
+        WeatherPointSpend.objects.select_for_update()
+        .filter(latitude=feed.latitude, longitude=feed.longitude, mode=feed.mode)
+        .first()
+        if feed
+        else None
+    )
     run, receipt = lock_observation(run)
     preview = _preview(run, feed, actor.pk, now, mail_statuses)
     if _signer().unsign(preview.token) != expected:
         raise ConflictError(ErrorCode.CONFLICT)
-    decision = record_run_withdrawal(run, receipt, actor, reason.strip(), preview.state, feed, now)
+    decision = record_run_withdrawal(
+        run, receipt, actor, reason.strip(), preview.state, feed, now, spend=spend
+    )
     WithdrawalIssueImpact.objects.bulk_create(preview.impacts)
     if preview.survivor:
         for facts in preview.changes:

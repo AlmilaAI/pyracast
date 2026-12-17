@@ -8,7 +8,7 @@ from django.db.migrations.operations.base import Operation
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("hosted_weather", "0009_weather_withdrawals"),
+        ("hosted_weather", "0015_weather_withdrawals"),
         ("method_forecasts", "0010_retrospective_replacements"),
         ("plants", "0034_production_import_job"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),

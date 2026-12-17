@@ -29,6 +29,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import next_history_trial_at
@@ -38,6 +39,8 @@ from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
 
 from .retrospective_throttle import live_priority
+from .weather_extension_budget import history_remaining_room, ordinary_commitments
+from .weather_extension_planning import archive_floors, extension_purchase
 from .weather_feed_planning import opportunity, pending_purchase
 from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
@@ -67,6 +70,9 @@ class ReservationDecision(Enum):
     ENTRY_LIMIT = auto()
     REPAIR_LIMIT = auto()
     LOST = auto()
+    EXTENSION_MONTH_LIMIT = auto()
+    EXTENSION_REPAIR_LIMIT = auto()
+    EXTENSION_ENTRY_LIMIT = auto()
 
 
 @dataclass(frozen=True)
@@ -82,9 +88,18 @@ def _request_closed(
     feed: WeatherFeed,
     sampled: datetime,
     within_actor_time: Callable[[], bool],
+    extension: WeatherPointSpend | None = None,
 ) -> bool:
     trial = feed.pending_attempt_prev_trial_at if feed.pending_attempt_trial else feed.next_trial_at
-    due_at = weather_attempt_at(feed.next_attempt_at, trial)
+    if extension:
+        trial = (
+            feed.pending_attempt_prev_trial_at
+            if feed.pending_attempt_trial
+            else extension.extension_next_trial_at
+        )
+        due_at = weather_attempt_at(extension.extension_next_attempt_at, trial)
+    else:
+        due_at = weather_attempt_at(feed.next_attempt_at, trial)
     return (
         in_update_window(sampled)
         or in_month_end_guard(sampled)
@@ -104,7 +119,7 @@ def _lock_counters(
     )
     repair = WeatherPointRepairAllowance.objects.select_for_update().get(**key, month=month)
     if previous:
-        reconcile_pending_feed_attempt(feed, previous)
+        reconcile_pending_feed_attempt(feed, previous, spend=spend)
     return spend, repair
 
 
@@ -114,12 +129,13 @@ def reserve_weather_call(
     item: HistoryItem,
     *,
     now: Callable[[], datetime],
+    extension: bool = False,
     within_actor_time: Callable[[], bool] = lambda: True,
 ) -> ReservedCall | BusyItem | ReservationDecision:
     for _ in range(3):
         try:
             with transaction.atomic(durable=True):
-                result = _reserve(feed_id, token, item, now, within_actor_time)
+                result = _reserve(feed_id, token, item, now, within_actor_time, extension)
         except MonthChangedError:
             continue
         if not isinstance(result, WeatherPurchaseAttempt):
@@ -128,12 +144,43 @@ def reserve_weather_call(
     return ReservationDecision.PAUSE
 
 
+def _extension_limit(
+    feed: WeatherFeed,
+    spend: WeatherPointSpend,
+    repair: WeatherPointRepairAllowance,
+    service: WeatherService,
+    settings: WeatherHistorySettings,
+    now: datetime,
+    bucket: ChargeBucket,
+    *,
+    reserved: bool = False,
+) -> ReservationDecision | None:
+    ordinary = ordinary_commitments(feed, now, settings)
+    if ordinary.ready:
+        return ReservationDecision.PAUSE
+    extra = 0 if reserved else 1
+    if history_remaining_room(service, now) < ordinary.total + extra:
+        return ReservationDecision.EXTENSION_MONTH_LIMIT
+    if (
+        bucket == ChargeBucket.ENTRY
+        and spend.entry_calls + ordinary.local_entry + extra > settings.calls_per_point_entry
+    ):
+        return ReservationDecision.EXTENSION_ENTRY_LIMIT
+    if (
+        bucket == ChargeBucket.REPAIR
+        and repair.calls + ordinary.local_repairs + extra > settings.calls_per_point_repair_month
+    ):
+        return ReservationDecision.EXTENSION_REPAIR_LIMIT
+    return None
+
+
 def _reserve(
     feed_id: int,
     token: UUID,
     item: HistoryItem,
     now: Callable[[], datetime],
     within_actor_time: Callable[[], bool],
+    extension: bool,
 ) -> ReservedCall | BusyItem | ReservationDecision | WeatherPurchaseAttempt:
     feed = active_feeds().select_for_update().filter(pk=feed_id).first()
     if feed is None:
@@ -154,20 +201,30 @@ def _reserve(
     service = lock_service(feed.mode, access)
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
     sampled = now()
-    if _request_closed(feed, sampled, within_actor_time) or live_priority(sampled):
+    state = spend if extension else None
+    if _request_closed(feed, sampled, within_actor_time, state) or live_priority(sampled):
         return ReservationDecision.PAUSE
+    floors = archive_floors(feed.mode, lock=True) if extension else {}
     receipt = lock_item(Point(float(feed.latitude), float(feed.longitude)), feed.mode, item)
-    purchase = pending_purchase(feed, item, now(), own=receipt.active_claim_token)
+    purchase = (
+        extension_purchase(feed, spend, item, now(), floors, own=receipt.active_claim_token)
+        if extension
+        else pending_purchase(feed, item, now(), own=receipt.active_claim_token)
+    )
     if purchase is None:
         transaction.set_rollback(True)
         return ReservationDecision.SKIP
     if receipt.active_claim_token:
         active = WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token)
         return active if active.claim_expires_at <= now() else BusyItem(active.claim_expires_at)
+    if extension and (
+        limit := _extension_limit(feed, spend, repair, service, settings, now(), purchase.bucket)
+    ):
+        return limit
     if live_priority(now()):
         return ReservationDecision.PAUSE
     sampled = now()
-    if _request_closed(feed, sampled, within_actor_time):
+    if _request_closed(feed, sampled, within_actor_time, state):
         return ReservationDecision.PAUSE
     if month != month_start(sampled):
         raise MonthChangedError
@@ -187,7 +244,8 @@ def _reserve(
         repair.calls += 1
         repair.save(update_fields=("calls",))
     recheck = purchase.bucket == ChargeBucket.REPAIR
-    trial = feed.next_trial_at is not None
+    previous_trial = spend.extension_next_trial_at if extension else feed.next_trial_at
+    trial = previous_trial is not None
     purpose = (
         AttemptPurpose.RECHECK
         if recheck
@@ -209,13 +267,17 @@ def _reserve(
     feed.pending_attempt_token = attempt.token
     feed.pending_attempt_trial = trial
     feed.pending_attempt_recheck = recheck
-    feed.pending_attempt_prev_trial_at = feed.next_trial_at
+    feed.pending_attempt_is_extension = extension
+    feed.pending_attempt_prev_trial_at = previous_trial
     feed.pending_attempt_bucket = purchase.bucket
-    if trial:
+    if trial and extension:
+        spend.extension_next_trial_at = next_history_trial_at(now())
+        spend.save(update_fields=("extension_next_trial_at",))
+    elif trial:
         feed.next_trial_at = next_history_trial_at(now())
     feed.save(update_fields=("next_trial_at", *PENDING_FIELDS))
     final = now()
-    if _request_closed(feed, final, within_actor_time):
+    if _request_closed(feed, final, within_actor_time, state):
         transaction.set_rollback(True)
         return ReservationDecision.PAUSE
     if final.date() != sampled.date() or (decision.period and final >= decision.period.ends_at):
@@ -241,10 +303,20 @@ def arm_history(
             spend, repair = _lock_counters(feed, reservation.debit_month)
         charge = lock_receipt(reservation.token, refund=feed is None)
         settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
+        floors = (
+            archive_floors(feed.mode, lock=True)
+            if feed and feed.pending_attempt_is_extension
+            else {}
+        )
         attempt = lock_attempt(reservation.token)
         allowed = False
         if feed and feed.pending_attempt_token == attempt.token:
-            purchase = pending_purchase(feed, item, now(), own=attempt.token)
+            extension = feed.pending_attempt_is_extension
+            purchase = (
+                extension_purchase(feed, spend, item, now(), floors, own=attempt.token)
+                if extension
+                else pending_purchase(feed, item, now(), own=attempt.token)
+            )
             allowed = bool(
                 purchase
                 and purchase.bucket == feed.pending_attempt_bucket
@@ -256,6 +328,23 @@ def arm_history(
                 and (
                     purchase.bucket != ChargeBucket.REPAIR
                     or repair.calls <= settings.calls_per_point_repair_month
+                )
+                and (
+                    not extension
+                    or (
+                        _extension_limit(
+                            feed,
+                            spend,
+                            repair,
+                            charge.service,
+                            settings,
+                            now(),
+                            purchase.bucket,
+                            reserved=True,
+                        )
+                        is None
+                        and not _request_closed(feed, now(), within_actor_time, spend)
+                    )
                 )
                 and not live_priority(now())
             )
@@ -298,5 +387,5 @@ def arm_history(
         ):
             return
         if feed and feed.pending_attempt_token == attempt.token:
-            reconcile_pending_feed_attempt(feed, attempt)
+            reconcile_pending_feed_attempt(feed, attempt, spend=spend)
     raise RequestNotSentError

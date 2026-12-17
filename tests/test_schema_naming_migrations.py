@@ -101,6 +101,7 @@ DROPPED_DECLARATION_COLUMNS = {
     for table in ("plants_plantconfiguration", "plants_plantsubmission")
 }
 ADDED: dict[str, dict[str, object]] = {
+    "accounts_tenant": {"is_internal": False, "designation_revision": 1},
     "forecasts_requestattempt": {"http_status": None},
     "metering_epiascollectionjob": {
         "background": True,
@@ -596,6 +597,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         idempotency_key = row.pop("idempotency_key")
         assert idempotency_key is None
     for table in (
+        "accounts_servicecursor",
         "accounts_supportvisit",
         "forecasts_restorehold",
         "accounts_supportread",
@@ -672,6 +674,12 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
     ):
         rows = after.pop(table)
         assert rows == [], table
+    floors = after.pop("hosted_weather_weatherarchivefloor")
+    assert len(floors) == 8
+    assert {(r["kind"], r["status"]) for r in floors} == {
+        ("fixed_24h", "unverified"),
+        ("single_run", "verified"),
+    }
     weather_history_settings = after.pop("hosted_weather_weatherhistorysettings")
     assert weather_history_settings == [
         {
@@ -698,6 +706,9 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "weatherperiod",
         "weatherincident",
         "weatherreceipt",
+        "weatherdiscoverycursor",
+        "weatherextensionday",
+        "weatherextensionspan",
         "weatherfeed",
         "weatherpointspend",
         "weatherpointrepairallowance",
@@ -707,6 +718,8 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "hostedrunevidence",
         "hostedrunavailability",
         "hostedrunwithdrawal",
+        "weathergridchange",
+        "weathergriddisposition",
     ):
         rows = after.pop(f"hosted_weather_{table}")
         assert rows == [], table

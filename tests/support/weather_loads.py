@@ -406,6 +406,8 @@ def weather_feed(
             next_work_tier=None,
         )
         state.setdefault("stop_reason", "provider_unavailable")
+    if state.get("entry_complete_at"):
+        state["entry_remaining_items"] = 0
     if state.get("pending_attempt_token"):
         state.setdefault("pending_attempt_bucket", "entry")
     active_feeds().filter(pk=feed.pk).update(status=status, **state)

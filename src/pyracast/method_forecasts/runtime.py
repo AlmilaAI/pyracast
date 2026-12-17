@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Exists, Subquery
 from django.utils import timezone
 
+from pyracast.accounts.fairness import advance_turn, band
 from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
@@ -76,7 +77,7 @@ from .inputs import (
     visible_weather_snapshot,
 )
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
-from .slots import WAITING
+from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +85,16 @@ logger = logging.getLogger(__name__)
 def lock_plant_for_forecast(
     tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
 ) -> Plant | None:
-    Tenant.objects.select_for_update(nowait=nowait).get(pk=tenant_id)
-    region = Region.objects.active().select_for_update(nowait=nowait).filter(pk=region_id).first()
+    tenant = Tenant.objects.select_for_update(nowait=nowait).get(pk=tenant_id)
+    region = (
+        Region.objects.active()
+        .select_for_update(nowait=nowait)
+        .filter(pk=region_id, tenant=tenant)
+        .first()
+    )
     if region is None:
         return None
+    region.tenant = tenant
     plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id, region=region)
     plant.region = region
     return plant
@@ -290,7 +297,7 @@ def _select_check(job: MethodSlotJob, now: datetime) -> tuple[datetime, bool] | 
     fresh = job.status != SlotStatus.RUNNING
     if due is not None:
         if fresh and not job.key_refused and (started is None or due > started):
-            return due, True
+            return due, not job.plant.region.tenant.is_internal
         if job.key_refused or (fresh and job.last_error and due == started):
             return due, False
     catch_up = catch_up_checks(job.slot_at)
@@ -373,6 +380,12 @@ def _claim(scope: Scope) -> Lease | None:
         ):
             return None
         region = job.plant.region
+        internal = region.tenant.is_internal
+        if (
+            internal
+            and due_slot_jobs(now).filter(plant__region__tenant__is_internal=False).exists()
+        ):
+            return None
         if region.status == RegionStatus.PENDING or (
             job.status in WAITING
             and region.status != RegionStatus.SUSPENDED
@@ -441,6 +454,13 @@ def _claim(scope: Scope) -> Lease | None:
                 "lease_expires_at",
                 "started_check_at",
             )
+        )
+        advance_turn(
+            band("method", internal),
+            workspace_id=region.tenant_id,
+            item_id=job.plant_id,
+            is_internal=internal,
+            now=now,
         )
         return Lease(
             scope,

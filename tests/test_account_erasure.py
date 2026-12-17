@@ -143,6 +143,7 @@ ERASED = frozenset(
 )
 KEPT = {
     "hosted_weather.HostedRunWithdrawal.actor": HISTORY,
+    "hosted_weather.WeatherGridDisposition.actor": HISTORY,
     "admin.LogEntry.user": "a console change names the changed record, never the account",
     "accounts.WorkspaceInvitation.created_by": "a sent invitation names its invitee; "
     "it expires with the invitation retention",
@@ -2058,3 +2059,21 @@ def test_an_erased_platform_account_keeps_its_flags_grants_nothing_and_stays_sho
     viewer = signed_in(case.proposer)
     detail = viewer.get(f"/api/tenants/{case.system.tenant.pk}/change-requests/{decided.pk}/")
     assert detail.json()["reviewed_by"] == {"name": "Pyracast support"}
+
+
+def test_an_erased_grid_operator_remains_support_on_the_immutable_disposition() -> None:
+    from pyracast.hosted_weather.models import WeatherGridDisposition
+    from tests.support.weather_acquisitions import grid_change
+
+    change = grid_change()
+    client, _ = verified_admin()
+    actor = platform_administrator("grid-reviewer")
+    WeatherGridDisposition.objects.create(
+        change=change, actor=actor, reason="cause_unknown", reviewed_at=change.detected_at
+    )
+    before = WeatherGridDisposition.objects.values().get()
+    erase_account(actor.pk, execute=True)
+    assert WeatherGridDisposition.objects.values().get() == before
+    page = client.get(f"/admin/weather-grid/{change.pk}/")
+    assert page.context["change"].disposition.actor_label == "Support"
+    assert actor.username not in page.content.decode()

@@ -212,7 +212,7 @@ def transfer(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("admin", "0003_logentry_add_action_flag_choices"),
-        ("hosted_weather", "0007_weather_feeds"),
+        ("hosted_weather", "0013_weather_grid_changes"),
     ]
 
     operations: ClassVar[list[Operation]] = [
@@ -1157,5 +1157,5 @@ class Migration(migrations.Migration):
         migrations.DeleteModel(
             name="WeatherLiveFeedback",
         ),
-        *schema_objects.operations("hosted_weather", "0008_weather_accounts"),
+        *schema_objects.operations("hosted_weather", "0014_weather_accounts"),
     ]

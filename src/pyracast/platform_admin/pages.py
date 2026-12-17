@@ -13,6 +13,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from pyracast.accounts.authorization import Platform
 from pyracast.method_forecasts.weather_history_operations import (
+    retry_weather_extension,
     retry_weather_feed,
     set_weather_history_limits,
 )
@@ -150,8 +151,12 @@ def _retry_weather(request: HttpRequest) -> HttpResponse:
     if not form.is_valid():
         return HttpResponseBadRequest()
     access = Platform(cast(User, request.user))
-    changed = retry_weather_feed(access, now=timezone.now(), **form.cleaned_data)
-    notice = _("Weather collection for this point will try again.")
+    if request.POST.get("action") == "retry_weather_extension":
+        changed = retry_weather_extension(access, now=timezone.now(), **form.cleaned_data)
+        notice = _("Earlier weather history for this point will try again.")
+    else:
+        changed = retry_weather_feed(access, now=timezone.now(), **form.cleaned_data)
+        notice = _("Weather collection for this point will try again.")
     if changed:
         messages.success(request, notice, extra_tags=HISTORY_ANCHOR)
     else:
@@ -164,7 +169,10 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     data = form_data(request)
     if data is not None and (action := data.get("action", "")) in ACTIONS:
         return save_account(request, action)
-    if data is not None and data.get("action") == "retry_weather_feed":
+    if data is not None and data.get("action") in {
+        "retry_weather_feed",
+        "retry_weather_extension",
+    }:
         return _retry_weather(request)
     saves_weather = data is not None and data.get("action") == "save_weather_history"
     form = WeatherHistorySettingsForm(data) if saves_weather else None
@@ -188,6 +196,9 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     for feed in points:
         if feed.stop_reason:
             feed.reason_label = stopped_reason(feed.stop_reason)
+    for item in context["extension_attention"]:
+        if item["spend"].extension_stop_reason:
+            item["reason"] = stopped_reason(item["spend"].extension_stop_reason)
     if issue in attention_conditions(now):
         count = len(points) + (
             weather_counts({})["weather_history_stopped"]

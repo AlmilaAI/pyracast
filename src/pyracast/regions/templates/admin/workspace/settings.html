@@ -68,6 +68,31 @@
     {% if not weather_budget.remaining %}<p>{% blocktranslate with date=weather_budget.resets_at|date:"j M Y" %}Monthly limit reached · Resumes {{ date }}{% endblocktranslate %}</p>{% endif %}
     {% if health_filter %}<h3>{{ health_filter.label }}</h3><p>{{ health_filter.help }}</p>{% endif %}
     <ul class="plain-list">
+    {% for item in extension_waiting %}
+      <li>
+        <strong>{{ item.feed.latitude|unlocalize }}, {{ item.feed.longitude|unlocalize }}</strong>
+        {% include "admin/workspace/earlier_weather.html" with estimate=item.estimate only %}
+      </li>
+    {% endfor %}
+    {% for item in extension_attention %}
+      <li>
+        <strong>{{ item.feed.latitude|unlocalize }}, {{ item.feed.longitude|unlocalize }}</strong>
+        {% include "admin/workspace/earlier_weather.html" with estimate=item.estimate only %}
+        {% if item.spend.extension_next_trial_at %}<p>{% translate "No data" %} · {{ item.spend.extension_next_trial_at }}</p>{% endif %}
+        {% if item.spend.extension_repair_limit_month == weather_month %}<p>{% translate "Monthly repair limit reached" %}</p>{% endif %}
+        {% if item.reason %}
+          <p>{{ item.reason }}</p>
+          {% if not weather_hold %}
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="expected_generation" value="{{ item.spend.extension_stop_generation|unlocalize }}">
+              <input type="hidden" name="feed_id" value="{{ item.feed.pk|unlocalize }}">
+              <button type="submit" name="action" value="retry_weather_extension" class="btn btn--quiet">{% translate "Retry earlier history" %}</button>
+            </form>
+          {% endif %}
+        {% endif %}
+      </li>
+    {% endfor %}
     {% for point in weather_points %}
       <li>
         <strong>{{ point.latitude|unlocalize }}, {{ point.longitude|unlocalize }}</strong>
@@ -88,7 +113,7 @@
         {% if point.next_trial_at %}<p>{% translate "No data" %} · {{ point.next_trial_at }}</p>{% endif %}
       </li>
     {% empty %}
-      {% if not weather_hold %}<li>{% translate "No weather collection point needs attention." %}</li>{% endif %}
+      {% if not weather_hold and not extension_attention %}<li>{% translate "No weather collection point needs attention." %}</li>{% endif %}
     {% endfor %}
     </ul>
   </section>

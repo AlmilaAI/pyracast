@@ -307,11 +307,13 @@
             <div class="callout callout--warn">
               <p>{% translate "The plant will need approval again at its new location." %}</p>
               {% if region.status == "approved" %}<p>{% translate "Forecasts and emails continue at the current location until you approve this move." %}</p>{% endif %}
+              <p>{{ change.weather.notice }} {% translate "Saved weather history at the current location is kept." %}</p>
             </div>
             <form method="post" action="{% url 'admin:workspace_decision' region.pk %}">
               {% csrf_token %}
               <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
               <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+              <input type="hidden" name="weather_preview_token" value="{{ change.weather.token }}">
               <input type="hidden" name="{{ review_form.location_change_id.html_name }}" value="{{ change.id|unlocalize }}">
               <label class="field" for="decision-reason-{{ change.id|unlocalize }}">{{ review_form.decision_reason.label }}</label>
               <textarea id="decision-reason-{{ change.id|unlocalize }}" name="{{ review_form.decision_reason.html_name }}" rows="2" maxlength="500"></textarea>

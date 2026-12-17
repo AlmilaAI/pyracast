@@ -11,6 +11,7 @@ from django.db import OperationalError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
+from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
@@ -301,6 +302,14 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         mark_background_served(unit.request.plant_id, now)
         unit.save(
             update_fields=("status", "attempts", "lease_token", "lease_expires_at", "dispatched_at")
+        )
+        tenant = unit.request.plant.region.tenant
+        advance_turn(
+            band(BackgroundKind.PAST_DAY, tenant.is_internal),
+            workspace_id=tenant.pk,
+            item_id=scope.plant_id,
+            is_internal=tenant.is_internal,
+            now=now,
         )
         return UnitLease(unit, token, unit.request.plant.region.revision)
 

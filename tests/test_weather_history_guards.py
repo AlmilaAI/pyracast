@@ -186,3 +186,127 @@ def test_a_deadline_reached_during_the_item_check_prevents_reservation(
     assert charged(feed) == history_calls() == 0
     assert not WeatherReceipt.objects.exists()
     assert not weather.requests
+
+
+def test_missing_terms_and_account_refusals_guard_move_preview_and_extensions(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.accounts.models import Membership
+    from pyracast.errors import ConflictError
+    from pyracast.hosted_weather.contracts import contract_sha256
+    from pyracast.hosted_weather.models import (
+        IncidentKind,
+        WeatherArchiveFloor,
+        WeatherExtensionStatus,
+        WeatherIncident,
+        WeatherPointSpend,
+    )
+    from pyracast.method_forecasts.background_candidates import ranked_background_candidates
+    from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
+    from pyracast.method_forecasts.weather_extension_budget import history_remaining_room
+    from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+    from pyracast.method_forecasts.weather_extension_preview import (
+        initial_requests,
+        verify_extension_preview,
+    )
+    from pyracast.method_forecasts.weather_feeds import point_fields
+    from pyracast.method_forecasts.weather_history_operations import (
+        record_weather_archive_floor,
+        retry_weather_extension,
+    )
+    from pyracast.plants.approval import declarations
+    from pyracast.platform_admin.weather_history import ApprovalEstimate, move_estimate
+    from pyracast.regions.models import RegionLocationChangeRequest
+    from pyracast.regions.operations import request_location_change
+    from tests.support.weather_loads import ANNUAL_FLOOR, MIDNIGHT_MODELS
+
+    plant = weather.plant()
+    feed = weather_feed(
+        plant, recent_entry_complete_at=AS_OF, entry_complete_at=AS_OF, forward_cursor=AS_OF
+    )
+    floor, _ = WeatherArchiveFloor.objects.get_or_create(
+        mode=feed.mode, model=MIDNIGHT_MODELS[0], kind="fixed_24h"
+    )
+    record_weather_archive_floor(
+        Platform(weather.admin),
+        floor.mode,
+        floor.model,
+        floor.kind,
+        ANNUAL_FLOOR - 5 * DAY,
+        "archive_audit",
+        "Verified fixed coverage",
+        expected_revision=floor.revision,
+        now=AS_OF,
+    )
+    point = point_fields(feed)
+    assert admit_extension_spans(point, [(ANNUAL_FLOOR - DAY, ANNUAL_FLOOR)], AS_OF)
+    weather.reconcile()
+
+    WeatherPointSpend.objects.filter(**point).update(
+        extension_status=WeatherExtensionStatus.STOPPED,
+        extension_stop_generation=1,
+        extension_stop_reason="provider_unavailable",
+        extension_stopped_at=AS_OF,
+        extension_next_work_at=None,
+    )
+    incident = deny_access(AS_OF)
+    assert not retry_weather_extension(
+        Platform(weather.admin), feed.pk, expected_generation=1, now=AS_OF
+    )
+    assert resolve_weather_incident(
+        Platform(weather.admin),
+        incident.pk,
+        expected_generation=incident.generation,
+        evidence_kind="provider_clarification",
+        evidence_at=AS_OF,
+        evidence_reference="Ticket 18",
+        remedy_note="Provider confirmed access restored.",
+    )
+    WeatherPointSpend.objects.filter(**point).update(
+        extension_status=WeatherExtensionStatus.ACTIVE,
+        extension_stop_reason="",
+        extension_stopped_at=None,
+        extension_next_work_at=AS_OF,
+    )
+
+    service = WeatherService.objects.get(mode="paid")
+    service.incident_sequence += 1
+    service.save(update_fields=["incident_sequence"])
+    WeatherIncident.objects.create(
+        service=service,
+        kind=IncidentKind.POINT,
+        scope="point_model",
+        scope_key="point_model:39.00:36.00:icon_global",
+        generation=service.incident_sequence,
+        opened_at=AS_OF,
+        last_observed_at=AS_OF,
+        credential_generation=service.credential_generation,
+        point_latitude=39,
+        point_longitude=36,
+        model=MIDNIGHT_MODELS[0],
+        contract_sha256=contract_sha256("paid", MIDNIGHT_MODELS[0], "fixed_24h"),
+    )
+    candidates = [item for item in ranked_background_candidates(AS_OF) if item.extension]
+    assert [item.job_id for item in candidates] == [feed.pk]
+
+    request_location_change(
+        Member(Membership.objects.get(tenant=plant.region.tenant).user),
+        plant.region_id,
+        plant.region.tenant_id,
+        expected_revision=plant.region.revision,
+        latitude=39,
+        longitude=36,
+    )
+    change = RegionLocationChangeRequest.objects.get(region=plant.region)
+    WeatherService.objects.filter(mode="paid").update(active_terms=None)
+    assert (
+        history_remaining_room(
+            WeatherService.objects.select_related("active_terms").get(mode="paid"), AS_OF
+        )
+        == 0
+    )
+    shown = declarations(plant.region_id)
+    assert move_estimate(shown, change, AS_OF) == ApprovalEstimate("Estimate unavailable")
+    with pytest.raises(ConflictError):
+        verify_extension_preview("", initial_requests(shown, AS_OF, move=change))

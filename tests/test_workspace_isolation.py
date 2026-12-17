@@ -1072,7 +1072,7 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
-def _twin(history: str) -> dict[str, Any]:
+def _twin(history: str, *, finish_review: bool = False) -> dict[str, Any]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
@@ -1090,6 +1090,15 @@ def _twin(history: str) -> dict[str, Any]:
             held_weather(OLDER_START, MORNING.date() + timedelta(days=4))
         else:
             held_weather()
+        if finish_review:
+            from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
+
+            WeatherGridDisposition.objects.create(
+                change=WeatherGridChange.objects.get(disposition__isnull=True),
+                actor=User.objects.get(username="grid-operator"),
+                reason="cause_unknown",
+                reviewed_at=clock.now,
+            )
         observations = observation_digests()
         a, operator, reviews = _run_history(history, clock)
         assert {table for table, _ in observations} >= {
@@ -1101,7 +1110,13 @@ def _twin(history: str) -> dict[str, Any]:
             "hosted_weather_weatherterms",
             "hosted_weather_weatherperiod",
             "hosted_weather_weatherincident",
+            "hosted_weather_weathergridchange",
+            "hosted_weather_weathergriddisposition",
         }
+        assert sum(t == "hosted_weather_weathergridchange" for t, _ in observations) == 2
+        assert sum(
+            t == "hosted_weather_weathergriddisposition" for t, _ in observations
+        ) == 1 + int(finish_review)
         assert observations
         after = observation_digests()
         assert {key: after[key] for key in observations} == observations
@@ -1224,6 +1239,32 @@ def solo_run() -> Callable[[], dict[str, Any]]:
     return alone
 
 
+def _with_existing_feed(baseline: dict[str, Any]) -> dict[str, Any]:
+    # A purged first approval leaves a platform feed. Only the console estimate changes.
+    reviews = [page.copy() for page in baseline["reviews"]]
+    for pending in reviews[:2]:
+        for language, cold, covered in (
+            (
+                "en",
+                "Approving opens ongoing weather collection for this location: "
+                "0 initial weather requests, then daily published runs.",
+                "Weather collection is already active for this location "
+                "(0 additional initial calls).",
+            ),
+            (
+                "tr",
+                "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
+                "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
+                "çal\u0131şmalar.",
+                "Bu konum için hava verisi toplama zaten etkin "
+                "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
+            ),
+        ):
+            assert pending[language].count(cold) == 1
+            pending[language] = pending[language].replace(cold, covered)
+    return baseline | {"reviews": reviews}
+
+
 @pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
@@ -1237,29 +1278,7 @@ def test_private_results_survive_neighboring_plant_histories(
     baseline = solo_run()
     together = _twin(history)
     if history == "former":
-        # A purged first approval leaves a platform feed. Only the console estimate changes.
-        reviews = [page.copy() for page in baseline["reviews"]]
-        for pending in reviews[:2]:
-            for language, cold, covered in (
-                (
-                    "en",
-                    "Approving opens ongoing weather collection for this location: "
-                    "0 initial weather requests, then daily published runs.",
-                    "Weather collection is already active for this location "
-                    "(0 additional initial calls).",
-                ),
-                (
-                    "tr",
-                    "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
-                    "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
-                    "çal\u0131şmalar.",
-                    "Bu konum için hava verisi toplama zaten etkin "
-                    "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
-                ),
-            ):
-                assert pending[language].count(cold) == 1
-                pending[language] = pending[language].replace(cold, covered)
-        baseline = baseline | {"reviews": reviews}
+        baseline = _with_existing_feed(baseline)
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
@@ -1515,3 +1534,48 @@ def test_site_recheck_and_weather_withdrawal_preserve_workspace_isolation_and_in
     assert withdrawal_twin(monkeypatch, settings, peer=False) == withdrawal_twin(
         monkeypatch, settings, peer=True
     )
+
+
+def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    solo_run: Callable[[], dict[str, Any]],
+) -> None:
+    from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
+    from tests.support.workspace_isolation import rows_as_json
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    expected = _with_existing_feed(solo_run())
+    actual = _twin("former", finish_review=True)
+    for key in expected.keys() - {"observations"}:
+        assert actual[key] == expected[key], key
+    assert expected["observations"].items() < actual["observations"].items()
+    assert len(actual["observations"]) == len(expected["observations"]) + 1
+    assert WeatherGridChange.objects.count() == WeatherGridDisposition.objects.count() == 2
+    customer = json.dumps(actual["responses"], default=str)
+    assert not any(
+        word in customer
+        for word in (
+            "grid_change",
+            "history_checked",
+            "cause_unknown",
+            "icon_global",
+            "grid-operator",
+            "weather-grid",
+            "contract_sha256",
+            "provenance_sha256",
+        )
+    )
+    plant = Plant.objects.get()
+    member = User.objects.get(username="North")
+    private = (plant.name, member.email)
+    before_purge = observation_digests()
+    assert actual["observations"].items() <= before_purge.items()
+    trash_region(Member(member), plant.region.tenant_id, plant.region_id)
+    assert purge_expired(timezone.now() + timedelta(days=31)) == {"regions": 1, "plants": 1}
+    assert not Plant.objects.exists()
+    assert observation_digests() == before_purge
+    retained = json.dumps(rows_as_json(frozenset(before_purge)), default=str)
+    assert not any(value in retained for value in private)
