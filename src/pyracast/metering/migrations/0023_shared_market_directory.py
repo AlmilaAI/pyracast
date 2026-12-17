@@ -98,10 +98,17 @@ class Migration(migrations.Migration):
                         auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
                     ),
                 ),
+                (
+                    "scope",
+                    models.CharField(
+                        choices=[("realtime", "Realtime"), ("settlement", "Settlement")],
+                        max_length=10,
+                    ),
+                ),
                 ("provider_plant_id", models.PositiveBigIntegerField()),
                 ("eic", models.CharField(blank=True, default="", max_length=100)),
                 ("match_eic", models.CharField(blank=True, default="", max_length=100)),
-                ("name", models.CharField(max_length=300)),
+                ("name", models.CharField(blank=True, default="", max_length=300)),
                 ("short_name", models.CharField(max_length=300)),
             ],
         ),
@@ -325,6 +332,12 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="directorycontent",
+            constraint=models.UniqueConstraint(
+                fields=("id", "scope"), name="directorycontent_id_scope_uniq"
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="directorycontent",
             constraint=models.CheckConstraint(
                 condition=models.Q(("content_sha256__regex", "^[0-9a-f]{64}$")),
                 name="directorycontent_sha_chk",
@@ -532,6 +545,13 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="directoryentry",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("scope__in", ["realtime", "settlement"])),
+                name="directoryentry_scope_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="directoryentry",
             constraint=models.UniqueConstraint(
                 fields=("content", "provider_plant_id"), name="directoryentry_content_plant_uniq"
             ),
@@ -546,7 +566,10 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="directoryentry",
             constraint=models.CheckConstraint(
-                condition=models.Q(("name__regex", "\\S"), ("short_name__regex", "\\S")),
+                condition=models.Q(
+                    ("short_name__regex", "\\S"),
+                    models.Q(("scope", "realtime"), ("name__regex", "\\S"), _connector="OR"),
+                ),
                 name="directoryentry_names_chk",
             ),
         ),

@@ -47,6 +47,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import (
     DirectoryContent,
     DirectoryEdition,
+    DirectoryEntry,
     DirectoryHead,
     DirectoryNameNotice,
     DirectoryRefresh,
@@ -410,6 +411,16 @@ def _epias_connection_disabled(monkeypatch: pytest.MonkeyPatch) -> EpiasConnecti
 def _directory_content(_patch: pytest.MonkeyPatch) -> DirectoryContent:
     return DirectoryContent.objects.create(
         scope="realtime", content_sha256="a" * 64, entry_count=1, keyed_entry_count=1
+    )
+
+
+def _directory_entry(patch: pytest.MonkeyPatch) -> DirectoryEntry:
+    return DirectoryEntry.objects.create(
+        scope="realtime",
+        content=_directory_content(patch),
+        provider_plant_id=7,
+        name="Solar",
+        short_name="S",
     )
 
 
@@ -849,6 +860,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(RequestAttempt, "outcome", _request_attempt),
     StoredVocabulary(ForecastSnapshot, "source_kind", _forecast_snapshot),
     StoredVocabulary(DirectoryContent, "scope", _directory_content, published=False),
+    StoredVocabulary(DirectoryEntry, "scope", _directory_entry, published=False),
     StoredVocabulary(DirectoryEdition, "scope", _directory_edition, published=False),
     StoredVocabulary(DirectoryNameNotice, "scope", _directory_notice, published=False),
     StoredVocabulary(DirectoryHead, "scope", _directory_head, published=False),

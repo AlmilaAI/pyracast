@@ -116,7 +116,9 @@ class Download:
     keyed_count: int
 
 
-def _validated(plants: tuple[EpiasPlant, ...], acquired_at: datetime) -> Download:
+def _validated(
+    scope: DirectoryScope, plants: tuple[EpiasPlant, ...], acquired_at: datetime
+) -> Download:
     if not plants:
         raise EpiasError(EpiasJobError.PARTIAL_DATA)
     ordered = tuple(sorted(plants, key=lambda plant: plant.id))
@@ -127,6 +129,8 @@ def _validated(plants: tuple[EpiasPlant, ...], acquired_at: datetime) -> Downloa
             len(eic) > 100
             or len(plant.name) > 300
             or len(plant.short_name) > 300
+            or not plant.short_name.strip()
+            or (scope == DirectoryScope.SETTLEMENT and not plant.name.strip())
             or any(INVALID_TEXT.search(value) for value in (eic, plant.name, plant.short_name))
         ):
             raise EpiasError("invalid_epias_schema", received=True)
@@ -154,6 +158,7 @@ def _store_content(scope: str, download: Download) -> DirectoryContent:
         DirectoryEntry.objects.bulk_create(
             [
                 DirectoryEntry(
+                    scope=scope,
                     content=content,
                     provider_plant_id=row.id,
                     eic=row.eic or "",
@@ -199,7 +204,12 @@ def _publish(head: DirectoryHead, download: Download) -> DirectoryEdition:
                     recorded_at=now,
                 )
                 for row in download.plants
-                if row.id in names and names[row.id] != row.name
+                if (
+                    row.id in names
+                    and names[row.id] != row.name
+                    and names[row.id].strip()
+                    and row.name.strip()
+                )
             ],
             batch_size=2000,
         )
@@ -359,7 +369,9 @@ def run_market_directory_refresh(
             )
             acquired_at = timezone.now()
             download = _validated(
-                read(deadline=clock.started + LAST_REQUEST_START.total_seconds()), acquired_at
+                claim.scope,
+                read(deadline=clock.started + LAST_REQUEST_START.total_seconds()),
+                acquired_at,
             )
     except Exception as error:
         log_failure(logger, "market_directory_refresh_failed", error, scope=claim.scope)

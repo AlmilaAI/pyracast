@@ -2061,9 +2061,12 @@ def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(
 ) -> None:
     from typing import cast
 
+    from django.db import IntegrityError
+
     from pyracast.epias import EpiasPlant
     from pyracast.metering.code_state import NeedsReviewProposal
     from pyracast.metering.directory_models import (
+        DirectoryEdition,
         DirectoryEntry,
         DirectoryHead,
         DirectoryNameNotice,
@@ -2112,7 +2115,7 @@ def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(
     entry = DirectoryEntry.objects.get(
         content=refresh.published_edition.content, provider_plant_id=71
     )
-    assert entry.name == ""
+    assert (entry.scope, entry.name) == (DirectoryScope.REALTIME, "")
     assert not DirectoryNameNotice.objects.exists()
     reconcile_market_directory(market.now)
     first.refresh_from_db()
@@ -2192,3 +2195,40 @@ def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(
         DirectoryHead.objects.get(scope=DirectoryScope.SETTLEMENT).current_edition_id
         == last_settlement
     )
+
+    # PostgreSQL enforces non-blank settlement names, non-blank short_name and content scope match.
+    rt_edition = DirectoryEdition.objects.filter(scope=DirectoryScope.REALTIME).latest("pk")
+    st_edition = DirectoryEdition.objects.filter(scope=DirectoryScope.SETTLEMENT).latest("pk")
+    with (
+        pytest.raises(IntegrityError, match="directoryentry_names_chk"),
+        transaction.atomic(),
+    ):
+        DirectoryEntry.objects.create(
+            scope=DirectoryScope.SETTLEMENT,
+            content=st_edition.content,
+            provider_plant_id=999,
+            name="",
+            short_name="S",
+        )
+    with (
+        pytest.raises(IntegrityError, match="directoryentry_names_chk"),
+        transaction.atomic(),
+    ):
+        DirectoryEntry.objects.create(
+            scope=DirectoryScope.REALTIME,
+            content=rt_edition.content,
+            provider_plant_id=999,
+            name="Solar",
+            short_name="   ",
+        )
+    with (
+        pytest.raises(IntegrityError, match="directoryentry_content_scope_fk"),
+        transaction.atomic(),
+    ):
+        DirectoryEntry.objects.create(
+            scope=DirectoryScope.REALTIME,
+            content=st_edition.content,
+            provider_plant_id=999,
+            name="",
+            short_name="S",
+        )

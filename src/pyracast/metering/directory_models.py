@@ -34,6 +34,7 @@ class DirectoryContent(models.Model):
             models.UniqueConstraint(
                 fields=("scope", "content_sha256"), name="directorycontent_scope_sha_uniq"
             ),
+            models.UniqueConstraint(fields=("id", "scope"), name="directorycontent_id_scope_uniq"),
             models.CheckConstraint(
                 condition=Q(content_sha256__regex="^[0-9a-f]{64}$"), name="directorycontent_sha_chk"
             ),
@@ -49,15 +50,17 @@ class DirectoryContent(models.Model):
 
 
 class DirectoryEntry(models.Model):
+    scope = models.CharField(max_length=10, choices=DirectoryScope)
     content = models.ForeignKey(DirectoryContent, on_delete=models.PROTECT)
     provider_plant_id = models.PositiveBigIntegerField()
     eic = models.CharField(max_length=100, blank=True, default="")
     match_eic = models.CharField(max_length=100, blank=True, default="")
-    name = models.CharField(max_length=300)
+    name = models.CharField(max_length=300, blank=True, default="")
     short_name = models.CharField(max_length=300)
 
     class Meta:
         constraints = (
+            choices_check("scope", DirectoryScope),
             models.UniqueConstraint(
                 fields=("content", "provider_plant_id"), name="directoryentry_content_plant_uniq"
             ),
@@ -65,7 +68,8 @@ class DirectoryEntry(models.Model):
                 condition=Q(provider_plant_id__gte=1), name="directoryentry_plant_id_chk"
             ),
             models.CheckConstraint(
-                condition=Q(name__regex=r"\S", short_name__regex=r"\S"),
+                condition=Q(short_name__regex=r"\S")
+                & (Q(scope=DirectoryScope.REALTIME) | Q(name__regex=r"\S")),
                 name="directoryentry_names_chk",
             ),
         )
