@@ -236,7 +236,22 @@ def test_console_reading_days_follow_the_enabled_meter_period_independently_of_b
     if state == "disabled":
         EpiasConnection.objects.filter(pk=link.pk).update(enabled=False)
     if state == "previous":
+        from pyracast.metering.models import EpiasConnectionRevision
+        from tests.support.meter_periods import seed_meter_evidence
+
         EpiasConnection.objects.filter(pk=link.pk).update(revision=2)
+        link.refresh_from_db()
+        seed_meter_evidence(
+            EpiasConnectionRevision.objects.create(
+                connection=link,
+                revision=link.revision,
+                meter_period_start=link.revision,
+                code_run_start=1,
+                provider_plant_id=link.provider_plant_id,
+                eic=link.eic,
+                connected_at=NOW,
+            )
+        )
     if state == "generation":
         acquisition(pair, minute=1, values=["0"])
     if state == "outside":

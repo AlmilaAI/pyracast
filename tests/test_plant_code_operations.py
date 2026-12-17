@@ -3949,30 +3949,57 @@ def _request_for_current_meter(meter: EpiasConnection, kind: EpiasSourceKind) ->
     return bind_request(job, NOW)
 
 
+def _confirm_settlement_directory(
+    monkeypatch: pytest.MonkeyPatch, meter: EpiasConnection, settlement: EpiasPlant
+) -> None:
+    from pyracast.background.clock import Clock
+    from tests.support.metering import NEXT_NIGHT
+
+    night = NEXT_NIGHT + timedelta(days=1)
+
+    class Directory:
+        def list_settlement_plants(self, *, deadline: float) -> tuple[EpiasPlant, ...]:
+            return (settlement,)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Clock, "elapsed", lambda self: 0.0)
+        patch.setattr("pyracast.metering.settlement_directory.get_epias_client", Directory)
+        assert refresh_settlement_directory(meter.pk, now=night)
+
+
 def test_restore_keeps_the_reviewed_settlement_id_without_claiming_a_directory_match(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    a = _live_applicant(monkeypatch)
-    meter = attach(monkeypatch, a.plant, a.system.admin, NOW, Meter(92, None, CODE_A))
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = a.match()
+    assert a.post("connect", found).status_code == 200
+    _retry_match(a, MarketStub(settlement=()))
+    assert reconcile_production() == [found["proposal"]["id"]]
+    meter = EpiasConnection.objects.get(plant=a.plant)
     source = PlantCodeProposal.objects.get(plant=a.plant, connected_revision=meter.revision)
     assert source.settlement_plant_id is None
     assert source.offer_settlement_id == source.accepted_settlement_id == PLANT_A_ST.id
     restored = _restore_again(a)
-    _run_lookup(
-        restored.pk,
-        MarketStub(realtime=(EpiasPlant(92, CODE_A, meter.name, "Solar"),), settlement=()),
-    )
+    _run_lookup(restored.pk, MarketStub(settlement=()))
     restored.refresh_from_db()
     assert restored.accepted_settlement_id == PLANT_A_ST.id
     assert restored.accepted_by_id == source.accepted_by_id
     assert restored.accepted_version == ""
     assert reconcile_production() == [restored.pk]
     meter.refresh_from_db()
+    assert meter.settlement_plant_id == PLANT_A_ST.id
+    assert not EpiasCollectionJob.objects.filter(
+        connection=meter,
+        connection_revision=meter.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+    ).exists()
+    realtime = _request_for_current_meter(meter, EpiasSourceKind.REALTIME_GENERATION)
+    assert (realtime.eic, realtime.directory_matched_at) == (CODE_A, NOW)
+    _confirm_settlement_directory(monkeypatch, meter, PLANT_A_ST)
     settlement = _request_for_current_meter(meter, EpiasSourceKind.SETTLEMENT_INJECTION)
     assert settlement.provider_identifier == PLANT_A_ST.id
     assert (settlement.eic, settlement.directory_matched_at) == ("", None)
-    realtime = _request_for_current_meter(meter, EpiasSourceKind.REALTIME_GENERATION)
-    assert (realtime.eic, realtime.directory_matched_at) == (CODE_A, NOW)
 
 
 @pytest.mark.parametrize("confirmed_again", [False, True])
@@ -3989,6 +4016,14 @@ def test_only_a_returned_settlement_match_dates_the_request_after_a_retry(
         _retry_match(a, MarketStub())
     assert reconcile_production() == [found["proposal"]["id"]]
     meter = EpiasConnection.objects.get(plant=a.plant)
+    if not confirmed_again:
+        assert meter.settlement_plant_id == PLANT_A_ST.id
+        assert not EpiasCollectionJob.objects.filter(
+            connection=meter,
+            connection_revision=meter.revision,
+            source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        ).exists()
+        _confirm_settlement_directory(monkeypatch, meter, PLANT_A_ST)
     request = _request_for_current_meter(meter, EpiasSourceKind.SETTLEMENT_INJECTION)
     assert request.provider_identifier == PLANT_A_ST.id
     assert (request.eic, request.directory_matched_at) == (
@@ -4024,11 +4059,18 @@ def test_reconfirming_a_replacement_keeps_the_last_directory_evidence(
     assert activated == [replacement["proposal"]["id"]]
 
     meter = EpiasConnection.objects.get(plant=a.plant)
+    assert meter.settlement_plant_id == PLANT_A_ST.id
+    assert not EpiasCollectionJob.objects.filter(
+        connection=meter,
+        connection_revision=meter.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+    ).exists()
+    realtime = _request_for_current_meter(meter, EpiasSourceKind.REALTIME_GENERATION)
+    assert (realtime.eic, realtime.directory_matched_at) == (CODE_A, NOW)
+    _confirm_settlement_directory(monkeypatch, meter, PLANT_A_ST)
     settlement = _request_for_current_meter(meter, EpiasSourceKind.SETTLEMENT_INJECTION)
     assert settlement.provider_identifier == PLANT_A_ST.id
     assert (settlement.eic, settlement.directory_matched_at) == ("", None)
-    realtime = _request_for_current_meter(meter, EpiasSourceKind.REALTIME_GENERATION)
-    assert (realtime.eic, realtime.directory_matched_at) == (CODE_A, NOW)
 
 
 @pytest.mark.parametrize("change", ["revision", "resolution", "identity"])

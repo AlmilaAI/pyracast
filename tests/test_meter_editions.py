@@ -402,14 +402,38 @@ def test_failed_directory_check_cannot_date_a_later_settlement_match(
 def test_a_carried_settlement_id_has_no_match_and_is_not_rechecked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.operations import disconnect_epias
+
     system, plant = make_plant(monkeypatch)
     attach(monkeypatch, plant, system.admin, NOW, Meter(7, 99))
-    link = attach(monkeypatch, plant, system.admin, NOW + HOUR, Meter(8))
+    replaced = attach(monkeypatch, plant, system.admin, NOW + HOUR, Meter(8))
+    assert replaced.settlement_plant_id is None
+    attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR, Meter(8, 99))
+    assert disconnect_epias(
+        plant.pk,
+        access=Platform(system.admin),
+        expected_version=plant_code_state(plant).version,
+    )
+    link = attach(monkeypatch, plant, system.admin, NOW + 3 * HOUR, Meter(8))
     assert link.settlement_plant_id == 99
+    assert not EpiasCollectionJob.objects.filter(
+        connection=link,
+        connection_revision=link.revision,
+        source_kind="settlement_injection",
+    ).exists()
     at = NEXT_NIGHT + timedelta(days=1)
+
+    class Directory:
+        def list_settlement_plants(self, *, deadline: float) -> tuple[EpiasPlant, ...]:
+            return (EpiasPlant(99, link.eic, "Solar", "Solar"),)
+
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Directory)
+    assert refresh_settlement_directory(link.pk, now=at)
     monkeypatch.setattr(
         "pyracast.metering.settlement_directory.get_epias_client",
-        lambda: pytest.fail("A resolved ID is ineligible for daily directory checks"),
+        lambda: pytest.fail("A checked ID is not due again immediately"),
     )
     assert not refresh_settlement_directory(link.pk, now=at)
     job = EpiasCollectionJob.objects.get(
@@ -419,7 +443,7 @@ def test_a_carried_settlement_id_has_no_match_and_is_not_rechecked(
         source_kind="settlement_injection",
     )
     serve(monkeypatch, {})
-    assert run_admitted_epias_job(job.pk, now=at)
+    assert run_admitted_epias_job(job.pk, now=at + HOUR)
     request = MeterRequest.objects.get()
     assert (request.provider_identifier, request.eic, request.directory_matched_at) == (
         99,
@@ -672,13 +696,39 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
     assert all(len(page["body_sha256"]) == 64 for page in receipt.pages)
     assert EpiasSnapshot.objects.filter(meter_publication=edition.publication).count() == 31
 
-    EpiasConnection.objects.filter(pk=link.pk).update(settlement_plant_id=99)
+    from pyracast.metering.models import EpiasConnectionRevision, EpiasMeterEvidence
+    from tests.support.meter_periods import seed_meter_evidence
+
+    EpiasConnection.objects.filter(pk=link.pk).update(revision=2, settlement_plant_id=99)
+    link.refresh_from_db()
+    rev2 = EpiasConnectionRevision.objects.create(
+        connection=link,
+        revision=2,
+        meter_period_start=2,
+        code_run_start=1,
+        provider_plant_id=link.provider_plant_id,
+        eic=link.eic,
+        connected_at=NOW + HOUR,
+    )
+    seed_meter_evidence(rev2)
     changed = reread(settlement, NOW + HOUR)
+    changed.connection_revision = 2
     changed.provider_plant = {**changed.provider_plant, "id": 99}
     changed.save()
 
     def replace_identity() -> None:
-        EpiasConnection.objects.filter(pk=link.pk).update(settlement_plant_id=None)
+        stamp = NOW + HOUR + timedelta(seconds=1)
+        EpiasMeterEvidence.objects.create(
+            connection=link,
+            connection_revision=rev2,
+            source="scheduled_settlement",
+            entry_kind="update",
+            outcome="absent",
+            settlement_plant_id=99,
+            observed_at=stamp,
+            effective_at=stamp,
+            known_at=stamp,
+        )
 
     serve(monkeypatch, {}, on_last=lambda: committed_elsewhere(replace_identity))
     assert not run_admitted_epias_job(changed.pk, now=NOW + HOUR)
