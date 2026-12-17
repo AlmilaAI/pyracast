@@ -1,3 +1,4 @@
+import logging
 from datetime import time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -7,6 +8,8 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.method_forecasts.inputs import meter_window, recorded_call
+from pyracast.method_forecasts.issue_basis import safe_forecast_basis
+from pyracast.plants.models import MeasurementBasis
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enrol_capacity
@@ -72,7 +75,7 @@ def test_forecast_basis_omits_absent_history_and_isolates_bad_evidence(
     assert basis["panel_capacity_mwp"] == 92
     assert "forecast_read_fault" not in caplog.text
     assert row.payloads
-    row.payloads["60"]["configuration"]["dc_capacity_mw"] = 999
+    row.payloads["60"]["configuration"]["dc_capacity_mw"] = 0
     stored_again(row)
     result = series_reads.forecast(1)
     assert result["result"]
@@ -80,10 +83,86 @@ def test_forecast_basis_omits_absent_history_and_isolates_bad_evidence(
     assert "forecast_basis" in caplog.text
 
 
-def test_only_consistent_evidence_describes_the_selected_issue(series_reads: SeriesReads) -> None:
-    from pyracast.method_forecasts.issue_basis import safe_forecast_basis
-    from pyracast.plants.models import MeasurementBasis
+@pytest.mark.parametrize(
+    ("capacity", "meter", "limit_kind"),
+    [
+        pytest.param(89.5, "net_export", "export_limit", id="panel-capacity"),
+        pytest.param(92, "ac_generation", "inverter_capacity", id="meter-point"),
+    ],
+)
+def test_forecast_basis_reports_the_recorded_configuration(
+    series_reads: SeriesReads,
+    caplog: pytest.LogCaptureFixture,
+    capacity: float,
+    meter: str,
+    limit_kind: str,
+) -> None:
+    issue = series_reads.issue(1)
+    assert issue.payloads
+    hour = issue.payloads["60"]
+    hour["configuration"] = {
+        **hour["configuration"],
+        "dc_capacity_mw": capacity,
+        "measurement_basis": meter,
+    }
+    stored_again(issue)
 
+    result = series_reads.forecast(1)
+    assert result["result"]
+    basis = result["forecast_basis"]
+    assert basis is not None
+    assert basis["panel_capacity_mwp"] == capacity
+    assert basis["measurement_basis"] == meter
+    assert basis["limit_kind"] == limit_kind
+    assert "forecast_read_fault" not in caplog.text
+
+
+def test_forecast_basis_uses_the_linked_rows_for_missing_fields(series_reads: SeriesReads) -> None:
+    issue = series_reads.issue(1)
+    assert issue.payloads
+    issue.payloads["60"]["configuration"] = {}
+    basis = safe_forecast_basis(issue)
+    assert basis
+    assert basis.panel_capacity_mwp == 92
+    assert basis.measurement_basis == MeasurementBasis.NET_EXPORT
+
+
+@pytest.mark.parametrize(
+    "hour",
+    [
+        pytest.param([], id="hour"),
+        pytest.param({"configuration": []}, id="configuration"),
+        pytest.param({"configuration": {"dc_capacity_mw": None}}, id="null"),
+        pytest.param({"configuration": {"dc_capacity_mw": True}}, id="boolean"),
+        pytest.param({"configuration": {"dc_capacity_mw": "92"}}, id="text"),
+        pytest.param({"configuration": {"dc_capacity_mw": float("inf")}}, id="infinite"),
+        pytest.param({"configuration": {"dc_capacity_mw": 0}}, id="zero"),
+        pytest.param({"configuration": {"dc_capacity_mw": -1}}, id="negative"),
+        pytest.param({"configuration": {"measurement_basis": "unknown"}}, id="meter"),
+    ],
+)
+def test_damaged_hourly_evidence_omits_the_basis_and_warns_once(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture, hour: object
+) -> None:
+    issue = series_reads.issue(1)
+    issue.payloads = {"60": hour}
+    assert safe_forecast_basis(issue) is None
+    [fault] = [record for record in caplog.records if "forecast_read_fault" in record.message]
+    assert fault.levelno == logging.WARNING
+    assert f"step=forecast_basis record=method_issue:{issue.pk} " in fault.message
+
+
+def test_forecast_basis_rejects_another_plants_facts(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    issue = series_reads.issue(1)
+    issue.facts.plant_id += 1
+    assert safe_forecast_basis(issue) is None
+    assert caplog.text.count("forecast_read_fault") == 1
+    assert "step=forecast_basis" in caplog.text
+
+
+def test_only_consistent_evidence_describes_the_selected_issue(series_reads: SeriesReads) -> None:
     issue = series_reads.issue(1)
     assert issue.configuration
     assert issue.payloads
@@ -97,9 +176,10 @@ def test_only_consistent_evidence_describes_the_selected_issue(series_reads: Ser
     basis = safe_forecast_basis(issue)
     assert basis is None
     hour["limit_mw"] = 85
-    hour["configuration"]["measurement_basis"] = MeasurementBasis.AC_GENERATION
+    hour["configuration"]["measurement_basis"] = "unknown"
     basis = safe_forecast_basis(issue)
     assert basis is None
+    hour["configuration"]["measurement_basis"] = MeasurementBasis.AC_GENERATION
     issue.configuration.measurement_basis = MeasurementBasis.AC_GENERATION
     basis = safe_forecast_basis(issue)
     assert basis
