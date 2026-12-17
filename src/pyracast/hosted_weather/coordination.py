@@ -165,29 +165,33 @@ def sweep_expired_weather_claims(
 ) -> frozenset[PointKey]:
     now = clock or timezone.now
     due = (
-        WeatherPurchaseAttempt.objects.filter(status__in=ACTIVE_CLAIMS, claim_expires_at__lte=now())
-        .order_by("claim_expires_at", "id")
-        .values_list("pk", "item__latitude", "item__longitude", "item__mode")[:limit]
+        WeatherReceipt.objects.filter(status__in=ACTIVE_CLAIMS, expires_at__lte=now())
+        .select_related("attempt__item")
+        .order_by("expires_at", "id")
+        .only(
+            "token",
+            "attempt__id",
+            "attempt__item__id",
+            "attempt__item__latitude",
+            "attempt__item__longitude",
+            "attempt__item__mode",
+        )[:limit]
     )
     affected: set[PointKey] = set()
-    for pk, lat, lon, mode in due:
+    for receipt in due:
+        attempt = receipt.attempt
+        if attempt is None:
+            try:
+                expire_standalone_receipt(receipt.token, now)
+            except Exception as error:
+                log_failure(logger, "weather_receipt_expiry_failed", error)
+                close_old_connections()
+            continue
+        item = attempt.item
         try:
-            if expire_weather_claim(pk, clock=now):
-                affected.add((lat, lon, mode))
+            if expire_weather_claim(attempt.pk, clock=now):
+                affected.add((item.latitude, item.longitude, item.mode))
         except Exception as error:
-            log_failure(logger, "weather_claim_expiry_failed", error, attempt=pk)
-            close_old_connections()
-    standalone = (
-        WeatherReceipt.objects.filter(
-            attempt__isnull=True, status__in=ACTIVE_CLAIMS, expires_at__lte=now()
-        )
-        .order_by("expires_at", "id")
-        .values_list("token", flat=True)[:limit]
-    )
-    for token in standalone:
-        try:
-            expire_standalone_receipt(token, now)
-        except Exception as error:
-            log_failure(logger, "weather_receipt_expiry_failed", error)
+            log_failure(logger, "weather_claim_expiry_failed", error, attempt=attempt.pk)
             close_old_connections()
     return frozenset(affected)
