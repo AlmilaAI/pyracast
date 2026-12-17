@@ -36,7 +36,7 @@ from pyracast.epias import (
     response_changed,
 )
 from pyracast.metering import market_checks, official_schedules
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -615,7 +615,7 @@ def _disconnected_with_code(
             system.region.pk,
             plant.pk,
             code=plant_eic,
-            expected_version=plant_code_state(plant).version,
+            expected_version=workspace_code_state(plant).version,
         )
         plant.refresh_from_db()
     return system, plant
@@ -633,6 +633,8 @@ def _switch_code_via_proposal(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=provider_plant_id,
         epias_name="Switched solar plant",
+        offer_realtime_id=provider_plant_id,
+        offer_registered_name="Switched solar plant",
         available_at=NOW,
         looked_up_at=NOW,
     )
@@ -642,7 +644,7 @@ def _switch_code_via_proposal(
         system.region.pk,
         plant.pk,
         proposal_id=proposal.pk,
-        expected_version=plant_code_state(plant).version,
+        expected_version=workspace_code_state(plant).version,
     )
     assert connect_accepted_proposal(proposal.pk)
     remove_code(
@@ -651,7 +653,7 @@ def _switch_code_via_proposal(
         system.region.pk,
         plant.pk,
         code=new_eic,
-        expected_version=plant_code_state(plant).version,
+        expected_version=workspace_code_state(plant).version,
     )
     plant.refresh_from_db()
 

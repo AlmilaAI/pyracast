@@ -232,6 +232,9 @@ msgstr "Santral kapasitesinin üstünde"
 msgid "Accepted"
 msgstr "Kabul edildi"
 
+msgid "Accepted market proposal"
+msgstr "Kabul edilen piyasa önerisi"
+
 msgid "Account"
 msgstr "Hesap"
 
@@ -943,6 +946,10 @@ msgstr "Bağla"
 
 msgid "Connected"
 msgstr "Bağlı"
+
+#, python-format
+msgid "Connected market identity (rev. %(revision)s)"
+msgstr "Bağlı piyasa kimliği (sürüm %(revision)s)"
 
 msgid "Connected · Review EIC match"
 msgstr "Bağlı · EIC eşleşmesini kontrol edin"
@@ -2108,6 +2115,9 @@ msgstr "Piyasa birimi"
 msgid "Market units verified. Collection will start automatically."
 msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
 
+msgid "Matched market proposal"
+msgstr "Eşleşen piyasa önerisi"
+
 msgid "Matches selected configuration"
 msgstr "Yapılandırmayla eşleşenler"
 
@@ -2732,6 +2742,9 @@ msgstr "Bekliyor"
 
 msgid "Pending invitations to their addresses expire."
 msgstr "Adreslerine gönderilmiş bekleyen davetlerin süresi dolar."
+
+msgid "Pending replacement (not part of this approval)"
+msgstr "Bekleyen değişiklik (bu onayın parçası değil)"
 
 msgid "Period"
 msgstr "Dönem"

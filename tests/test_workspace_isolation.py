@@ -1219,6 +1219,50 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
         assert purged == {"plants": 1, "regions": 1}
 
 
+def _while_reviewing(a: Applicant, admin: Client, operator: User, clock: Clock) -> None:
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from tests.support.admin_setup import form_fields
+
+    url = reverse("admin:workspace_plant", args=(a.plant.region_id,))
+
+    def observations() -> tuple[dict[str, str], dict[str, Any]]:
+        return form_fields(admin.get(url).content, "approve"), a.client.get(a.url + "code/").json()
+
+    before = observations()
+    assert before[1]["proposal"]["state"] == "found"
+    for code in (CODE, OTHER_CODE):
+        b = applicant("South" if code == CODE else "West", code, MORNING.date() - timedelta(days=4))
+        visitor = Membership.objects.create(
+            tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER
+        )
+        assert a.client.get(b.url + "code/").status_code == 403
+        drain(clock)
+        assert b.code()["proposal"]["state"] == "found"
+        assert observations() == before
+        b.approve(operator)
+        assert observations() == before
+        assert decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
+        assert observations() == before
+        PlantRegimeEvidence.objects.create(
+            plant=b.plant,
+            kind="epdk_licence",
+            reference="Licence",
+            checked_by=operator,
+            checked_at=clock.now,
+        )
+        b.approve(operator)
+        b.bin()
+        assert observations() == before
+        b.restore()
+        drain(clock)
+        assert observations() == before
+        b.bin()
+        assert purge_expired(clock.now + timedelta(days=31)) == {"plants": 1, "regions": 1}
+        assert observations() == before
+        visitor.delete()
+        assert observations() == before
+
+
 def _run_history(
     history: str, clock: Clock, publications: Market | None = None, *, archive_plan: bool = True
 ) -> tuple[Applicant, User, Client, list[dict[str, Any]]]:
@@ -1262,6 +1306,8 @@ def _run_history(
         if index == 2:
             a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
         if index == 3:
+            if history == "open":
+                _while_reviewing(a, admin, operator, clock)
             if history == "later":
                 b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
             if history == "former":
@@ -1576,6 +1622,32 @@ def solo_run() -> Callable[[], dict[str, Any]]:
     return alone
 
 
+def _with_active_feed_estimate(baseline: dict[str, Any], first_pending: int) -> dict[str, Any]:
+    # A purged first approval leaves a platform feed. Only the console estimate changes.
+    reviews = [page.copy() for page in baseline["reviews"]]
+    for pending in reviews[first_pending:2]:
+        for language, cold, covered in (
+            (
+                "en",
+                "Approving opens ongoing weather collection for this location: "
+                "0 initial weather requests, then daily published runs.",
+                "Weather collection is already active for this location "
+                "(0 additional initial calls).",
+            ),
+            (
+                "tr",
+                "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
+                "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
+                "çal\u0131şmalar.",
+                "Bu konum için hava verisi toplama zaten etkin "
+                "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
+            ),
+        ):
+            assert pending[language].count(cold) == 1
+            pending[language] = pending[language].replace(cold, covered)
+    return baseline | {"reviews": reviews}
+
+
 @pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
@@ -1590,29 +1662,7 @@ def test_private_results_survive_neighboring_plant_histories(
     reference, together = _histories(history)
     assert reference is None
     if history == "former":
-        # A purged first approval leaves a platform feed. Only the console estimate changes.
-        reviews = [page.copy() for page in baseline["reviews"]]
-        for pending in reviews[:2]:
-            for language, cold, covered in (
-                (
-                    "en",
-                    "Approving opens ongoing weather collection for this location: "
-                    "0 initial weather requests, then daily published runs.",
-                    "Weather collection is already active for this location "
-                    "(0 additional initial calls).",
-                ),
-                (
-                    "tr",
-                    "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
-                    "0 başlang\u0131ç isteği ve ard\u0131ndan günlük yay\u0131mlanan "
-                    "çal\u0131şmalar.",
-                    "Bu konum için hava verisi toplama zaten etkin "
-                    "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
-                ),
-            ):
-                assert pending[language].count(cold) == 1
-                pending[language] = pending[language].replace(cold, covered)
-        baseline = baseline | {"reviews": reviews}
+        baseline = _with_active_feed_estimate(baseline, first_pending=0)
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
@@ -2413,3 +2463,26 @@ def test_inverse_purge_of_neighbor_plan_evidence_preserves_remaining_workspace_a
     assert observation_digests() == before
     for model in (ScheduleReceipt, ScheduleState, ScheduleKnowledge):
         assert not model.objects.exists()
+
+
+def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    solo_run: Callable[[], dict[str, Any]],
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    alone = solo_run()
+    events = alone["records"]["regions.AuditEvent"]
+    approved = next(row for row in events if row["action"] == "region_approved")
+    assert "market_code" in approved["details"]
+    evidence = approved["details"]["market_code"]
+    assert evidence["proposal_state"] == "accepted"
+    assert evidence["accepted_origin"] == "workspace"
+    assert evidence["code"] == CODE
+    assert evidence["proposal_id"] == alone["records"]["metering.PlantCodeProposal"][0]["id"]
+    together = _twin("open")
+    alone = _with_active_feed_estimate(alone, first_pending=1)
+    for key, value in alone.items():
+        assert together[key] == value, key

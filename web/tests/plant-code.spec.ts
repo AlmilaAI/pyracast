@@ -94,6 +94,7 @@ const TEXT = {
         removeConfirm:
             "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
         conflict: "The EIC code details changed. Check them before continuing.",
+        confirmationConflict: "The code details changed.",
     },
     tr: {
         panelHeading: "EIC kodu",
@@ -135,6 +136,7 @@ const TEXT = {
             "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
         conflict:
             "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
+        confirmationConflict: "Kod bilgileri değişti.",
     },
 } as const;
 
@@ -822,7 +824,9 @@ test("remove confirmation returns focus, 409 shows fresh state, failed write kee
     await panel
         .getByRole("button", { name: t.switchConnection, exact: true })
         .click();
-    await expect(panel.getByText(t.conflict, { exact: true })).toBeVisible();
+    await expect(
+        panel.getByText(t.confirmationConflict, { exact: true }),
+    ).toBeVisible();
     await expect(panel.locator("p").filter({ hasText: t.held })).toBeVisible();
     await expect(panel.locator("p").filter({ hasText: t.held })).toHaveText(
         t.held,
@@ -1325,7 +1329,7 @@ for (const language of ["en", "tr"] as const) {
             await expect(correct).toBeFocused();
             await fits();
             mock.setState(
-                codeState("confirmed", undefined, {
+                codeState("approved", undefined, {
                     ...accepted,
                     awaits_approval: false,
                 }),
@@ -1469,10 +1473,10 @@ test("a refused switch identifies the new code and keeps the current connection"
     await page.goto(SETTINGS_URL);
     await page.getByRole("button", { name: TEXT.en.switchConnection }).click();
     await expect(
-        page.getByText(TEXT.en.conflict, { exact: true }),
+        page.getByText(TEXT.en.confirmationConflict, { exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByText("The new code was not connected.", { exact: true }),
+        page.getByText("The code was not confirmed.", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),
@@ -1573,6 +1577,87 @@ test("only Withdraw code gives up a confirmed match", async ({ page }) => {
         },
     ]);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`Settings keeps a single visible code label and a compact input (${language})`, async ({
+        page,
+    }) => {
+        const t = TEXT[language];
+        await setupAdminSettings(page, { language });
+        await page.goto(SETTINGS_URL);
+        const input = page.getByLabel(t.eicLabel, { exact: true });
+        await expect(input).toBeVisible();
+        await expect(
+            page.getByRole("heading", { name: t.panelHeading, exact: true }),
+        ).toHaveAttribute("tabindex", "-1");
+        for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            const field = await input.evaluate((element) => ({
+                label: (
+                    element as HTMLInputElement
+                ).labels?.[0]?.getBoundingClientRect().width,
+                font: getComputedStyle(element).fontFamily,
+                width: element.getBoundingClientRect().width,
+                pageWidth: document.documentElement.scrollWidth,
+            }));
+            expect(field.label).toBeLessThanOrEqual(1);
+            expect(field.font).toContain("monospace");
+            expect(field.width).toBeLessThan(300);
+            expect(field.pageWidth).toBeLessThanOrEqual(width);
+        }
+    });
+
+    test(`Settings reports a refused confirmation and focuses the notice (${language})`, async ({
+        page,
+    }) => {
+        const t = TEXT[language];
+        await setupAdminSettings(page, {
+            language,
+            initialState: codeState("match", undefined, {
+                id: 10,
+                code: CODE_A,
+                registered_name: LONG_NAME,
+                state: "found",
+            }),
+            onPost: () => ({
+                status: 409,
+                json: {
+                    code: "plant_code_changed",
+                    message: t.conflict,
+                    current: codeState("next", undefined, {
+                        state: "needs_review",
+                        id: 11,
+                        code: CODE_A,
+                    }),
+                },
+            }),
+        });
+        await page.goto(SETTINGS_URL);
+        await page
+            .getByRole("button", { name: t.connect, exact: true })
+            .click();
+        await expect(
+            page.getByText(t.confirmationConflict, { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText(t.conflict, { exact: true })).toHaveCount(
+            0,
+        );
+        await expect(page.getByText(t.needsReview(CODE_A))).toBeVisible();
+        const notice = page
+            .getByText(t.confirmationConflict, { exact: true })
+            .locator("..");
+        await expect(notice).toContainText(
+            language === "en"
+                ? "The code was not confirmed."
+                : "Kod onaylanmadı.",
+        );
+        await expect(notice).toBeFocused();
+        await page.getByRole("button", { name: t.correctCode }).click();
+        await expect(
+            page.getByLabel(t.eicLabel, { exact: true }),
+        ).toBeFocused();
+    });
+}
 
 test("removal names the workspace plant and code before confirmation", async ({
     page,

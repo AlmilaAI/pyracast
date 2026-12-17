@@ -32,12 +32,7 @@ type LocalMode =
     | { kind: "idle" }
     | { kind: "changing" }
     | { kind: "confirmingRemove"; code: string; version: string }
-    | {
-          kind: "correcting";
-          proposalId: number;
-          state: "not_found" | "needs_review" | "accepted" | "found";
-          version: string;
-      };
+    | { kind: "correcting"; version: string };
 
 const IDLE: LocalMode = { kind: "idle" };
 
@@ -131,11 +126,7 @@ export function PlantCode({
 
     const data = resource.data;
     const effectiveMode: LocalMode =
-        data &&
-        mode.kind === "correcting" &&
-        data.proposal.state === mode.state &&
-        data.version === mode.version &&
-        data.proposal.id === mode.proposalId
+        mode.kind === "correcting" && data?.version === mode.version
             ? mode
             : data &&
                 data.connection.state === "connected" &&
@@ -148,9 +139,7 @@ export function PlantCode({
               : IDLE;
     if (data && mode !== effectiveMode) setMode(effectiveMode);
 
-    const stateKey = data
-        ? `${data.version}:${data.proposal.state === "accepted" && data.proposal.awaits_approval}`
-        : undefined;
+    const stateKey = data?.version;
     const revision =
         data?.connection.state === "connected"
             ? data.connection.revision
@@ -301,13 +290,15 @@ export function PlantCode({
                     }}
                 >
                     <fieldset disabled={submitting}>
-                        <EicField
-                            key={initial}
-                            name="code"
-                            initial={initial}
-                            required
-                            inputRef={cancelable ? codeInputRef : undefined}
-                        />
+                        <div className={styles.codeField}>
+                            <EicField
+                                key={initial}
+                                name="code"
+                                initial={initial}
+                                required
+                                inputRef={cancelable ? codeInputRef : undefined}
+                            />
+                        </div>
                         <div className="form-footer">
                             <button className="button" type="submit">
                                 {submitting
@@ -483,8 +474,6 @@ export function PlantCode({
                                 () =>
                                     enterMode({
                                         kind: "correcting",
-                                        proposalId: proposal.id,
-                                        state: proposal.state,
                                         version,
                                     }),
                                 "correct",
@@ -562,7 +551,10 @@ export function PlantCode({
 
     function renderAlert(showingForm: boolean) {
         if (write.status !== "error") return null;
-        const text = writeErrorMessage(write.error);
+        const text =
+            write.connectRefused && conflictState(write.error)
+                ? t("confirmationConflict")
+                : writeErrorMessage(write.error);
         if (showingForm && write.fields.code === text) return null;
         return (
             <Notice key={write.attempt} error focus>

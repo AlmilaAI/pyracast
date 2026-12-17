@@ -32,6 +32,9 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   proposal of another code is open; an open platform-origin proposal is retired) require a current approved
   configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant go through an
   editing support visit ([support-visit](support-visit.md)).
+- Both approval forms identify the connected meter or qualifying proposal by code, registered name,
+  real-time and settlement IDs. A connection includes its revision. A proposal shows whether the customer
+  confirmed it. Production data and the approval summary list a pending replacement separately.
 - Production data links to a separate read-only holder check for the local proposal or current code.
   It includes held and binned plants. Approval summaries never identify another plant. During a support
   visit all sessions of that operator lose the check and console connection actions.

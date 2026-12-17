@@ -18,6 +18,11 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   Email restarts from the restore, the Solcast site is validated again,
   and the interrupted proposal takes precedence over a reserved code, even before the first connection.
   Only an uninterrupted first match can carry confirmation ([epias-collection](epias-collection.md)).
+  A reserved meter needs the connected proposal for that plant and revision. An interrupted replacement
+  needs its own recorded confirmation. The code, real-time ID, registered name and known settlement IDs
+  must agree. Earlier connected rows supply their recorded identity directly. Newer rows must also agree
+  with the frozen offer and acceptance. Restore keeps the person, origin and time without creating a
+  replay receipt. A later match requires fresh confirmation.
 - A restored reservation stays private and inactive during revalidation and corrections. Trying another
   code keeps the reservation until activation, withdrawal of the open proposal, or purge.
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to

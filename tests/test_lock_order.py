@@ -25,7 +25,7 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.retention import reclaim_signup
 from pyracast.epias import EpiasClient
 from pyracast.erasure import erase_account
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import plant_code_state, workspace_code_state
 from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import LookupOutcome, PlantCodeProposal
@@ -356,10 +356,15 @@ def test_automatic_connection_locks_the_workspace_without_a_person(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=PROVIDER_PLANT.id,
         epias_name=PROVIDER_PLANT.name,
+        offer_realtime_id=PROVIDER_PLANT.id,
+        offer_registered_name=PROVIDER_PLANT.name,
         looked_up_at=NOW,
     )
-    version = plant_code_state(plant).version
+    version = workspace_code_state(plant).version
     PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+        accepted_eic=lookup.eic,
+        accepted_realtime_id=PROVIDER_PLANT.id,
+        accepted_registered_name=PROVIDER_PLANT.name,
         accepted_by=system.member,
         accepted_at=NOW,
         accepted_origin="workspace",
