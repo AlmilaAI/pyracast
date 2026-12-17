@@ -6,12 +6,12 @@
 ## Connecting a plant
 - Workspace administrators confirm the registered name of one unrestricted realtime match with at most
   one settlement result. Only local evidence affects approval and confirmation. Workspace versions
-  cover only visible state. A receipt identifies the submission. Private evidence pins code, name and IDs.
+  cover only visible state. Receipts identify submissions. Private evidence pins code, name and IDs.
 - Withdrawal ends consent. Changed or lost matches replace offers. Equivalent checks and learning a missing
   settlement ID preserve consent. Pending or failed retries pause activation. Manual refusal alone
   preserves matching offers.
-- PostgreSQL permits one enabled or held connection per code. Approved confirmations can connect next cycle,
-  30 s after the previous cycle ends. Settings refreshes every 30 s. Blocked confirmations wait outside the
+- PostgreSQL permits one enabled or held connection per code. Approved confirmations connect next cycle,
+  30 s after the previous ends. Settings refreshes every 30 s. Blocked confirmations wait outside the
   batch, retaining service and consent across administrator changes.
 - Restore rechecks the interrupted code. Only an equivalent first match preserves consent. Changed evidence,
   absence, ambiguity or failure ends it across retries and restorations. Activation still requires approval.
@@ -41,8 +41,8 @@
 - Collection, repair, selection and outages follow the **meter period**
   (`src/pyracast/metering/meter_periods.py`). Gaps, intervening holders or changed EIC, realtime ID
   or established settlement ID start a new period, hiding older readings and backfilling up to 90
-  realtime days and 12 settlement months while skipping complete matching periods. Superseded jobs
-  leave slots open so initial dispatch revisits skipped slots.
+  realtime days and 12 settlement months, skipping complete matching periods. Superseded jobs
+  leave slots open so initial dispatch revisits them.
 - Configurations, entries and calibration follow the **code run** (`src/pyracast/metering/code_runs.py`).
   Only gaps, EIC changes or intervening holders break it. First connection updates a compatible
   run-zero configuration in place (`src/pyracast/metering/plant_codes.py`); later runs append
@@ -54,8 +54,9 @@
 - Schema failures create no edition; values over ten times the dated ceiling
   (`src/pyracast/metering/plausibility.py`) block plant updates. Both raise `market_response_changed`
   until success or a day after failure; transport, JSON and unpublished errors keep their retry rules.
-  Only a verified proposal matching the product attests a request’s code; omitted IDs leave the
-  settlement request’s EIC and match date empty, even after reconfirmation.
+  Only a verified proposal matching the product attests a request’s code. Directory lookups never
+  clear a resolved settlement ID. Omitted IDs leave the settlement request’s EIC and match date
+  empty, even after reconfirmation.
 
 ## Production plans
 - Plant and unit EICs identify a link across renumbering and reconnection. Dated manual links
@@ -69,13 +70,13 @@
 - Invalid responses raise `market_response_changed` across retries and rechecks until a complete day
   arrives, the link changes or a day passes.
 - `src/pyracast/metering/official_schedule_knowledge.py` orders decisions per plant. The dispatcher
-  publishes any availability stamps missed after commit.
+  publishes missed post-commit availability stamps.
 
 ## Checks
 - Platform administrators run read-only collection checks, one logical call per console permit.
   Checks yield to due work and print counts and fixed outcomes.
 - `check_market_responses` compares realtime day, plan day and settlement month with current meter-period
-  and plan-link records (latest eligible copy before any `--stored-before DAY`
-  cutoff). A withheld receipt blocks older totals. `check_settlement_corrections` bounds
-  settlement-hour changes between reads and rereads three months beyond nightly collection.
-  Months without stored hours are skipped, leaving the run incomplete.
+  and plan-link records (latest eligible copy before `--stored-before DAY`). A withheld receipt blocks
+  older totals. `check_settlement_corrections` bounds settlement-hour changes between reads and rereads
+  three months beyond nightly collection. Months without stored hours are skipped, leaving the run
+  incomplete.
