@@ -303,7 +303,13 @@ def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
 
 def has_background_candidates() -> bool:
     now = timezone.now()
-    if (
+    weather = (
+        ready_weather(now)
+        .order_by()
+        .values("pk")
+        .union(_ready_weather_extensions(now).order_by().values("pk"), all=True)
+    )
+    if weather.exists() and (
         next(_weather_candidates(now), None) is not None
         or next(_extension_candidates(now), None) is not None
     ):
