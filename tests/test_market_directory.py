@@ -1942,3 +1942,115 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
     assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
     assert conn_s.settlement_plant_id is None
     assert conn_ok.settlement_plant_id == 98
+
+
+def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
+    market: Market,
+) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.market_directory import (
+        request_directory_refresh,
+        run_market_directory_refresh,
+    )
+    from pyracast.metering.market_priority import DIRECTORY
+    from pyracast.metering.meter_periods import (
+        settlement_collection_eligible,
+        unresolved_contradictions,
+    )
+    from pyracast.metering.models import EpiasMeterEvidence, EpiasSnapshot
+    from pyracast.metering.operations import resolve_settlement_contradiction
+    from pyracast.orchestration.delivery_health import delivery_health
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    def publish_scope(scope: DirectoryScope) -> None:
+        request_directory_refresh([scope], market.now)
+        work = reserve(market.now, DIRECTORY)
+        assert work is not None
+        assert run_market_directory_refresh(work[1], now=market.now, require_reservation=True)
+
+    system, plant = market.site("both-renumbered")
+    linked = attach(market.patch, plant, system.admin, NOW, Meter(70, 90, CODE))
+    workspace_before = workspace_code_state(plant).version
+
+    market.now += timedelta(minutes=1)
+    market.realtime = [row(71, CODE, "Solar plant")]
+    market.settlement = [row(91, CODE, "Solar plant")]
+    publish_scope(DirectoryScope.REALTIME)
+    publish_scope(DirectoryScope.SETTLEMENT)
+    reconcile_market_directory(market.now)
+
+    linked.refresh_from_db()
+    assert (linked.revision, linked.provider_plant_id, linked.settlement_plant_id) == (1, 70, 90)
+    assert linked.settlement_candidates == []
+    assert workspace_code_state(plant).version == workspace_before
+    holds = list(EpiasMeterEvidence.objects.filter(connection=linked, outcome="contradicted"))
+    assert len(holds) == 1
+    hold = holds[0]
+    assert hold.settlement_plant_id == 90
+    assert hold.settlement_candidates == [
+        {"directory": "settlement", "id": 91, "name": "Solar plant"}
+    ]
+    assert unresolved_contradictions().filter(connection=linked).count() == 1
+    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    review = PlantCodeProposal.objects.open().get(plant=plant)
+    assert (
+        review.manual_only,
+        review.proposed_by_id,
+        review.outcome,
+        review.provider_plant_id,
+        review.settlement_plant_id,
+    ) == (True, None, "matched", 71, 91)
+    assert not settlement_collection_eligible(linked)
+    assert (
+        not EpiasCollectionJob.objects.filter(connection=linked, source_kind="settlement_injection")
+        .exclude(status="superseded")
+        .exists()
+    )
+    realtime_job = EpiasCollectionJob.objects.filter(
+        connection=linked, source_kind="realtime_generation", status="pending"
+    ).earliest("target_date")
+    assert run_admitted_epias_job(
+        realtime_job.pk,
+        fetch=lambda identity, day: day_data(identity, day),
+        now=market.now,
+    )
+    assert EpiasSnapshot.objects.filter(job=realtime_job).exists()
+
+    access = Platform(system.admin)
+    with pytest.raises(DomainError) as refused:
+        reconnect_epias(plant.pk, access=access, expected_version=plant_code_state(plant).version)
+    assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+
+    market.now += LIFETIME
+    assert resolve_settlement_contradiction(
+        plant.pk,
+        access=access,
+        expected_version=plant_code_state(plant).version,
+        contradiction_id=hold.pk,
+        provider_plant_id=71,
+        settlement_plant_id=91,
+    )
+    review.refresh_from_db()
+    assert review.resolution == "replaced"
+    assert review.retired_at == market.now
+
+    publish_scope(DirectoryScope.REALTIME)
+    publish_scope(DirectoryScope.SETTLEMENT)
+    reconcile_market_directory(market.now)
+    reconcile_market_directory(market.now)
+
+    linked.refresh_from_db()
+    assert (linked.revision, linked.provider_plant_id, linked.settlement_plant_id) == (2, 71, 91)
+    assert EpiasMeterEvidence.objects.filter(resolves=hold).count() == 1
+    resolved = EpiasMeterEvidence.objects.get(resolves=hold)
+    assert (
+        resolved.entry_kind,
+        resolved.source,
+        resolved.outcome,
+        resolved.local_replacement_reason,
+        resolved.settlement_plant_id,
+    ) == ("opening", "contradiction_resolution", "established", "realtime_changed", 91)
+    assert unresolved_contradictions().filter(connection=linked).count() == 0
+    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 0
+    assert settlement_collection_eligible(linked)
