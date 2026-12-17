@@ -1347,7 +1347,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     _immutable(
         "metering_officialinput",
         "Official projection inputs",
-        ("metering", "0019_official_publications"),
+        ("metering", "0024_official_publications"),
     ),
     *(
         RowTrigger(
@@ -1360,7 +1360,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RAISE EXCEPTION 'Official evidence is immutable' USING ERRCODE = '23514';
             END;
             """,
-            ("metering", "0019_official_publications"),
+            ("metering", "0024_official_publications"),
         )
         for table in ("officialedition", "officialreceipt")
     ),
@@ -1391,7 +1391,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("metering", "0019_official_publications"),
+        ("metering", "0024_official_publications"),
     ),
     RowTrigger(
         "hostedrun_immutable",

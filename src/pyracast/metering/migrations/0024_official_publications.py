@@ -66,7 +66,7 @@ def remove_enrollment(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> No
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("metering", "0018_plant_code_proposal"),
+        ("metering", "0023_shared_market_directory"),
         ("plants", "0034_production_import_job"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -426,6 +426,10 @@ class Migration(migrations.Migration):
             ],
         ),
         migrations.RemoveConstraint(
+            model_name="directoryrefresh",
+            name="directoryrefresh_last_error_chk",
+        ),
+        migrations.RemoveConstraint(
             model_name="epiascollectionjob",
             name="epiascollectionjob_last_error_chk",
         ),
@@ -464,6 +468,27 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AlterField(
+            model_name="directoryrefresh",
+            name="last_error",
+            field=models.CharField(
+                blank=True,
+                choices=[
+                    ("coherence_unproven", "Plan revision unproven"),
+                    ("capacity_refused", "Exceeds plant capacity"),
+                    ("retry_window_expired", "Retry window expired"),
+                    ("attempts_exhausted", "Attempts exhausted"),
+                    ("epias_provider_failure", "Epias provider failure"),
+                    ("epias_credentials_missing", "EPIAS credentials missing"),
+                    ("epias_credentials_rejected", "EPIAS credentials rejected"),
+                    ("unpublished_data", "Unpublished data"),
+                    ("partial_data", "Partial data"),
+                    ("epias_response_changed", "Market response changed"),
+                ],
+                default="",
+                max_length=32,
+            ),
+        ),
+        migrations.AlterField(
             model_name="epiascollectionjob",
             name="last_error",
             field=models.CharField(
@@ -503,6 +528,30 @@ class Migration(migrations.Migration):
                 ],
                 default="",
                 max_length=40,
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="directoryrefresh",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    (
+                        "last_error__in",
+                        [
+                            "",
+                            "coherence_unproven",
+                            "capacity_refused",
+                            "retry_window_expired",
+                            "attempts_exhausted",
+                            "epias_provider_failure",
+                            "epias_credentials_missing",
+                            "epias_credentials_rejected",
+                            "unpublished_data",
+                            "partial_data",
+                            "epias_response_changed",
+                        ],
+                    )
+                ),
+                name="directoryrefresh_last_error_chk",
             ),
         ),
         migrations.AddConstraint(
@@ -1402,6 +1451,6 @@ class Migration(migrations.Migration):
                 name="officialsubscription_active_chk",
             ),
         ),
-        *schema_objects.operations("metering", "0019_official_publications"),
+        *schema_objects.operations("metering", "0024_official_publications"),
         migrations.RunPython(enroll_existing_official_mappings, remove_enrollment),
     ]
