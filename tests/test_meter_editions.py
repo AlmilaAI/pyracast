@@ -54,7 +54,7 @@ from pyracast.metering.periods import (
     store_answer,
     withdraw_meter_edition,
 )
-from pyracast.metering.scheduler import enqueue_connection, repair_connection
+from pyracast.metering.scheduler import SETTLEMENT_RECHECK, enqueue_connection, repair_connection
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.metering.status import (
     connection_reading_days,
@@ -433,9 +433,9 @@ def test_a_carried_settlement_id_has_no_match_and_is_not_rechecked(
     assert refresh_settlement_directory(link.pk, now=at)
     monkeypatch.setattr(
         "pyracast.metering.settlement_directory.get_epias_client",
-        lambda: pytest.fail("A checked ID is not due again immediately"),
+        lambda: pytest.fail("A confirmed ID is ineligible for daily directory checks"),
     )
-    assert not refresh_settlement_directory(link.pk, now=at)
+    assert not refresh_settlement_directory(link.pk, now=at + SETTLEMENT_RECHECK)
     job = EpiasCollectionJob.objects.get(
         connection=link,
         connection_revision=link.revision,
