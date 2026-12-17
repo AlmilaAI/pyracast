@@ -1288,7 +1288,7 @@ def test_response_armed_before_withdrawal_preserves_the_bounded_repair(
 def test_withdrawing_extension_runs_updates_days_wakes_spend_and_handles_repeat_and_recheck(
     weather: WeatherScenario,
 ) -> None:
-    from datetime import date
+    from datetime import UTC, date
 
     from django.db import transaction
 
@@ -1315,6 +1315,19 @@ def test_withdrawing_extension_runs_updates_days_wakes_spend_and_handles_repeat_
     )
     WeatherFeed.objects.filter(pk=feed.pk).update(entry_first_day=date(2026, 4, 5))
     feed.refresh_from_db()
+    for model in MIDNIGHT_MODELS:
+        WeatherArchiveFloor.objects.get_or_create(
+            mode=feed.mode,
+            model=model,
+            kind="single_run",
+            defaults={
+                "status": "verified",
+                "floor_utc": date(2026, 4, 2),
+                "evidence_kind": "provider_specification",
+                "evidence_reference": "open-meteo-single-runs-2026-04-02",
+                "verified_at": datetime(2026, 4, 2, tzinfo=UTC),
+            },
+        )
     point = point_fields(feed)
     assert admit_extension_spans(point, [(date(2026, 4, 4), date(2026, 4, 5))], now)
     weather.reconcile()
@@ -1395,3 +1408,60 @@ def test_withdrawing_extension_runs_updates_days_wakes_spend_and_handles_repeat_
     withdrawn_fixed = WeatherExtensionDay.objects.get(pk=fixed_day.pk)
     assert withdrawn_fixed.status == WeatherExtensionDayStatus.PERMANENT_GAP
     assert withdrawn_fixed.resolved_run_id is None
+
+
+@pytest.mark.parametrize("admitted_stopped", [False, True])
+def test_withdrawing_earlier_run_keeps_unadmitted_or_stopped_extension_asleep(
+    weather: WeatherScenario, admitted_stopped: bool
+) -> None:
+    from datetime import date
+
+    from pyracast.hosted_weather.models import (
+        RecheckCause,
+        WeatherExtensionStatus,
+        WeatherFeed,
+        WeatherPointSpend,
+        WithdrawalReplacementState,
+    )
+    from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+    from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+    from pyracast.method_forecasts.weather_feeds import point_fields
+
+    plant = weather.plant()
+    now = weather.clock.now
+    feed = weather_feed(
+        plant, recent_entry_complete_at=now, entry_complete_at=now, forward_cursor=now
+    )
+    WeatherFeed.objects.filter(pk=feed.pk).update(
+        entry_first_day=date(2026, 4, 5), next_work_at=None, next_work_tier=None
+    )
+    feed.refresh_from_db()
+    point = point_fields(feed)
+    attempt = purchase(NAMED, now - HOUR)
+    settled = settle_acquisition_attempt(
+        attempt.token, series(NAMED, now - HOUR), clock=lambda: now - HOUR
+    )
+    run = settled.stored_run
+    assert run
+    if admitted_stopped:
+        assert admit_extension_spans(point, [(date(2026, 4, 4), date(2026, 4, 5))], now)
+        WeatherPointSpend.objects.filter(**point).update(
+            extension_status=WeatherExtensionStatus.STOPPED,
+            extension_stop_generation=1,
+            extension_stop_reason="request_refused",
+            extension_stopped_at=now,
+            extension_complete_at=now,
+            extension_next_work_at=None,
+        )
+
+    withdraw(weather.admin, run.pk, now + HOUR)
+    assert run.withdrawal.replacement_state == WithdrawalReplacementState.REPAIR_QUEUED
+    feed.refresh_from_db()
+    assert feed.next_work_at is None
+    spend = WeatherPointSpend.objects.get(**point)
+    assert spend.extension_revision == int(admitted_stopped)
+    assert spend.extension_complete_at is None
+    assert spend.extension_next_work_at is None
+    settled.item.refresh_from_db()
+    assert settled.item.cause == RecheckCause.WITHDRAWN_REPAIR
+    assert settled.item.due_at == now + HOUR
