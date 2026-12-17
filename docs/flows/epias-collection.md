@@ -52,8 +52,9 @@
 - Schema failures create no edition. Values above ten times the dated ceiling block the plant update.
   Both raise `market_response_changed` until success or a day after failure. Transport errors,
   unreadable JSON and unpublished periods keep their own retry rules.
-  Only a matching verified proposal attests a request’s code. Directory retries cannot date a match.
-  Directory lookups never clear a resolved settlement ID.
+  Only a verified proposal matching the product attests a request’s code.
+  Directory lookups never clear a resolved settlement ID. Retaining an omitted ID on
+  restore or retry leaves the settlement request’s EIC and match date empty.
 
 ## Production plans
 - Plant and unit EICs identify a link across renumbering and reconnection. Dated manual links

@@ -270,25 +270,33 @@ def _is_approved(plant: Plant) -> bool:
     return configuration is not None and configuration_is_current(configuration)
 
 
+def realtime_only_match(proposal: PlantCodeProposal) -> bool:
+    return proposal.outcome == LookupOutcome.MATCHED and proposal.candidates == [
+        {"directory": "realtime", "id": proposal.provider_plant_id, "name": proposal.epias_name}
+    ]
+
+
 def intact_identity(proposal: PlantCodeProposal) -> bool:
-    settlement_id = proposal.settlement_plant_id
-    if (
-        settlement_id is None
-        and proposal.resolution == ProposalResolution.CONNECTED
-        and proposal.accepted_origin == ProposalOrigin.PLATFORM
-    ):
-        settlement_id = proposal.accepted_settlement_id
+    retained = (
+        proposal.resolution == ProposalResolution.CONNECTED
+        and proposal.settlement_plant_id is None
+        and (
+            proposal.accepted_settlement_id == proposal.offer_settlement_id
+            if proposal.accepted_origin == ProposalOrigin.PLATFORM
+            else realtime_only_match(proposal)
+        )
+    )
     if (
         proposal.offer_realtime_id != proposal.provider_plant_id
         or proposal.offer_registered_name != proposal.epias_name
-        or proposal.offer_settlement_id != settlement_id
+        or (not retained and proposal.offer_settlement_id != proposal.settlement_plant_id)
     ):
         return False
     return proposal.accepted_at is None or (
         proposal.accepted_eic == proposal.eic
         and proposal.accepted_realtime_id == proposal.provider_plant_id
         and proposal.accepted_registered_name == proposal.epias_name
-        and proposal.accepted_settlement_id in (None, settlement_id)
+        and proposal.accepted_settlement_id in (None, proposal.offer_settlement_id)
     )
 
 
@@ -319,8 +327,8 @@ def _proposal_state(
             code=proposal.eic,
             manual_only=False,
         )
+    candidates = () if realtime_only_match(proposal) else tuple(proposal.candidates)
     if proposal.manual_error:
-        candidates = tuple(proposal.manual_candidates or proposal.candidates)
         return NeedsReviewProposal(
             id=proposal.pk,
             code=proposal.eic,
@@ -328,7 +336,7 @@ def _proposal_state(
             registered_name=proposal.epias_name,
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
-            candidates=candidates,
+            candidates=tuple(proposal.manual_candidates) or candidates,
             manual_error=proposal.manual_error,
             manual_only=proposal.manual_only,
         )
@@ -349,7 +357,7 @@ def _proposal_state(
             registered_name=proposal.epias_name,
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
-            candidates=tuple(proposal.candidates),
+            candidates=candidates,
             manual_only=proposal.manual_only,
         )
     if proposal.outcome == LookupOutcome.FAILED:
@@ -382,7 +390,7 @@ def _proposal_state(
             registered_name=proposal.epias_name,
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
-            candidates=tuple(proposal.candidates),
+            candidates=candidates,
             manual_only=proposal.manual_only,
         )
     if proposal.accepted_at is not None and not as_unaccepted:

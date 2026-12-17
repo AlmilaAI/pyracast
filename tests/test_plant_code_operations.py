@@ -57,6 +57,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterRequest,
     OfficialScheduleBasis,
     OfficialScheduleHour,
     OfficialScheduleMapping,
@@ -68,6 +69,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
 )
 from pyracast.metering.operations import retry_eic_lookup
+from pyracast.metering.periods import bind_request
 from pyracast.metering.plant_codes import connect_proposal
 from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
@@ -3940,6 +3942,13 @@ def _restore_again(a: CodeApplicant) -> PlantCodeProposal:
     return PlantCodeProposal.objects.open().get(plant=a.plant)
 
 
+def _request_for_current_meter(meter: EpiasConnection, kind: EpiasSourceKind) -> MeterRequest:
+    job = EpiasCollectionJob.objects.filter(
+        connection=meter, connection_revision=meter.revision, source_kind=kind
+    ).earliest("pk")
+    return bind_request(job, NOW)
+
+
 def test_restore_keeps_the_reviewed_settlement_id_without_claiming_a_directory_match(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3957,6 +3966,38 @@ def test_restore_keeps_the_reviewed_settlement_id_without_claiming_a_directory_m
     assert restored.accepted_settlement_id == PLANT_A_ST.id
     assert restored.accepted_by_id == source.accepted_by_id
     assert restored.accepted_version == ""
+    assert reconcile_production() == [restored.pk]
+    meter.refresh_from_db()
+    settlement = _request_for_current_meter(meter, EpiasSourceKind.SETTLEMENT_INJECTION)
+    assert settlement.provider_identifier == PLANT_A_ST.id
+    assert (settlement.eic, settlement.directory_matched_at) == ("", None)
+    realtime = _request_for_current_meter(meter, EpiasSourceKind.REALTIME_GENERATION)
+    assert (realtime.eic, realtime.directory_matched_at) == (CODE_A, NOW)
+
+
+@pytest.mark.parametrize("confirmed_again", [False, True])
+def test_only_a_returned_settlement_match_dates_the_request_after_a_retry(
+    monkeypatch: pytest.MonkeyPatch, confirmed_again: bool
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = _match_code(a, CODE_A, MarketStub(settlement=()))
+    assert a.post("connect", found).status_code == 200
+    _retry_match(a, MarketStub())
+    _retry_match(a, MarketStub(settlement=()))
+    if confirmed_again:
+        _retry_match(a, MarketStub())
+    assert reconcile_production() == [found["proposal"]["id"]]
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    request = _request_for_current_meter(meter, EpiasSourceKind.SETTLEMENT_INJECTION)
+    assert request.provider_identifier == PLANT_A_ST.id
+    assert (request.eic, request.directory_matched_at) == (
+        (CODE_A, NOW) if confirmed_again else ("", None)
+    )
+    again = _restore_again(a)
+    _run_lookup(again.pk, MarketStub(settlement=()))
+    assert a.state()["proposal"]["state"] == "accepted"
+    assert reconcile_production() == [again.pk]
 
 
 @pytest.mark.parametrize("change", ["revision", "resolution", "identity"])

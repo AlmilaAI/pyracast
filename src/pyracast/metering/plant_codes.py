@@ -44,6 +44,7 @@ from pyracast.metering.code_state import (
     is_operator_hold,
     other_code_holder,
     plant_code_state,
+    realtime_only_match,
     stopped_by_pyracast,
     workspace_code_state,
 )
@@ -660,8 +661,10 @@ def _connect_proposal(
     if by.role == ActingRole.PLATFORM:
         proposal.freeze_offer()
         _record_acceptance(proposal, by, now, accepted_version)
-        # The console may retain a settlement ID the directory did not return for this revision.
         proposal.offer_settlement_id = proposal.accepted_settlement_id = plan.settlement_plant_id
+    # A connected proposal attests only the IDs returned at looked_up_at.
+    if realtime_only_match(proposal):
+        proposal.settlement_plant_id = None
     proposal.retired_at = now
     proposal.resolution = ProposalResolution.CONNECTED
     proposal.connected_revision = plan.revision
@@ -671,6 +674,7 @@ def _connect_proposal(
         update_fields=(
             *OFFER_FIELDS,
             *ACCEPTANCE_FIELDS,
+            "settlement_plant_id",
             "retired_at",
             "resolution",
             "connected_revision",
@@ -750,7 +754,10 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
 
 
 def _carry_restored_acceptance(
-    plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
+    plant: Plant,
+    connection: EpiasConnection | None,
+    proposal: PlantCodeProposal,
+    realtime: EpiasPlant,
 ) -> None:
     if (
         proposal.restored_from_id is None
@@ -794,7 +801,7 @@ def _carry_restored_acceptance(
     } - {None}
     if len(known) > 1:
         return
-    proposal.settlement_plant_id = next(iter(known), None)
+    _retain_settlement(proposal, realtime, next(iter(known), None))
     proposal.offer_settlement_id = proposal.settlement_plant_id
     proposal.accepted_by_id = source.accepted_by_id
     proposal.accepted_at = source.accepted_at
@@ -808,7 +815,23 @@ def _carry_restored_acceptance(
         if source.accepted_realtime_id is not None
         else source.settlement_plant_id
     )
-    proposal.save(update_fields=(*ACCEPTANCE_FIELDS, "offer_settlement_id", "settlement_plant_id"))
+    proposal.save(
+        update_fields=(
+            *ACCEPTANCE_FIELDS,
+            "offer_settlement_id",
+            "settlement_plant_id",
+            "candidates",
+        )
+    )
+
+
+def _retain_settlement(
+    proposal: PlantCodeProposal, realtime: EpiasPlant, known: int | None
+) -> None:
+    if known is not None and proposal.settlement_plant_id is None:
+        # Only a carried ID makes the effective offer differ from the directory result.
+        proposal.candidates = DirectoryMatches((realtime,)).candidates()
+        proposal.settlement_plant_id = known
 
 
 def _successor(plant: Plant, proposal: PlantCodeProposal, now: datetime) -> PlantCodeProposal:
@@ -859,9 +882,10 @@ def _row_for_result(
     if realtime is not None:
         proposal.outcome = LookupOutcome.MATCHED
         proposal.provider_plant_id = realtime.id
-        proposal.settlement_plant_id = settlement_id or proposal.offer_settlement_id or known
+        proposal.settlement_plant_id = settlement_id
         proposal.epias_name = realtime.name
         proposal.candidates = []
+        _retain_settlement(proposal, realtime, proposal.offer_settlement_id or known)
         if realtime.name.strip():
             proposal.freeze_offer()
     return proposal
@@ -893,11 +917,12 @@ def _record_automatic_result(
     now: datetime,
 ) -> None:
     first_lookup = proposal.looked_up_at is None
+    match = matches.single_match()
     proposal = _row_for_result(
         plant,
         connection,
         proposal,
-        matches.single_match(),
+        match,
         matches.settlement[0].id if matches.settlement else None,
         now,
     )
@@ -948,8 +973,8 @@ def _record_automatic_result(
             *OFFER_FIELDS,
         )
     )
-    if first_lookup:
-        _carry_restored_acceptance(plant, connection, proposal)
+    if first_lookup and match is not None:
+        _carry_restored_acceptance(plant, connection, proposal, match)
 
 
 def _verification_result(
