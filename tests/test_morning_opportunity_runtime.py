@@ -230,7 +230,7 @@ def test_stopped_history_and_profile_rollover_preserve_the_first_opening(morning
     earlier = MorningOpportunity.objects.get(check_at=CATCH_UP[0])
     morning.now = CATCH_UP[0] - 10 * MINUTE
     # Simulate the profile installed by a deploy after the window.
-    for module in ("morning_schedule", "weather_feeds"):
+    for module in ("morning_schedule", "weather_feeds", "weather_history_state"):
         morning.monkeypatch.setattr(
             f"pyracast.method_forecasts.{module}.feed_contract_sha256", lambda mode: "a" * 64
         )
@@ -467,7 +467,7 @@ def test_a_check_that_moves_twice_leaves_the_job_available_for_dispatch(morning:
     assert len(morning.received) == 4
 
 
-@pytest.mark.parametrize("record", ["_configuration", "_facts"])
+@pytest.mark.parametrize("record", ["_configuration", "latest_site_facts"])
 def test_a_newly_eligible_job_rechecks_the_point_before_claiming(
     morning: Morning, record: str
 ) -> None:
@@ -477,10 +477,10 @@ def test_a_newly_eligible_job_rechecks_the_point_before_claiming(
     read = getattr(runtime, record)
     seen: list[int] = []
 
-    def arriving(current: MethodSlotJob) -> object:
+    def arriving(*args: Any, **kwargs: Any) -> object:
         if seen:
-            return read(current)
-        seen.append(current.pk)
+            return read(*args, **kwargs)
+        seen.append(job.pk)
         return None
 
     morning.monkeypatch.setattr(runtime, record, arriving)

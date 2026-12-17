@@ -135,13 +135,12 @@ def test_complementary_whole_revisions_need_no_private_repair(morning: Morning) 
 
 
 def test_a_busy_gate_passes_a_rate_limit_to_the_next_opportunity(morning: Morning) -> None:
-    from pyracast.hosted_weather.coordination import (
-        arm_attempt,
-        lock_feedback,
-        lock_item,
-        reserve_attempt,
-    )
-    from pyracast.hosted_weather.models import AttemptPurpose
+    from decimal import Decimal
+
+    from pyracast.hosted_weather.accounting import reserve_receipt
+    from pyracast.hosted_weather.capacity import Admission, active_period, item_spec, lock_service
+    from pyracast.hosted_weather.coordination import arm_attempt, lock_item, reserve_attempt
+    from pyracast.hosted_weather.models import AttemptPurpose, Usage
     from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
     from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
     from pyracast.openmeteo.client import OpenMeteoError
@@ -151,7 +150,8 @@ def test_a_busy_gate_passes_a_rate_limit_to_the_next_opportunity(morning: Mornin
         Model(ICON), "single_run", GATE_ICON, HourWindow(GATE_ICON, GATE_ICON + 3 * DAY)
     )
     with transaction.atomic():
-        lock_feedback(Mode.PAID, REFERENCE)
+        service = lock_service(Mode.PAID)
+        assert service.active_terms is not None
         attempt = reserve_attempt(
             lock_item(POINT, Mode.PAID, item),
             1,
@@ -160,7 +160,15 @@ def test_a_busy_gate_passes_a_rate_limit_to_the_next_opportunity(morning: Mornin
             slot=REFERENCE,
             opportunity=REFERENCE,
         )
-        assert arm_attempt(attempt, at, allowed=True)
+        receipt = reserve_receipt(
+            service,
+            Admission(service.active_terms, active_period(service, at), Decimal(1)),
+            item_spec(item.kind),
+            Usage.MORNING,
+            at,
+            attempt=attempt,
+        )
+        assert arm_attempt(attempt, at, receipt=receipt, allowed=True)
     morning.now = WINDOW[1]
     schedule_morning_opportunities(morning.now)
     row = MorningOpportunity.objects.get()
@@ -182,3 +190,90 @@ def test_a_busy_gate_passes_a_rate_limit_to_the_next_opportunity(morning: Mornin
     assert row.runs
     assert {r["outcome"] for r in row.runs if r["member"] == ICON} == {"skipped_retry_after"}
     assert row.blocked_until == morning.now + MINUTE
+
+
+def test_morning_opportunity_buys_through_weather_accounting_and_respects_refusals(
+    morning: Morning,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.hosted_weather.models import (
+        Usage,
+        WeatherReceipt,
+        WeatherService,
+        WeatherUsage,
+    )
+    from pyracast.method_forecasts.fetching import Fetches, RunCheck
+    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+    from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+    from tests.support.weather_accounts import deny_access
+
+    morning_version(morning)
+    WeatherService.objects.filter(mode=Mode.PAID).update(admission_paused=True)
+    morning.now = WINDOW[0] + TICK
+    schedule_morning_opportunities(morning.now)
+    paused = MorningOpportunity.objects.get(check_at=WINDOW[0])
+    deliver_morning_opportunity(paused.pk)
+    paused.refresh_from_db()
+    assert morning.received == []
+    assert not WeatherReceipt.objects.exists()
+    assert not WeatherUsage.objects.exists()
+    assert paused.status == "sealed"
+    assert paused.outcomes is not None
+    assert paused.outcomes["access"] == "admission_paused"
+
+    WeatherService.objects.filter(mode=Mode.PAID).update(admission_paused=False)
+    morning.now = WINDOW[1] + TICK
+    schedule_morning_opportunities(morning.now)
+    bought = MorningOpportunity.objects.get(check_at=WINDOW[1])
+    deliver_morning_opportunity(bought.pk)
+    bought.refresh_from_db()
+    assert len(morning.received) == len(Member)
+    assert bought.status == "sealed"
+    assert bought.all_gates_settled
+    receipts = WeatherReceipt.objects.filter(usage_class=Usage.MORNING, status="settled")
+    assert receipts.count() == len(Member)
+    assert all(receipt.billed_weight > 0 for receipt in receipts)
+    usage = WeatherUsage.objects.get(
+        service__mode=Mode.PAID, utc_date=morning.now.date(), usage_class=Usage.MORNING
+    )
+    assert usage.calls == len(Member)
+    assert usage.billed_weight == sum(receipt.billed_weight for receipt in receipts)
+
+    # Exhausting operational capacity refuses the next morning opportunity with zero provider calls.
+    service = WeatherService.objects.select_related("active_terms").get(mode=Mode.PAID)
+    assert service.active_terms is not None
+    assert service.active_terms.monthly_allowance is not None
+    usage.billed_weight = service.active_terms.monthly_allowance
+    usage.save(update_fields=("billed_weight",))
+    morning.now = REFERENCE + DAY + TICK
+    schedule_morning_opportunities(morning.now)
+    exhausted = MorningOpportunity.objects.get(reference_at=REFERENCE + DAY)
+    deliver_morning_opportunity(exhausted.pk)
+    exhausted.refresh_from_db()
+    assert len(morning.received) == len(Member)
+    assert WeatherReceipt.objects.count() == len(Member)
+    assert exhausted.status == "sealed"
+    assert not exhausted.all_gates_settled
+
+    # An account incident opened after claim refuses admission with zero provider calls.
+    usage.billed_weight = Decimal(len(Member))
+    usage.save(update_fields=("billed_weight",))
+    morning.now = REFERENCE + 2 * DAY + TICK
+    schedule_morning_opportunities(morning.now)
+    denied = MorningOpportunity.objects.get(reference_at=REFERENCE + 2 * DAY)
+    original_run = Fetches.run
+
+    def refuse_after_claim(fetches: Fetches) -> tuple[RunCheck, ...]:
+        deny_access(morning.now)
+        return original_run(fetches)
+
+    with morning.monkeypatch.context() as patch:
+        patch.setattr(Fetches, "run", refuse_after_claim)
+        deliver_morning_opportunity(denied.pk)
+    denied.refresh_from_db()
+    assert len(morning.received) == len(Member)
+    assert WeatherReceipt.objects.count() == len(Member)
+    assert denied.status == "sealed"
+    assert denied.key_refused
+    assert denied.outcomes == {"access": "provider_access_denied"}

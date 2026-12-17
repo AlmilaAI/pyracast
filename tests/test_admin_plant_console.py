@@ -56,6 +56,7 @@ from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_to
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_api import layout_codes
+from tests.support.weather_accounts import seed_calls
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -63,7 +64,6 @@ from tests.support.weather_loads import (
     ZONE,
     WeatherScenario,
     complete_horizon,
-    history_rows,
     seed_held,
 )
 from tests.support.weather_loads import weather as weather
@@ -561,9 +561,7 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
     quote = {"en": "1,984 initial weather requests", "tr": "1.984 başlang\u0131ç isteği"}[language]
     assert_approval_describes(weather.page(plant, language), quote)
     weather.limits(load, month)
-    history_rows("WeatherHistoryAllowance").update_or_create(
-        month=AS_OF.date().replace(day=1), defaults={"calls": used}
-    )
+    seed_calls(AS_OF.date().replace(day=1), used)
 
     page = weather.page(plant, language)
     assert_approval_describes(page, warning)

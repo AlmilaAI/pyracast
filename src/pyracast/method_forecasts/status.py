@@ -17,7 +17,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 
-from .inputs import latest_facts_in_cell, pinned_ids, prepare_recorded_issue, recorded_inputs_match
+from .inputs import latest_site_facts, pinned_ids, prepare_recorded_issue, recorded_inputs_match
 from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
@@ -48,7 +48,13 @@ def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, i
     issue_refusals = live.filter(
         reference_at=Subquery(latest_reference),
         issued_at__gte=since,
-        inputs__provider_outcomes__access="provider_access_denied",
+        inputs__provider_outcomes__access__in=(
+            "provider_access_denied",
+            "provider_authentication_failed",
+            "provider_quota_exceeded",
+            "stale_credential_generation",
+            "admission_paused",
+        ),
     ).values_list("plant__region_id", flat=True)
     jobs = MethodSlotJob.objects.filter(status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED))
     latest_job = (
@@ -80,7 +86,7 @@ def _issue(row: MethodIssue) -> dict[str, object]:
 
 def status(plant: Plant, limit: int) -> dict[str, object]:
     capacity = latest_capacity(plant.pk)
-    latest = latest_facts_in_cell(plant.pk, plant.region.latitude, plant.region.longitude)
+    latest = latest_site_facts(plant.pk, plant.region)
     jobs = list(
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("-slot_at")[:limit]
@@ -208,6 +214,7 @@ def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
                 "sha256",
                 "fetched_at",
                 "availability__available_at",
+                "withdrawal__withdrawn_at",
                 "evidence__received_at",
                 "evidence__contract_sha256",
                 "evidence__ghi_mask",

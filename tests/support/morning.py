@@ -215,10 +215,10 @@ class Morning:
 
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
-    return make_morning(monkeypatch, settings)
+    return build_morning(monkeypatch, settings)
 
 
-def make_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
@@ -248,6 +248,9 @@ def make_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Mor
     monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     scenario.transport()
     return scenario
+
+
+make_morning = build_morning
 
 
 def morning_version(scenario: Morning, *, before_return: Callable[[], None] | None = None) -> None:

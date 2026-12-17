@@ -15,7 +15,7 @@ from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRun, WeatherFeed
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherService
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import HISTORY_RECHECK_INTERVAL
@@ -561,7 +561,9 @@ def test_weather_faults_preserve_their_longer_retry_and_scope(
         due,
     )
     assert _breaker(load)[0] == (20 if tripped else 1)
-    assert history_rows("WeatherHistoryHold").get().until == (due if status == 429 else None)
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == (
+        due if status == 429 else None
+    )
     neighbor = _plant(weather, keys[:1], longitude=36)
     neighbor_load = _load(weather, neighbor)
     weather.answer = weather_answer
@@ -967,6 +969,7 @@ def test_contended_history_reservation_rechecks_committed_evidence(
     fields = {"model": key.model, "kind": key.kind, "first_hour": key.first_hour}
     rows = _receipt_rows(plant).filter(**fields)
     recorded = started if collision == "acquisition" else started + SECOND
+    expected = 20 if collision == "acquisition" else 19
 
     def create_receipt(at: datetime) -> None:
         rows.create(
@@ -1008,28 +1011,11 @@ def test_contended_history_reservation_rechecks_committed_evidence(
                 rows.filter(**fields).update(recorded_at=recorded, due_at=recorded + 30 * DAY)
             else:
                 create_receipt(recorded)
+            # paused_in resumes the holder only once the worker is blocked on its lock.
             competing_write.set()
-
-    table = f'"{HostedRun._meta.db_table}"' if collision == "acquisition" else RECEIPT_TABLE
-
-    def expire_after_wait(
-        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
-    ) -> Any:
-        try:
-            return execute(sql, params, many, context)
-        finally:
-            response_statement = sql.startswith(("INSERT", "UPDATE")) or "FOR UPDATE" in sql
-            if (
-                expires
-                and table in sql
-                and response_statement
-                and len(weather.requests) == (20 if collision == "acquisition" else 19)
-            ):
+            assert len(weather.requests) == expected
+            if expires:
                 weather.clock.now = started + LEASE
-
-    def deliver() -> None:
-        with connection.execute_wrapper(expire_after_wait):
-            weather.slice(load.pk)
 
     weather.answer = weather_answer if collision == "acquisition" else missing_weather
     paused_in(
@@ -1037,12 +1023,11 @@ def test_contended_history_reservation_rechecks_committed_evidence(
         competing_write,
         "set",
         write_competing_evidence,
-        deliver,
+        lambda: weather.slice(load.pk),
         after=True,
         require_blocking=True,
     )
 
-    expected = 20 if collision == "acquisition" else 19
     assert _sent(weather) == _keys(expected)
     _assert_charges(weather, load, total=expected)
     load.refresh_from_db()

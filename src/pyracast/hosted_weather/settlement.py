@@ -4,17 +4,18 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 
-from pyracast.openmeteo.client import OpenMeteoError, RefusalReasonClass
+from pyracast.openmeteo.client import ExchangeOutcome, OpenMeteoError, RefusalReasonClass
 from pyracast.openmeteo.series import ModelSeries
 from pyracast.provider_retry import MAX_RETRY_AT
 
+from .accounting import lock_receipt, settle_receipt
 from .answers import admit_answer
-from .coordination import Clock, lock_attempt, lock_feedback, release_claim
+from .coordination import Clock, lock_attempt, release_claim
+from .extension_evidence import record_extension_result
 from .models import (
     AttemptOutcome,
     AttemptStatus,
-    WeatherHistoryHold,
-    WeatherLiveFeedback,
+    RecheckCause,
     WeatherPurchaseAttempt,
 )
 from .rechecks import ABSENCE, observe
@@ -26,7 +27,13 @@ def classify_fault(error: OpenMeteoError) -> AttemptOutcome:
         return AttemptOutcome.EXPLICIT_EMPTY
     if error.code == "provider_run_unavailable":
         return AttemptOutcome.VERIFIED_ABSENCE
-    if error.code in ("provider_access_denied", "paid_mode_required", "invalid_api_key"):
+    if error.code == "provider_authentication_failed":
+        return AttemptOutcome.AUTHENTICATION_FAILED
+    if error.code == "provider_access_denied":
+        return AttemptOutcome.UNKNOWN_DENIAL
+    if error.code == "provider_quota_exceeded":
+        return AttemptOutcome.QUOTA_EXCEEDED
+    if error.code in ("paid_mode_required", "invalid_api_key"):
         return AttemptOutcome.ACCESS_REFUSED
     if error.status_code == 429:
         return AttemptOutcome.RATE_LIMITED
@@ -41,25 +48,10 @@ def classify_fault(error: OpenMeteoError) -> AttemptOutcome:
     return AttemptOutcome.UNSUPPORTED_REQUEST
 
 
-def _feedback(token: UUID) -> WeatherHistoryHold | WeatherLiveFeedback:
-    current = WeatherPurchaseAttempt.objects.select_related("item").get(token=token)
-    if current.slot_at is None:
-        return WeatherHistoryHold.objects.select_for_update().get(pk=1)
-    return lock_feedback(current.item.mode, current.slot_at)
-
-
-def refuse_history_access(hold: WeatherHistoryHold, now: datetime) -> None:
-    hold.access_refused = True
-    hold.refusal_generation += 1
-    hold.access_refused_at = now
-    hold.save(update_fields=("access_refused", "refusal_generation", "access_refused_at"))
-
-
 def _fault(
     attempt: WeatherPurchaseAttempt,
     now: datetime,
     error: OpenMeteoError,
-    feedback: WeatherHistoryHold | WeatherLiveFeedback | None,
     backoff: datetime | None,
 ) -> None:
     outcome = classify_fault(error)
@@ -70,12 +62,6 @@ def _fault(
         )
     if outcome in (*ABSENCE, AttemptOutcome.UNSUPPORTED_REQUEST):
         observe(attempt, now)
-    if outcome == AttemptOutcome.ACCESS_REFUSED and feedback is not None:
-        if isinstance(feedback, WeatherHistoryHold):
-            refuse_history_access(feedback, now)
-        else:
-            feedback.access_refused = True
-            feedback.save(update_fields=("access_refused",))
     until = backoff
     if error.retry_after_seconds is not None:
         limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
@@ -83,13 +69,7 @@ def _fault(
     if until is None:
         return
     attempt.retry_after_until = until
-    if isinstance(feedback, WeatherHistoryHold):
-        feedback.until = max(feedback.until or until, until)
-        feedback.save(update_fields=("until",))
-    elif isinstance(feedback, WeatherLiveFeedback):
-        feedback.blocked_until = max(feedback.blocked_until or until, until)
-        feedback.save(update_fields=("blocked_until",))
-    elif error.status_code == 503:
+    if error.status_code == 503:
         item = attempt.item
         item.retry_after_until = max(item.retry_after_until or until, until)
         item.save(update_fields=("retry_after_until",))
@@ -104,31 +84,36 @@ def settle_acquisition_attempt(
     backoff: datetime | None = None,
 ) -> WeatherPurchaseAttempt:
     sample = clock or timezone.now
-    feedback = None
-    if isinstance(response, OpenMeteoError) and classify_fault(response) in (
-        AttemptOutcome.ACCESS_REFUSED,
-        AttemptOutcome.RATE_LIMITED,
-    ):
-        feedback = _feedback(token)
+    receipt = lock_receipt(token)
     attempt = lock_attempt(token)
     if attempt.status not in (AttemptStatus.ARMED, AttemptStatus.EXPIRED_IN_FLIGHT):
         return attempt
     now = sample()
     if isinstance(response, OpenMeteoError):
         attempt.received_at = now
-        _fault(attempt, now, response, feedback, backoff)
+        _fault(attempt, now, response, backoff)
+        result = ExchangeOutcome(
+            response.status_code,
+            response.reported_cost,
+            response.reported_cost_invalid,
+            response.retry_after_seconds,
+            response.code,
+        )
     else:
+        record = response.requests[-1]
+        result = ExchangeOutcome(200, record.reported_cost, record.reported_cost_invalid)
         try:
             usable = admit_answer(attempt, response, sample)
         except SeriesMismatchError:
             attempt.outcome = AttemptOutcome.MALFORMED_RESPONSE
         else:
-            record = response.requests[-1]
             attempt.received_at = record.received_at
-            if usable is not None:
+            if usable is not None or attempt.item.cause == RecheckCause.WITHDRAWN_REPAIR:
                 observe(attempt, now, usable=usable, fetched_at=record.fetched_at)
+    settle_receipt(receipt, result, now, item=attempt.item)
     attempt.status = AttemptStatus.SETTLED
     attempt.settled_at = now
     attempt.save()
     release_claim(attempt)
+    record_extension_result(attempt, now)
     return attempt

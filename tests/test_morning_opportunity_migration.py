@@ -9,7 +9,7 @@ from tests.support.morning import REFERENCE
 
 @pytest.mark.django_db(transaction=True)
 def test_opening_the_morning_table_leaves_existing_feeds_unchanged() -> None:
-    migrate_schema(("hosted_weather", "0007_weather_feeds"))
+    migrate_schema(("hosted_weather", "0015_weather_withdrawals"))
     with transaction.atomic():
         ensure_weather_feed(39, 35, "Europe/Istanbul", REFERENCE)
     feeds = list(WeatherFeed.objects.values())

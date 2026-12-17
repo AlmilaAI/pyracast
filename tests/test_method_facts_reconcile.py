@@ -101,6 +101,7 @@ from tests.support.domain import FakeAdapter, System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run, seed_hosted_runs
 from tests.support.method_issues import capacity_of
 from tests.support.production_files import import_file
+from tests.support.weather_accounts import seed_services
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -576,6 +577,7 @@ def test_reconcile_idle_statement_count_is_scale_invariant(
                 label=f"idle-{counter}",
             )
         WeatherFeed.objects.update(
+            entry_remaining_items=0,
             recent_entry_complete_at=QUIET_NOW,
             entry_complete_at=QUIET_NOW,
             forward_cursor=QUIET_NOW,
@@ -757,7 +759,7 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert PlantMethodFacts.objects.get(plant=bad_plant, revision=1).altitude_m == 750.0
 
 
-def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
+def test_move_return_clamped_history_and_midday_correction_apply_facts_by_site(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     day1 = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
@@ -844,10 +846,11 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
         region_revision=region.revision,
     )
 
-    # Return to cell A -> reconcile writes nothing; next morning claims rev 2 whole (830, H2).
     _move_and_reapprove(member, admin, tenant, region, CELL_A[0], CELL_A[1], at=now)
     _run_phase("reconcile", now + timedelta(minutes=5))
-    assert PlantMethodFacts.objects.filter(plant=plant).count() == 4
+    assert PlantMethodFacts.objects.filter(plant=plant).count() == 5
+    returned = PlantMethodFacts.objects.get(plant=plant, revision=5)
+    assert returned.pk != rev2.pk
 
     morning_a = datetime(2026, 12, 13, 5, 40, 5, tzinfo=UTC)
     now = morning_a
@@ -857,8 +860,8 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     )
     lease_a = _claim(Scope(job_a.pk, plant.pk, region.pk, tenant.pk))
     assert isinstance(lease_a, Lease)
-    assert lease_a.facts.pk == rev2.pk
-    assert (lease_a.facts.altitude_m, lease_a.facts.history_from) == (830.0, h2)
+    assert lease_a.facts.pk == returned.pk
+    assert (lease_a.facts.altitude_m, lease_a.facts.history_from) == (812.0, h3)
     MethodSlotJob.objects.filter(pk=job_a.pk).update(
         status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now
     )
@@ -866,19 +869,19 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     plant.refresh_from_db()
     site = history_site(plant, now)
     assert site is not None
-    assert site.first == h2
-    assert site.facts_revision == rev2.revision
+    assert site.first == h3
+    assert site.facts_revision == returned.revision
 
     admin_client, _ = verified_admin()
     page = admin_client.get(f"/admin/plants/{region.pk}/")
     assert page.status_code == 200
     fields = form_fields(page.content, "save_forecast_details")
     facts_form = page.context["facts_form"]
-    assert fields["facts-expected_revision"] == "4"
-    assert float(facts_form["altitude_m"].value()) == 830.0
-    assert str(facts_form["history_from"].value()) == h2.isoformat()
+    assert fields["facts-expected_revision"] == "5"
+    assert float(facts_form["altitude_m"].value()) == 812.0
+    assert str(facts_form["history_from"].value()) == h3.isoformat()
 
-    # Mid-day person correction (rev 5 at 08:00 UTC) does not block late-recovered 05:40 morning.
+    # Mid-day person correction (rev 6 at 08:00 UTC) does not block late-recovered 05:40 morning.
     now = datetime(2026, 12, 14, 8, 0, tzinfo=UTC)
     store_facts(
         alice,
@@ -886,7 +889,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
         835.0,
         h2,
         "Mid-day altitude tweak",
-        expected_revision=4,
+        expected_revision=5,
         region_revision=region.revision,
     )
     now = datetime(2026, 12, 14, 8, 5, tzinfo=UTC)
@@ -896,7 +899,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_cell(
     )
     late_lease = _claim(Scope(late_job.pk, plant.pk, region.pk, tenant.pk))
     assert isinstance(late_lease, Lease)
-    assert late_lease.facts.pk == rev2.pk
+    assert late_lease.facts.pk == returned.pk
     MethodSlotJob.objects.filter(pk=late_job.pk).update(
         status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None, finished_at=now
     )
@@ -1033,7 +1036,7 @@ def test_proposed_facts_keeps_values_and_expected_revision_from_one_snapshot(
     plant.region = region
 
     returned_proposal, rev5 = read_with_concurrent_edit(845.0, expected_revision=4)
-    assert (returned_proposal.revision, returned_proposal.altitude_m) == (4, 830.0)
+    assert (returned_proposal.revision, returned_proposal.altitude_m) == (4, 812.0)
     with pytest.raises(ConflictError) as conflict:
         store_facts(
             admin,
@@ -1229,6 +1232,7 @@ def test_midnight_arrivals_keep_the_same_training_hours_and_first_past_day(
     for minute in (50, 70):
         if boundaries:
             call_command("flush", verbosity=0, interactive=False)
+            seed_services()
         now = APPROVAL
         _, _, _, _, plant = _make_site(
             first_day=PRODUCTION, capacity_start=date(2025, 1, 1), approved_at=now
@@ -1555,3 +1559,124 @@ def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
     assert proposal.history_from is None
     assert not proposal.pending_recording
     assert operator.reconcile_method_facts(QUIET_NOW) == []
+
+
+def test_same_cell_move_requires_fresh_facts_while_rebinding_keeps_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherPurchaseAttempt
+    from pyracast.regions.operations import configure_binding
+    from tests.support.method_issues import enroll, neutral_plant
+
+    system, plant = neutral_plant(monkeypatch)
+    member, admin, tenant, region = system.member, system.admin, system.tenant, system.region
+    facts = enroll(system, plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    _seed_run(39, 35)
+    binding = configure_binding(
+        admin,
+        region.pk,
+        provider_account_id=system.account.pk,
+        site_id="new",
+        capacity_kw=1,
+        capacity_semantics_verified=True,
+    )
+    validate_binding(admin, binding.pk, FakeAdapter(), QUIET_NOW - HOUR)
+    approve_region(admin, region.pk, binding.pk, QUIET_NOW, verified_market_code=False)
+    CollectionJob.objects.filter(binding__region=region).update(
+        status=CollectionJobStatus.SUCCEEDED
+    )
+    region.refresh_from_db()
+    plant.refresh_from_db()
+    assert (
+        proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
+        == facts
+    )
+    assert operator.reconcile_method_facts(QUIET_NOW) == []
+    _move_and_reapprove(member, admin, tenant, region, 39.004, 35.004, at=QUIET_NOW)
+    plant.refresh_from_db()
+    assert (
+        proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
+        is None
+    )
+    assert plant_morning_to_open(plant.pk, QUIET_NOW + DAY) is None
+    (fresh,) = operator.reconcile_method_facts(QUIET_NOW)
+    assert fresh.altitude_m == 812
+    assert fresh.history_from == facts.history_from
+    assert not WeatherPurchaseAttempt.objects.exists()
+
+
+def test_return_move_to_previous_cell_does_not_revive_earlier_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherPurchaseAttempt
+
+    monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
+    member, admin, tenant, region, plant = _make_site()
+    old = store_facts(
+        admin, plant, 951, START, "Survey", expected_revision=0, region_revision=region.revision
+    )
+    run = _seed_run(*CELL_A)
+    for point in (CELL_B, CELL_A):
+        _move_and_reapprove(member, admin, tenant, region, *point, at=QUIET_NOW)
+    plant.refresh_from_db()
+    assert (
+        proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
+        is None
+    )
+    (fresh,) = operator.reconcile_method_facts(QUIET_NOW)
+    assert (fresh.source_run_id, fresh.altitude_m, fresh.history_from) == (
+        run.pk,
+        812,
+        old.history_from,
+    )
+    assert not WeatherPurchaseAttempt.objects.exists()
+
+
+@pytest.mark.parametrize("move_first", [True, False])
+def test_location_change_and_meter_replacement_stay_independent_in_both_orders(
+    monkeypatch: pytest.MonkeyPatch, move_first: bool
+) -> None:
+    from pyracast.incidents.detection_state import current_outage_meter_revisions
+    from tests.support.meter_periods import Meter, attach, detach, revision_rows
+
+    member, admin, tenant, region, plant = _make_site(approved_at=QUIET_NOW - 6 * DAY)
+    clock = QUIET_NOW - 4 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    first = attach(monkeypatch, plant, admin, clock)
+    _seed_run(*CELL_A, fetched_at=clock - HOUR)
+    (initial,) = operator.reconcile_method_facts(clock)
+    plant.refresh_from_db()
+    capacity = capacity_of(plant)
+    original = plant.current_configuration
+    assert original is not None
+    meter_revision = 1
+    for move in (move_first, not move_first):
+        clock += DAY
+        if move:
+            before = list(revision_rows(first))
+            _move_and_reapprove(member, admin, tenant, region, 39.004, 35.004, at=clock)
+            plant.refresh_from_db()
+            assert plant_morning_to_open(plant.pk, clock + DAY) is None
+            (new,) = operator.reconcile_method_facts(clock)
+            assert new.site_location_change_id
+            assert new.pk != initial.pk
+            assert list(revision_rows(first)) == before
+            assert plant.current_configuration
+            assert plant.current_configuration.pk != original.pk
+            assert plant.current_configuration.latitude == 39.004
+            assert plant.current_configuration.measurement_basis == original.measurement_basis
+            assert plant_morning_to_open(plant.pk, clock + DAY) is not None
+        else:
+            detach(monkeypatch, plant, admin, clock)
+            meter_revision = 2
+            second = attach(monkeypatch, plant, admin, clock + HOUR, Meter(realtime=70901))
+            assert list(
+                revision_rows(second).values_list("meter_period_start", "code_run_start")
+            ) == [(1, 1), (2, 1)]
+            assert operator.reconcile_method_facts(clock + HOUR) == []
+        assert (
+            current_outage_meter_revisions(plant.current_configuration).get().revision
+            == meter_revision
+        )
+        assert capacity_of(plant) == capacity

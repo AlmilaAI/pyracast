@@ -6,7 +6,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -14,12 +14,15 @@ from pyracast.background.deadlines import LEASE
 from pyracast.background.lease import held, owns, release, take
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.capacity import ACCESS_CODES, provider_denial
 from pyracast.hosted_weather.models import (
     AttemptOutcome,
     AttemptStatus,
+    IncidentKind,
     MorningOpportunity,
-    WeatherLiveFeedback,
+    WeatherIncident,
     WeatherPurchaseAttempt,
+    WeatherService,
 )
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
@@ -32,7 +35,6 @@ from pyracast.openmeteo.series import Point
 
 from .assemble import morning_day_over
 from .fetching import (
-    KEY_REFUSED,
     LAST_REQUEST_START,
     SETTLED,
     Fetches,
@@ -162,21 +164,43 @@ def _restore_misses(
     return tuple(restored)
 
 
+def _denial_at(mode: Mode, cutoff: datetime) -> str:
+    kind = (
+        WeatherIncident.objects.filter(
+            Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
+            service__mode=mode,
+            kind__in=ACCESS_CODES,
+            opened_at__lte=cutoff,
+        )
+        .order_by("generation")
+        .values_list("kind", flat=True)
+        .first()
+    )
+    return ACCESS_CODES[IncidentKind(kind)] if kind else ""
+
+
 def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, clamped: bool) -> None:
     mode = Mode(row.mode)
     slot = row.reference_at
     if clamped:
         # Current feedback may already include a refusal from the next check.
+        denial = _denial_at(mode, cutoff)
+        row.key_refused = bool(denial)
         replies = WeatherPurchaseAttempt.objects.filter(
             item__mode=mode, slot_at=slot, settled_at__lte=cutoff, status=AttemptStatus.SETTLED
         )
-        row.key_refused = replies.filter(outcome=AttemptOutcome.ACCESS_REFUSED).exists()
         row.blocked_until = replies.filter(outcome=AttemptOutcome.RATE_LIMITED).aggregate(
             until=Max("retry_after_until")
         )["until"]
-    elif feedback := WeatherLiveFeedback.objects.filter(mode=mode, slot_at=slot).first():
-        row.key_refused = feedback.access_refused
-        row.blocked_until = feedback.blocked_until
+    else:
+        denial = provider_denial(mode)
+        row.key_refused = bool(denial)
+        service = WeatherService.objects.filter(mode=mode).first()
+        row.blocked_until = (
+            service.rate_limited_until
+            if service and service.rate_limited_until and service.rate_limited_until > cutoff
+            else None
+        )
     until = (
         morning_attempts(point, mode, slot)
         .filter(settled_at__lte=cutoff, retry_after_until__gt=cutoff)
@@ -184,8 +208,8 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
     )
     if until:
         row.blocked_until = max(row.blocked_until or until, until)
-    if row.key_refused:
-        row.outcomes = {**(row.outcomes or {}), "access": KEY_REFUSED}
+    if denial:
+        row.outcomes = {**(row.outcomes or {}), "access": denial}
 
 
 def _snapshot(row: MorningOpportunity, point: Point, checks: tuple[RunCheck, ...]) -> None:
@@ -287,7 +311,12 @@ def _seal(lease: OpportunityLease) -> None:
 
 
 def _execute(
-    pk: int, access: Access | None, elapsed: Callable[[], float], wait: Callable[[float], None]
+    pk: int,
+    access: Access | None,
+    elapsed: Callable[[], float],
+    wait: Callable[[float], None],
+    *,
+    authorized: Callable[[], bool] | None = None,
 ) -> MorningOpportunity | None:
     lease = claim_unless_contended("collect_morning_weather", pk, partial(_claim, pk))
     if not lease:
@@ -315,6 +344,7 @@ def _execute(
                 lease.deadline,
                 timezone.now,
                 wait,
+                authorized=authorized,
             )
             try:
                 checks = fetches.run()
@@ -357,23 +387,26 @@ def ensure_sealed_opportunity(
     *,
     wait_budget: timedelta = timedelta(),
     wait: Callable[[float], None] = time.sleep,
+    may_collect: bool = True,
+    authorized: Callable[[], bool] | None = None,
 ) -> MorningOpportunity | OpportunityBusy | None:
     rows = same_morning(key).filter(check_at=key.check_at)
     row = rows.first()
     if row is None:
         if missed(key, timezone.now()):
             return None
-        if not admitted(key):
+        if not may_collect or not admitted(key):
             key.started_at = timezone.now()
             key.outcomes = {}
             _snapshot(key, Point(float(key.latitude), float(key.longitude)), ())
             return key
         open_check(key, key.check_at)
         row = rows.get()
-    if row.status == Status.PENDING or (
-        row.status == Status.RUNNING and not held(row, Status.RUNNING, timezone.now())
+    if may_collect and (
+        row.status == Status.PENDING
+        or (row.status == Status.RUNNING and not held(row, Status.RUNNING, timezone.now()))
     ):
-        _execute(row.pk, access, elapsed, wait)
+        _execute(row.pk, access, elapsed, wait, authorized=authorized)
         row.refresh_from_db()
     remaining = wait_budget.total_seconds()
     while row.status == Status.RUNNING and remaining > 0:

@@ -27,7 +27,7 @@ from pyracast.metering.market_admission import (
     request_scope,
     reserve_ids,
 )
-from pyracast.metering.market_priority import due, provider_pause_ended
+from pyracast.metering.market_priority import due, mark_market_served, provider_pause_ended
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
@@ -155,6 +155,7 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
         token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
         job.save()
         grant(DISCOVERY_ACTOR, job_id, token, now + ACTORS[DISCOVERY_ACTOR].lease)
+        mark_market_served(DISCOVERY_ACTOR, job_id, 2, now)
         return DiscoveryLease(job.pk, revision.pk, revision.connection_id, revision.revision, token)
     return None
 
@@ -282,7 +283,13 @@ def actionable_discovery(now: datetime) -> bool:
         plant_id=OuterRef("connection_revision__connection__plant_id"),
     )
     return (
-        due_discoveries(now).filter(~Exists(covered), connection_revision__in=_revisions()).exists()
+        due_discoveries(now)
+        .filter(
+            ~Exists(covered),
+            connection_revision__in=_revisions(),
+            connection_revision__connection__plant__region__tenant__is_internal=False,
+        )
+        .exists()
     )
 
 

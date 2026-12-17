@@ -15,11 +15,12 @@ from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
     HostedRun,
     MorningOpportunity,
+    Usage,
     WeatherFeed,
-    WeatherHistoryAllowance,
-    WeatherHistoryHold,
     WeatherHistorySettings,
     WeatherPurchaseAttempt,
+    WeatherService,
+    WeatherUsage,
 )
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -67,12 +68,12 @@ def test_forward_and_morning_share_the_claim_and_keep_the_original_charge(
         CollectionJob.objects.update(status="succeeded")
     recorded_access(monkeypatch, settings)
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.get_or_create(pk=1)
     with transaction.atomic():
         feed = ensure_weather_feed(39, 35, "Europe/Istanbul", REFERENCE - 4 * DAY)
     cursor = REFERENCE.replace(hour=4, minute=59)
     WeatherFeed.objects.filter(pk=feed.pk).update(
         entry_complete_at=cursor,
+        entry_remaining_items=0,
         recent_entry_complete_at=cursor,
         forward_cursor=cursor,
         next_work_at=cursor,
@@ -130,7 +131,7 @@ def test_forward_and_morning_share_the_claim_and_keep_the_original_charge(
             if lost:
                 now = original.claim_expires_at
                 assert expire_weather_claim(original.pk, clock=lambda: now)
-            WeatherHistoryHold.objects.filter(pk=1).update(until=now + DAY)
+            WeatherService.objects.filter(mode="paid").update(unverified_opening_weight=None)
             schedule_morning_opportunities(now)
             row = MorningOpportunity.objects.get()
             assert row.check_at == CATCH_UP[-1]
@@ -141,7 +142,10 @@ def test_forward_and_morning_share_the_claim_and_keep_the_original_charge(
     original.refresh_from_db()
     assert (original.status, original.charge_refunded_at) == ("settled", None)
     assert (original.expired_at is not None) == lost
-    assert WeatherHistoryAllowance.objects.get().calls == 1
+    assert WeatherUsage.objects.get(usage_class=Usage.FORWARD).calls == 1
+    assert WeatherUsage.objects.filter(usage_class=Usage.MORNING).values_list(
+        "calls", flat=True
+    ).first() == (1 if lost else None)
     assert HostedRun.objects.filter(model=ICON, run_time=GATE_ICON).count() == 1
     row.refresh_from_db()
     assert (row.status, row.all_gates_settled) == ("sealed", True)

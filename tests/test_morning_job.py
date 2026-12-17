@@ -64,12 +64,13 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def late_icon(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(400) if is_gate(request, ICON) else weather(request)
+    return verified_absence(request) if is_gate(request, ICON) else weather(request)
 
 
 def move_location(morning: Morning) -> None:
@@ -469,7 +470,7 @@ def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning
     assert job.status == "succeeded"
     assert list(morning.rows().values_list("target_date", flat=True)) == list(DAYS)
     assert all(
-        row.inputs["provider_outcomes"]["access"] == "provider_access_denied"
+        row.inputs["provider_outcomes"]["access"] == "provider_authentication_failed"
         for row in morning.rows()
     )
     assert MethodSlotJob.objects.values_list("key_refused", flat=True).get(pk=job.pk) is True

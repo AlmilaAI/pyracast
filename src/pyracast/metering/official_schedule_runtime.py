@@ -33,7 +33,12 @@ from pyracast.metering.market_admission import (
     request_scope,
     reserve_ids,
 )
-from pyracast.metering.market_priority import delivery_days_open, due, provider_pause_ended
+from pyracast.metering.market_priority import (
+    delivery_days_open,
+    due,
+    mark_market_served,
+    provider_pause_ended,
+)
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -166,6 +171,7 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
     token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
     job.save()
     grant(ACTOR, job_id, token, now + ACTORS[ACTOR].lease)
+    mark_market_served(ACTOR, job_id, 0 if job.retry_until else 4, now)
     return JobLease(job, token)
 
 
@@ -363,6 +369,7 @@ def actionable_official_collection(now: datetime) -> bool:
     )
     due_jobs = (
         due_official_collections(now)
+        .filter(mapping__plant__region__tenant__is_internal=False)
         .filter(Exists(mappings.filter(pk=OuterRef("mapping_id"))))
         .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
     )

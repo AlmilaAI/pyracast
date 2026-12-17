@@ -19,12 +19,15 @@ from pyracast.epias import EpiasCredentialsError, EpiasError, guard_requests
 from pyracast.metering.market_priority import (
     CONSOLE,
     DISCOVERY,
+    JOBS,
     LOOKUP,
     METER,
     PLAN,
     SETTLEMENT,
+    Candidate,
     LiveDue,
     history_allowed,
+    internal_job,
     leading,
     meter_priority,
     provider_pause_ended,
@@ -104,15 +107,54 @@ def _set_dispatch_time(kind: str, work_id: int | None, at: datetime | None) -> b
     jobs = model.objects.filter(pk=work_id)
     if at is not None:
         jobs = jobs.filter(provider_pause_ended(at))
+    if not jobs.select_for_update(skip_locked=True).exists():
+        return False
     return bool(jobs.update(dispatched_at=at))
 
 
-def _clear_reservation(account: MarketAccount) -> None:
-    _set_dispatch_time(account.kind, account.work_id, None)
+def _clear_reservation(account: MarketAccount) -> bool:
+    cleared = _set_dispatch_time(account.kind, account.work_id, None)
     account.reserved_until = None
     account.kind = ""
     account.work_id = None
     account.save(update_fields=("kind", "work_id", "reserved_until"))
+    return cleared
+
+
+def _unlocked_leader(
+    now: datetime,
+    extra_live_due: LiveDue | None,
+    *,
+    background_meter_id: int | None = None,
+    dispatch: bool = False,
+    requested_kind: str | None = None,
+) -> Candidate | None:
+    skipped: dict[str, list[int]] = {}
+    for _ in range(5):
+        choice = leading(
+            now,
+            background_meter_id=background_meter_id,
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        )
+        if choice is None or (requested_kind is not None and choice.kind != requested_kind):
+            return None
+        if background_meter_id is not None and (choice.kind, choice.work_id) != (
+            METER,
+            background_meter_id,
+        ):
+            return None
+        if choice.kind == SETTLEMENT:
+            return choice
+        if dispatch and choice.kind in SCHEDULE_JOBS:
+            if _set_dispatch_time(choice.kind, choice.work_id, now):
+                return choice
+        elif (
+            JOBS[choice.kind].filter(pk=choice.work_id).select_for_update(skip_locked=True).exists()
+        ):
+            return choice
+        skipped.setdefault(choice.kind, []).append(choice.work_id)
+    return None
 
 
 @transaction.atomic
@@ -126,15 +168,14 @@ def reserve(
     account = _account()
     if account is None or _busy(account, now) or _reserved(account, now):
         return None
-    choice = leading(now, background_meter_id=background_meter_id, extra_live_due=extra_live_due)
-    if choice is None or (kind is not None and choice.kind != kind):
-        return None
-    if background_meter_id is not None and (choice.kind, choice.work_id) != (
-        METER,
-        background_meter_id,
-    ):
-        return None
-    if not _set_dispatch_time(choice.kind, choice.work_id, now):
+    choice = _unlocked_leader(
+        now,
+        extra_live_due,
+        background_meter_id=background_meter_id,
+        dispatch=True,
+        requested_kind=kind,
+    )
+    if choice is None:
         return None
     account.kind, account.work_id = choice.kind, choice.work_id
     account.reserved_until = now + DISPATCH_RESERVATION
@@ -180,8 +221,8 @@ def may_claim(
         return False
     if reserved and (kind, work_id) != (account.kind, account.work_id):
         return False
-    if reserved:
-        _clear_reservation(account)
+    if reserved and not _clear_reservation(account):
+        return False
     allowed = _claim_has_priority(kind, work_id, now, reserved, extra_live_due)
     if reserved and not allowed and kind == METER:
         EpiasCollectionJob.objects.filter(pk=work_id, background=True).update(dispatched_at=None)
@@ -194,9 +235,18 @@ def _claim_has_priority(
     if kind == CONSOLE:
         return True
     priority, deadline = _priority(kind, work_id, now)
-    if (priority == 5 or kind in (LOOKUP, SETTLEMENT)) and not history_allowed(now, extra_live_due):
+    internal = internal_job(kind, work_id)
+    if (internal or priority == 5 or kind in (LOOKUP, SETTLEMENT)) and not history_allowed(
+        now, extra_live_due
+    ):
         return False
-    ahead = leading(now, extra_live_due=extra_live_due)
+    ahead = (
+        _unlocked_leader(now, extra_live_due)
+        if reserved
+        else leading(now, extra_live_due=extra_live_due)
+    )
+    if ahead and ahead.internal != internal:
+        return not internal
     if ahead is None or (ahead.kind, ahead.work_id) == (kind, work_id):
         return True
     if reserved and ahead.priority == priority:

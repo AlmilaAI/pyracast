@@ -11,6 +11,8 @@ from pyracast.openmeteo.access import Mode
 from scripts import openmeteo_fetch
 from tests.support.openmeteo import DEMO_KEY, payload, recorded, recorder
 
+pytestmark = pytest.mark.django_db(transaction=True)
+
 ARGS = [
     "--model",
     "icon_global",

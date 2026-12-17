@@ -44,7 +44,9 @@ from pyracast.metering.market_priority import (
     LiveDue,
     due_epias_jobs,
     eligible_meter_jobs,
+    mark_market_served,
     matching_meter_identity,
+    meter_priority,
     open_meter_jobs,
 )
 from pyracast.metering.models import (
@@ -186,6 +188,7 @@ def claim_epias_job(
                 )
             job.save()
             grant(METER, job.pk, token, now + LEASE_DURATION)
+            mark_market_served(METER, job.pk, meter_priority(job), now)
             return EpiasLease(job, token)
         release(job)
         job.save()

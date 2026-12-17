@@ -6,19 +6,40 @@ from functools import partial
 from django.db.models import Q
 from dramatiq import Actor
 
+from pyracast.accounts.models import OutboundMail
 from pyracast.background.failures import ItemsFailedError, publish_after, queue_full
+from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
-from pyracast.notifications.outbox import end_expired_mail, publish_due_mail, send_outbound_mail
+from pyracast.notifications.outbox import (
+    claim_and_send_one_urgent_mail,
+    end_expired_mail,
+    publish_due_mail,
+    requested_mail,
+    send_outbound_mail,
+)
 from pyracast.notifications.scheduler import enqueue_due
 
 logger = logging.getLogger(__name__)
 
 
 def deliver_notification(delivery_id: int) -> None:
-    process_notification(delivery_id, datetime.now(UTC))
+    now = datetime.now(UTC)
+    hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
+    eligible = requested_mail(hold.archive_last_mail_id) if hold else None
+    if claim_and_send_one_urgent_mail(now, eligible) or hold:
+        return
+    process_notification(delivery_id, now)
 
 
 def deliver_outbound_mail(mail_id: int) -> None:
+    hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
+    if (
+        hold
+        and not OutboundMail.objects.filter(
+            requested_mail(hold.archive_last_mail_id), pk=mail_id
+        ).exists()
+    ):
+        return
     send_outbound_mail(mail_id, datetime.now(UTC))
 
 
@@ -35,6 +56,7 @@ def dispatch_notifications(
     actor: Actor[[int], None], mail_actor: Actor[[int], None], now: datetime
 ) -> int:
     steps: tuple[Callable[[], int], ...] = (
+        partial(publish_outbound_mail, mail_actor),
         partial(
             publish_after,
             partial(enqueue_due, now),
@@ -43,7 +65,6 @@ def dispatch_notifications(
             logger=logger,
             phase="notification",
         ),
-        partial(publish_outbound_mail, mail_actor),
     )
     published: list[int | None] = []
     failed = 0

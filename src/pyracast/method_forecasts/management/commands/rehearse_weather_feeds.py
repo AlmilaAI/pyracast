@@ -1,20 +1,28 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db.models import Sum
 from django.utils import timezone
 
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
+from pyracast.hosted_weather.capacity import capacity
 from pyracast.hosted_weather.models import (
+    ACTIVE_CLAIMS,
     ChargeBucket,
     WeatherFeed,
+    WeatherHistorySettings,
+    WeatherIncident,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
+    WeatherReceipt,
+    WeatherService,
+    WeatherUsage,
 )
-from pyracast.hosted_weather.plan import DAY, HistoryItem
+from pyracast.hosted_weather.plan import DAY, HistoryItem, candidate_days
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.operator_commands import operator
@@ -23,19 +31,19 @@ from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import Plant
 
 from ...assemble import canonical_json
-from ...inputs import latest_facts_in_cell
+from ...inputs import latest_site_facts
 from ...models import RetrospectiveUnit
 from ...retrospective_reconcile import WAITING
+from ...weather_extension_estimate import estimate_point_weather
 from ...weather_feed_planning import feed_plan
 from ...weather_feeds import active_feeds, point_fields
 from ...weather_history_progress import history_budget
 from ...weather_history_spending import month_start
-from ...weather_items import candidate_days
 
 
 def _possible_days(plant: Plant, gap: set[date], now: datetime) -> list[date]:
     region = plant.region
-    facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
+    facts = latest_site_facts(plant.pk, region)
     configuration = plant.current_configuration
     if not facts or not configuration or not gap:
         return []
@@ -121,9 +129,17 @@ def rehearsal(now: datetime) -> dict[str, object]:
             stops.append(f"entry limit at feed {feed.pk}")
         if repairs > repair_room:
             stops.append(f"monthly repair limit at feed {feed.pk}")
+        extension = estimate_point_weather(point, now)
         points.append(
             {
                 "feed_id": feed.pk,
+                "extension_summary": {
+                    "marginal_calls": extension.marginal_calls,
+                    "admissible_calls": extension.admissible_calls,
+                    "deferred_calls": extension.deferred_calls,
+                    "days_unverified_floor": extension.days_unverified_floor,
+                    "eta_status": extension.eta_status,
+                },
                 "latitude": str(feed.latitude),
                 "longitude": str(feed.longitude),
                 "mode": feed.mode,
@@ -144,7 +160,49 @@ def rehearsal(now: datetime) -> dict[str, object]:
         )
     if total > budget.remaining:
         stops.append("monthly allowance")
-    return {"points": points, "stops": stops, "combined_calls": total}
+    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    terms = service.active_terms
+    incidents = list(
+        WeatherIncident.objects.filter(status="open")
+        .order_by("pk")
+        .values("id", "service__mode", "kind", "scope", "scope_key", "generation", "opened_at")
+    )
+    if incidents:
+        stops.append("open weather incidents")
+    if not terms or terms.monthly_allowance is None:
+        stops.append("missing monthly allowance")
+    room = capacity(service, terms, now) if terms else None
+    if room and room.operations <= 0:
+        stops.append("no operational capacity")
+    ambiguous = WeatherUsage.objects.filter(
+        service=service, utc_date__range=(now.date() - timedelta(days=31), now.date())
+    ).aggregate(total=Sum("ambiguous_weight", default=0))["total"]
+    return {
+        "points": points,
+        "stops": stops,
+        "combined_calls": total,
+        "terms_verified": bool(terms and terms.verified),
+        "monthly_allowance": str(terms.monthly_allowance)
+        if terms and terms.monthly_allowance is not None
+        else None,
+        "reset_kind": terms.reset_kind if terms else None,
+        "unverified_opening_weight": str(service.unverified_opening_weight)
+        if service.unverified_opening_weight is not None
+        else None,
+        "rolling_ops": str(room.known_ops) if room else None,
+        "rolling_non_ops": str(room.known_other) if room else None,
+        "rolling_ambiguous": str(ambiguous),
+        "operational_room": str(room.operations) if room else None,
+        "non_operational_room": str(room.other) if room else None,
+        "history": WeatherHistorySettings.objects.values(
+            "calls_per_month",
+            "monthly_guard_review",
+            "calls_per_point_entry",
+            "calls_per_point_repair_month",
+        ).first(),
+        "active_receipts": WeatherReceipt.objects.filter(status__in=ACTIVE_CLAIMS).count(),
+        "incidents": incidents,
+    }
 
 
 class Command(BaseCommand):

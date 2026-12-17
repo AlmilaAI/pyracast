@@ -8,7 +8,7 @@ from pyracast.method_forecasts import operator
 from pyracast.method_forecasts.retrospective import computable_period
 from pyracast.method_forecasts.runtime import refusal
 from pyracast.method_forecasts.weather_history_eligibility import history_site
-from pyracast.method_forecasts.weather_history_reconcile import _eligible_plants
+from pyracast.method_forecasts.weather_history_reconcile import _served_candidates
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import current_capacity
 from pyracast.plants.models import MethodIssueStatus
@@ -88,7 +88,7 @@ def test_single_predicate_governs_all_undated_method_readers(
     assert computable_period(plant, CHECK_AT) is not None
     assert served_fn(plant, system.region) is True
     assert history_site(plant, CHECK_AT) is not None
-    assert plant.pk in set(_eligible_plants().values_list("pk", flat=True))
+    assert plant.pk in _served_candidates([plant.pk])
     review_ok = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
     assert "not yet available" not in review_ok.lower()
 
@@ -141,7 +141,7 @@ def test_single_predicate_governs_all_undated_method_readers(
         assert computable_period(plant, CHECK_AT) is not None, label
         assert served_fn(plant, system.region) is True, label
         assert history_site(plant, CHECK_AT) is not None, label
-        assert plant.pk in set(_eligible_plants().values_list("pk", flat=True)), label
+        assert plant.pk in _served_candidates([plant.pk]), label
 
     unserved_layouts: list[tuple[str, list[dict[str, str]]]] = [
         (
@@ -174,7 +174,7 @@ def test_single_predicate_governs_all_undated_method_readers(
         assert served_fn(plant, system.region) is False, label
         assert history_site(plant, CHECK_AT) is None, label
         assert history_site(plant, CHECK_AT, approval=plant.current_configuration) is None, label
-        assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True)), label
+        assert plant.pk not in _served_candidates([plant.pk]), label
 
 
 def test_zero_and_unknown_export_limit_refused_by_name(
@@ -209,7 +209,7 @@ def test_zero_and_unknown_export_limit_refused_by_name(
         assert computable_period(plant, CHECK_AT) is None
         assert served_fn(plant, system.region) is False
         assert history_site(plant, CHECK_AT) is None
-        assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True))
+        assert plant.pk not in _served_candidates([plant.pk])
         listing = admin_client.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
         assert (
             "Export limit is zero." if mode == "zero" else "Export limit is not known."
@@ -273,7 +273,7 @@ def test_storage_and_other_generation_refused_by_name(
         assert computable_period(plant, CHECK_AT) is None
         assert served_fn(plant, system.region) is False
         assert history_site(plant, CHECK_AT) is None
-        assert plant.pk not in set(_eligible_plants().values_list("pk", flat=True))
+        assert plant.pk not in _served_candidates([plant.pk])
         assert delivery_health(NOW).counts["plants_not_forecast_yet"] == 1
         listing = admin_client.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
         assert expected_reason in listing

@@ -11,7 +11,7 @@ from pyracast import schema_objects
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("hosted_weather", "0007_weather_feeds"),
+        ("hosted_weather", "0015_weather_withdrawals"),
     ]
 
     operations: ClassVar[list[Operation]] = [
@@ -217,5 +217,5 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
-        *schema_objects.operations("hosted_weather", "0008_morning_opportunity"),
+        *schema_objects.operations("hosted_weather", "0016_morning_opportunity"),
     ]

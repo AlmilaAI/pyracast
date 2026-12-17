@@ -11,6 +11,7 @@ from django.db import OperationalError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
+from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
@@ -19,6 +20,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
 from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import (
@@ -42,8 +44,9 @@ from .background_admission import (
     may_claim_background,
     unit_in_flight,
 )
-from .inputs import WeatherSite, prepare
+from .inputs import WeatherSite, prepare, valid_site_facts_queryset
 from .models import (
+    RequestOrigin,
     RequestStatus,
     RetrospectiveRefusalReason,
     RetrospectiveRequest,
@@ -52,7 +55,12 @@ from .models import (
     UnitStatus,
 )
 from .plan_replay import verified_plan_replays
-from .retrospective import finish_if_complete, first_day_with_history, latest_inputs
+from .retrospective import (
+    classify_withdrawal_slots,
+    finish_if_complete,
+    first_day_with_history,
+    latest_inputs,
+)
 from .retrospective_freshness import (
     Slot,
     SlotAssessment,
@@ -194,13 +202,24 @@ def _key_held(unit: RetrospectiveUnit) -> bool:
 def _replacement(unit: RetrospectiveUnit, now: datetime) -> SlotAssessment | None:
     request = unit.request
     plant = request.plant
-    inputs = latest_inputs(plant, now)
+    inputs = latest_inputs(
+        plant,
+        now,
+        automatic=request.origin == RequestOrigin.AUTOMATIC,
+        retained_id=request.facts_id,
+    )
     if inputs is None:
         return None
     facts, capacity = inputs
     if (facts.pk, capacity.pk) != (request.facts_id, request.capacity_id):
         return None
-    return classify_slot(plant, facts, capacity, Slot(unit.target_date, unit.slot_at), now)
+    slot = Slot(unit.target_date, unit.slot_at)
+    if request.withdrawal_id is not None:
+        work = classify_withdrawal_slots(
+            plant, facts, capacity, (slot,), now, request.withdrawal_id
+        )
+        return work[0] if work else None
+    return classify_slot(plant, facts, capacity, slot, now)
 
 
 def _done(
@@ -283,6 +302,14 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         mark_background_served(unit.request.plant_id, now)
         unit.save(
             update_fields=("status", "attempts", "lease_token", "lease_expires_at", "dispatched_at")
+        )
+        tenant = unit.request.plant.region.tenant
+        advance_turn(
+            band(BackgroundKind.PAST_DAY, tenant.is_internal),
+            workspace_id=tenant.pk,
+            item_id=scope.plant_id,
+            is_internal=tenant.is_internal,
+            now=now,
         )
         return UnitLease(unit, token, unit.request.plant.region.revision)
 
@@ -372,6 +399,18 @@ def _finish_replacement(
         _done(unit, now, UnitOutcome.REPLACED)
 
 
+def _withdrawn_inputs(unit: RetrospectiveUnit, row: MethodIssue, now: datetime) -> bool:
+    if HostedRunWithdrawal.objects.filter(
+        run_id__in=row.inputs.get("weather_ids", ()), withdrawn_at__lte=now
+    ).exists():
+        return True
+    # Replacements validate their own historical or prospective facts under the swap lock.
+    return (
+        unit.replaces_issue_id is None
+        and not valid_site_facts_queryset(now).filter(pk=unit.request.facts_id).exists()
+    )
+
+
 def _finish(
     scope: UnitScope,
     lease: UnitLease,
@@ -390,7 +429,18 @@ def _finish(
             unit.attempts -= 1
             _retry(unit, now)
         elif isinstance(result, RetrospectiveResult):
-            if not creating:
+            if (
+                result.reason is None
+                and result.rows
+                and _withdrawn_inputs(unit, result.rows[0], now)
+            ):
+                _done(
+                    unit,
+                    now,
+                    UnitOutcome.NOT_COMPUTED,
+                    RetrospectiveRefusalReason.SUPERSEDED_INPUTS,
+                )
+            elif not creating:
                 _finish_replacement(unit, lease, now, result)
             elif result.reason is None:
                 MethodIssue.objects.bulk_create(result.rows)

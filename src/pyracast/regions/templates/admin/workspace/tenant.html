@@ -39,6 +39,7 @@
   </div>
 {% endblock %}
 {% block content %}
+  {% if tenant.is_internal %}<p class="notice">{% translate "Internal workspace: jobs run only on spare capacity, shared weather collection is not opened for this workspace, and workspace emails go only to current platform administrators (external addresses and invitations are skipped)." %}</p>{% endif %}
   <section class="panel" aria-labelledby="plants-title">
     <div class="panel-head">
       <h2 id="plants-title">{% translate "Plants" %}</h2>
@@ -129,6 +130,7 @@
   <section class="panel" aria-labelledby="settings-title">
     <div class="panel-head"><h2 id="settings-title">{% translate "Settings" %}</h2></div>
     <dl class="facts facts--compact">
+      <div><dt>{% translate "Workspace type" %}</dt><dd>{% if tenant.is_internal %}{% translate "Internal" %}{% else %}{% translate "Ordinary" %}{% endif %} {% if can_designate %}<a class="text-link" href="{% url 'admin:workspace_tenant_designation' tenant.pk %}">{% translate "Change designation" %}</a>{% endif %}</dd></div>
       <div><dt>{% translate "Workspace name" %}</dt><dd><span>{{ tenant.name }}</span> <a class="text-link" href="{% url 'admin:workspace_tenant_name' tenant.pk %}">{% translate "Rename" %}</a></dd></div>
       <div><dt>{% translate "Workspace administrator" %}</dt><dd>
         {% if administrator %}<span>{{ administrator }}</span> <a class="text-link" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}">{% translate "Change workspace administrator" %}</a>

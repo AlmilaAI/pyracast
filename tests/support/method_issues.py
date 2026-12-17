@@ -147,11 +147,10 @@ def neutral_plant(
 def open_point_feed(latitude: float, longitude: float, zone: str, at: datetime) -> None:
     from django.db import transaction
 
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+    from pyracast.hosted_weather.models import WeatherHistorySettings
     from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 
     with transaction.atomic():
-        WeatherHistoryHold.objects.get_or_create(pk=1)
         WeatherHistorySettings.objects.get_or_create(pk=1)
         ensure_weather_feed(latitude, longitude, zone, at)
 

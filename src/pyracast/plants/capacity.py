@@ -641,7 +641,9 @@ def latest_capacity(plant_id: int, *, as_of: datetime | None = None) -> PlantCap
     if as_of is not None:
         revisions = revisions.filter(recorded_at__lte=as_of)
     return (
-        revisions.order_by("-revision").prefetch_related("rows__arrays", "rows__stations").first()
+        revisions.order_by("-revision")
+        .annotate(snapshot_rows=capacity_rows_subquery(OuterRef("pk")))
+        .first()
     )
 
 
@@ -803,6 +805,8 @@ def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]]:
 
 
 def capacity_rows(capacity: PlantCapacity) -> tuple[Row, ...]:
+    if (stored := getattr(capacity, "snapshot_rows", None)) is not None:
+        return decode_capacity_rows(stored)
     return tuple(
         Row(
             entry=row.entry,

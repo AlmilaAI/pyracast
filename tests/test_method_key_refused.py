@@ -23,12 +23,13 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_key_finishes_from_held_weather_and_the_next_morning_can_fetch(
+def test_a_refused_key_finishes_from_held_weather_and_blocks_the_next_morning(
     morning: Morning, status: int
 ) -> None:
     morning.hold_previous()
@@ -59,9 +60,8 @@ def test_a_refused_key_finishes_from_held_weather_and_the_next_morning_can_fetch
     } == {(ICON, "key_refused", True), (GFS, "key_refused", False)}
     rows = list(morning.rows())
     assert [row.target_date for row in rows] == list(DAYS)
-    assert all(
-        row.inputs["provider_outcomes"]["access"] == "provider_access_denied" for row in rows
-    )
+    code = "provider_authentication_failed" if status == 401 else "provider_access_denied"
+    assert all(row.inputs["provider_outcomes"]["access"] == code for row in rows)
     for member in (ICON, GFS):
         assert (
             rows[1].inputs["target_runs"][member]["initialised_at"] == (GATE_ICON - DAY).isoformat()
@@ -71,11 +71,11 @@ def test_a_refused_key_finishes_from_held_weather_and_the_next_morning_can_fetch
     new_reference = REFERENCE + DAY
     morning.cycle(new_reference + TICK)
     next_job = type(job).objects.get(plant=morning.plant, slot_at=new_reference)
-    assert (next_job.status, next_job.key_refused) == ("succeeded", False)
-    assert len(morning.received) == 4
+    assert (next_job.status, next_job.key_refused) == ("succeeded", True)
+    assert len(morning.received) == 0
     next_rows = morning.rows().filter(reference_at=new_reference)
     assert next_rows.count() == 3
-    assert all("access" not in row.inputs["provider_outcomes"] for row in next_rows)
+    assert all(row.inputs["provider_outcomes"]["access"] == code for row in next_rows)
 
 
 def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning) -> None:
@@ -157,7 +157,7 @@ def test_a_refusal_during_catch_up_alerts_without_replacing_issued_days(morning:
     morning.hold_previous()
     morning_version(morning)
     morning.transport(
-        lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+        lambda request: verified_absence(request) if is_gate(request, ICON) else weather(request)
     )
     for at in WINDOW:
         morning.cycle(at + TICK)

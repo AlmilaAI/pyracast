@@ -20,7 +20,7 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_discovery import actionable_discovery
 from pyracast.metering.official_schedule_runtime import actionable_official_collection
 from pyracast.plants.models import CalibrationRun, CalibrationStatus
-from pyracast.plants.training import pending_calibration_ids
+from pyracast.plants.training import ready_calibrations
 from pyracast.update_clock import in_update_window
 
 from .morning_schedule import morning_opportunity_open
@@ -30,9 +30,12 @@ LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 
 
 def _official_schedule_work(now: datetime) -> bool:
+    plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
+    discoveries = ScheduleDiscoveryJob.objects.filter(
+        connection_revision__connection__plant__region__tenant__is_internal=False
+    )
     if any(
-        model.objects.filter(holding(EpiasJobStatus.RUNNING, now)).exists()
-        for model in (OfficialScheduleJob, ScheduleDiscoveryJob)
+        rows.filter(holding(EpiasJobStatus.RUNNING, now)).exists() for rows in (plans, discoveries)
     ):
         return True
     if shared_provider_pause_until(now) > now:
@@ -43,8 +46,8 @@ def _official_schedule_work(now: datetime) -> bool:
         dispatched_at__gt=now - DISPATCH_RESERVATION,
     )
     return (
-        OfficialScheduleJob.objects.filter(published, delivery_days_open(now)).exists()
-        or ScheduleDiscoveryJob.objects.filter(published).exists()
+        plans.filter(published, delivery_days_open(now)).exists()
+        or discoveries.filter(published).exists()
         or actionable_discovery(now)
         or actionable_official_collection(now)
     )
@@ -60,9 +63,10 @@ def live_work_open(now: datetime) -> bool:
             | Q(pk__in=ready_jobs(now).values("pk"))
             | Q(pk__in=ready_jobs(lookahead).values("pk")),
             endpoint=CollectionEndpoint.FORECASTS,
+            binding__region__tenant__is_internal=False,
         ).exists()
         or eligible_meter_jobs()
-        .filter(background=False)
+        .filter(background=False, plant__region__tenant__is_internal=False)
         .filter(
             holding(EpiasJobStatus.RUNNING, now)
             | Q(pk__in=due_epias_jobs(now).values("pk"))
@@ -70,9 +74,10 @@ def live_work_open(now: datetime) -> bool:
         )
         .exists()
         or _official_schedule_work(now)
-        or bool(pending_calibration_ids(now, limit=1))
-        or bool(pending_calibration_ids(lookahead, limit=1))
-        or CalibrationRun.objects.filter(holding(CalibrationStatus.RUNNING, now)).exists()
+        or ready_calibrations(lookahead).filter(plant__region__tenant__is_internal=False).exists()
+        or CalibrationRun.objects.filter(
+            holding(CalibrationStatus.RUNNING, now), plant__region__tenant__is_internal=False
+        ).exists()
     )
 
 

@@ -104,12 +104,10 @@ def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
         job_clock, "time", SimpleNamespace(monotonic=lambda: (value.now - NOW).total_seconds())
     )
     monkeypatch.setattr(production_runtime, "datetime", SimpleNamespace(now=lambda _: value.now))
-    for name, defaults in (
-        ("WeatherHistorySettings", {"calls_per_point_entry": 2500, "calls_per_month": 10000}),
-        ("WeatherHistoryHold", {}),
-    ):
-        if (manager := weather_rows(name)) is not None:
-            manager.get_or_create(pk=1, defaults=defaults)
+    if (manager := weather_rows("WeatherHistorySettings")) is not None:
+        manager.get_or_create(
+            pk=1, defaults={"calls_per_point_entry": 2500, "calls_per_month": 10000}
+        )
     return value
 
 
@@ -934,6 +932,7 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         MarketAccount.objects.update_or_create(
             pk=1, defaults={"provider_pause_until": discovery.provider_pause_until}
         )
+    recorded_access(monkeypatch, settings)
     publishes = market_work in {"future", "paused", "mapped_discovery_with_backfill"}
     assert take_phase(cycle, "background") == PhaseOutcome(published=int(publishes))
     assert cycle.messages("retrospective") == ([(WEATHER_ACTOR, weather_id)] if publishes else [])
@@ -942,7 +941,6 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         discovery.refresh_from_db()
         assert discovery.dispatched_at is None
     elif market_work == "paused":
-        recorded_access(monkeypatch, settings)
         starts = weather_transport(monkeypatch, lambda _: httpx.Response(401))
         cycle.deliver(WEATHER_ACTOR, weather_id)
         assert len(starts) == 1
@@ -963,12 +961,17 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
 @pytest.mark.parametrize("with_weather", [True, False], ids=["weather", "past-day"])
 @pytest.mark.parametrize("refusal", ["provider_pause_until", "reserved_until"])
 def test_a_market_refusal_leaves_the_background_slot_open_for_other_work(
-    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, with_weather: bool, refusal: str
+    monkeypatch: pytest.MonkeyPatch,
+    cycle: DispatchCycle,
+    settings: LazySettings,
+    with_weather: bool,
+    refusal: str,
 ) -> None:
     system, work_plant = tracking_site(monkeypatch)
     producer = other_tracking_plant(system)
     past = past_day(system, work_plant, monkeypatch)
     if with_weather:
+        recorded_access(monkeypatch, settings)
         production_job(
             meter(system, work_plant), NOW, day=NOW.date() - 45 * DAY, status="succeeded"
         )

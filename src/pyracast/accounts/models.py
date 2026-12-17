@@ -58,10 +58,15 @@ class InvitationRevocation(models.TextChoices):
 
 
 class Tenant(models.Model):
+    is_internal = models.BooleanField(default=False, db_default=False)
+    designation_revision = models.PositiveIntegerField(default=1, db_default=1)
     name = models.CharField(max_length=200)
 
     class Meta:
         constraints = (
+            models.CheckConstraint(
+                condition=models.Q(designation_revision__gte=1), name="tenant_designation_rev_chk"
+            ),
             models.CheckConstraint(
                 condition=~models.Q(name__regex=r"^\s*$"), name="%(class)s_name_chk"
             ),
@@ -69,6 +74,25 @@ class Tenant(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class ServiceCursor(models.Model):
+    scope = models.CharField(max_length=64)
+    # Zero identifies the lane. A workspace row remembers its own last plant.
+    workspace_id = models.PositiveBigIntegerField(default=0)
+    last_workspace_id = models.PositiveBigIntegerField(default=0)
+    last_item_id = models.PositiveBigIntegerField(default=0)
+    ordinary_claims = models.PositiveBigIntegerField(default=0)
+    internal_claims = models.PositiveBigIntegerField(default=0)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("scope", "workspace_id"), name="servicecursor_scope_ws_uniq"
+            ),
+            models.CheckConstraint(condition=~models.Q(scope=""), name="servicecursor_scope_chk"),
+        )
 
 
 class Membership(models.Model):

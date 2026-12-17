@@ -42,6 +42,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DATA_LINE = {
@@ -51,7 +52,7 @@ DATA_LINE = {
 
 
 def late_icon(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(400) if is_gate(request, Member.ICON_GLOBAL) else weather(request)
+    return verified_absence(request) if is_gate(request, Member.ICON_GLOBAL) else weather(request)
 
 
 def yesterdays_morning(morning: Morning, *clocks: str) -> MethodIssue:

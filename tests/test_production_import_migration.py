@@ -1,6 +1,8 @@
 from uuid import uuid4
 
 import pytest
+from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
 
 from pyracast.plants.models import PlantEvent, ProductionImport
 from tests.support.migrations import leaf_nodes, migrate
@@ -30,12 +32,17 @@ def test_import_schema_can_roll_back_until_an_event_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     heads = leaf_nodes()
-    assert ("plants", "0034_production_import_job") in heads
+    assert ("plants", "0035_site_facts_validity_and_withdrawal_impacts") in heads
+    recorder = MigrationRecorder(connection)
+    import_job = ("plants", "0034_production_import_job")
+    assert import_job in recorder.applied_migrations()
     previous = ("plants", "0033_production_observation_basis_and_import")
     try:
         migrate(previous)
+        assert import_job not in recorder.applied_migrations()
     finally:
         migrate(*heads)
+    assert import_job in recorder.applied_migrations()
     system, plant = make_plant(monkeypatch)
     PlantEvent.objects.create(
         plant=plant, actor=system.member, action="production_imported", details={}

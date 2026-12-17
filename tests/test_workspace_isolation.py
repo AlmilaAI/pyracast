@@ -1,7 +1,7 @@
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
@@ -66,6 +66,7 @@ from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
 from tests.support.openapi import components, document
 from tests.support.route_requests import concrete, walk_routes
+from tests.support.weather_accounts import seed_services
 from tests.support.weather_loads import Clock, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import (
@@ -94,6 +95,7 @@ from tests.support.workspace_isolation import (
     check_settled_view,
     comparison_for,
     control_run,
+    copied_history,
     database_fingerprint,
     drain,
     enroll_at_covered_point,
@@ -794,6 +796,7 @@ def _pending_confirmation(
     monkeypatch: pytest.MonkeyPatch, history: tuple[str, ...], *, alone: bool
 ) -> list[Answer]:
     call_command("flush", verbosity=0, interactive=False)
+    seed_services()
     answers: list[Answer] = []
     provider = FixtureClient()
     monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
@@ -983,7 +986,7 @@ def _next_morning(a: Applicant, operator: User, clock: Clock, *, together: bool)
 
 def _run_history(
     history: str, clock: Clock, patch: pytest.MonkeyPatch
-) -> tuple[Applicant, User, list[dict[str, Any]]]:
+) -> tuple[Applicant, User, Client, list[dict[str, Any]]]:
     from pyracast.orchestration.onboarding import reconcile_production
 
     reviews = []
@@ -1066,10 +1069,7 @@ def _run_history(
                 assert neighbor["proposal"]["state"] == "found"
             else:
                 assert neighbor["connection"]["state"] == "connected"
-    if extended:
-        _next_morning(a, operator, clock, together=history == "newcomer")
-        reviews.append(_review(a, admin, operator))
-    return a, operator, reviews
+    return a, operator, admin, reviews
 
 
 def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1118,7 +1118,94 @@ def test_twin_weather_deadlines_follow_the_script_clock(monkeypatch: pytest.Monk
     assert answer.requests[0].received_at == MORNING
 
 
-def _twin(history: str) -> dict[str, Any]:
+def _snapshot_twin(
+    a: Applicant,
+    operator: User,
+    admin: Client,
+    reviews: list[dict[str, Any]],
+    market: Market,
+    weather_calls: list[tuple[object, ...]],
+    observations: dict[tuple[str, str], str],
+    history: str,
+    *,
+    finish_review: bool,
+    together: bool | None = None,
+) -> dict[str, Any]:
+    prior_calls = list(weather_calls)
+    try:
+        with copied_history(market) if together is False else nullcontext():
+            pages = [page.copy() for page in reviews]
+            if together is not None:
+                _next_morning(a, operator, market.clock, together=together)
+                pages.append(_review(a, admin, operator))
+            assert {table for table, _ in observations} >= {
+                "hosted_weather_weatherpurchaseattempt",
+                "hosted_weather_weatheracquisitionconflict",
+                "hosted_weather_weatherreceipt",
+                "hosted_weather_weatherusage",
+                "hosted_weather_weatherservice",
+                "hosted_weather_weatherterms",
+                "hosted_weather_weatherperiod",
+                "hosted_weather_weatherincident",
+                "hosted_weather_weathergridchange",
+                "hosted_weather_weathergriddisposition",
+            }
+            assert sum(t == "hosted_weather_weathergridchange" for t, _ in observations) == 2
+            assert sum(
+                t == "hosted_weather_weathergriddisposition" for t, _ in observations
+            ) == 1 + int(finish_review)
+            assert observations
+            after = observation_digests()
+            assert {key: after[key] for key in observations} == observations
+            assert {table for table, _ in after.keys() - observations.keys()} == {
+                "hosted_weather_weatherfeed",
+                "hosted_weather_weatherpointspend",
+                "hosted_weather_weatherpointrepairallowance",
+                "hosted_weather_hostedrun",
+                "hosted_weather_hostedrunevidence",
+                "hosted_weather_hostedrunavailability",
+                "hosted_weather_hostedrunrecheck",
+                "hosted_weather_weatherpurchaseattempt",
+                "hosted_weather_weatherreceipt",
+                "hosted_weather_weatherusage",
+                "hosted_weather_morningopportunity",
+            }
+            assert {call[5] for call in weather_calls} == {"history", "morning"}
+            midnight = MORNING.replace(hour=0, minute=0)
+            history_runs = {call[4] for call in weather_calls if call[5] == "history"}
+            assert {midnight - timedelta(days=2), midnight + timedelta(days=1)} <= history_runs
+            repairs = [call[7] for call in weather_calls if call[6] == "repair"]
+            assert repairs == [MORNING + timedelta(minutes=10)]
+            canonical = comparison_for(a, operator)
+            rows = canonical.snapshot()
+            for page in pages:
+                for language in ("en", "tr"):
+                    page[language] = canonical.text(page[language])
+            return {
+                "code": a.responses.copy(),
+                "calls": _attempts(a, market, history),
+                "weather": weather_calls.copy(),
+                "responses": {
+                    path: body if path == "code/" else canonical.response(body)
+                    for path, body in a.responses_for_day(
+                        MORNING.date() + timedelta(days=1)
+                    ).items()
+                },
+                "xlsx": _comparison_workbook(a),
+                "observations": observations,
+                "evidence": point_evidence(),
+                "mail": _forecast_message(a, canonical),
+                "reviews": pages,
+                "records": rows,
+            }
+    finally:
+        if together is False:
+            weather_calls[:] = prior_calls
+
+
+def _histories(
+    history: str, *, finish_review: bool = False
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
@@ -1128,58 +1215,64 @@ def _twin(history: str) -> dict[str, Any]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         weather_calls = weather_attempts(patch, clock)
-        start_weather()
+        start_weather(patch)
+        if finish_review:
+            from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
+
+            WeatherGridDisposition.objects.create(
+                change=WeatherGridChange.objects.get(disposition__isnull=True),
+                actor=User.objects.get(username="grid-operator"),
+                reason="cause_unknown",
+                reviewed_at=clock.now,
+            )
         observations = observation_digests()
-        a, operator, reviews = _run_history(history, clock, patch)
-        assert {table for table, _ in observations} >= {
-            "hosted_weather_weatherpurchaseattempt",
-            "hosted_weather_weatheracquisitionconflict",
-            "hosted_weather_weatherlivefeedback",
-        }
-        assert observations
-        after = observation_digests()
-        assert {key: after[key] for key in observations} == observations
-        assert {table for table, _ in after.keys() - observations.keys()} == {
-            "hosted_weather_weatherfeed",
-            "hosted_weather_weatherpointspend",
-            "hosted_weather_weatherpointrepairallowance",
-            "hosted_weather_hostedrun",
-            "hosted_weather_hostedrunevidence",
-            "hosted_weather_hostedrunavailability",
-            "hosted_weather_hostedrunrecheck",
-            "hosted_weather_weatherpurchaseattempt",
-            "hosted_weather_weatherlivefeedback",
-            "hosted_weather_morningopportunity",
-        }
-        assert {call[5] for call in weather_calls} == {"history", "morning"}
-        midnight = MORNING.replace(hour=0, minute=0)
-        history_runs = {call[4] for call in weather_calls if call[5] == "history"}
-        assert {midnight - timedelta(days=2), midnight + timedelta(days=1)} <= history_runs
-        repairs = [call[7] for call in weather_calls if call[6] == "repair"]
-        assert repairs == [MORNING + timedelta(minutes=10)]
-        canonical = comparison_for(a, operator)
-        rows = canonical.snapshot()
-        for page in reviews:
-            for language in ("en", "tr"):
-                page[language] = canonical.text(page[language])
-        return {
-            "code": a.responses,
-            "calls": _attempts(a, market, history),
-            "weather": weather_calls,
-            "responses": {
-                path: body if path == "code/" else canonical.response(body)
-                for path, body in a.responses_for_day(MORNING.date() + timedelta(days=1)).items()
-            },
-            "xlsx": _comparison_workbook(a),
-            "observations": observations,
-            "evidence": point_evidence(),
-            "mail": _forecast_message(a, canonical),
-            "reviews": reviews,
-            "records": rows,
-        }
+        a, operator, admin, reviews = _run_history(history, clock, patch)
+        if history != "established":
+            return None, _snapshot_twin(
+                a,
+                operator,
+                admin,
+                reviews,
+                market,
+                weather_calls,
+                observations,
+                history,
+                finish_review=finish_review,
+            )
+        alone = _snapshot_twin(
+            a,
+            operator,
+            admin,
+            reviews,
+            market,
+            weather_calls,
+            observations,
+            history,
+            finish_review=finish_review,
+            together=False,
+        )
+        together = _snapshot_twin(
+            a,
+            operator,
+            admin,
+            reviews,
+            market,
+            weather_calls,
+            observations,
+            history,
+            finish_review=finish_review,
+            together=True,
+        )
+        return alone, together
+
+
+def _twin(history: str, *, finish_review: bool = False) -> dict[str, Any]:
+    _, result = _histories(history, finish_review=finish_review)
+    return result
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
@@ -1275,6 +1368,63 @@ def solo_run() -> Callable[[], dict[str, Any]]:
     return alone
 
 
+def _with_existing_feed(baseline: dict[str, Any]) -> dict[str, Any]:
+    # A purged first approval leaves a platform feed. Only the console estimate changes.
+    from decimal import Decimal
+
+    from django.core.signing import Signer
+
+    from pyracast.hosted_weather.capacity import estimated_weight, item_spec
+    from pyracast.hosted_weather.models import WeatherTerms
+    from pyracast.hosted_weather.plan import feed_entry_plan
+
+    today = MORNING.date()
+    plan = feed_entry_plan(today - timedelta(days=365), today, TIMEZONE, CONNECTION_TIME)
+    terms = WeatherTerms()
+    calls = len(plan)
+    weight = sum((estimated_weight(terms, item_spec(item.kind)) for item in plan), Decimal(0))
+    en_calls = f"{calls:,}"
+    en_weight = f"{weight.normalize():,}"
+    tr_calls = en_calls.replace(",", ".")
+    tr_weight = en_weight.replace(",", ".")
+    signer = Signer(salt="weather-extension-preview")
+    token_pattern = re.compile(r'name="weather_preview_token" value="([^"]+)"')
+    reviews = [page.copy() for page in baseline["reviews"]]
+    for pending in reviews[:2]:
+        for language, cold, covered in (
+            (
+                "en",
+                "Approving opens ongoing weather collection for this location: "
+                f"about {en_calls} initial weather requests, then daily published runs. "
+                f"{en_calls} calls ({en_weight} weight) Rolling usage limit applies.",
+                "Weather collection is already active for this location "
+                "(0 additional initial calls). 0 calls (0 weight)",
+            ),
+            (
+                "tr",
+                "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
+                f"yaklaş\u0131k {tr_calls} başlang\u0131ç isteği ve ard\u0131ndan "
+                "günlük yay\u0131mlanan çal\u0131şmalar. "
+                f"{tr_calls} çağr\u0131 ({tr_weight} ağ\u0131rl\u0131k) Kayan kullan\u0131m "
+                "s\u0131n\u0131r\u0131 geçerli.",
+                "Bu konum için hava verisi toplama zaten etkin "
+                "(0 ek başlang\u0131ç çağr\u0131s\u0131). 0 çağr\u0131 (0 ağ\u0131rl\u0131k)",
+            ),
+        ):
+            assert pending[language].count(cold) == 1
+            html = pending[language].replace(cold, covered)
+            tokens = token_pattern.findall(html)
+            assert len(tokens) == 1
+            preview = signer.unsign_object(tokens[0])
+            assert preview["entry"] == calls
+            replaced = signer.sign_object(preview | {"entry": 0}, compress=True)
+            pending[language] = html.replace(
+                f'name="weather_preview_token" value="{tokens[0]}"',
+                f'name="weather_preview_token" value="{replaced}"',
+            )
+    return baseline | {"reviews": reviews}
+
+
 @pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
@@ -1288,35 +1438,7 @@ def test_private_results_survive_neighboring_plant_histories(
     baseline = solo_run()
     together = _twin(history)
     if history == "former":
-        # A purged first approval leaves a platform feed. Only the console estimate changes.
-        from pyracast.hosted_weather.plan import feed_entry_plan
-
-        today = MORNING.date()
-        calls = len(feed_entry_plan(today - timedelta(days=365), today, TIMEZONE, CONNECTION_TIME))
-        tr_calls = f"{calls:,}".replace(",", ".")
-        reviews = [page.copy() for page in baseline["reviews"]]
-        for pending in reviews[:2]:
-            for language, cold, covered in (
-                (
-                    "en",
-                    "Approving opens ongoing weather collection for this location: "
-                    f"about {calls:,} initial weather requests, then daily published runs.",
-                    "Weather collection is already active for this location "
-                    "(0 additional initial calls).",
-                ),
-                (
-                    "tr",
-                    "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
-                    f"yaklaş\u0131k {tr_calls} başlang\u0131ç isteği ve ard\u0131ndan "
-                    "günlük yay\u0131mlanan "
-                    "çal\u0131şmalar.",
-                    "Bu konum için hava verisi toplama zaten etkin "
-                    "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
-                ),
-            ):
-                assert pending[language].count(cold) == 1
-                pending[language] = pending[language].replace(cold, covered)
-        baseline = baseline | {"reviews": reviews}
+        baseline = _with_existing_feed(baseline)
     assert baseline.keys() == together.keys()
     for key, expected in baseline.items():
         assert expected == together[key], key
@@ -1329,8 +1451,8 @@ def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    alone = _twin("established")
-    together = _twin("newcomer")
+    alone, together = _histories("established")
+    assert alone is not None
     assert alone.keys() == together.keys()
     for key, expected in alone.items():
         assert expected == together[key], key
@@ -1352,11 +1474,12 @@ def _switch_twin(together: bool) -> dict[str, Any]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
-        start_weather()
+        start_weather(patch)
         weather_calls = weather_attempts(patch, clock)
-        a, operator, reviews = _run_history("alone", clock, patch)
+        a, operator, _, reviews = _run_history("alone", clock, patch)
         shared = observation_digests()
         purchases = list(weather_calls)
         before = comparison_for(a, operator)
@@ -1466,7 +1589,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.accounts.models import Membership
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+    from pyracast.hosted_weather.models import WeatherHistorySettings
     from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
@@ -1496,11 +1619,11 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
 
     def purchases(neighbor: bool) -> tuple[list[WeatherKey], set[object]]:
         call_command("flush", verbosity=0, interactive=False)
+        seed_services()
         weather.clock.now = AS_OF
         weather.requests.clear()
         weather.client, weather.admin = verified_admin()
         WeatherHistorySettings.objects.get_or_create()
-        WeatherHistoryHold.objects.get_or_create()
         a = weather.plant("North", first=first)
         link = weather.connect(a, measured=False)
         EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
@@ -1563,3 +1686,58 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     assert alone[0] == together[0]
     assert alone[0] == [missing]
     assert alone[1] == together[1]
+
+
+def test_site_recheck_and_weather_withdrawal_preserve_workspace_isolation_and_inverse_purge(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    from tests.support.workspace_isolation import withdrawal_twin
+
+    assert withdrawal_twin(monkeypatch, settings, peer=False) == withdrawal_twin(
+        monkeypatch, settings, peer=True
+    )
+
+
+def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    solo_run: Callable[[], dict[str, Any]],
+) -> None:
+    from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
+    from tests.support.workspace_isolation import rows_as_json
+
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    expected = _with_existing_feed(solo_run())
+    actual = _twin("former", finish_review=True)
+    for key in expected.keys() - {"observations"}:
+        assert actual[key] == expected[key], key
+    assert expected["observations"].items() < actual["observations"].items()
+    assert len(actual["observations"]) == len(expected["observations"]) + 1
+    assert WeatherGridChange.objects.count() == WeatherGridDisposition.objects.count() == 2
+    customer = json.dumps(actual["responses"], default=str)
+    assert not any(
+        word in customer
+        for word in (
+            "grid_change",
+            "history_checked",
+            "cause_unknown",
+            "icon_global",
+            "grid-operator",
+            "weather-grid",
+            "contract_sha256",
+            "provenance_sha256",
+        )
+    )
+    plant = Plant.objects.get()
+    member = User.objects.get(username="North")
+    private = (plant.name, member.email)
+    before_purge = observation_digests()
+    assert actual["observations"].items() <= before_purge.items()
+    trash_region(Member(member), plant.region.tenant_id, plant.region_id)
+    assert purge_expired(timezone.now() + timedelta(days=31)) == {"regions": 1, "plants": 1}
+    assert not Plant.objects.exists()
+    assert observation_digests() == before_purge
+    retained = json.dumps(rows_as_json(frozenset(before_purge)), default=str)
+    assert not any(value in retained for value in private)

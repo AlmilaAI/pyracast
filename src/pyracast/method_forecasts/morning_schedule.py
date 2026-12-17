@@ -8,12 +8,9 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.background.lease import claimable
+from pyracast.hosted_weather.capacity import provider_denial
 from pyracast.hosted_weather.contracts import feed_contract_sha256
-from pyracast.hosted_weather.models import (
-    MorningOpportunity,
-    WeatherFeed,
-    WeatherLiveFeedback,
-)
+from pyracast.hosted_weather.models import MorningOpportunity, WeatherFeed
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
@@ -98,9 +95,7 @@ def settled(row: MorningOpportunity) -> bool:
 
 
 def refused(row: MorningOpportunity) -> bool:
-    return WeatherLiveFeedback.objects.filter(
-        mode=row.mode, slot_at=row.reference_at, access_refused=True
-    ).exists()
+    return bool(provider_denial(row.mode))
 
 
 def open_check(row: MorningOpportunity, at: datetime) -> None:
@@ -166,12 +161,7 @@ def schedule_morning_opportunities(now: datetime) -> None:
             )
             pending.filter(pk__in=ids).update(status=Status.SUPERSEDED)
     check = due_check(reference, SlotPhase.WINDOW, now)
-    if (
-        check is None
-        or WeatherLiveFeedback.objects.filter(
-            mode=Mode.PAID, slot_at=reference, access_refused=True
-        ).exists()
-    ):
+    if check is None or provider_denial(Mode.PAID):
         return
     covered = MorningOpportunity.objects.filter(
         Q(all_gates_settled=True) | Q(check_at=check),

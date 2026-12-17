@@ -49,6 +49,7 @@ from tests.support.approvals import approve_region
 from tests.support.delivery_health import answering_broker
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import recorded_access
+from tests.support.weather_accounts import seed_services
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -358,7 +359,12 @@ def test_short_meter_history_adds_no_weather_requests_across_schedule_reclaim_an
 
     member, _, _, _, plant = _make_tracker_site(label=f"short-{meter_days}")
     _seed_weather_history(39.0, 35.0, START, TODAY - DAY)
-    assert WeatherFeed.objects.update(entry_complete_at=now, recent_entry_complete_at=now) == 1
+    assert (
+        WeatherFeed.objects.update(
+            entry_complete_at=now, entry_remaining_items=0, recent_entry_complete_at=now
+        )
+        == 1
+    )
     if meter_days:
         _seed_meter_days(plant, member, TODAY - timedelta(days=meter_days), TODAY - DAY)
 
@@ -891,6 +897,7 @@ def test_live_shaped_tracker_matches_zero_threshold_bypass(
     received.clear()
 
     call_command("flush", verbosity=0, interactive=False)
+    seed_services()
     now = REFERENCE - HOUR
     monkeypatch.setattr(timezone, "now", lambda: now)
     bypassed = _seed_live_shaped_tracker("live-bypassed", latitude=39.0, longitude=35.0)

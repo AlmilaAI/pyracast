@@ -40,9 +40,12 @@ MIN_ELEVATION_M = -12000
 MAX_ELEVATION_M = 44331
 
 
-def admissible_runs(mode: Mode, cutoff: datetime) -> QuerySet[HostedRun]:
+def admissible_runs(
+    mode: Mode, cutoff: datetime, *, earliest: datetime | None = None
+) -> QuerySet[HostedRun]:
     return HostedRun.objects.filter(
         active_contracts(mode),
+        Q(withdrawal__isnull=True) | Q(withdrawal__withdrawn_at__gt=earliest or cutoff),
         Q(evidence__legacy=True)
         | Q(
             cell_latitude__range=(-90, 90),
@@ -63,7 +66,8 @@ def at_point(rows: QuerySet[HostedRun], point: Point) -> QuerySet[HostedRun]:
 
 
 def summaries(rows: QuerySet[HostedRun]) -> QuerySet[HostedRun]:
-    return rows.select_related("availability", "evidence").only(
+    return rows.select_related("availability", "evidence", "withdrawal").only(
+        "withdrawal__withdrawn_at",
         "id",
         "mode",
         "model",
@@ -126,6 +130,7 @@ class HeldItem:
     coordination: HostedRunRecheck | None
     effective_fetched_at: datetime | None
     publication_at: datetime | None = None
+    withdrawn_at: datetime | None = None
 
     @property
     def ready(self) -> bool:
@@ -136,7 +141,12 @@ class HeldItem:
         return max(self.versions, key=lambda row: row.version, default=None)
 
     def buyable(self, before: datetime) -> bool:
-        if self.awaiting_publication or self.slot_blocked or self.invalid_fetched_at is not None:
+        if (
+            self.withdrawn_at
+            or self.awaiting_publication
+            or self.slot_blocked
+            or self.invalid_fetched_at is not None
+        ):
             return False
         return self.effective_fetched_at is None or (
             self.effective_fetched_at < before and any(d.repairable for d in self.days.values())
@@ -149,6 +159,7 @@ class WeatherInventory:
     physical: dict[ItemKey, int]
     pending: set[ItemKey]
     blocked: set[ItemKey]
+    withdrawn: dict[ItemKey, datetime] = field(default_factory=dict)
     publication: dict[ItemKey, datetime] = field(default_factory=dict)
     invalid: dict[ItemKey, tuple[int, datetime]] = field(default_factory=dict)
 
@@ -167,6 +178,12 @@ def _inventory(
         if key not in keys:
             continue
         inventory.physical[key] = max(row.version, inventory.physical.get(key, 0))
+        if (withdrawal := getattr(row, "withdrawal", None)) and withdrawal.withdrawn_at <= cutoff:
+            at = withdrawal.withdrawn_at
+            inventory.withdrawn[key] = max(at, inventory.withdrawn.get(key, at))
+            if row.kind != "single_run":
+                inventory.blocked.add(key)
+            continue
         evidence = getattr(row, "evidence", None)
         if (
             evidence is None
@@ -255,20 +272,18 @@ def evaluate_held_weather(
         )
         for altitude, days in geometries.items()
     }
-    state = {}
+    state = {
+        (r.model, r.kind, r.first_hour): r
+        for r in HostedRunRecheck.objects.filter(
+            active_contracts(mode, ""),
+            latitude=coordinate_decimal(point.latitude),
+            longitude=coordinate_decimal(point.longitude),
+            mode=mode,
+            first_hour__in={item.window.start for item in required},
+        )
+    }
     confirmed = {}
-    if snapshot is None:
-        state = {
-            (r.model, r.kind, r.first_hour): r
-            for r in HostedRunRecheck.objects.filter(
-                active_contracts(mode, ""),
-                latitude=coordinate_decimal(point.latitude),
-                longitude=coordinate_decimal(point.longitude),
-                mode=mode,
-                first_hour__in={item.window.start for item in required},
-            )
-        }
-    else:
+    if snapshot is not None:
         # A mutable receipt may already describe a confirmation from a later check.
         ids = [row.id for key in groups.values() for row in inventory.versions[key]]
         confirmed = {
@@ -287,7 +302,11 @@ def evaluate_held_weather(
         receipt = state.get(key)
         latest = max(versions, key=lambda row: row.version, default=None)
         effective = latest.fetched_at if latest else None
-        confirmation = receipt.last_confirmed_fetched_at if receipt else confirmed.get(key)
+        confirmation = (
+            confirmed.get(key)
+            if snapshot is not None
+            else (receipt.last_confirmed_fetched_at if receipt else None)
+        )
         if effective and confirmation:
             effective = max(effective, confirmation)
         days = {
@@ -304,6 +323,7 @@ def evaluate_held_weather(
             receipt,
             effective,
             inventory.publication.get(key),
+            inventory.withdrawn.get(key),
         )
     return held
 

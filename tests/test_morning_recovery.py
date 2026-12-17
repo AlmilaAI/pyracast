@@ -9,7 +9,7 @@ from pyracast import update_clock
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member, MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
-from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, WeatherLiveFeedback
+from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, WeatherService
 from pyracast.method_forecasts import issue, morning_opportunities, runtime
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
@@ -59,6 +59,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 QUEUE_DELAY = timedelta(seconds=45)
@@ -87,7 +88,7 @@ def test_a_late_final_catch_up_claim_still_checks(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
     morning.transport(
-        lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+        lambda request: verified_absence(request) if is_gate(request, ICON) else weather(request)
     )
     for at in (*WINDOW, *CATCH_UP[:-1]):
         morning.cycle(at + TICK)
@@ -133,7 +134,7 @@ def test_a_window_claim_requests_once_and_issues_every_day_with_the_held_fallbac
     if single_check:
         morning.monkeypatch.setattr(update_clock, "WINDOW_CHECKS_UTC", (time(5, 50, tzinfo=UTC),))
     pending_slot(morning.plant, REFERENCE)
-    morning.transport(lambda _: httpx.Response(400))
+    morning.transport(verified_absence)
 
     morning.cycle(CATCH_UP[0] + (-TICK if before_catch_up else TICK))
 
@@ -219,8 +220,10 @@ def test_a_store_that_locks_after_lease_expiry_leaves_the_job_for_reclaim(
     morning_version(morning, before_return=approach_expiry)
     lock = runtime.Scope.lock
 
-    def lock_after_expiry(scope: runtime.Scope) -> MethodSlotJob | None:
-        job = lock(scope)
+    def lock_after_expiry(
+        scope: runtime.Scope, verify: tuple[runtime.Lease, runtime.CheckAttempt] | None = None
+    ) -> MethodSlotJob | None:
+        job = lock(scope, verify)
         if job is not None and job.status == "running":
             morning.now = expiry + TICK
         return job
@@ -321,7 +324,7 @@ def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morni
         if morning.now == started:
             morning.now = WINDOW[-1]
             return httpx.Response(503)
-        return httpx.Response(400)
+        return verified_absence(request)
 
     morning.transport(unavailable)
     for at in WINDOW[:-1]:
@@ -361,7 +364,7 @@ def test_a_catch_up_that_keeps_failing_ends_failed_and_keeps_the_issued_forecast
     morning_version(morning)
     morning.hold_previous()
     morning.transport(
-        lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+        lambda request: verified_absence(request) if is_gate(request, ICON) else weather(request)
     )
     for at in WINDOW:
         morning.cycle(at + TICK)
@@ -603,7 +606,7 @@ def test_stale_and_pending_jobs_do_not_clear_the_weather_key_alarm(morning: Morn
     morning_version(morning)
     morning.hold_previous()
     morning.transport(
-        lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+        lambda request: verified_absence(request) if is_gate(request, ICON) else weather(request)
     )
     for at in WINDOW:
         morning.cycle(at + TICK)
@@ -715,7 +718,7 @@ def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
     morning_version(morning)
     morning.hold_previous()
     blocked_until = CATCH_UP[0] + 10 * MINUTE
-    WeatherLiveFeedback.objects.create(mode="paid", slot_at=REFERENCE, blocked_until=blocked_until)
+    WeatherService.objects.filter(mode="paid").update(rate_limited_until=blocked_until)
     spent_window(morning, requests_blocked_until=blocked_until)
     morning.cycle(WINDOW[-1] + 10 * MINUTE)
     assert morning.job().available_at == CATCH_UP[0]
@@ -908,7 +911,9 @@ def test_a_replay_after_the_deadline_schedules_no_check_for_today_alone(
     provider = Provider(
         morning,
         clock.counted(
-            lambda request: httpx.Response(400) if is_gate(request, ICON) else weather(request)
+            lambda request: (
+                verified_absence(request) if is_gate(request, ICON) else weather(request)
+            )
         ),
     )
     for check in WINDOW:

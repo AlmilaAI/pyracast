@@ -3,7 +3,9 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import cache
@@ -17,12 +19,15 @@ import httpx
 import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
+from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, models
+from django.db import connection, connections, models, transaction
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
+from dramatiq import Actor as QueueActor
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 from psycopg import sql
@@ -53,11 +58,22 @@ from pyracast.hosted_weather.models import (
     HostedRunRecheck,
     MorningOpportunity,
     WeatherAcquisitionConflict,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionDay,
+    WeatherExtensionSpan,
     WeatherFeed,
-    WeatherLiveFeedback,
+    WeatherGridChange,
+    WeatherGridDisposition,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
@@ -72,7 +88,11 @@ from pyracast.metering.models import (
     PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
-from pyracast.method_forecasts import weather_history_reconcile
+from pyracast.method_forecasts import (
+    retrospective_reconcile,
+    weather_extension_discovery,
+    weather_history_reconcile,
+)
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
@@ -82,8 +102,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -108,6 +128,7 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import CODE, OTHER_CODE
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
@@ -115,7 +136,7 @@ from tests.support.production_changes import edit
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.weather_acquisitions import platform_observations
-from tests.support.weather_loads import Clock, request_key, weather_answer
+from tests.support.weather_loads import Clock, complete_horizon, request_key, weather_answer
 from tests.support.workspace_screens import (
     DISTRIBUTION,
     WorkspaceScreens,
@@ -2113,15 +2134,85 @@ def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(scheduler, "HORIZON_DAYS", LIVE_METER_DAYS)
 
 
-def start_weather() -> None:
-    from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
+    from pyracast.hosted_weather.capacity import lock_service
+    from pyracast.hosted_weather.models import WeatherHistorySettings
+    from pyracast.method_forecasts import background_admission, background_candidates
+    from pyracast.openmeteo.access import configured_access
 
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.update_or_create(
-        pk=1, defaults={"until": CONNECTION_TIME + timedelta(minutes=9)}
-    )
     platform_observations(Point(40, 36))
+    # The seeded account deadline predates both workspace histories.
+    weather_history_reconcile.reconcile_weather_feeds(timezone.now())
+    assert WeatherService.objects.get(mode="paid").rate_limited_until is None
+    with transaction.atomic():
+        lock_service("paid", configured_access())
+    if patch is not None:
+        hold_until = CONNECTION_TIME + timedelta(minutes=9)
+        real_ready = background_admission.ready_weather
+
+        def gated(now: datetime) -> models.QuerySet[WeatherFeed]:
+            return WeatherFeed.objects.none() if now < hold_until else real_ready(now)
+
+        patch.setattr(background_admission, "ready_weather", gated)
+        patch.setattr(background_candidates, "ready_weather", gated)
     assert not HostedRun.objects.filter(latitude=POINT[0], longitude=POINT[1]).exists()
+
+
+def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
+    from pyracast.hosted_weather.models import WeatherHistorySettings
+
+    WeatherHistorySettings.objects.get_or_create(pk=1)
+    first = min(first, CONNECTION_TIME.date() - timedelta(days=367))
+    rows = []
+    for key in sorted(
+        complete_horizon(first, final or MORNING.date() + timedelta(days=2)),
+        key=lambda k: (k.first_hour, k.model.value),
+    ):
+        named = key.kind == "single_run"
+        count = 72 if named else 24
+        samples = [_sun(key.first_hour + timedelta(hours=i)) for i in range(count)]
+        rows.append(
+            HostedRun(
+                model=key.model,
+                kind=key.kind,
+                run_time=key.first_hour if named else None,
+                first_hour=key.first_hour,
+                hour_count=count,
+                latitude=POINT[0],
+                longitude=POINT[1],
+                mode="paid",
+                cell_latitude=POINT[0],
+                cell_longitude=POINT[1],
+                elevation_m=1000,
+                ghi=[v * 820 for v in samples],
+                dni=[v * 650 for v in samples],
+                dhi=[v * 170 for v in samples],
+                temperature_2m=[14 + 10 * v for v in samples],
+                wind_speed_10m=[3.0] * count,
+                request={},
+                fetched_at=CONNECTION_TIME - timedelta(hours=1),
+                sha256=hashlib.sha256(
+                    json.dumps([key.model, key.first_hour.isoformat(), samples]).encode()
+                ).hexdigest(),
+            )
+        )
+    seed_hosted_runs(rows)
+    platform_observations(Point(*POINT))
+    # The seeded account deadline predates both workspace histories.
+    weather_history_reconcile.reconcile_weather_feeds(timezone.now())
+    assert WeatherService.objects.get(mode="paid").rate_limited_until is None
+    sample = rows[0]
+    HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
+        latitude=sample.latitude,
+        longitude=sample.longitude,
+        model=sample.model,
+        mode=sample.mode,
+        kind=sample.kind,
+        first_hour=sample.first_hour,
+        recorded_at=sample.fetched_at,
+    )
 
 
 def check_settled_view() -> None:
@@ -2262,6 +2353,9 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
     return calls
 
 
+WEATHER_ROTATIONS = ("_rollovers", "_admissions", "_progress_checks")
+
+
 def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     class RunTime(datetime):
         @classmethod
@@ -2297,7 +2391,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         patch.setattr(f"pyracast.{module}.monotonic", clock.monotonic)
     patch.setattr("secrets.randbelow", lambda n: 0)
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
-    for name in ("_rollovers", "_admissions", "_progress_checks"):
+    for name in WEATHER_ROTATIONS:
         patch.setattr(weather_history_reconcile, name, weather_history_reconcile._Rotation())
     ids = count(1)
 
@@ -2417,29 +2511,88 @@ def _market_answer(
     return httpx.Response(200, json={"items": items, "page": {**body["page"], "total": len(items)}})
 
 
+@contextmanager
+def copied_history(market: Market) -> Iterator[None]:
+    # Both mornings need real commits and fresh worker connections. A savepoint cannot
+    # isolate them. PostgreSQL requires an idle source database while copying it.
+    source = connection.settings_dict["NAME"]
+    assert source.startswith("test_")
+    name = f"{source.removeprefix('test_')[:24]}_history_{uuid4().hex[:16]}"
+    target = sql.Identifier(name)
+    connections.close_all()
+    with connection._nodb_cursor() as cursor:
+        cursor.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(target, sql.Identifier(source))
+        )
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                for database in connections.all():
+                    if database.settings_dict["NAME"] == source:
+                        patch.setitem(database.settings_dict, "NAME", name)
+                patch.setattr(market.clock, "now", market.clock.now)
+                patch.setattr(market.clock, "seconds", market.clock.seconds)
+                patch.setattr(market, "calls", market.calls.copy())
+                patch.setattr(market, "sign_ins", market.sign_ins.copy())
+                patch.setattr(mail, "outbox", mail.outbox.copy())
+                for rotation in WEATHER_ROTATIONS:
+                    patch.setattr(
+                        weather_history_reconcile,
+                        rotation,
+                        deepcopy(getattr(weather_history_reconcile, rotation)),
+                    )
+                patch.setattr(
+                    weather_extension_discovery,
+                    "_failures",
+                    deepcopy(weather_extension_discovery._failures),
+                )
+                patch.setattr(
+                    retrospective_reconcile,
+                    "_planner",
+                    deepcopy(retrospective_reconcile._planner),
+                )
+                yield
+        finally:
+            connections.close_all()
+            cursor.execute(sql.SQL("DROP DATABASE {}").format(target))
+
+
+def _run_queued(
+    broker: StubBroker, actors: Mapping[str, QueueActor[[int], None]], clock: Clock
+) -> list[str]:
+    work: list[str] = []
+    for queue in broker.queues.values():
+        while not queue.empty():
+            message = Message.decode(queue.get_nowait())
+            if message.actor_name == METHOD_ISSUE.actor:
+                deliver_method_issue(message.args[0], monotonic=clock.monotonic)
+            elif message.actor_name == "collect_morning_weather":
+                deliver_morning_opportunity(
+                    message.args[0], monotonic=clock.monotonic, wait=clock.sleep
+                )
+            elif message.actor_name == "deliver_weather_feed":
+                deliver_weather_feed(message.args[0], monotonic=clock.monotonic, sleep=clock.sleep)
+            else:
+                actors[message.actor_name](*message.args)
+            queue.task_done()
+            work.append(message.actor_name)
+    return work
+
+
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
+    background = dict(phases(actors, clock.now))["background"]
+    work: list[str] = []
     for _ in range(150):
+        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
+        outcome = background() if work == [METERING.actor] else None
+        if outcome is not None:
+            assert not outcome.error
+            if outcome.published:
+                work = _run_queued(broker, actors, clock)
+                continue
         assert not dispatch_cycle(actors, clock.now)
-        work = 0
-        for queue in broker.queues.values():
-            while not queue.empty():
-                message = Message.decode(queue.get_nowait())
-                if message.actor_name == METHOD_ISSUE.actor:
-                    deliver_method_issue(message.args[0], monotonic=clock.monotonic)
-                elif message.actor_name == "collect_morning_weather":
-                    deliver_morning_opportunity(
-                        message.args[0], monotonic=clock.monotonic, wait=clock.sleep
-                    )
-                elif message.actor_name == "deliver_weather_feed":
-                    deliver_weather_feed(
-                        message.args[0], monotonic=clock.monotonic, sleep=clock.sleep
-                    )
-                else:
-                    actors[message.actor_name](*message.args)
-                queue.task_done()
-                work += 1
+        work = _run_queued(broker, actors, clock)
         if not work:
             assert reserve(clock.now) is None
             account = MarketAccount.objects.get(pk=1)
@@ -2651,7 +2804,18 @@ def observation_digests() -> dict[tuple[str, str], str]:
             HostedRunAvailability,
             WeatherPurchaseAttempt,
             WeatherAcquisitionConflict,
-            WeatherLiveFeedback,
+            WeatherReceipt,
+            WeatherUsage,
+            WeatherService,
+            WeatherTerms,
+            WeatherIncident,
+            WeatherPeriod,
+            WeatherGridChange,
+            WeatherGridDisposition,
+            WeatherArchiveFloor,
+            WeatherDiscoveryCursor,
+            WeatherExtensionSpan,
+            WeatherExtensionDay,
             WeatherFeed,
             WeatherPointSpend,
             WeatherPointRepairAllowance,
@@ -2833,3 +2997,166 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: datetime) -> Plant:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.method_forecasts.inputs import current_site_location_change_id
+    from pyracast.method_forecasts.retrospective import latest_facts
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+    from pyracast.plants.models import PlantMethodFacts
+    from pyracast.regions.operations import correct_location
+    from tests.support.method_issues import HISTORY_FROM, neutral_plant
+    from tests.support.retrospective import held_issue
+
+    with patch.context() as neighbour:
+        system, plant = neutral_plant(neighbour, label="Neighbour")
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    old = enroll(system, plant, patch, at=now - timedelta(days=2))
+    access = Platform(system.admin)
+    for coordinate in (39.004, 40, 39):
+        region = plant.region
+        if coordinate == 40:
+            mark_location_error(
+                system.admin,
+                region.pk,
+                reason="Wrong point",
+                seen=ReviewSnapshot(region.status, region.revision),
+            )
+        correct_location(
+            access, region.pk, expected_revision=region.revision, latitude=coordinate, longitude=35
+        )
+        approve_region(system.admin, region.pk, None, now, verified_market_code=False)
+        plant.refresh_from_db()
+        assert latest_facts(plant, now) is None
+    trash_region(access, system.tenant.pk, plant.region_id)
+    restore_region(access, system.tenant.pk, plant.region_id)
+    plant.refresh_from_db()
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=old.revision + 1,
+        source_run=run,
+        altitude_m=run.elevation_m,
+        history_from=HISTORY_FROM,
+        origin="system",
+        latitude=39,
+        longitude=35,
+        recorded_at=now,
+        site_location_change_id=current_site_location_change_id(plant.region_id),
+    )
+    held_issue(facts, issued_at=now)
+    return plant
+
+
+def _replace_and_purge(plant: Plant, operator: User, run: HostedRun, now: datetime) -> None:
+    from pyracast.method_forecasts.retrospective import latest_facts, start_withdrawal_replacement
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    facts = latest_facts(plant, now)
+    assert facts
+    assert plant.withdrawal_impacts.filter(withdrawal_id=run.pk).exists()
+    request = start_withdrawal_replacement(
+        operator,
+        run.pk,
+        plant.region_id,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(plant).pk,
+        now=now,
+    )
+    unit = request.units.get()
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert unit.outcome == "replaced", unit.reason
+    _purge_withdrawal_site(plant, operator, now)
+
+
+def _purge_withdrawal_site(plant: Plant, operator: User, now: datetime) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.plants.models import PlantFactsValidity, PlantMethodFacts, WithdrawalIssueImpact
+    from pyracast.trash import RETENTION, purge_expired
+
+    trash_region(Platform(operator), plant.region.tenant_id, plant.region_id)
+    for _ in range(5):
+        purge_expired(now + RETENTION + timedelta(seconds=1))
+        if not Plant.objects.filter(pk=plant.pk).exists():
+            break
+    assert not Plant.objects.filter(pk=plant.pk).exists()
+    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
+    assert not WithdrawalIssueImpact.objects.filter(plant=plant).exists()
+    assert not PlantFactsValidity.objects.filter(plant=plant).exists()
+
+
+def withdrawal_twin(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, *, peer: bool
+) -> dict[str, object]:
+    from django.core.management import call_command
+
+    from pyracast.accounts.authorization import Platform
+    from pyracast.forecast_method.contract import Member as WeatherMember
+    from pyracast.forecasts.models import CollectionJob
+    from pyracast.hosted_weather.models import HostedRunWithdrawal, WeatherPointSpend
+    from pyracast.method_forecasts.status import export_inputs
+    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
+    from tests.support.method_email import prepared_message
+    from tests.support.morning import MINUTE, REFERENCE, TOMORROW, build_morning, morning_version
+    from tests.support.retrospective import SLOT, held_run
+    from tests.support.weather_accounts import seed_services
+
+    call_command("flush", verbosity=0, interactive=False)
+    seed_services()
+    with monkeypatch.context() as patch:
+        scenario = build_morning(patch, settings)
+        morning_version(scenario)
+        scenario.cycle(REFERENCE)
+        issue = scenario.rows().get(target_date=TOMORROW)
+        run = HostedRun.objects.get(pk=next(iter(issue.inputs["target_runs"].values()))["id"])
+        original = list(scenario.rows().values())
+        at = REFERENCE + 20 * MINUTE
+        scenario.cycle(at)
+        delivery = NotificationDelivery.objects.get(scheduled_for=at)
+        before = prepared_message(delivery.pk, at)
+        CollectionJob.objects.filter(status="pending", binding=scenario.system.binding).update(
+            status="succeeded"
+        )
+        scenario.now = now = REFERENCE + timedelta(hours=5)
+        region = scenario.plant.region
+        with transaction.atomic():
+            ensure_weather_feed(region.latitude, region.longitude, region.timezone, now)
+        for model in (WeatherMember.ICON_GLOBAL, WeatherMember.GFS):
+            held_run(
+                SLOT.replace(hour=0, minute=0),
+                fetched_at=now,
+                member=model,
+                elevation_m=run.elevation_m,
+            )
+        neighbour = _withdrawal_neighbour(patch, run, now) if peer else None
+        access = Platform(scenario.system.admin)
+        preview = preview_run_withdrawal(access, run.pk, now=now)
+        decision = withdraw_hosted_run(
+            access, run.pk, reason="Fault", preview_token=preview.token, now=now
+        )
+        if neighbour:
+            _replace_and_purge(neighbour, access.user, run, now)
+        assert HostedRunWithdrawal.objects.get(pk=run.pk) == decision
+        assert list(scenario.rows().values()) == original
+        assert prepared_message(delivery.pk, at) == before
+        replay = export_inputs(scenario.plant, REFERENCE)
+        assert replay["digests_equal"]
+        spending = list(WeatherPointSpend.objects.order_by("pk").values())
+        assert spending
+        _purge_withdrawal_site(scenario.plant, access.user, now)
+        assert HostedRunWithdrawal.objects.get(pk=run.pk) == decision
+        assert HostedRun.objects.get(pk=run.pk).sha256 == run.sha256
+        assert list(WeatherPointSpend.objects.order_by("pk").values()) == spending
+        return {
+            "inputs": issue.inputs,
+            "replay": replay,
+            "mail_and_workbook": before,
+            "repair": decision.replacement_state,
+            "purchases": len(scenario.received),
+        }

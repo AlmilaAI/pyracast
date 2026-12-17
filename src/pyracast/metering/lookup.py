@@ -15,7 +15,7 @@ from pyracast.epias import EpiasClient, EpiasCredentialsError, EpiasError
 from pyracast.metering import market_admission
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.eic_directory import matching_plants
-from pyracast.metering.market_priority import LiveDue
+from pyracast.metering.market_priority import LiveDue, mark_market_served
 from pyracast.metering.models import EpiasConnection, EpiasJobError
 from pyracast.metering.operations import (
     lock_metering_codes,
@@ -109,6 +109,7 @@ def _claim(lookup_id: int, now: datetime, extra_live_due: LiveDue | None = None)
     work.lease_token, work.lease_expires_at = token, expires_at
     work.save(update_fields=("attempts", "lease_token", "lease_expires_at"))
     market_admission.grant(ACTOR, lookup_id, token, expires_at)
+    mark_market_served(ACTOR, lookup_id, 3, now)
     if intent is None:
         return Claim(lookup_id, token, proposal.eic)
     return Claim(

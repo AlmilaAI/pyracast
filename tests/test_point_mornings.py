@@ -15,9 +15,9 @@ from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import (
     HostedRun,
     WeatherFeed,
-    WeatherHistoryHold,
     WeatherHistorySettings,
     WeatherPurchaseAttempt,
+    WeatherService,
 )
 from pyracast.metering import market_priority
 from pyracast.method_forecasts import issue
@@ -83,7 +83,6 @@ def dispatch(at: datetime, *, private: bool = True) -> None:
 def point(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> WeatherFeed:
     recorded_access(monkeypatch, settings)
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.get_or_create(pk=1)
     return feed()
 
 
@@ -334,7 +333,7 @@ def test_upcoming_empty_point_check_protects_live_work(
 ) -> None:
     now: datetime
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(market_priority, "lookup_candidate", lambda at: (at, 42))
+    monkeypatch.setattr(market_priority, "settlement_candidate", lambda at: (at, 42))
     weather_transport(monkeypatch, lambda _: httpx.Response(503))
     now = WINDOW[-1] + TICK
     dispatch(now)
@@ -354,10 +353,13 @@ def test_empty_point_closes_forward_work_even_during_a_history_hold(
 ) -> None:
     now = CATCH_UP[0]
     monkeypatch.setattr(timezone, "now", lambda: now)
-    WeatherHistoryHold.objects.filter(pk=1).update(until=now + DAY)
+    WeatherService.objects.filter(mode="paid").update(unverified_opening_weight=None)
     cursor = REFERENCE.replace(hour=4, minute=59)
     WeatherFeed.objects.filter(pk=point.pk).update(
-        entry_complete_at=cursor, recent_entry_complete_at=cursor, forward_cursor=cursor
+        entry_complete_at=cursor,
+        entry_remaining_items=0,
+        recent_entry_complete_at=cursor,
+        forward_cursor=cursor,
     )
     for member in set(Member) - {ICON}:
         hold_run(member, gate_run(member, REFERENCE), REFERENCE)

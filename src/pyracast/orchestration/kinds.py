@@ -39,22 +39,26 @@ class JobKind:
     actor: str
     queue: str
     deliver: Callable[[int], None]
+    priority: int = 50
 
     def make_actor(self, broker: Broker) -> Actor[[int], None]:
-        return job_actor(broker, self.actor, self.queue, self.deliver)
+        return job_actor(broker, self.actor, self.queue, self.deliver, self.priority)
 
 
 MAIL_QUEUE = "notifications"
-COLLECTION = JobKind("collect_forecast", "default", partial(deliver, hooks=PUBLICATION))
-CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
-REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
-OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
+COLLECTION = JobKind(
+    "collect_forecast", "default", partial(deliver, hooks=PUBLICATION), priority=10
+)
+CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration, priority=40)
+REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=50)
+OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=10)
 METERING = JobKind(
     "collect_epias",
     "epias",
     partial(
         deliver_epias, admit_background=admit_production, extra_live_due=morning_opportunity_open
     ),
+    priority=10,
 )
 
 
@@ -62,21 +66,24 @@ def deliver_lookup(lookup_id: int) -> None:
     run_eic_lookup(lookup_id, extra_live_due=morning_opportunity_open)
 
 
-EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup)
+EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup, priority=10)
 SETTLEMENT_DIRECTORY = JobKind(
     "refresh_settlement_directory",
     METERING.queue,
     partial(deliver_settlement_directory, extra_live_due=morning_opportunity_open),
+    priority=10,
 )
-OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
+OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule, priority=10)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
-    DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
+    DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery, priority=10
 )
-REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
-MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_morning_opportunity)
-METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
+REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation, priority=40)
+MORNING_WEATHER = JobKind(
+    "collect_morning_weather", "method", deliver_morning_opportunity, priority=10
+)
+METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue, priority=10)
 RETROSPECTIVE_UNIT = JobKind(
-    "compute_retrospective_unit", "retrospective", deliver_retrospective_unit
+    "compute_retrospective_unit", "retrospective", deliver_retrospective_unit, priority=80
 )
 PRODUCTION_IMPORT = JobKind(
     "import_production_history",
@@ -86,10 +93,11 @@ PRODUCTION_IMPORT = JobKind(
         admit_background=admit_production_import,
         mark_served=mark_background_served,
     ),
+    priority=80,
 )
-WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed)
-OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection)
-OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
+WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed, priority=80)
+OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection, priority=60)
+OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow, priority=60)
 MARKET_KINDS = (
     METERING,
     EIC_LOOKUP,

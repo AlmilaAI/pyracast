@@ -33,8 +33,11 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,
     MountKind,
+    PlantCapacity,
+    PlantCapacityArray,
+    PlantCapacityRow,
+    PlantCapacityStation,
     PlantConfiguration,
-    PlantMethodFacts,
     StorageCoupling,
     ThermalClass,
 )
@@ -45,6 +48,7 @@ from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,
     capacity_of,
+    enrol_capacity,
     enroll,
     neutral_plant,
     pending_slot,
@@ -461,21 +465,14 @@ def test_served_controls_and_actionable_failures_keep_alarming(
         MethodSlotJob.objects.all().delete()
         MethodIssue.objects.all().delete()
         system, plant = neutral_plant(monkeypatch, label=fault)
-        facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+        enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
         monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
         if fault == MethodIssueStatus.FACTS_INCOMPLETE:
-            PlantMethodFacts.objects.filter(pk=facts.pk).delete()
-            PlantMethodFacts.objects.create(
-                plant=plant,
-                revision=facts.revision + 1,
-                altitude_m=facts.altitude_m,
-                latitude=37.0,
-                longitude=31.0,
-                history_from=facts.history_from,
-                recorded_at=REFERENCE - timedelta(days=3),
-                actor=system.admin,
-                reason="Stale weather grid cell",
-            )
+            PlantCapacityArray.objects.filter(row__capacity__plant=plant).delete()
+            PlantCapacityStation.objects.filter(row__capacity__plant=plant).delete()
+            PlantCapacityRow.objects.filter(capacity__plant=plant).delete()
+            PlantCapacity.objects.filter(plant=plant).delete()
+            enrol_capacity(plant, system.admin, REFERENCE + timedelta(seconds=1))
         else:
             PlantConfiguration.objects.filter(plant=plant).update(
                 created_at=REFERENCE + timedelta(days=1)
@@ -514,7 +511,6 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
         method_serves_plant,
         plant_layout_refusal,
     )
-    from pyracast.plants.models import PlantCapacity, PlantCapacityArray, PlantCapacityRow
 
     with pytest.raises(ValueError, match="at least one capacity row"):
         dated_layouts(())

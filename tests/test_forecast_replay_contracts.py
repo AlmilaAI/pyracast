@@ -4,11 +4,13 @@ from decimal import Decimal
 import pytest
 from django.conf import LazySettings
 
+from pyracast.accounts.authorization import Platform
 from pyracast.hosted_weather.contracts import evidence_values
 from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
 from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.retrospective_runtime import compute_retrospective
+from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal, withdraw_hosted_run
 from tests.support.forecast_replay import READ_AT, replay_plant
 from tests.support.invariants import stored_again
 from tests.support.method_issues import LIVE_SLOT, capacity_of
@@ -71,3 +73,38 @@ def test_replay_never_widens_a_forged_weather_pin(
         assert original not in replay_pins
         assert not recorded_inputs_match(issue, prepared), damage
         assert not verified_plan_replays(issue.plant_id, {issue.pk}), damage
+
+
+def test_mixed_cutoff_batch_replay_respects_withdrawal_knowledge_time(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    replay = replay_plant(monkeypatch, settings)
+    replay.register()
+    replay.morning()
+    ids = set()
+    for offset in (1, 2):
+        moment = READ_AT + timedelta(minutes=offset)
+        replay.at(moment)
+        result = compute_retrospective(
+            replay.plant,
+            replay.facts,
+            capacity_of(replay.plant),
+            LIVE_SLOT + timedelta(minutes=offset),
+            moment,
+            lambda: 0,
+        )
+        (issue,) = result.rows
+        issue.save()
+        ids.add(issue.pk)
+        assert recorded_inputs_match(issue, prepare_recorded_issue(issue))
+        if offset == 1:
+            run_id = next(iter(issue.inputs["target_runs"].values()))["id"]
+            access = Platform(replay.system.admin)
+            now = moment + timedelta(seconds=1)
+            preview = preview_run_withdrawal(access, run_id, now=now)
+            withdraw_hosted_run(
+                access, run_id, reason="Unreliable sensor", preview_token=preview.token, now=now
+            )
+        else:
+            assert run_id not in issue.inputs["weather_ids"]
+    assert set(verified_plan_replays(replay.plant.pk, ids)) == ids

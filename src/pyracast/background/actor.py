@@ -23,12 +23,13 @@ def fresh_connections[**P](run: Callable[P, object]) -> Callable[P, None]:
 
 
 def job_actor(
-    broker: Broker, name: str, queue: str, deliver: Callable[[int], None]
+    broker: Broker, name: str, queue: str, deliver: Callable[[int], None], priority: int = 50
 ) -> Actor[[int], None]:
     """The job's owner retries it, so Dramatiq never does; the ladder bounds how long it runs."""
     return dramatiq.actor(
         broker=broker,
         actor_name=name,
+        priority=priority,
         queue_name=queue,
         max_retries=0,
         time_limit=time_limit_ms(name),

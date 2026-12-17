@@ -369,6 +369,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
         history_from=HISTORY_FROM,
         recorded_at=MORNING,
         actor=system.admin,
+        site_location_change=move,
         reason="Method facts at the relocated site",
     )
     facts.plant = plant

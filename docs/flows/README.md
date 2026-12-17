@@ -26,6 +26,7 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | When does a calibration apply? | [calibration](calibration.md) |
 | Forecasts | When and from what is a forecast issued? | [forecast-issuance](forecast-issuance.md) |
 | | How is weather bought and stored? | [hosted-weather](hosted-weather.md) |
+| | When can a point collect earlier days? | [weather-extensions](weather-extensions.md) |
 | | How are past days estimated? | [retrospective-values](retrospective-values.md) |
 | | Which forecast does a customer see and score? | [forecast-and-comparison](forecast-and-comparison.md) |
 | | Who gets which email, and when? | [forecast-email](forecast-email.md) |

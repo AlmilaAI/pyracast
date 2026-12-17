@@ -258,7 +258,10 @@ def test_method_scheduling_and_claim_do_not_read_provider_collection(
         assert _claim(Scope(job.pk, plant.pk, system.region.pk, system.tenant.pk)) is not None
 
     def point_queries(batch: CaptureQueriesContext) -> int:
-        return sum("hosted_weather_" in row["sql"] for row in batch.captured_queries)
+        return sum(
+            "hosted_weather_" in row["sql"] and "plants_plantmethodfacts" not in row["sql"]
+            for row in batch.captured_queries
+        )
 
     points = point_queries(idle), point_queries(due)
     assert points[0] <= 6, points

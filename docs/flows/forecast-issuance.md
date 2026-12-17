@@ -4,7 +4,7 @@ Each morning `src/pyracast/method_forecasts/` issues [forecasts](../FORECAST_MET
 per plant for today and the following two days.
 
 ## When a morning runs
-- Approved plants need a supported time zone and current-cell facts. Every dated layout must pass
+- Approved plants need a supported time zone and current-site facts. Every dated layout must pass
   `pyracast.plants.layout.layout_refusal` with computable fixed arrays with declared azimuth or single-axis
   arrays, compatible equipment and a valid meter cap. Unknown equipment is assumed absent.
 - Before the first live paid issue, `src/pyracast/method_forecasts/readiness.py` explains delays to
@@ -12,8 +12,8 @@ per plant for today and the following two days.
   in `weather_history_eligibility.py`. Evidence can precede usable hours.
 - Outside live priority, `reconcile` takes the first [eligible altitude](hosted-weather.md) and starts history
   365 days before local approval or plant creation, whichever came later, bounded by production and first
-  capacity dates. Moves carry history. Returning reuses the cell's revision. Platform administrators can
-  correct both values.
+  capacity dates. Every move, including a return, carries the bounded history start and requires
+  fresh altitude evidence. Administrators can correct both.
 - Insufficient paired daylight history adds no requests. The guard records the check, writes refusals
   at window end and keeps scheduled catch-ups.
 - Short-history refusals store preliminary `diagnostics["history_coverage"]` or measured per-member
@@ -41,14 +41,15 @@ per plant for today and the following two days.
   (`src/pyracast/forecast_method/availability.py`). Adjust inferred lags there when arrivals shift.
 - Fallbacks move from newest published run to older ones down to a fixed floor
   (`src/pyracast/method_forecasts/gate.py`).
-- Morning checks, facts and replay use [held weather](hosted-weather.md) available by the cutoff.
+- Checks exclude withdrawn [weather](hosted-weather.md) through publication. Replay keeps the original cutoff.
   Checks pin the same snapshot for all horizons. Plan comparisons verify daylight in the recorded
   site's time zone and refuse unsupported zones. Repairs use request-point daylight and computation
   uses site daylight. Hours a model never delivers
   (`src/pyracast/hosted_weather/completeness.py`) are final gaps, not reasons to wait.
-- Buyers join without locks or charges, share refusals and rate limits by mode and slot, and recheck leases before sending and publishing.
-- A refused weather key stops requests for the rest of the morning and computes from stored weather; a
-  provider wait is never shortened.
+- Buyers join free and recheck leases before sending and publishing. Account refusals persist across
+  mornings until resolved in Settings. Buyers respect shared rate limits and compute from held weather.
+- A refused request stops matching history work. Morning checks can still try a fallback run and
+  check again on schedule.
 - Live forecasts (`origin='live'`) are immutable. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) can be replaced atomically when plant records change.
 - Both pin facts, capacity, weather digests, dated facts (`facts_sha256` changes with in-service panel
