@@ -353,26 +353,7 @@ def _interrupted_acceptance(
         if proposal.looked_up_at is not None or proposal.restored_from_id is None:
             return None
         return _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
-    if not acceptance_matches(plant, meter, proposal):
-        return None
-    # Temporary absence from the settlement directory must not erase a known identity.
-    if proposal.settlement_plant_id is None and proposal.restored_from_id is not None:
-        known = (
-            _accepted(plant, proposal.eic)
-            .filter(
-                pk=proposal.restored_from_id,
-                accepted_at=proposal.accepted_at,
-                accepted_by_id=proposal.accepted_by_id,
-                accepted_origin=proposal.accepted_origin,
-                provider_plant_id=proposal.provider_plant_id,
-                epias_name=proposal.epias_name,
-                settlement_plant_id__isnull=False,
-            )
-            .first()
-        )
-        if known:
-            return known
-    return proposal
+    return proposal if acceptance_matches(plant, meter, proposal) else None
 
 
 def _disable_plant_meter(plant: Plant, by: ActedBy) -> tuple[int | None, int | None]:

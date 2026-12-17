@@ -271,9 +271,12 @@ def _is_approved(plant: Plant) -> bool:
 
 
 def realtime_only_match(proposal: PlantCodeProposal) -> bool:
-    return proposal.outcome == LookupOutcome.MATCHED and proposal.candidates == [
-        {"directory": "realtime", "id": proposal.provider_plant_id, "name": proposal.epias_name}
-    ]
+    # The returned directory stays the same even if the stored identity later drifts.
+    match proposal.candidates:
+        case [{"directory": "realtime"}]:
+            return proposal.outcome == LookupOutcome.MATCHED
+        case _:
+            return False
 
 
 def intact_identity(proposal: PlantCodeProposal) -> bool:

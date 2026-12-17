@@ -740,6 +740,7 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         current.provider_plant_id = proposal.provider_plant_id
         current.settlement_plant_id = proposal.settlement_plant_id
         current.epias_name = proposal.epias_name
+        current.candidates = proposal.candidates
         current.looked_up_at = proposal.looked_up_at
         if current.epias_name.strip():
             current.freeze_offer()

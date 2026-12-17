@@ -53,8 +53,8 @@
   Both raise `market_response_changed` until success or a day after failure. Transport errors,
   unreadable JSON and unpublished periods keep their own retry rules.
   Only a verified proposal matching the product attests a request’s code.
-  Directory lookups never clear a resolved settlement ID. Retaining an omitted ID on
-  restore or retry leaves the settlement request’s EIC and match date empty.
+  Directory lookups never clear a resolved settlement ID. An omitted ID leaves the
+  settlement request’s EIC and match date empty, even after reconfirmation.
 
 ## Production plans
 - Plant and unit EICs identify a link across renumbering and reconnection. Dated manual links
