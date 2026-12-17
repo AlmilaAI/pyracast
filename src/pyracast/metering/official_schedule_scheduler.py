@@ -355,10 +355,6 @@ def retry_missed_official_schedules(actor: User, plant_id: int, *, now: datetime
         status=EpiasJobStatus.PENDING,
         attempts=0,
         repair_requested=True,
-        recheck_requested_at=Case(
-            When(last_error=EpiasJobError.COHERENCE_UNPROVEN, then=Value(now)),
-            default=F("recheck_requested_at"),
-        ),
         last_error="",
         dispatched_at=None,
         available_at=now,
@@ -443,10 +439,6 @@ def queue_official_schedule_backfill(
         status=EpiasJobStatus.PENDING,
         attempts=0,
         repair_requested=True,
-        recheck_requested_at=Case(
-            When(last_error=EpiasJobError.COHERENCE_UNPROVEN, then=Value(now)),
-            default=F("recheck_requested_at"),
-        ),
         last_error="",
         dispatched_at=None,
         retry_until=None,

@@ -2945,9 +2945,16 @@ def test_an_unpublished_unit_does_not_discard_a_neighbors_complete_plan(
         assert saved.receipts.get().inputs.get().edition_id == shared.pk
         market.missing_unit = None
         job.refresh_from_db()
-        assert not run_official_schedule_job(job.pk, now=job.available_at)
+        assert run_official_schedule_job(job.pk, now=job.available_at)
         job.refresh_from_db()
-        assert job.last_error == "coherence_unproven"
+        assert (job.status, job.last_error) == ("succeeded", "")
+        withheld = a.receipts.get()
+        assert (withheld.completeness, withheld.outcome, withheld.proof_kind) == (
+            "complete",
+            "withheld",
+            "unproven",
+        )
+        assert withheld.inputs.count() == 2
         assert not OfficialScheduleSnapshot.objects.filter(mapping=a).exists()
         assert [u for _, _, _, u, _ in market.schedule_calls if u] == [841, 999, missing]
         assert len([c for c in market.schedule_calls if c[0] == "uevcb-list"]) == 1

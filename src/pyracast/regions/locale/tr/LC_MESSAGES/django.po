@@ -2636,12 +2636,6 @@ msgstr "Resmî plan toplama olayları"
 msgid "Official schedules (KGÜP)"
 msgstr "Resmî planlar (KGÜP)"
 
-msgid ""
-"Official total withheld: unit publications do not share a proven common "
-"revision."
-msgstr ""
-"Resmî toplam bekletildi: birim yayınlarının ortak bir sürümü kanıtlanamıyor."
-
 msgid "Onboarding"
 msgstr "Kurulum"
 
@@ -2679,12 +2673,6 @@ msgstr "Açık"
 msgid "Open EPİAŞ settings"
 msgstr "EPİAŞ ayarlarını aç"
 
-msgid "Open incidents"
-msgstr "Açık olaylar"
-
-msgid "Open incidents on stopped official units"
-msgstr "Durdurulmuş resmî birimlerdeki açık olaylar"
-
 msgid ""
 "Open Settings to inspect the stopped point or access hold and choose Retry."
 msgstr ""
@@ -2694,6 +2682,12 @@ msgstr ""
 msgid "Open Settings to review the point entry or monthly repair limit."
 msgstr ""
 "Nokta başlangıç veya aylık onarım sınırını incelemek için Ayarlar'ı açın."
+
+msgid "Open incidents"
+msgstr "Açık olaylar"
+
+msgid "Open incidents on stopped official units"
+msgstr "Durdurulmuş resmî birimlerdeki açık olaylar"
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
@@ -2851,9 +2845,6 @@ msgstr "Plan"
 
 msgid "Plan date"
 msgstr "Plan tarihi"
-
-msgid "Plan revision unproven"
-msgstr "Plan sürümü kanıtlanamadı"
 
 msgid "Planned"
 msgstr "Planlandı"

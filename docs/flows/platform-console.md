@@ -11,8 +11,7 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   page and makes no changes. Rechecking a stopped unit leaves daily collection stopped.
   Stop and Reopen also require a reason and the displayed revision. Stop requires zero subscribers.
   The console logs each action. A returning subscriber reopens collection automatically.
-- Plant schedules show an active capacity refusal first. A consistency warning applies only
-  to a failed day without a stored plan on its current mapping.
+- Plant schedules show an active capacity refusal.
 - Mount every view through `pyracast.platform_admin.site.PlatformAdminSite`: it adds the proof check for
   reading and the reauthentication for writes. Operations behind a view recheck the role, not the factor.
 - The console has no sign-in form. The app's admin flag in `src/pyracast/api/session.py` must follow the

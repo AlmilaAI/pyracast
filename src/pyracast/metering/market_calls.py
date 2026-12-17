@@ -30,7 +30,6 @@ class OfficialScheduleCall(models.TextChoices):
 
 
 class EpiasJobError(models.TextChoices):
-    COHERENCE_UNPROVEN = "coherence_unproven", gettext_lazy("Plan revision unproven")
     CAPACITY_REFUSED = "capacity_refused", gettext_lazy("Exceeds plant capacity")
     RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
     ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")

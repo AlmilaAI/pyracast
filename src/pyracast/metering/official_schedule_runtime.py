@@ -263,9 +263,6 @@ def _finish_private(
         job.capacity_refused_capacity_id = error.capacity_id
         _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.CAPACITY_REFUSED)
         return False
-    if isinstance(error, EpiasError) and str(error) == "coherence_unproven":
-        _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.COHERENCE_UNPROVEN)
-        return False
     if collected or _stored(job):
         job.last_call = job.last_call_status = ""
         _succeed(job)

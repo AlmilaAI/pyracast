@@ -473,7 +473,6 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 choices=[
-                    ("coherence_unproven", "Plan revision unproven"),
                     ("capacity_refused", "Exceeds plant capacity"),
                     ("retry_window_expired", "Retry window expired"),
                     ("attempts_exhausted", "Attempts exhausted"),
@@ -494,7 +493,6 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 choices=[
-                    ("coherence_unproven", "Plan revision unproven"),
                     ("capacity_refused", "Exceeds plant capacity"),
                     ("retry_window_expired", "Retry window expired"),
                     ("attempts_exhausted", "Attempts exhausted"),
@@ -515,7 +513,6 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 choices=[
-                    ("coherence_unproven", "Plan revision unproven"),
                     ("capacity_refused", "Exceeds plant capacity"),
                     ("retry_window_expired", "Retry window expired"),
                     ("attempts_exhausted", "Attempts exhausted"),
@@ -538,7 +535,6 @@ class Migration(migrations.Migration):
                         "last_error__in",
                         [
                             "",
-                            "coherence_unproven",
                             "capacity_refused",
                             "retry_window_expired",
                             "attempts_exhausted",
@@ -562,7 +558,6 @@ class Migration(migrations.Migration):
                         "last_error__in",
                         [
                             "",
-                            "coherence_unproven",
                             "capacity_refused",
                             "retry_window_expired",
                             "attempts_exhausted",
@@ -586,7 +581,6 @@ class Migration(migrations.Migration):
                         "last_error__in",
                         [
                             "",
-                            "coherence_unproven",
                             "capacity_refused",
                             "retry_window_expired",
                             "attempts_exhausted",

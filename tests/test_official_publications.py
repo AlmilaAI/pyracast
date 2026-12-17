@@ -194,9 +194,18 @@ def test_missing_or_failing_unit_v_commits_unit_u_and_retry_fetches_only_v(
     provider.failure = ""
     collected = run_official_schedule_job(job.pk, now=job.available_at + HOUR)
     assert provider.sent == [841, 999, 999]
-    assert not collected
+    assert collected
     job.refresh_from_db()
-    assert job.last_error == "coherence_unproven"
+    assert (job.status, job.last_error) == ("succeeded", "")
+    receipt = job.mapping.receipts.get()
+    assert (receipt.completeness, receipt.outcome, receipt.proof_kind, receipt.snapshot_id) == (
+        "complete",
+        "withheld",
+        "unproven",
+        None,
+    )
+    assert receipt.inputs.count() == 2
+    assert not OfficialScheduleSnapshot.objects.exists()
     assert apps.get_model("metering", "OfficialEdition").objects.filter(product="plan").count() == 2
 
 
@@ -204,17 +213,36 @@ def test_missing_or_failing_unit_v_commits_unit_u_and_retry_fetches_only_v(
 def test_multipage_and_multiunit_coherence_proof_and_unsupported_withholding(
     monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
+    from pyracast.metering.models import EpiasJobError
+    from pyracast.metering.official_schedule_scheduler import (
+        missed_schedule_jobs,
+        queue_official_schedule_backfill,
+    )
+    from pyracast.orchestration.waiting_steps import waiting_steps
+
+    assert "coherence_unproven" not in set(EpiasJobError.values)
     single = mode == "pages"
-    _, _, provider, job = _job(monkeypatch, *((0,) if single else (0, 1)))
+    system, plant, provider, job = _job(monkeypatch, *((0,) if single else (0, 1)))
     if single:
         provider._page_size = 12
     else:
         provider.values[841] += 2 if mode == "increase" else -2
-    assert not run_official_schedule_job(job.pk, now=NOW)
+    assert run_official_schedule_job(job.pk, now=NOW)
     assert not OfficialScheduleSnapshot.objects.exists()
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("failed", "coherence_unproven")
+    assert (job.status, job.last_error) == ("succeeded", "")
+    receipt = job.mapping.receipts.get()
+    assert (receipt.completeness, receipt.outcome, receipt.proof_kind, receipt.snapshot_id) == (
+        "complete",
+        "withheld",
+        "unproven",
+        None,
+    )
+    assert receipt.inputs.count() == (1 if single else 2)
     assert delivery_health(NOW).counts["official_schedule_incidents"] == 0
+    assert not missed_schedule_jobs(plant.pk, TODAY).exists()
+    assert queue_official_schedule_backfill(system.admin, plant.pk, TODAY, TODAY, now=NOW) == 0
+    assert waiting_steps(NOW) == {}
 
 
 def test_equal_recheck_reuses_edition_while_correction_reversion_and_conflict_behave_distinctly(
@@ -326,14 +354,22 @@ def test_only_a_common_revision_can_authorize_the_total_across_a_cutoff(
 
     monkeypatch.setattr(provider, "_plan_pages", revisions)
     provider.values[841] += shift
-    assert not run_official_schedule_job(job.pk, now=NOW)
+    collected = run_official_schedule_job(job.pk, now=NOW)
+    assert collected == (split == "units")
     assert not OfficialScheduleSnapshot.objects.exists()
     shared = True
     provider.values[999] -= shift
     later = NOW + 2 * HOUR
     provider.retrieved_at = later
+    monkeypatch.setattr("django.utils.timezone.now", lambda: later)
     if split == "units":
-        assert retry_missed_official_schedules(system.admin, plant.pk, now=later) == 1
+        withheld = job.mapping.receipts.get()
+        assert (withheld.outcome, withheld.proof_kind, withheld.inputs.count()) == (
+            "withheld",
+            "unproven",
+            2,
+        )
+        assert request_official_schedule_recheck(system.admin, plant.pk, TODAY, now=later)
     else:
         assert OfficialIncident.objects.get().last_error == "epias_page_revision_mismatch"
         job.refresh_from_db()
@@ -1035,9 +1071,9 @@ def test_returning_subscription_immediately_restores_the_open_alarm(
     monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     from pyracast.accounts.authorization import Member
-    from pyracast.plants.approval import approve_region
     from pyracast.regions.models import Region
     from pyracast.trash import restore_region, trash_region
+    from tests.support.approvals import approve_region
 
     system, _, provider, job = _job(monkeypatch, 1)
     provider.failure = "schema"
@@ -1445,3 +1481,20 @@ def test_plans_continues_past_unit_failure_binds_by_identity_and_stops_on_deadli
     assert provider.sent == [UNIT.uevcb_id]
     assert [ed.uevcb_eic for ed in editions] == [UNIT.uevcb_eic, MOVED_UNIT.uevcb_eic]
     assert not job.mapping.receipts.exists()
+
+
+def test_plausibility_refusal_on_withheld_multi_unit_read_is_capacity_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, provider, job = _job(monkeypatch, 0, 1)
+    provider.values[841] = 2000
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("failed", "capacity_refused")
+    assert job.capacity_refused_at is not None
+    assert job.response_changed_at is None
+    assert not job.mapping.receipts.exists()
+    assert not OfficialScheduleSnapshot.objects.exists()
+    counts = delivery_health(NOW).counts
+    assert counts["official_schedule_capacity_refused"] == 1
+    assert counts["market_response_changed"] == 0

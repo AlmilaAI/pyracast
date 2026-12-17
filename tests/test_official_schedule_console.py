@@ -666,26 +666,49 @@ def test_unrelated_advanced_post_does_not_render_range_progress(
     ("reason", "english", "turkish"),
     [
         ("capacity_refused", "Official plan rejected", "Resmî plan bu santralin"),
-        ("coherence_unproven", "Official total withheld", "Resmî toplam bekletildi"),
+        (
+            "withheld",
+            "1 saved day has no usable total because a single publication could not be verified.",
+            "1 kayıtlı günün kullanılabilir toplamı yok çünkü tek bir yayına ait olduğu doğrulanamadı.",
+        ),
     ],
 )
 def test_only_the_plant_console_explains_a_withheld_total(
     monkeypatch: pytest.MonkeyPatch, reason: str, english: str, turkish: str
 ) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.models import ScheduleReceipt
+    from pyracast.metering.official_schedule_knowledge import record_knowledge
     from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 
     system, plant = make_plant(monkeypatch)
     provider = JobProvider()
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
     mapping = manual_mapping(system, plant)
-    job = OfficialScheduleJob(
-        mapping=mapping, target_date=TODAY, status="failed", last_error=reason, available_at=NOW
-    )
     if reason == "capacity_refused":
-        job.capacity_refused_at = NOW
-        job.capacity_refused_configuration = plant.current_configuration
-        job.capacity_refused_capacity = current_capacity(plant.pk)
-    job.save()
+        OfficialScheduleJob.objects.create(
+            mapping=mapping,
+            target_date=TODAY,
+            status="failed",
+            last_error=reason,
+            available_at=NOW,
+            capacity_refused_at=NOW,
+            capacity_refused_configuration=plant.current_configuration,
+            capacity_refused_capacity=current_capacity(plant.pk),
+        )
+    else:
+        with transaction.atomic():
+            ScheduleReceipt.objects.create(
+                knowledge=record_knowledge(plant.pk),
+                mapping=mapping,
+                target_date=TODAY,
+                completeness="complete",
+                outcome="withheld",
+                proof_kind="unproven",
+                retrieved_at=NOW,
+                content_sha256="a" * 64,
+            )
     client, _ = verified_admin()
     path = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     for language, text in (("en", english), ("tr", turkish)):
@@ -698,6 +721,10 @@ def test_only_the_plant_console_explains_a_withheld_total(
 def test_only_active_refusals_are_shown_with_capacity_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.models import ScheduleReceipt
+    from pyracast.metering.official_schedule_knowledge import record_knowledge
     from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 
     system, plant = make_plant(monkeypatch)
@@ -713,13 +740,17 @@ def test_only_active_refusals_are_shown_with_capacity_first(
         capacity_refused_configuration=plant.current_configuration,
         capacity_refused_capacity=current_capacity(plant.pk),
     )
-    OfficialScheduleJob.objects.create(
-        mapping=mapping,
-        target_date=TODAY,
-        status="failed",
-        last_error="coherence_unproven",
-        available_at=NOW,
-    )
+    with transaction.atomic():
+        ScheduleReceipt.objects.create(
+            knowledge=record_knowledge(plant.pk),
+            mapping=mapping,
+            target_date=TODAY,
+            completeness="complete",
+            outcome="withheld",
+            proof_kind="unproven",
+            retrieved_at=NOW,
+            content_sha256="b" * 64,
+        )
 
     def refusal() -> str:
         return official_schedule_status.schedule_collection(plant, TODAY, None).refusal
@@ -730,6 +761,4 @@ def test_only_active_refusals_are_shown_with_capacity_first(
         capacity_refused_configuration=None,
         capacity_refused_capacity=None,
     )
-    assert refusal() == "coherence_unproven"
-    stored_snapshot(mapping, TODAY, NOW)
     assert refusal() == ""

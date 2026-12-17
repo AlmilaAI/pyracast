@@ -194,19 +194,7 @@ def schedule_collection(
 def _refusal(plant: Plant) -> str:
     if regions_with_capacity_refused_official_schedules().filter(mapping__plant=plant).exists():
         return "capacity_refused"
-    projected = OfficialScheduleSnapshot.objects.filter(
-        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
-    )
-    withheld = OfficialScheduleJob.objects.filter(
-        ~Exists(projected),
-        mapping__in=preferred_schedule_mappings(
-            eligible_collection_mappings(), OuterRef("target_date")
-        ),
-        mapping__plant=plant,
-        status=EpiasJobStatus.FAILED,
-        last_error="coherence_unproven",
-    )
-    return "coherence_unproven" if withheld.exists() else ""
+    return ""
 
 
 class StoredDayScope(TypedDict):
