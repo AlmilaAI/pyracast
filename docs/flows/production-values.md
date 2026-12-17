@@ -4,37 +4,37 @@ The plants application owns entered values and file imports.
 
 ## Which value counts
 
-- Entries belong to a plant, measurement basis and code run. Re-approval within that scope preserves
-  edits and readings, including half-hour pairs spanning configurations. Other runs neither count nor
-  block edits. Overlaps from other bases appear read-only by basis name and never enter calculations.
-- Current entries mask overlapping provider hours, including same-basis pre-meter entries
-  (`code_run == 0`) where the active run lacks a non-reverted entry. Corrections prevail without
-  superseding revisions across runs or bases.
-- Only `net_export` with EPİAŞ enabled uses provider readings for production, training, scores
-  or eligibility. Settlement (UEVM) outranks real-time. Renumbering hides prior meter periods
-  until backfill and preserves entries.
-- Per configuration, current meter period, product and market day, use the latest complete
-  publication available by cutoff, otherwise the latest partial with readings, including zeros.
-  Keep all attempts. Outages mark overlapping valid readings.
-- Never combine editions except for withdrawn hours. From the time a withdrawal is recorded,
-  affected hours use an earlier eligible answer of the same kind, then real-time readings or a gap.
-  Identical rereads cannot restore withdrawn hours. Repair checks each withdrawal once per connection.
-- Corrections show originals' intervals, values, sources and provisional real-time status.
-  The API includes quality. Snapshot IDs, acquisition and availability times, payloads and
-  digests stay private.
-- Production, calibration, outage detection and new forecasts share the v4 observation policy. Forecast and calibration
-  replay keeps pinned publications and recorded policies, including v2 and v3.
+- Entries belong to a plant, basis and code run; re-approval preserves edits and readings, including
+  half-hour pairs across configurations. Other runs neither count nor block edits. Other-basis overlaps
+  appear read-only by basis name and never enter calculations.
+- Current entries mask overlapping provider hours, including same-basis pre-meter entries (`code_run == 0`)
+  where the active run lacks one. Local replacements starting a code run exclude earlier pre-meter
+  intervals; first connection and same-code renumbering keep them. Corrections never supersede across
+  runs or bases.
+- Only `net_export` with EPİAŞ enabled uses provider readings. The meter period and evidence known at
+  cutoff apply; snapshot and job must match. Issues and replays use the last known code run at cutoff,
+  pinning equal-timestamp evidence. Settlement (UEVM) outranks real-time; renumbering hides prior
+  meter periods until backfill and keeps entries.
+- Per configuration, meter period, product and day, use the latest complete publication by cutoff,
+  else the latest partial with readings (including zeros). Keep all attempts; outages mark overlapping
+  valid readings.
+- Never combine editions except withdrawn hours. From withdrawal recording time, affected hours use
+  earlier eligible answers of the same kind, then real-time or a gap. Identical rereads cannot restore
+  withdrawn hours; repair checks each withdrawal once per connection.
+- Corrections show originals' intervals, values, sources and provisional status; the API includes
+  quality. Snapshot IDs, acquisition/availability times, payloads and digests stay private.
+- Production, calibration, outage detection and new forecasts share v4 policy; replay keeps pinned
+  publications and recorded policies (including v2 and v3).
 
 ## Entering and correcting values
 
 - Saves append revisions naming the actor. Removals append reversions revealing eligible pre-meter
-  entries, meter readings or gaps. Re-approval preserves writes and pending proposals. Changing
-  basis or run blocks writes and invalidates pending proposals.
-- Each change names the current revision. Removals also name the displayed outcome after undo
-  (`expected_revert_token`). Preview combined removals from one snapshot. A stale revision or changed
-  outcome refuses the batch. An applied batch replays its original answer. Mixing applied and new
-  changes fails. New member proposals require current, removable revisions. Exact retries return the
-  original proposal by idempotency key.
+  entries, meter readings or gaps. Re-approval preserves writes and pending proposals; changing basis
+  or run blocks writes and invalidates proposals.
+- Changes name the current revision; removals also name the post-undo outcome (`expected_revert_token`).
+  Preview combined removals from one snapshot. Stale revisions or changed outcomes refuse the batch;
+  applied batches replay their original answer; mixing applied and new changes fails. New member
+  proposals require current, removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 
 ## File imports
@@ -51,14 +51,14 @@ The plants application owns entered values and file imports.
   ending at midnight belong to the preceding day.
   A conflicting meter point stops import.
   English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
-- Support can review imports and download refused rows during a visit. Choosing a file and changing
-  an import require editing to be on.
+- Support can review imports and download refused rows during a visit. Choosing files and changing
+  imports require editing enabled.
 - Each local day uses dated capacity. Zero permitted export throughout stops export imports. On
   well-covered solar days a baseline-adjusted check refuses a median shift of at least an hour in
   raw readings. For panels alone, valid night readings become zero before plausibility checks.
   Daytime negatives within 0.5% of the interval ceiling become zero. Frozen readings become invalid
   only in daylight, allowing for clipping.
-- Confirmation names the review version. Before each group of local days the worker rechecks
+- Confirmation names the review version. Before each local-day group the worker rechecks
   configuration, code run, capacity and reviewed readings. Entered-value writes and cursor advance
   commit together. The table warns about edits during review and import. Progress retains
   processed days across requeues. Work continues after the page closes. Stopping a running

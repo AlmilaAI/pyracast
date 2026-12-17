@@ -1658,7 +1658,7 @@ erDiagram
 erDiagram
     metering_eicverification {
         bigint id PK
-        varchar_10 action
+        varchar_24 action
         integer connection_revision "nullable"
         varchar_16 expected_eic
         bigint provider_plant_id
@@ -1671,6 +1671,7 @@ erDiagram
         varchar_12 last_call_status
         bigint lookup_id FK, UK "references metering_plantcodeproposal.id"
         integer operator_id FK "references auth_user.id"
+        bigint contradiction_id FK "nullable; references metering_epiasmeterevidence.id"
     }
     metering_epiascollectionjob {
         bigint id PK
@@ -1725,6 +1726,22 @@ erDiagram
         bigint connection_id FK "references metering_epiasconnection.id"
         integer meter_period_start
         integer code_run_start
+    }
+    metering_epiasmeterevidence {
+        bigint id PK
+        varchar_16 entry_kind
+        varchar_32 source
+        varchar_16 outcome
+        bigint settlement_plant_id "nullable"
+        jsonb settlement_candidates
+        varchar_24 local_replacement_reason
+        timestamp_with_time_zone observed_at
+        timestamp_with_time_zone effective_at
+        timestamp_with_time_zone known_at
+        bigint connection_id FK "references metering_epiasconnection.id"
+        bigint connection_revision_id FK "references metering_epiasconnectionrevision.id"
+        integer operator_id FK "nullable; references auth_user.id"
+        bigint resolves_id FK "nullable; references metering_epiasmeterevidence.id"
     }
     metering_epiassnapshot {
         bigint id PK
@@ -2013,6 +2030,7 @@ erDiagram
     }
     metering_plantcodeproposal ||--o| metering_eicverification : "lookup_id"
     auth_user ||--o{ metering_eicverification : "operator_id"
+    metering_epiasmeterevidence |o--o{ metering_eicverification : "contradiction_id"
     plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
     plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
@@ -2021,6 +2039,10 @@ erDiagram
     plants_plant ||--o| metering_epiasconnection : "plant_id"
     auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
     metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
+    metering_epiasconnection ||--o{ metering_epiasmeterevidence : "connection_id"
+    metering_epiasconnectionrevision ||--o{ metering_epiasmeterevidence : "connection_revision_id"
+    auth_user |o--o{ metering_epiasmeterevidence : "operator_id"
+    metering_epiasmeterevidence |o--o{ metering_epiasmeterevidence : "resolves_id"
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
     metering_epiascollectionjob ||--o{ metering_epiassnapshot : "job_id"
@@ -2065,9 +2087,9 @@ erDiagram
 
 #### `metering_eicverification`
 
-- `eicverification_action_chk`: `CHECK ("action" IN ('connect', 'reconnect'))`
+- `eicverification_action_chk`: `CHECK ("action" IN ('connect', 'reconnect', 'resolve_contradiction'))`
 - `eicverification_due_idx`: `INDEX ("available_at", "id")`
-- `eicverification_identity_chk`: `CHECK (("expected_eic"::text ~ '^[A-Z0-9-]{16}$' AND "provider_plant_id" >= 1 AND ("settlement_plant_id" IS NULL OR "settlement_plant_id" >= 1) AND (("action" = 'connect' AND "connection_revision" IS NULL) OR ("connection_revision" >= 1 AND "connection_revision" IS NOT NULL))))`
+- `eicverification_identity_chk`: `CHECK (("expected_eic"::text ~ '^[A-Z0-9-]{16}$' AND "provider_plant_id" >= 1 AND ("settlement_plant_id" IS NULL OR "settlement_plant_id" >= 1) AND (("action" = 'connect' AND "connection_revision" IS NULL) OR ("connection_revision" >= 1 AND "connection_revision" IS NOT NULL)) AND (("action" = 'resolve_contradiction' AND "contradiction_id" IS NOT NULL) OR (NOT ("action" = 'resolve_contradiction') AND "contradiction_id" IS NULL))))`
 - `eicverification_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
 - `eicverification_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
 - `eicverification_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
@@ -2092,7 +2114,7 @@ erDiagram
 - `epiascollectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `epiascollectionjob_period_end_day_chk`: `CHECK (("period_end_day" IS NULL OR "period_end_day" >= ("target_date")))`
 - `epiascollectionjob_req_idx`: `INDEX ("active_meter_request_id") WHERE "active_meter_request_id" IS NOT NULL`
-- `epiascollectionjob_slot_uniq`: `UNIQUE ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for")`
+- `epiascollectionjob_slot_uniq`: `UNIQUE INDEX ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for") WHERE NOT ("status" = 'superseded')`
 - `epiascollectionjob_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
 - `epiascollectionjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
@@ -2115,6 +2137,7 @@ erDiagram
 - `epiasconnectionrevision_code_run_start_chk`: `CHECK (("code_run_start" >= 1 AND "code_run_start" <= ("meter_period_start")))`
 - `epiasconnectionrevision_connection_revision_uniq`: `UNIQUE ("connection_id", "revision")`
 - `epiasconnectionrevision_eic_chk`: `CHECK (NOT ("eic" = ''))`
+- `epiasconnectionrevision_id_connection_uniq`: `UNIQUE ("id", "connection_id")`
 - `epiasconnectionrevision_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_epiasconnectionrevision_update()`
 - `epiasconnectionrevision_meter_period_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_epiasconnectionrevision_meter_period()`
 - `epiasconnectionrevision_meter_period_start_chk`: `CHECK (("meter_period_start" >= 1 AND "meter_period_start" <= ("revision")))`
@@ -2124,6 +2147,31 @@ erDiagram
 - column check (name generated by PostgreSQL): `CHECK ("meter_period_start" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("revision" >= 0)`
+
+#### `metering_epiasmeterevidence`
+
+- `epiasmeterevidence_con_idx`: `INDEX ("connection_id", "known_at", "id")`
+- `epiasmeterevidence_eff_idx`: `INDEX ("connection_id", "effective_at", "known_at", "id")`
+- `epiasmeterevidence_entry_kind_chk`: `CHECK ("entry_kind" IN ('opening', 'update'))`
+- `epiasmeterevidence_hld_idx`: `INDEX ("connection_id", "connection_revision_id", "id") WHERE "outcome" = 'contradicted'`
+- `epiasmeterevidence_id_connection_uniq`: `UNIQUE ("id", "connection_id")`
+- `epiasmeterevidence_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_epiasmeterevidence_update()`
+- `epiasmeterevidence_insert_guard`: `TRIGGER BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION guard_epiasmeterevidence_insert()`
+- `epiasmeterevidence_local_replacement_reason_chk`: `CHECK ("local_replacement_reason" IN ('', 'realtime_changed', 'settlement_changed', 'eic_changed'))`
+- `epiasmeterevidence_opening_uniq`: `UNIQUE INDEX ("connection_revision_id") WHERE "entry_kind" = 'opening'`
+- `epiasmeterevidence_outcome_chk`: `CHECK ("outcome" IN ('unknown', 'established', 'absent', 'ambiguous', 'contradicted'))`
+- `epiasmeterevidence_outcome_shape_chk`: `CHECK ((("outcome" = 'established' AND "settlement_candidates" = '[]'::jsonb AND "settlement_plant_id" IS NOT NULL) OR ("outcome" = 'unknown' AND "settlement_candidates" = '[]'::jsonb AND "settlement_plant_id" IS NULL) OR ("outcome" = 'absent' AND "settlement_candidates" = '[]'::jsonb) OR ("outcome" = 'ambiguous' AND NOT ("settlement_candidates" = '[]'::jsonb)) OR ("entry_kind" = 'update' AND "outcome" = 'contradicted' AND "settlement_plant_id" IS NOT NULL AND NOT ("settlement_candidates" = '[]'::jsonb))))`
+- `epiasmeterevidence_replacement_opening_chk`: `CHECK (("local_replacement_reason" = '' OR ("entry_kind" = 'opening' AND NOT ("source" = 'migration_seed'))))`
+- `epiasmeterevidence_resolves_connection_fk`: `FOREIGN KEY (resolves_id, connection_id) REFERENCES metering_epiasmeterevidence (id, connection_id) DEFERRABLE INITIALLY DEFERRED`
+- `epiasmeterevidence_resolves_source_chk`: `CHECK (("resolves_id" IS NULL OR "source" = 'contradiction_resolution' OR ("entry_kind" = 'opening' AND "source" = 'activation')))`
+- `epiasmeterevidence_resolves_uniq`: `UNIQUE INDEX ("resolves_id") WHERE "resolves_id" IS NOT NULL`
+- `epiasmeterevidence_rev_idx`: `INDEX ("connection_revision_id", "known_at", "id")`
+- `epiasmeterevidence_revision_connection_fk`: `FOREIGN KEY (connection_revision_id, connection_id) REFERENCES metering_epiasconnectionrevision (id, connection_id) DEFERRABLE INITIALLY DEFERRED`
+- `epiasmeterevidence_settlement_candidates_chk`: `CHECK ((jsonb_typeof("settlement_candidates") = 'array' AND NOT (jsonb_path_exists("settlement_candidates", 'strict $[*] ? (@.type() != "object" || @.directory != "settlement" || @.id.type() != "number" || @.id < 1 || @.name.type() != "string")'::jsonpath, '{}', true))))`
+- `epiasmeterevidence_settlement_id_chk`: `CHECK (("settlement_plant_id" IS NULL OR "settlement_plant_id" >= 1))`
+- `epiasmeterevidence_source_chk`: `CHECK ("source" IN ('migration_seed', 'activation', 'reconnect', 'scheduled_settlement', 'contradiction_resolution'))`
+- `epiasmeterevidence_times_chk`: `CHECK (("effective_at" <= ("known_at") AND "observed_at" <= ("known_at")))`
+- column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
 
 #### `metering_epiassnapshot`
 

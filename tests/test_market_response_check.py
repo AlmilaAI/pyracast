@@ -286,6 +286,10 @@ def site(monkeypatch: pytest.MonkeyPatch) -> Site:
         settlement_plant_id=SETTLEMENT_ID, name=PROVIDER_NAME
     )
     connection = EpiasConnection.objects.select_related("plant").get(plant=plant)
+    from pyracast.metering.models import EpiasConnectionRevision
+    from tests.support.meter_periods import seed_meter_evidence
+
+    seed_meter_evidence(EpiasConnectionRevision.objects.get(connection=connection))
     market = Market()
 
     def client(observer: market_checks.AnswerRecorder) -> EpiasClient:
@@ -1361,6 +1365,29 @@ def test_corrections_refuse_before_any_request(site: Site) -> None:
     )
     result = corrections(site)
     assert (result.returncode, result.message) == (2, "market account busy")
+    assert site.market.requests == []
+
+
+def test_corrections_distinguish_a_paused_meter_from_a_missing_id(site: Site) -> None:
+    from pyracast.metering.models import EpiasConnectionRevision, EpiasMeterEvidence
+
+    revision = EpiasConnectionRevision.objects.get(connection=site.connection)
+    EpiasMeterEvidence.objects.create(
+        connection=site.connection,
+        connection_revision=revision,
+        entry_kind="update",
+        source="scheduled_settlement",
+        outcome="absent",
+        settlement_plant_id=SETTLEMENT_ID,
+        observed_at=NOW,
+        effective_at=NOW,
+        known_at=NOW,
+    )
+    result = corrections(site)
+    assert (result.returncode, result.message) == (
+        2,
+        f"Plant {site.plant.pk} settlement collection is paused.",
+    )
     assert site.market.requests == []
 
 

@@ -21,6 +21,7 @@ from pyracast.plants.numerics import FitResult, fit_calibration
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.meter_periods import meter_source
 from tests.support.plant_operations import make_plant
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -32,14 +33,7 @@ def test_istanbul_snapshots_cover_a_london_local_day(monkeypatch: pytest.MonkeyP
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
+    connection = meter_source(plant, system.member)
     first = settlement(connection, config, date(2026, 11, 7))
     second = settlement(connection, config, date(2026, 11, 8))
     config.timezone = "Europe/London"
@@ -61,14 +55,7 @@ def test_selection_keeps_quality_override_and_excludes_stale_identity(
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
+    connection = meter_source(plant, system.member)
     day = date(2026, 11, 1)
     start, end = local_day_bounds(day, config.timezone)
     old = settlement(connection, config, day)
@@ -117,23 +104,7 @@ def test_settlement_only_automatically_prepares_and_pins_revision(
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-    )
+    connection = meter_source(plant, system.member)
     snapshots = []
     for offset in range(7):
         day = date(2026, 11, 1) + timedelta(days=offset)
@@ -167,23 +138,7 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-    )
+    connection = meter_source(plant, system.member)
     for offset in range(7):
         day = date(2026, 11, 1) + timedelta(days=offset)
         actual_snapshot_for(system, day)
@@ -235,14 +190,7 @@ def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
     day = date(2026, 11, 1)
     start, end = local_day_bounds(day, config.timezone)
     assert select_measurements(config, start, end, NOW) == ([], [])
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
+    connection = meter_source(plant, system.member)
     earlier = settlement(
         connection, config, day, value=17, hours=range(24) if earlier_complete else range(1, 2)
     )
@@ -279,8 +227,9 @@ def test_partial_latest_settlement_preserves_missing_and_rejects_invalid_rows(
     config.measurement_basis = "ac_generation"
     assert select_measurements(config, start, end, NOW) == ([], [])
     config.measurement_basis = "net_export"
-    connection.settlement_plant_id = None
-    connection.save(update_fields=("settlement_plant_id",))
+    from tests.support.meter_periods import Meter, attach
+
+    attach(monkeypatch, plant, system.admin, NOW, Meter(3))
     assert select_measurements(config, start, end, NOW) == ([], [])
 
 

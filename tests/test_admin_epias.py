@@ -1037,8 +1037,10 @@ def test_connected_feed_exposes_each_ambiguous_settlement_identity_to_the_operat
     assert not PlantCodeProposal.objects.filter(verification__isnull=False).exists()
 
 
-def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_backfill(
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_replacement_preview_and_collection_use_only_the_verified_pair(
     monkeypatch: pytest.MonkeyPatch,
+    language: str,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     _, plant = _console_plant(monkeypatch, approved=True, eic="")
@@ -1046,30 +1048,17 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     plant.current_configuration.production_start = NOW.date() - timedelta(days=40)
     plant.current_configuration.save(update_fields=("production_start",))
     client, operator = verified_admin()
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=716,
-        settlement_plant_id=888,
-        eic=CONSOLE_EIC,
-        name=PROVIDER_PLANT.name,
-        connected_by=operator,
-    )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=716,
-        eic=CONSOLE_EIC,
-        connected_at=NOW,
-    )
+    from tests.support.meter_periods import Meter
+
+    UserLanguagePreference.objects.create(user=operator, language=language)
+    connection = attach(monkeypatch, plant, operator, NOW, Meter(11, 21, CONSOLE_EIC))
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     recheck_fields = form_fields(client.get(url).content, "epias_reconnect") | {
         "action": "epias_reconnect"
     }
     assert client.post(url, recheck_fields).status_code == 302
 
-    renamed = EpiasPlant(916, CONSOLE_EIC, "Renamed Solar", "Solar")
+    renamed = EpiasPlant(12, CONSOLE_EIC, "Renamed Solar", "Solar")
 
     class RenamedClient(FixtureClient):
         def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
@@ -1083,8 +1072,8 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     html = unescape(page.content.decode())
     candidate_block = html.split('id="production-candidate-1"', 1)[1].split("</div>", 1)[0]
     candidate_text = " ".join(strip_tags(candidate_block).split())
-    assert "Real-time · 916" in candidate_text
-    assert "Settlement · 888" in candidate_text
+    assert ("Real-time · 12" if language == "en" else "Gerçek zamanl\u0131 · 12") in candidate_text
+    assert "21" not in candidate_text
 
     confirm_fields = form_fields(page.content, "epias_connect_proposal") | {
         "action": "epias_connect_proposal"
@@ -1092,7 +1081,7 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     assert client.post(url, confirm_fields).status_code == 302
 
     connection.refresh_from_db()
-    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 888)
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (12, None)
     jobs = EpiasCollectionJob.objects.filter(connection=connection, connection_revision=2)
     realtime_ids = set(
         jobs.filter(source_kind="realtime_generation").values_list("provider_plant__id", flat=True)
@@ -1100,8 +1089,8 @@ def test_recheck_connect_confirmation_shows_retained_settlement_id_used_for_back
     settlement_ids = set(
         jobs.filter(source_kind="settlement_injection").values_list("provider_plant__id", flat=True)
     )
-    assert realtime_ids == {916}
-    assert settlement_ids == {888}
+    assert realtime_ids == {12}
+    assert settlement_ids == set()
 
 
 def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
@@ -1113,23 +1102,9 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     _, plant = _console_plant(monkeypatch, approved=True, eic="")
     client, operator = verified_admin()
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=716,
-        settlement_plant_id=None,
-        eic=CONSOLE_EIC,
-        name=PROVIDER_PLANT.name,
-        connected_by=operator,
-    )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=716,
-        eic=CONSOLE_EIC,
-        connected_at=NOW,
-    )
+    from tests.support.meter_periods import Meter
+
+    connection = attach(monkeypatch, plant, operator, NOW, Meter(716, 888, CONSOLE_EIC))
     PlantCodeProposal.objects.create(
         plant=plant,
         eic=CONSOLE_EIC,
@@ -1138,15 +1113,17 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
         origin="platform",
         manual_only=True,
         outcome="matched",
-        provider_plant_id=916,
+        provider_plant_id=716,
         settlement_plant_id=None,
         epias_name="Renamed Solar",
-        offer_realtime_id=916,
+        offer_realtime_id=716,
         offer_settlement_id=None,
         offer_registered_name="Renamed Solar",
         available_at=NOW,
         looked_up_at=NOW,
     )
+
+    EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=None)
 
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1177,7 +1154,7 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     html = unescape(page.content.decode())
     candidate_block = html.split('id="production-candidate-1"', 1)[1].split("</div>", 1)[0]
     candidate_text = " ".join(strip_tags(candidate_block).split())
-    assert "Real-time · 916" in candidate_text
+    assert "Real-time · 716" in candidate_text
     assert "Settlement · 888" in candidate_text
 
     # An intervening enrichment AFTER page preparation must invalidate the page's version.
@@ -1190,11 +1167,10 @@ def test_recheck_confirmation_plan_and_version_use_the_same_connection_snapshot(
     connection.refresh_from_db()
     assert (connection.provider_plant_id, connection.settlement_plant_id) == (716, 999)
 
-    # Restore 888 so the version captured from the page matches DB and connects (916, 888).
     EpiasConnection.objects.filter(pk=connection.pk).update(settlement_plant_id=888)
     assert client.post(url, confirm_fields).status_code == 302
     connection.refresh_from_db()
-    assert (connection.provider_plant_id, connection.settlement_plant_id) == (916, 888)
+    assert (connection.provider_plant_id, connection.settlement_plant_id) == (716, 888)
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

@@ -302,7 +302,8 @@ def fitted_production(
         name="Plant",
         connected_by=system.member,
     )
-    record_identity(monkeypatch, connection, NOW)
+    with monkeypatch.context() as clock:
+        record_identity(clock, connection, NOW - timedelta(days=8))
     for offset in range(8):
         day = FIRST_DAY + timedelta(days=offset)
         actual_snapshot_for(system, day)

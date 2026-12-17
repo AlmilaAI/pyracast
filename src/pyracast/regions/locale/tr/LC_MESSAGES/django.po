@@ -1211,6 +1211,13 @@ msgstr "EPİAŞ veri toplama"
 msgid "EPİAŞ production connection"
 msgstr "EPİAŞ üretim bağlantısı"
 
+msgid ""
+"EPİAŞ reported a different settlement ID for a connected plant. Settlement "
+"collection is paused until you verify both identities."
+msgstr ""
+"EPİAŞ bağlı bir santral için farklı bir uzlaştırma kimliği bildirdi. Her iki"
+" kimliği doğrulayana kadar uzlaştırma toplaması duraklatıldı."
+
 msgid "EPİAŞ verification is currently unavailable."
 msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
 
@@ -2158,6 +2165,9 @@ msgstr "İşçisi olmayan mesaj kuyrukları"
 
 msgid "Meter point"
 msgstr "Ölçüm noktası"
+
+msgid "Meter settlement ID contradiction"
+msgstr "Sayaç uzlaştırma kimliği çelişkisi"
 
 msgid "Metering"
 msgstr "Sayaç verileri"
@@ -3770,6 +3780,39 @@ msgstr "Ayar doğrulama referansı"
 msgid "Settlement"
 msgstr "Uzlaştırma"
 
+msgid ""
+"Settlement ID changed in EPİAŞ; settlement collection is paused until both "
+"identities are verified."
+msgstr ""
+"EPİAŞ'ta uzlaştırma kimliği değişti; her iki kimlik doğrulanana kadar "
+"uzlaştırma toplaması duraklatıldı."
+
+#, python-format
+msgid ""
+"Settlement ID contradiction — settlement collection is paused while real-"
+"time collection continues. Retained: %(retained)s · Found: %(found)s. Verify"
+" both identities to resolve."
+msgstr ""
+"Uzlaştırma kimliği çelişkisi — gerçek zamanlı toplama sürerken uzlaştırma "
+"toplaması duraklatıldı. Korunan: %(retained)s · Bulunan: %(found)s. Çözmek "
+"için her iki kimliği doğrulayın."
+
+#, python-format
+msgid ""
+"Settlement ID contradiction. The connection is inactive. Retained: "
+"%(retained)s · Found: %(found)s. Verify both identities to resolve."
+msgstr ""
+"Uzlaştırma kimliği çelişkisi. Bağlantı etkin değil. Korunan: %(retained)s · "
+"Bulunan: %(found)s. Çözmek için her iki kimliği doğrulayın."
+
+#, python-format
+msgid ""
+"Settlement collection is paused (retained ID %(retained)s is currently "
+"absent in EPİAŞ). Real-time collection continues."
+msgstr ""
+"Uzlaştırma toplaması duraklatıldı (korunan %(retained)s kimliği şu anda "
+"EPİAŞ'ta bulunmuyor). Gerçek zamanlı toplama sürüyor."
+
 msgid "Settlement production"
 msgstr "Uzlaştırma üretimi"
 
@@ -4980,8 +5023,17 @@ msgstr "Doğrulanmış ölçüm esası"
 msgid "Verify a saved day again"
 msgstr "Arşivlenmiş bir günü yeniden doğrula"
 
+msgid "Verify and close hold"
+msgstr "Doğrula ve bekletmeyi kapat"
+
+msgid "Verify and keep current pair"
+msgstr "Doğrula ve mevcut çifti koru"
+
 msgid "Verify and save mapping"
 msgstr "Eşlemeyi doğrula ve kaydet"
+
+msgid "Verify and switch to this pair"
+msgstr "Doğrula ve bu çifte geç"
 
 msgid "Verify saved day again"
 msgstr "Arşivlenmiş günü yeniden doğrula"

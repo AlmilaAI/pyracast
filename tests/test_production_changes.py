@@ -56,6 +56,7 @@ from tests.support.change_request_boundaries import make_request_case, review_fi
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.incident_calibration import incident
+from tests.support.meter_periods import record_settlement_identity
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, disconnect
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, revert_token, write
@@ -1589,8 +1590,7 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
         ],
     )
     conn = connect(plant, system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     plant.refresh_from_db()
     cfg = _current_cfg(plant)
     assert cfg.code_run == 1
@@ -2084,8 +2084,7 @@ def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_prese
     h11 = start + timedelta(hours=11)
 
     conn = connect(plant, system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     plant.refresh_from_db()
     cfg = _current_cfg(plant)
 

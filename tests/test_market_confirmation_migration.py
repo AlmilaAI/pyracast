@@ -172,6 +172,7 @@ def test_migration_validates_open_acceptances_and_preserves_history(
     with pytest.raises(ValueError, match=r"[0-9]") as refusal:
         migrate(PREVIOUS)
     assert CODE not in str(refusal.value)
+    forward()
     retry = PlantCodeProposal.objects.get(pk=saved["retry"][0])
     with transaction.atomic():
         record_proposal_result(

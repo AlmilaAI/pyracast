@@ -370,8 +370,11 @@ def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_
     source: tuple[PlantConfiguration, EpiasConnection],
 ) -> None:
     configuration, connection = source
+    from tests.support.meter_periods import seed_activation
+
     EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
     connection.refresh_from_db()
+    seed_activation(connection)
     current = (configuration, connection)
     acquisition(current, values=["26"] * 24)
     acquisition(current, "settlement_injection", values=["25"] * 24)

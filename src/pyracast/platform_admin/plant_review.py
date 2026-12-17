@@ -44,6 +44,7 @@ from pyracast.metering.operations import (
     disconnect_epias,
     lock_metering_codes,
     reconnect_epias,
+    resolve_settlement_contradiction,
     retry_eic_lookup,
 )
 from pyracast.metering.plant_codes import (
@@ -106,6 +107,7 @@ from pyracast.plants.regime import (
 from pyracast.platform_admin.forms import (
     BindingActionForm,
     EpiasConnectionForm,
+    EpiasContradictionResolutionForm,
     EpiasProposeForm,
     EpiasVersionForm,
     ProviderSetupForm,
@@ -152,6 +154,7 @@ RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
 CONNECTION_ACTIONS = (
     "epias_connect",
+    "epias_resolve_contradiction",
     "epias_connect_proposal",
     "epias_reconnect",
 )
@@ -310,14 +313,19 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             data if use_review_form else None,
             initial=_action_initial(region, binding),
         ),
-        epias_form=EpiasConnectionForm(
-            data if action == "epias_connect" else None,
+        epias_form=(
+            EpiasContradictionResolutionForm
+            if action == "epias_resolve_contradiction"
+            else EpiasConnectionForm
+        )(
+            data if action in ("epias_connect", "epias_resolve_contradiction") else None,
             prefix="epias",
             initial={"expected_version": code_version},
         ),
         epias_version_form=EpiasVersionForm(
             data
-            if action in PRODUCTION_ACTIONS and action not in ("epias_connect", "epias_propose")
+            if action in PRODUCTION_ACTIONS
+            and action not in ("epias_connect", "epias_propose", "epias_resolve_contradiction")
             else None,
             prefix="epias",
             initial={"expected_version": code_version},
@@ -577,6 +585,23 @@ def epias_connect(request: HttpRequest, page: PlantPage) -> Notice | None:
     return _epias(page, form, connect)
 
 
+def epias_resolve_contradiction(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_form
+
+    def resolve(target_plant: Plant) -> Notice:
+        resolve_settlement_contradiction(
+            target_plant.pk,
+            access=Platform(_actor(request)),
+            contradiction_id=form.cleaned_data["contradiction_id"],
+            provider_plant_id=form.cleaned_data["provider_plant_id"],
+            expected_version=form.cleaned_data["expected_version"],
+            settlement_plant_id=form.cleaned_data["settlement_plant_id"],
+        )
+        return messages.INFO, ""
+
+    return _epias(page, form, resolve)
+
+
 def epias_reconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.epias_version_form
 
@@ -709,6 +734,7 @@ ACTIONS: dict[str, Action] = {
     "epias_propose": epias_propose,
     "epias_connect_proposal": epias_connect_proposal,
     "epias_connect": epias_connect,
+    "epias_resolve_contradiction": epias_resolve_contradiction,
     "epias_disconnect": epias_disconnect,
     "epias_reconnect": epias_reconnect,
     "epias_retry": epias_retry,
@@ -1084,7 +1110,11 @@ def _apply_action(request: HttpRequest, page: PlantPage, action: str) -> Notice 
         return operation(request, page)
     with transaction.atomic():
         if not _outside_visit(request):
-            form = page.epias_form if action == "epias_connect" else page.epias_version_form
+            form = (
+                page.epias_form
+                if action in ("epias_connect", "epias_resolve_contradiction")
+                else page.epias_version_form
+            )
             form.add_error(None, _("End the active support visit before connecting a market code."))
             return None
         return operation(request, page)

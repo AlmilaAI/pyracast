@@ -773,17 +773,14 @@ def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
     assert c_run3 is not None
     assert c_run3.code_run == 3
 
-    # Neither run-1 net_export [08:30, 09:00) nor run-1 ac_generation slot10 leaks into run 3;
-    # run-0 net_export slot08 and slot09 remain eligible fallbacks.
     rows, _ = select_measurements(c_run3, start, end, NOW)
-    assert [(row.starts_at, row.energy_mwh) for row in rows] == [
-        (slot08, 2.0),
-        (slot09, 3.0),
-    ]
+    assert rows == []
     meter_rows, dropped = select_plant_meter(plant, start, end, NOW)
     assert dropped == 0
-    assert [(row.starts_at, row.energy_mwh) for row in meter_rows] == [
-        (slot08, 2.0),
+    assert not meter_rows
+    earlier, _ = select_measurements(c_run1, start, end, NOW, policy=V2_POLICY)
+    assert [(row.starts_at, row.energy_mwh) for row in earlier] == [
+        (slot08 + HALF, 0.8),
         (slot09, 3.0),
     ]
     history = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
@@ -1293,6 +1290,94 @@ def test_history_refusal_respects_explicit_site_measurement_basis(
         _GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY
     }
     assert set(refusals[_GUARD_TOMORROW].member_meter_counts) == {(0, 0)}
+
+
+@pytest.mark.parametrize("basis", [MeasurementBasis.NET_EXPORT, MeasurementBasis.AC_GENERATION])
+def test_renumbering_keeps_fallback_but_a_code_switch_excludes_straddlers_and_reverts(
+    monkeypatch: pytest.MonkeyPatch, basis: MeasurementBasis
+) -> None:
+    from pyracast.plants.observations import select_manual_observations
+    from pyracast.plants.production_changes import preview_production_changes
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+
+    system, original = make_plant(monkeypatch)
+    plant: Plant = original
+    if basis == MeasurementBasis.AC_GENERATION:
+        plant = revise_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(
+                name=plant.name, production_start=declared_start(plant), measurement_basis=basis
+            ),
+        )
+    start = NOW - 3 * HOUR
+    floor = NOW
+    write(system, plant, [edit(start, 1), edit(start + HOUR, 1)])
+    unbound = plant.current_configuration
+    assert unbound is not None
+    attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    plant.refresh_from_db()
+    write(system, plant, [edit(start, 2)])
+    for meter in (Meter(12, 21), Meter(12, 22)):
+        attach(monkeypatch, plant, system.admin, NOW, meter)
+        plant.refresh_from_db()
+        cfg = plant.current_configuration
+        assert cfg is not None
+        assert cfg.code_run == 1
+        selected, _ = select_measurements(cfg, start, floor, NOW)
+        hours, dropped = select_plant_meter(plant, start, floor, NOW)
+        for rows in (selected, hours):
+            assert [(row.starts_at, row.energy_mwh) for row in rows] == [
+                (start, 2),
+                (start + HOUR, 1),
+            ]
+        assert dropped == 0
+        day = start.astimezone(ZoneInfo(cfg.timezone)).date()
+        history = production_history(plant, start_date=day, end_date=day, native_intervals=True)
+        outcome = _interval_by_start(history, start)["revert_effective"]
+        assert isinstance(outcome, dict)
+        assert [row["energy_mwh"] for row in outcome["intervals"]] == [1]
+    attach(monkeypatch, plant, system.admin, floor, Meter(13, code=OTHER_CODE))
+    plant.refresh_from_db()
+    current = plant.current_configuration
+    assert current is not None
+    assert current.code_run == 4
+    later = floor + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=unbound,
+        code_run=0,
+        measurement_basis=basis,
+        starts_at=floor - HALF,
+        ends_at=floor + HALF,
+        energy_mwh=1,
+        source="meter",
+        recorded_by=system.member,
+    )
+    assert select_measurements(current, start, later, later) == ([], [])
+    assert select_plant_meter(plant, start, later, later) == ([], 0)
+    assert not select_manual_observations(
+        plant.pk, basis, current.code_run, later, unbound_floor=floor
+    )
+    saved = write(system, plant, [edit(start, 2)])
+    preview = preview_production_changes(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=current.pk,
+        unit="MWh",
+        changes=[edit(start, revision_id=saved["ids"][0], action="revert")],
+    )
+    assert preview["changes"][0]["revert_effective"]["intervals"] == []
+    history = production_history(plant, start_date=day, end_date=day, native_intervals=True)
+    assert (
+        _interval_by_start(history, start)["revert_effective"]
+        == preview["changes"][0]["revert_effective"]
+    )
 
 
 def test_morning_preflight_keeps_yesterdays_complete_meter_day(

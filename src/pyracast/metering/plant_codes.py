@@ -42,21 +42,22 @@ from pyracast.metering.code_state import (
     is_bin_reservation,
     is_hidden_operator_check,
     is_operator_hold,
+    is_released_connection,
     other_code_holder,
     plant_code_state,
     realtime_only_match,
     stopped_by_pyracast,
     workspace_code_state,
 )
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.meter_periods import unresolved_contradictions
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterEvidenceSource
 from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.operations import (
-    NoConnectionWrite,
-    SettlementEnrichmentWrite,
+    NewRevisionWrite,
     VerifiedMeter,
     _apply_connection_write,
-    _enrich_settlement,
     _retire_proposal,
+    evidence_head,
     lock_metering_codes,
     locked_connection,
     locked_metering_plant,
@@ -496,6 +497,8 @@ def connect_proposal(
             raise StalePlantCodeError(state)
         by = ActedBy.of(access)
         if is_platform:
+            if state.contradiction and target.eic == state.contradiction.eic:
+                raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
             if not metering_configuration_is_current(plant):
                 raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
             if state.proposal.state == "found":
@@ -547,7 +550,7 @@ def remove_code(
         if connection is None or connection.eic != canonical:
             raise StalePlantCodeError(state)
         if is_platform:
-            if not is_operator_hold(connection):
+            if state.contradiction or not is_operator_hold(connection):
                 raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
         else:
             if not connection.enabled:
@@ -607,6 +610,7 @@ def _connect_proposal(
     by: ActedBy,
     *,
     accepted_version: str,
+    resolves: int | None = None,
 ) -> None:
     now = timezone.now()
     config = plant.current_configuration
@@ -621,22 +625,36 @@ def _connect_proposal(
         if connection is not None and (connection.enabled or is_operator_hold(connection))
         else ""
     )
+    retained_only = realtime_only_match(proposal) and proposal.settlement_plant_id is not None
     meter = VerifiedMeter(
         proposal.eic,
         proposal.provider_plant_id,
-        proposal.settlement_plant_id,
+        None if retained_only else proposal.settlement_plant_id,
         proposal.epias_name,
     )
-    plan = plan_connection_write(connection, meter, replace=True)
+    source = (
+        MeterEvidenceSource.CONTRADICTION_RESOLUTION if resolves else MeterEvidenceSource.ACTIVATION
+    )
+    plan = plan_connection_write(
+        connection,
+        meter,
+        prior=evidence_head(connection),
+        source=source,
+        resolves=resolves,
+        retained_settlement_id=proposal.settlement_plant_id if retained_only else None,
+    )
     run = planned_run(connection, plan)
     new_configuration_id: int | None = None
-    if config.code_run == 0 and config.eic in ("", proposal.eic):
+    released = (
+        resolves is not None and connection is not None and is_released_connection(connection)
+    )
+    if not released and config.code_run == 0 and config.eic in ("", proposal.eic):
         PlantConfiguration.objects.filter(pk=config.pk, code_run=0).update(
             eic=proposal.eic, code_run=run
         )
         config.eic = proposal.eic
         config.code_run = run
-    elif config.code_run != run:
+    elif not released and config.code_run != run:
         config_actor = by.user if by.user is not None else proposal.accepted_by
         if config_actor is None:
             raise ValueError("A system-made configuration requires a recorded acceptor.")
@@ -656,7 +674,16 @@ def _connect_proposal(
         if connection is not None:
             connection.plant = plant
         new_configuration_id = new_config.pk
-    changed = _apply_connection_write(plant, connection, meter, plan, by)
+    changed = _apply_connection_write(
+        plant,
+        connection,
+        meter,
+        plan,
+        by,
+        source=source,
+        observed_at=proposal.looked_up_at,
+        accepted_by=proposal.accepted_by,
+    )
     EicVerification.objects.filter(lookup=proposal).delete()
     if by.role == ActingRole.PLATFORM:
         proposal.freeze_offer()
@@ -682,7 +709,7 @@ def _connect_proposal(
             "lease_expires_at",
         )
     )
-    if changed:
+    if changed and not released:
         deferred = by.user is None
         record_plant_event(
             plant_id=plant.pk,
@@ -732,6 +759,13 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         or proposal.manual_only
         or proposal.operator_verified
         or proposal.manual_error
+    ):
+        return False
+    if (
+        connection is not None
+        and connection.eic == proposal.eic
+        and not is_released_connection(connection)
+        and unresolved_contradictions().filter(connection=connection).exists()
     ):
         return False
     if not intact_identity(proposal):
@@ -904,6 +938,9 @@ def record_proposal_result(
     if verification is None:
         _record_automatic_result(plant, connection, proposal, matches, now)
         return
+    if verification.action == VerificationAction.RESOLVE_CONTRADICTION:
+        _record_contradiction_resolution(plant, connection, proposal, verification, matches, now)
+        return
     if verification.action == VerificationAction.RECONNECT:
         _record_reconnect_verification(plant, connection, proposal, verification, matches, now)
         return
@@ -1024,6 +1061,92 @@ def _verification_result(
     current.save()
 
 
+def _save_verified_match(
+    proposal: PlantCodeProposal,
+    realtime: EpiasPlant,
+    settlement_id: int | None,
+    now: datetime,
+    *,
+    operator_verified: bool,
+) -> None:
+    proposal.outcome = LookupOutcome.MATCHED
+    proposal.provider_plant_id = realtime.id
+    proposal.settlement_plant_id = settlement_id
+    proposal.epias_name = realtime.name
+    proposal.looked_up_at = now
+    proposal.candidates = []
+    proposal.operator_verified = operator_verified
+    proposal.manual_error = ""
+    proposal.manual_candidates = []
+    proposal.manual_last_call = ""
+    proposal.manual_last_call_status = ""
+    proposal.save(
+        update_fields=(
+            "outcome",
+            "provider_plant_id",
+            "settlement_plant_id",
+            "epias_name",
+            "looked_up_at",
+            "candidates",
+            "operator_verified",
+            "manual_error",
+            "manual_candidates",
+            "manual_last_call",
+            "manual_last_call_status",
+        )
+    )
+
+
+def _save_mismatch(
+    proposal: PlantCodeProposal, verification: EicVerification, matches: DirectoryMatches
+) -> None:
+    proposal.operator_verified = False
+    proposal.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
+    proposal.manual_candidates = matches.candidates()
+    proposal.manual_last_call = verification.last_call
+    proposal.manual_last_call_status = verification.last_call_status
+    proposal.save(
+        update_fields=(
+            "operator_verified",
+            "manual_error",
+            "manual_candidates",
+            "manual_last_call",
+            "manual_last_call_status",
+        )
+    )
+
+
+def _record_contradiction_resolution(
+    plant: Plant,
+    connection: EpiasConnection | None,
+    proposal: PlantCodeProposal,
+    verification: EicVerification,
+    matches: DirectoryMatches,
+    now: datetime,
+) -> None:
+    settlement = verification.settlement_plant_id
+    if (
+        len(matches.realtime) != 1
+        or matches.realtime[0].id != verification.provider_plant_id
+        or not matches.realtime[0].name.strip()
+        or tuple(row.id for row in matches.settlement)
+        != (() if settlement is None else (settlement,))
+    ):
+        _save_mismatch(proposal, verification, matches)
+        verification.delete()
+        return
+    version = plant_code_state(plant).version
+    _save_verified_match(proposal, matches.realtime[0], settlement, now, operator_verified=True)
+    _connect_proposal(
+        plant,
+        connection,
+        proposal,
+        ActedBy(verification.operator, ActingRole.PLATFORM),
+        accepted_version=version,
+        resolves=verification.contradiction_id,
+    )
+
+
 def _record_reconnect_verification(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -1041,25 +1164,53 @@ def _record_reconnect_verification(
         settlement = list(matches.settlement)
         valid = len(matches.realtime) == 1 and len(settlement) <= 1
     if not valid:
+        if (
+            connection is not None
+            and connection.enabled
+            and len(matches.realtime) == 1
+            and matches.realtime[0].id == connection.provider_plant_id
+            and len(matches.settlement) != 1
+        ):
+            meter = VerifiedMeter(
+                proposal.eic, connection.provider_plant_id, None, matches.realtime[0].name
+            )
+            plan = plan_connection_write(
+                connection,
+                meter,
+                prior=evidence_head(connection),
+                source=MeterEvidenceSource.RECONNECT,
+                candidates=tuple(c for c in matches.candidates() if c["directory"] == "settlement"),
+            )
+            _apply_connection_write(
+                plant,
+                connection,
+                meter,
+                plan,
+                ActedBy(verification.operator, ActingRole.PLATFORM),
+                source=MeterEvidenceSource.RECONNECT,
+                now=now,
+            )
         _verification_result(plant, connection, proposal, verification, matches, now, None, None)
         return
     (realtime,) = matches.realtime
     settlement_id = settlement[0].id if settlement else None
     if connection is not None and connection.enabled and connection.eic == proposal.eic:
         meter = VerifiedMeter(proposal.eic, realtime.id, settlement_id, realtime.name)
-        plan = plan_connection_write(connection, meter, replace=True)
-        match plan:
-            case NoConnectionWrite():
-                _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
-                return
-            case SettlementEnrichmentWrite(settlement_plant_id=learnt_id):
-                _enrich_settlement(connection, learnt_id)
-                connection.settlement_checked_at = now
-                connection.save(update_fields=("settlement_checked_at",))
-                _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
-                return
-            case _:
-                pass
+        plan = plan_connection_write(
+            connection, meter, prior=evidence_head(connection), source=MeterEvidenceSource.RECONNECT
+        )
+        if not isinstance(plan, NewRevisionWrite):
+            _apply_connection_write(
+                plant,
+                connection,
+                meter,
+                plan,
+                ActedBy(verification.operator, ActingRole.PLATFORM),
+                source=MeterEvidenceSource.RECONNECT,
+                now=now,
+            )
+            _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
+            return
     _verification_result(
         plant, connection, proposal, verification, matches, now, realtime, settlement_id
     )

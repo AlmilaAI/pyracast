@@ -47,6 +47,7 @@ from pyracast.metering.market_priority import (
     open_meter_jobs,
     pending_completion,
 )
+from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -126,9 +127,22 @@ def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     return EpiasCollectionJob.objects.select_for_update().filter(pk=job_id).first()
 
 
-def job_collects_current_meter(job: EpiasCollectionJob, connection: EpiasConnection) -> bool:
+def job_collects_current_meter(
+    job: EpiasCollectionJob,
+    connection: EpiasConnection,
+    *,
+    eligible_settlements: set[int] | None = None,
+) -> bool:
     return (
         connection.enabled
+        and (
+            job.source_kind != EpiasSourceKind.SETTLEMENT_INJECTION
+            or (
+                connection.pk in eligible_settlements
+                if eligible_settlements is not None
+                else settlement_collection_eligible(connection)
+            )
+        )
         and connection.revision == job.connection_revision
         and job.source_kind in EpiasSourceKind.values
         and job.provider_plant.get("eic") == connection.eic

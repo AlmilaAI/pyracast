@@ -23,6 +23,7 @@ from pyracast.plants.measurements import (
     Measurement,
     production_identity_current,
     select_measurements,
+    unbound_observation_floor,
 )
 from pyracast.plants.models import (
     CalibrationRun,
@@ -347,7 +348,12 @@ def build_calibration_dataset(
     _, end = local_day_bounds(run.window_end, str(zone))
     if uses_scoped_manual_policy(run.measurement_selection_policy) and run.code_run is not None:
         candidates = ProductionObservation.objects.filter(
-            manual_observation_scope(run.plant_id, configuration.measurement_basis, run.code_run),
+            manual_observation_scope(
+                run.plant_id,
+                configuration.measurement_basis,
+                run.code_run,
+                unbound_floor=unbound_observation_floor(run.plant_id, run.cutoff_at),
+            ),
             starts_at__gte=start,
             ends_at__lte=end,
         )

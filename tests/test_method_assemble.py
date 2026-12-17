@@ -342,6 +342,7 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
         "weather_ids",
         "meter_sha256",
         "meter_snapshot_ids",
+        "meter_evidence_id_cutoff",
         "incident_revision_ids",
         "facts_sha256",
         "layout_sha256",
@@ -350,6 +351,14 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
         "meter_policy",
         "target_days",
     }
+    from pyracast.metering.models import EpiasMeterEvidence
+
+    evidence = EpiasMeterEvidence.objects.get(connection=replay.connection)
+    assert (
+        prepared.manifest["meter_evidence_id_cutoff"]
+        == issue.inputs["meter_evidence_id_cutoff"]
+        == evidence.pk
+    )
     assert prepared.manifest["measurement_selection_policy"] == MEASUREMENT_POLICY
     for key in ("history_sha256", "meter_sha256", "facts_sha256", "layout_sha256"):
         assert prepared.manifest[key] == issue.inputs[key]

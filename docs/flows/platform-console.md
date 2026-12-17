@@ -35,6 +35,13 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - Both approval forms identify the connected meter or qualifying proposal by code, registered name,
   real-time and settlement IDs. A connection includes its revision. A proposal shows whether the customer
   confirmed it. Production data and the approval summary list a pending replacement separately.
+- Production data shows paused settlement reads and the recorded IDs and times for a contradiction.
+  Outside a support visit, verify a pair against both directories; a mismatch refreshes choices and
+  keeps the hold. The console shows checks in progress and verification errors. Restoring a plant
+  reserves its code, while automatic reconnection waits for operator verification of both identities.
+  Confirmation resumes the same meter; replacement starts a new period. After workspace code removal,
+  verification closes the hold without reconnecting; a new workspace request for that code stays in
+  place and its verified activation closes the hold.
 - Production data links to a separate read-only holder check for the local proposal or current code.
   It includes held and binned plants. Approval summaries never identify another plant. During a support
   visit all sessions of that operator lose the check and console connection actions.

@@ -39,6 +39,9 @@ from pyracast.plants.measurements import (
     Measurement,
     MeterEvidence,
     MeterHourPolicy,
+    meter_configuration_snapshot,
+    meter_configurations_at,
+    select_configuration_meter,
     select_plant_meter,
 )
 from pyracast.plants.models import (
@@ -271,6 +274,7 @@ def prepare(
     errors: dict[str, str],
     *,
     snapshot_ids: list[int] | None = None,
+    meter_evidence_id_cutoff: int | None = None,
     meter_withdrawal_ids: list[int] | None = None,
     weather_ids: list[int] | None = None,
     target_days: tuple[date, ...] | None = None,
@@ -292,14 +296,23 @@ def prepare(
     )
     revision_ids = sorted(row.revision_id for row in outages)
     plant = _plant_in_service(site, outages)
+    if snapshot_ids is None and meter_evidence_id_cutoff is None:
+        configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
+            site.facts.plant, window.cutoff
+        )
+    else:
+        configurations = meter_configurations_at(
+            site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
+        )
     evidence = MeterEvidence()
-    rows, dropped = select_plant_meter(
-        site.facts.plant,
+    rows, dropped = select_configuration_meter(
+        configurations,
         window.start,
         window.end,
         window.cutoff,
         measurement_basis=site.measurement_basis,
         snapshot_ids=snapshot_ids,
+        evidence_id_cutoff=meter_evidence_id_cutoff,
         meter_withdrawal_ids=meter_withdrawal_ids,
         evidence=evidence,
         incident_revision_ids=revision_ids,
@@ -350,6 +363,8 @@ def prepare(
         "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
+    if meter_evidence_id_cutoff is not None:
+        manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
     if evidence.snapshot_ids:
         manifest["meter_snapshot_ids"] = sorted(evidence.snapshot_ids)
         manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
@@ -373,6 +388,7 @@ class RecordedCall:
     meter_policy: MeterHourPolicy
     incident_revision_ids: list[int] | None
     measurement_selection_policy: str = LEGACY_MEASUREMENT_POLICY
+    meter_evidence_id_cutoff: int | None = None
     meter_withdrawal_ids: list[int] | None = None
 
     @property
@@ -386,6 +402,7 @@ class RecordedCall:
             self.as_of,
             {},
             snapshot_ids=self.snapshot_ids,
+            meter_evidence_id_cutoff=self.meter_evidence_id_cutoff,
             meter_withdrawal_ids=self.meter_withdrawal_ids,
             weather_ids=self.weather_ids,
             target_days=self.target_days,
@@ -445,6 +462,7 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
         MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
         pinned_ids(stored["incident_revision_ids"]) if pins_reads(stored) else None,
         policy,
+        stored.get("meter_evidence_id_cutoff"),
         pinned_ids(stored["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in stored else None,
     )
 

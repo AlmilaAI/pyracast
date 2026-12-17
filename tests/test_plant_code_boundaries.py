@@ -41,8 +41,8 @@ from pyracast.metering.models import (
     ProposalResolution,
 )
 from pyracast.metering.operations import (
+    EvidenceUpdateWrite,
     NoConnectionWrite,
-    SettlementEnrichmentWrite,
     VerifiedMeter,
     _apply_connection_write,
     connect_epias,
@@ -78,6 +78,7 @@ from pyracast.platform_admin.forms import EpiasProposeForm
 from pyracast.platform_admin.plant_review import _epias, _page
 from pyracast.platform_admin.production_review import (
     _candidate_choices,
+    _connect_proposal_option,
     _manual_error_text,
     production_review,
 )
@@ -749,7 +750,7 @@ def test_metering_operations_boundaries() -> None:
             plant,
             None,
             VerifiedMeter(CODE_A, 7, 8, "Alpha"),
-            SettlementEnrichmentWrite(1, 8),
+            EvidenceUpdateWrite(1, 8),
             ActedBy(op, ActingRole.PLATFORM),
         )
 
@@ -1053,6 +1054,8 @@ def test_production_review_and_console_form_boundaries() -> None:
         candidates=({"directory": "realtime", "id": 71, "name": "RT"},),
     )
     assert len(_candidate_choices(one_rt)) == 1
+    with pytest.raises(ValueError, match="real-time identity"):
+        _connect_proposal_option(plant_code_state(plant), one_rt, None)
     set_only = NeedsReviewProposal(
         id=1,
         code=CODE_A,

@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import BACK_OFF, isolate
+from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
 from pyracast.metering.plant_codes import connect_accepted_proposal
@@ -23,10 +24,16 @@ def reconcile_production() -> list[int]:
     other_holder = EpiasConnection.objects.filter(
         Q(enabled=True) | Q(reconnect_required=True), eic=OuterRef("eic")
     ).exclude(plant_id=OuterRef("plant_id"))
+    held = unresolved_contradictions().filter(
+        Q(connection__enabled=True) | Q(connection__reconnect_required=True),
+        connection__plant_id=OuterRef("plant_id"),
+        connection__eic=OuterRef("eic"),
+    )
     identifiers = list(
         PlantCodeProposal.objects.open()
         .filter(
             ~Exists(other_holder),
+            ~Exists(held),
             active_plant("plant__"),
             approved_at_current_revision("plant__region__"),
             accepted_at__isnull=False,

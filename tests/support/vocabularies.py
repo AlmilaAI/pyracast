@@ -49,6 +49,7 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     MarketAccount,
     MeterEdition,
@@ -388,6 +389,10 @@ def _retired_plant_code_proposal(monkeypatch: pytest.MonkeyPatch) -> PlantCodePr
         retired_at=NOW,
         resolution=ProposalResolution.WITHDRAWN,
     )
+
+
+def _meter_evidence(monkeypatch: pytest.MonkeyPatch) -> EpiasMeterEvidence:
+    return EpiasMeterEvidence.objects.get(connection=connected(monkeypatch)[2])
 
 
 def _epias_connection_disabled(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
@@ -800,6 +805,12 @@ STORED_VOCABULARIES = (
     ),
     StoredVocabulary(
         EpiasConnection, "disconnect_cause", _epias_connection_disabled, published=False
+    ),
+    StoredVocabulary(EpiasMeterEvidence, "entry_kind", _meter_evidence, published=False),
+    StoredVocabulary(EpiasMeterEvidence, "source", _meter_evidence, published=False),
+    StoredVocabulary(EpiasMeterEvidence, "outcome", _meter_evidence, published=False),
+    StoredVocabulary(
+        EpiasMeterEvidence, "local_replacement_reason", _meter_evidence, published=False
     ),
     StoredVocabulary(EicVerification, "action", _eic_verification, published=False),
     StoredVocabulary(EicVerification, "last_call", _eic_verification, published=False),

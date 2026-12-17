@@ -160,7 +160,9 @@ def _request_is_current(claim: Claim) -> bool:
 
 def _read_directories(client: EpiasClient, claim: Claim, deadline: float) -> DirectoryMatches:
     realtime = matching_plants(client.list_plants(deadline=deadline), claim.eic)
-    if claim.verification_action == VerificationAction.CONNECT:
+    if claim.verification_action == VerificationAction.RESOLVE_CONTRADICTION:
+        check_settlement = True
+    elif claim.verification_action == VerificationAction.CONNECT:
         check_settlement = sum(plant.id == claim.provider_plant_id for plant in realtime) == 1
     else:
         check_settlement = len(realtime) == 1

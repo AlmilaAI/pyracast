@@ -143,6 +143,10 @@ FOREIGN_KEYS = {
     ("metering.PlantCodeProposal", "plant"): ORDERED,
     ("metering.PlantCodeProposal", "restored_from"): LEAVES_FIRST,
     ("metering.EicVerification", "lookup"): ORDERED,
+    ("metering.EicVerification", "contradiction"): ORDERED,
+    ("metering.EpiasMeterEvidence", "connection"): ORDERED,
+    ("metering.EpiasMeterEvidence", "connection_revision"): ORDERED,
+    ("metering.EpiasMeterEvidence", "resolves"): LEAVES_FIRST,
     ("metering.EpiasConnection", "plant"): ORDERED,
     ("metering.EpiasConnectionRevision", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
@@ -599,12 +603,16 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
 def _market_records(system: System, plant: Plant, label: str, code: str) -> None:
     config = plant.current_configuration
     assert config is not None
-    meter, _ = EpiasConnection.objects.get_or_create(
+    meter, created = EpiasConnection.objects.get_or_create(
         plant=plant,
         provider_plant_id=2,
         eic=code,
         defaults={"name": label, "connected_by": system.member},
     )
+    if created:
+        from tests.support.meter_periods import seed_activation
+
+        seed_activation(meter)
     acquisition((config, meter), raw_payload={"reference": f"{label}-meter-payload"})
     start, _ = local_day_bounds(DAY, config.timezone)
     mapping = OfficialScheduleMapping.objects.create(

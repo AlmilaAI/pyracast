@@ -47,6 +47,7 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     OfficialScheduleBasis,
     OfficialScheduleHour,
@@ -448,6 +449,9 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete(
         ScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=plant),
         budget,
+    )
+    _delete_leaves_first(
+        EpiasMeterEvidence.objects.filter(connection__plant=plant), "resolves", budget
     )
     _delete(EpiasConnectionRevision.objects.filter(connection__plant=plant), budget)
     _delete(EpiasConnection.objects.filter(plant=plant), budget)

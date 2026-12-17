@@ -768,7 +768,12 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
         assert page.status_code == 200
         assert holder not in page.content.decode()
         assert b'value="epias_connect"' not in page.content
-        for action in ("epias_connect", "epias_connect_proposal", "epias_reconnect"):
+        for action in (
+            "epias_connect",
+            "epias_connect_proposal",
+            "epias_reconnect",
+            "epias_resolve_contradiction",
+        ):
             response = session.post(
                 url,
                 {
