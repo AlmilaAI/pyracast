@@ -375,7 +375,7 @@ def test_the_postgresql_image_adds_packages_uncached_at_a_quoted_minimum_version
 
 
 PRIVATE_SOURCE_LIST_APT_OPTIONS = (
-    "-o Dir::Etc::SourceList=/tmp/glibc.list -o Dir::Etc::SourceParts=/dev/null"
+    "-o Dir::Etc::SourceList=/tmp/security.list -o Dir::Etc::SourceParts=/dev/null"
 )
 
 

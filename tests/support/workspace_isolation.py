@@ -150,6 +150,8 @@ A_ONLY_ROW = Row(3, date(2026, 12, 31), 76, 100)
 # A site of A's at a point where B has none.
 A_ONLY_POINT = (38.9, 31.9)
 METERED_DAY = -2
+# The row scan treats every integer in a *_id column as a record reference.
+ORGANIZATION_ID_BASE = 9_000_000_000_000
 
 
 @dataclass(frozen=True)
@@ -409,7 +411,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
             )
     participant = MarketParticipant.objects.create(
         tenant=screens.tenant,
-        organization_id=9101 if canary else 9102,
+        organization_id=ORGANIZATION_ID_BASE + (1 if canary else 2),
         name=labelled("Workspace Energy Co", canary),
         revision=2 if canary else 1,
         field_sources={"organization_id": "declared", "name": "declared"},
@@ -1259,7 +1261,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 "expected_revision": MarketParticipant.objects.get(
                     tenant_id=pair.b.tenant_id
                 ).revision,
-                "organization_id": "9202",
+                "organization_id": str(ORGANIZATION_ID_BASE + 3),
                 "name": "Updated Workspace Energy Co",
             }
         ),
