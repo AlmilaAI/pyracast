@@ -108,7 +108,7 @@ def test_original_cutoff_preserves_plan_across_link_basis_code_and_catalogue_cha
     world.clock.at(cutoff + 3 * HOUR)
     world.server.plant_units(PLANT_CODE, (ORGANIZATION, *OTHER_UNIT))
     with pytest.raises(EpiasError, match="identity_mismatch"):
-        collect_official_schedule(second.pk, FIRST_DAY)
+        collect_official_schedule(second.pk, FIRST_DAY, refresh=True)
     assert official_schedule_hours(plant, *bounds) == []
     assert (
         official_schedule_hours(plant, *bounds, known_by=before_contradiction)[0].mapping_id
@@ -148,7 +148,8 @@ def test_delayed_commit_rollback_and_interrupted_availability_preserve_cutoff_mo
     plan_link_world: PlanLinkWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyracast.metering import official_schedule_knowledge as knowledge
-    from pyracast.metering.models import ScheduleKnowledge, ScheduleState
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import EpiasCollectionJob, ScheduleKnowledge, ScheduleState
 
     world = plan_link_world
     conn = world.connect()
@@ -157,6 +158,8 @@ def test_delayed_commit_rollback_and_interrupted_availability_preserve_cutoff_mo
     assert history.earliest("sequence").comparison_eic == ""
     initial = history.count()
     t1 = world.clock.now
+    for meter_job_id in list(EpiasCollectionJob.objects.values_list("pk", flat=True)):
+        run_epias_job(meter_job_id, now=t1)
     t2 = t1 + HOUR
     t3 = t2 + HOUR
     bounds = kgup_day_bounds(FIRST_DAY)

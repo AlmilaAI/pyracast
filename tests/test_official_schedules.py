@@ -722,3 +722,38 @@ def test_a_superseded_edition_cannot_displace_a_later_complete_publication(
     assert official_schedule_hours(plant, START, END) == []
     first.knowledge.refresh_from_db()
     assert official_schedule_hours(plant, START, END, known_by=first.knowledge.available_at) == before
+
+
+def test_second_collect_without_refresh_reuses_shared_editions_without_upstream_calls(
+    site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import OfficialEdition
+
+    _, plant = site
+    provider = ScheduleProvider()
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
+    mapping = configure(site, provider)
+    first = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert first is not None
+    assert first.outcome == "coherent"
+    assert provider.requests == [(FIRST.organization_id, FIRST.uevcb_id, DAY)]
+
+    second_transport = ScheduleProvider()
+    second_transport.values[FIRST.uevcb_id] = Decimal("5.5")
+    second_transport.retrieved_at = NOW + timedelta(minutes=1)
+    provider.retrieved_at = second_transport.retrieved_at
+    reused = collect_official_schedule(mapping.pk, DAY, client=second_transport)
+    assert reused == first
+    assert second_transport.catalogs == []
+    assert second_transport.requests == []
+    assert OfficialEdition.objects.filter(product="plan").count() == 1
+
+    refreshed = collect_official_schedule(mapping.pk, DAY, client=second_transport, refresh=True)
+    assert refreshed is not None
+    assert refreshed.pk != first.pk
+    assert second_transport.requests == [(FIRST.organization_id, FIRST.uevcb_id, DAY)]
+    assert OfficialEdition.objects.filter(product="plan").count() == 2
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("5.5")
+    }

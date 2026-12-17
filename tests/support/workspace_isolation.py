@@ -3401,11 +3401,11 @@ def _plan_history(
         code, (entry.units[0][0], 842, "40W000000000842Z"), pms_id=entry.pms_id
     )
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(override.pk, day)
+        collect_official_schedule(override.pk, day, refresh=True)
     assert official_schedule_hours(plant, *bounds) == []
     assert revoke_official_schedule(override.pk, actor=operator)
     transport.catalogue.catalogue[code] = entry
-    assert collect_official_schedule(manual().pk, day)
+    assert collect_official_schedule(manual().pk, day, refresh=True)
     assert len(official_schedule_hours(plant, *bounds)) == 24
     assert official_schedule_hours(plant, *bounds, known_by=now) == original
 
