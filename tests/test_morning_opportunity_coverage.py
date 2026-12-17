@@ -277,3 +277,54 @@ def test_morning_opportunity_buys_through_weather_accounting_and_respects_refusa
     assert denied.status == "sealed"
     assert denied.key_refused
     assert denied.outcomes == {"access": "provider_access_denied"}
+
+
+def test_morning_opportunity_joins_an_active_withdrawal_repair_claim(morning: Morning) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.hosted_weather.models import RecheckCause, Usage, WeatherReceipt
+    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+    from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
+    from tests.support.weather_acquisitions import series
+
+    morning_version(morning)
+    for member in Member:
+        if member != ICON:
+            hold_run(member, gate_run(member, REFERENCE), REFERENCE - TICK)
+    old = hold_run(ICON, GATE_ICON, REFERENCE - 2 * TICK)
+    access = Platform(morning.system.admin)
+    preview = preview_run_withdrawal(access, old, now=REFERENCE - TICK)
+    withdraw_hosted_run(
+        access, old, reason="Bad sensor", preview_token=preview.token, now=REFERENCE - TICK
+    )
+    item = HistoryItem(
+        Model(ICON), "single_run", GATE_ICON, HourWindow(GATE_ICON, GATE_ICON + 3 * DAY)
+    )
+    repair = purchase(item, REFERENCE, version=2, arm=True)
+    assert repair.item.cause == RecheckCause.WITHDRAWN_REPAIR
+    morning.now = REFERENCE + TICK
+    schedule_morning_opportunities(morning.now)
+    row = MorningOpportunity.objects.get(check_at=REFERENCE)
+    repaired: list[int] = []
+
+    def finish_repair(delay: float) -> None:
+        assert not connection.in_atomic_block
+        settled = settle_acquisition_attempt(
+            repair.token, series(item, morning.now, "elevation"), clock=lambda: morning.now
+        )
+        assert settled.stored_run_id is not None
+        repaired.append(settled.stored_run_id)
+
+    deliver_morning_opportunity(row.pk, wait=finish_repair)
+    row.refresh_from_db()
+    assert repaired
+    assert row.status == "sealed"
+    assert row.all_gates_settled
+    assert row.weather_ids is not None
+    assert repaired[0] in row.weather_ids
+    assert old not in row.weather_ids
+    assert morning.received == []
+    assert not WeatherReceipt.objects.filter(usage_class=Usage.MORNING).exists()

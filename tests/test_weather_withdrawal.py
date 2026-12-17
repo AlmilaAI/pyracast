@@ -598,6 +598,76 @@ def test_withdrawal_during_live_calculation_fences_both_writes(morning: Morning,
         assert morning.plant.withdrawal_impacts.filter(recorded_issue_id=prior.pk).exists()
 
 
+def test_withdrawal_reassessing_unrelated_facts_source_recomputes_with_new_altitude(
+    morning: Morning,
+) -> None:
+    import httpx
+
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.store import store_series
+    from pyracast.method_forecasts import runtime
+    from pyracast.openmeteo.access import configured_access
+    from pyracast.openmeteo.fetch import fetch_by_lead
+    from pyracast.openmeteo.series import HourWindow, Model
+    from tests.support.concurrency import paused_in
+    from tests.support.hosted_weather import recorded_history
+
+    morning_version(morning)
+    day = (REFERENCE - 5 * DAY).replace(hour=0, minute=0, second=0, microsecond=0)
+    window = HourWindow(day, day + DAY)
+    item = HistoryItem(Model.ICON_GLOBAL, "fixed_48h", None, window)
+    fixed = fetch_by_lead(
+        configured_access(),
+        Model.ICON_GLOBAL,
+        POINT,
+        window,
+        2,
+        now=lambda: REFERENCE - 2 * DAY,
+        transport=httpx.MockTransport(recorded_history),
+    )
+    assert store_series(item, fixed, POINT, clock=lambda: REFERENCE - 2 * DAY) == "stored"
+    source = HostedRun.objects.get(kind="fixed_48h", first_hour=day)
+    survivor = held_run(
+        (REFERENCE - 3 * DAY).replace(hour=0, minute=0),
+        fetched_at=REFERENCE - DAY,
+        elevation_m=source.elevation_m + 15.0,
+    )
+    facts = PlantMethodFacts.objects.create(
+        plant=morning.plant,
+        revision=morning.facts.revision + 1,
+        latitude=morning.system.region.latitude,
+        longitude=morning.system.region.longitude,
+        history_from=morning.facts.history_from,
+        altitude_m=source.elevation_m,
+        source_run=source,
+        origin="system",
+        recorded_at=REFERENCE - HOUR,
+    )
+    morning.cycle(REFERENCE, deliver=False)
+    job = morning.job()
+
+    def withdraw_facts_source() -> None:
+        morning.now += timedelta(seconds=1)
+        withdraw(morning.system.admin, source.pk, morning.now)
+
+    paused_in(
+        morning.monkeypatch,
+        runtime,
+        "_store",
+        lambda: deliver_method_issue(job.pk),
+        withdraw_facts_source,
+    )
+    rows = list(morning.rows())
+    assert len(rows) == 3
+    reassessed = PlantMethodFacts.objects.filter(plant=morning.plant).order_by("-revision").first()
+    assert reassessed is not None
+    assert reassessed.pk != facts.pk
+    assert reassessed.source_run_id == survivor.pk
+    assert reassessed.altitude_m == survivor.elevation_m
+    assert all(row.facts_id == reassessed.pk for row in rows)
+    assert all(source.pk not in row.inputs["weather_ids"] for row in rows)
+
+
 def test_withdrawal_rejects_stale_affected_lists_and_inactive_operators(
     site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch
 ) -> None:
