@@ -53,7 +53,6 @@ from pyracast.metering.directory_reconcile import (
     _apply_proposal,
     reconcile_market_directory,
 )
-from pyracast.metering.eic_directory import matching_plants
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -75,11 +74,7 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.metering.operations import retry_eic_lookup
 from pyracast.metering.periods import bind_request
-from pyracast.metering.plant_codes import (
-    DirectoryMatches,
-    connect_proposal,
-    record_proposal_result,
-)
+from pyracast.metering.plant_codes import connect_proposal
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.onboarding import reconcile_eic_lookup, reconcile_production
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
@@ -1888,10 +1883,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
         {"operation": "propose", "code": CODE_B, "expected_version": st_u["version"]},
     )
     pid_u = pu.json()["proposal"]["id"]
-    _run_lookup(pid_u, stub)
-    PlantCodeProposal.objects.filter(pk=pid_u).update(
-        epias_name="", offer_realtime_id=None, offer_settlement_id=None, offer_registered_name=""
-    )
+    _run_lookup(pid_u, MarketStub(realtime=(EpiasPlant(PLANT_B.id, CODE_B, "", "B"),)))
     u_state = _get_code(ws_client, system, plant)
     assert u_state["proposal"] == {"id": pid_u, "code": CODE_B, "state": "needs_review"}
     assert (
@@ -3679,32 +3671,14 @@ def test_same_name_id_swap_away_and_back_retires_proposal_and_refuses_old_submis
         MarketStub(settlement=(EpiasPlant(912, CODE_A, "Changed", "X"),)),
     ):
         before = a.state()
+        _retry_match(a, reply)
         if any(not item.name.strip() for item in reply.realtime):
-            pk = before["proposal"]["id"]
-            assert retry_eic_lookup(
-                a.plant.pk,
-                access=Platform(a.system.admin),
-                proposal_id=pk,
-                expected_version=plant_code_state(a.plant).version,
-            )
-            record_proposal_result(
-                a.plant,
-                None,
-                PlantCodeProposal.objects.get(pk=pk),
-                DirectoryMatches(
-                    matching_plants(reply.realtime, CODE_A),
-                    matching_plants(reply.settlement, CODE_A),
-                ),
-                NOW,
-            )
             replaced = PlantCodeProposal.objects.open().get(plant=a.plant)
             assert (replaced.outcome, replaced.epias_name, replaced.offer_realtime_id) == (
                 "matched",
                 "",
                 None,
             )
-        else:
-            _retry_match(a, reply)
         other = a.state()
         assert before["proposal"]["id"] != other["proposal"]["id"]
         assert PlantCodeProposal.objects.get(pk=before["proposal"]["id"]).resolution == "replaced"
