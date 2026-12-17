@@ -4,8 +4,9 @@
 
 - In an ordinary workspace, an approved plant with a supported layout can add earlier local
   days at an existing [weather point](hosted-weather.md). Correcting an internal plant's start
-  never authorizes purchases. Use the latest recorded start in the plant's cell, bounded by
-  production and dated capacity. Without a record, count back 365 days from the later of
+  never authorizes purchases. Use the latest valid recorded start at the plant's current site
+  (every move, even within one cell, needs a new record), bounded by production and dated
+  capacity. Without a record, count back 365 days from the later of
   creation and approval. Readings, imports, incidents and subscriptions confer no authority.
 - Approval, corrected facts and a rotating discovery pass check eligibility. Exclude the day
   of a move and hold ambiguous dates. A former site without a feed waits for ordinary opening.
