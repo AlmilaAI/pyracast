@@ -211,33 +211,6 @@ class OfficialSubscription(models.Model):
         )
 
 
-class OfficialInput(models.Model):
-    snapshot = models.ForeignKey(
-        OfficialScheduleSnapshot, on_delete=models.PROTECT, related_name="inputs"
-    )
-    edition = models.ForeignKey("metering.OfficialEdition", on_delete=models.PROTECT)
-    uevcb_eic = models.CharField(max_length=16)
-    organization_id = models.PositiveBigIntegerField()
-    uevcb_id = models.PositiveBigIntegerField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = (
-            models.UniqueConstraint(
-                fields=("snapshot", "uevcb_eic"), name="officialinput_unit_uniq"
-            ),
-            models.UniqueConstraint(
-                fields=("snapshot", "edition"), name="officialinput_edition_uniq"
-            ),
-            models.CheckConstraint(
-                condition=Q(
-                    uevcb_eic__regex=rf"^{EIC_PATTERN}$", organization_id__gte=1, uevcb_id__gte=1
-                ),
-                name="officialinput_identity_chk",
-            ),
-        )
-
-
 class ScheduleKnowledge(models.Model):
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     sequence = models.PositiveBigIntegerField()
@@ -390,5 +363,30 @@ class ScheduleReceipt(models.Model):
             models.Index(
                 fields=("mapping", "target_date", "completeness", "retrieved_at"),
                 name="schedulereceipt_day_idx",
+            ),
+        )
+
+
+class OfficialInput(models.Model):
+    receipt = models.ForeignKey(ScheduleReceipt, on_delete=models.PROTECT, related_name="inputs")
+    edition = models.ForeignKey("metering.OfficialEdition", on_delete=models.PROTECT)
+    uevcb_eic = models.CharField(max_length=16)
+    organization_id = models.PositiveBigIntegerField()
+    uevcb_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("receipt", "uevcb_eic"), name="officialinput_unit_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("receipt", "edition"), name="officialinput_edition_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    uevcb_eic__regex=rf"^{EIC_PATTERN}$", organization_id__gte=1, uevcb_id__gte=1
+                ),
+                name="officialinput_identity_chk",
             ),
         )

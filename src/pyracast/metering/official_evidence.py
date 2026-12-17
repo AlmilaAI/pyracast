@@ -50,6 +50,12 @@ class Evidence:
         return EditionProof.PROVIDER_REVISION if self.revision else EditionProof.UNPROVEN_MULTIPAGE
 
 
+def _revision_token(token: str | None) -> str:
+    if token is None or not token.strip() or len(token) > 128:
+        return ""
+    return token
+
+
 def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evidence | None:
     if (day.organization_id, day.uevcb_id, day.target_date) != (
         unit.organization_id,
@@ -57,20 +63,24 @@ def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evi
         target,
     ):
         raise EpiasError("epias_schedule_identity_mismatch", call=EpiasCall.PLAN, received=True)
+    if (
+        day.retrieved_at.utcoffset() is None
+        or day.page_count != len(day.page_digests)
+        or any(len(d) != 64 for d in day.page_digests)
+    ):
+        raise EpiasError("invalid_epias_pagination", call=EpiasCall.PLAN, received=True)
     if not day.hours:
+        if day.page_count > 1:
+            raise EpiasError("epias_official_schedule_partial", call=EpiasCall.PLAN, received=True)
         return None
+    if day.page_count < 1:
+        raise EpiasError("invalid_epias_pagination", call=EpiasCall.PLAN, received=True)
     start, end = (t.astimezone(UTC) for t in kgup_day_bounds(target))
     hour = timedelta(hours=1)
     if tuple(h.interval_start for h in day.hours) != tuple(
         start + i * hour for i in range((end - start) // hour)
     ):
         raise EpiasError("epias_official_schedule_partial", call=EpiasCall.PLAN, received=True)
-    if (
-        day.page_count != len(day.page_digests)
-        or day.page_count < 1
-        or any(len(d) != 64 for d in day.page_digests)
-    ):
-        raise EpiasError("invalid_epias_pagination", call=EpiasCall.PLAN, received=True)
     if any(
         not h.planned_mwh.is_finite()
         or not 0 <= h.planned_mwh < Decimal("1e9")
@@ -83,7 +93,11 @@ def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evi
         for h in day.hours
     ]
     return Evidence(
-        payload, day.retrieved_at, day.page_digests, day.provider_revision_token or "", unit
+        payload,
+        day.retrieved_at,
+        day.page_digests,
+        _revision_token(day.provider_revision_token),
+        unit,
     )
 
 
@@ -103,19 +117,3 @@ def as_day(edition: OfficialEdition) -> OfficialKgupDay:
         tuple(edition.page_digests),
         edition.provider_revision_token or None,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class CoherenceProof:
-    proven: bool
-    reason: str
-    revision_token: str | None
-
-
-def coherence(days: tuple[OfficialKgupDay, ...]) -> CoherenceProof:
-    if len(days) == 1 and days[0].page_count == 1:
-        return CoherenceProof(True, "single_page", days[0].provider_revision_token)
-    tokens = {day.provider_revision_token for day in days}
-    if len(tokens) == 1 and (token := tokens.pop()):
-        return CoherenceProof(True, "provider_revision", token)
-    return CoherenceProof(False, "coherence_unproven", None)

@@ -19,7 +19,6 @@ from pyracast.epias import (
     EpiasClient,
     EpiasError,
     OfficialKgupDay,
-    PublicationProof,
 )
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
@@ -984,9 +983,6 @@ def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
     provider.revision = "same"
     provider.result = Decimal(600)
-    provider.proof = PublicationProof(
-        "dpp_first_version", day, "confirmed", ((31, 841, 1), (31, 842, 1))
-    )
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.last_error == "capacity_refused"

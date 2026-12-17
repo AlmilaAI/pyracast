@@ -14,7 +14,6 @@ from pyracast.epias import (
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
-    PublicationProof,
 )
 from pyracast.metering import official_schedules
 from pyracast.metering.models import OfficialScheduleMapping
@@ -56,7 +55,6 @@ class JobProvider(EpiasClient):
         self.revision: str | None = None
         self.result = Decimal("0")
         self.available_hours = 24
-        self.proof: PublicationProof | None = None
         self.before_reply: Callable[[], None] = lambda: None
         self.error: EpiasError | None = None
         self.catalog_error: EpiasError | None = None
@@ -146,7 +144,7 @@ class JobProvider(EpiasClient):
                 OfficialKgupHour(midnight + timedelta(hours=hour), self.result)
                 for hour in range(self.available_hours)
             ),
-            proof=self.proof,
+            revision=self.revision,
         )
 
     def _record_call(self, call: str, target_date: date) -> None:

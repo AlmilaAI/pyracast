@@ -674,11 +674,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="officialinput",
-            name="snapshot",
+            name="receipt",
             field=models.ForeignKey(
                 on_delete=django.db.models.deletion.PROTECT,
                 related_name="inputs",
-                to="metering.officialschedulesnapshot",
+                to="metering.schedulereceipt",
             ),
         ),
         migrations.AddField(
@@ -780,13 +780,13 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="officialinput",
             constraint=models.UniqueConstraint(
-                fields=("snapshot", "uevcb_eic"), name="officialinput_unit_uniq"
+                fields=("receipt", "uevcb_eic"), name="officialinput_unit_uniq"
             ),
         ),
         migrations.AddConstraint(
             model_name="officialinput",
             constraint=models.UniqueConstraint(
-                fields=("snapshot", "edition"), name="officialinput_edition_uniq"
+                fields=("receipt", "edition"), name="officialinput_edition_uniq"
             ),
         ),
         migrations.AddConstraint(

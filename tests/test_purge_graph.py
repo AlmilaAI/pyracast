@@ -174,7 +174,7 @@ FOREIGN_KEYS = {
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
     ("metering.EpiasSnapshot", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "job"): ORDERED,
-    ("metering.OfficialInput", "snapshot"): ORDERED,
+    ("metering.OfficialInput", "receipt"): ORDERED,
     ("metering.OfficialSubscription", "mapping"): ORDERED,
     ("metering.OfficialScheduleJob", "capacity_refused_configuration"): ORDERED,
     ("metering.OfficialScheduleJob", "capacity_refused_capacity"): ORDERED,

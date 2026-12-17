@@ -346,9 +346,10 @@ def test_only_a_common_revision_can_authorize_the_total_across_a_cutoff(
         row.planned_mwh
         for row in official_schedule_hours(plant, start, end, known_by=snapshot.retrieved_at)
     } == {Decimal(4 + shift if split == "pages" else 10)}
-    assert snapshot.inputs.count() == (1 if split == "pages" else 2)
-    assert {link.edition.provider_revision_token for link in snapshot.inputs.all()} == {"final"}
-    assert sum(link.edition.page_count for link in snapshot.inputs.all()) == 2
+    receipt = snapshot.receipts.get()
+    assert receipt.inputs.count() == (1 if split == "pages" else 2)
+    assert {link.edition.provider_revision_token for link in receipt.inputs.all()} == {"final"}
+    assert sum(link.edition.page_count for link in receipt.inputs.all()) == 2
 
 
 def test_a_contradictory_revision_is_quarantined_until_new_evidence(
@@ -666,10 +667,10 @@ def test_single_unit_live_shape_links_official_edition_and_input(
     enqueue_official_schedule_jobs(NOW)
     job = OfficialScheduleJob.objects.get(mapping=current, target_date=TODAY)
     assert run_official_schedule_job(job.pk, now=NOW)
-    link = OfficialInput.objects.select_related("snapshot", "edition").get()
-    assert link.snapshot.mapping_id == current.pk
+    link = OfficialInput.objects.select_related("receipt", "edition").get()
+    assert link.receipt.mapping_id == current.pk
     assert link.uevcb_eic == link.edition.uevcb_eic == UNIT.uevcb_eic
-    assert link.snapshot.target_date == link.edition.target_date == TODAY
+    assert link.receipt.target_date == link.edition.target_date == TODAY
     assert (link.edition.coherence_proof, link.edition.page_count) == ("single_page", 1)
     assert OfficialReceipt.objects.get(edition=link.edition).attempt.status == "succeeded"
     with pytest.raises(IntegrityError), transaction.atomic():

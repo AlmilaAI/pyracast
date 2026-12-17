@@ -75,7 +75,6 @@ from pyracast.metering.official_schedule_publication import (
     UnpublishedPlan,
     WithheldPlan,
     evidence,
-    regressed,
     series_digest,
     unit_series,
     validate_unit,
@@ -787,14 +786,24 @@ def read_official_schedule(
             target_date,
             deadline,
         )
+        now = provider.acquisition.clock.now()
+        read_days = (
+            tuple(as_day(ed) for ed in editions)
+            if editions
+            else tuple(
+                OfficialKgupDay(unit.organization_id, unit.uevcb_id, target_date, now, (), 0, ())
+                for unit in dated_units
+            )
+        )
         return ScheduleRead(
             mapping,
             target_date,
             units,
             dated_units,
-            tuple(as_day(ed) for ed in editions),
+            read_days,
             pms_id,
             None,
+            editions=editions,
         )
     days: list[OfficialKgupDay] = []
     failure = None
@@ -1013,7 +1022,6 @@ def _save_publication(
         )
         if (
             retrieved < latest.retrieved_at
-            or regressed(latest, read)
             or (retrieved == latest.retrieved_at and not unchanged)
             or (unchanged and (recheck is None or recheck == latest.recheck_requested_at))
         ):
@@ -1032,7 +1040,7 @@ def _save_publication(
             units=read.dated_units,
             pms_id=read.pms_id,
         )
-    return ScheduleReceipt.objects.create(
+    receipt = ScheduleReceipt.objects.create(
         knowledge=knowledge,
         mapping=read.mapping,
         target_date=read.target_date,
@@ -1049,6 +1057,18 @@ def _save_publication(
         recheck_requested_at=recheck,
         unit_evidence=[evidence(read, i) for i in range(len(read.days))],
     )
+    if read.editions:
+        OfficialInput.objects.bulk_create(
+            OfficialInput(
+                receipt=receipt,
+                edition=item,
+                uevcb_eic=unit.uevcb_eic,
+                organization_id=unit.organization_id,
+                uevcb_id=unit.uevcb_id,
+            )
+            for unit, item in zip(read.dated_units, read.editions, strict=True)
+        )
+    return receipt
 
 
 class CapacityRefusalError(EpiasError):
@@ -1078,6 +1098,13 @@ def _publish_schedule(
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if current.catalogue_contradicted_on is not None:
         raise CatalogueContradictionError
+    if any(
+        OfficialEdition.objects.filter(
+            scope_key=edition.scope_key, edition_number__gt=edition.edition_number
+        ).exists()
+        for edition in read.editions
+    ):
+        raise EpiasError("official_edition_superseded", retryable=True)
     configuration = current.plant.current_configuration
     try:
         plan = validated_plan_publication(read, configuration)

@@ -520,13 +520,11 @@ def test_multi_page_single_unit_response_retains_page_evidence_and_is_withheld_w
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
         client = EpiasClient(http, username=USERNAME, password=PASSWORD, page_size=12)
         day = client.first_kgup(ORG, UNIT, DAY)
-        assert [page.number for page in day.pages] == [1, 2]
-        assert day.publication_proof is None
-        assert [page.hours[0].planned_mwh for page in day.pages] == [1, 3]
-        assert all(
-            page.total == 24 and page.size == 12 and len(page.content_sha256) == 64
-            for page in day.pages
-        )
+        assert day.page_count == 2
+        assert day.provider_revision_token is None
+        assert len(day.page_digests) == 2
+        assert all(len(digest) == 64 for digest in day.page_digests)
+        assert (day.hours[0].planned_mwh, day.hours[12].planned_mwh) == (1, 3)
         mapping = configure_official_schedule(
             plant.pk,
             actor=system.admin,
@@ -539,11 +537,90 @@ def test_multi_page_single_unit_response_retains_page_evidence_and_is_withheld_w
         assert receipt is not None
         assert receipt.outcome == "withheld"
         assert receipt.snapshot_id is None
-        assert len(receipt.unit_evidence[0]["pages"]) == 2
+        assert receipt.unit_evidence == [
+            {
+                "organization_id": ORG,
+                "uevcb_id": UNIT,
+                "uevcb_eic": EIC,
+                "status": "validated",
+                "page_count": 2,
+                "page_digests": list(day.page_digests),
+            }
+        ]
+        assert receipt.inputs.count() == 1
+        assert receipt.inputs.get().edition.page_count == 2
         start, end = epias.kgup_day_bounds(DAY)
         assert official_schedule_hours(plant, start, end) == []
         single = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        coherent = collect_official_schedule(mapping.pk, DAY, client=single)
+        coherent = collect_official_schedule(mapping.pk, DAY, client=single, refresh=True)
         assert coherent is not None
         assert coherent.proof_kind == "single_response"
+        assert coherent.inputs.count() == 1
+        assert coherent.inputs.get().edition.page_count == 1
         assert len(official_schedule_hours(plant, start, end)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+def test_live_adapter_multi_unit_day_yields_no_token_and_withholds_with_input_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import OfficialInput, OfficialScheduleSnapshot
+    from pyracast.metering.official_schedules import (
+        OfficialScheduleUnitInput,
+        collect_official_schedule,
+        configure_official_schedule,
+        official_schedule_hours,
+    )
+    from tests.support.plant_operations import make_plant
+
+    second_unit = 842
+    second_eic = "40W000000000842Z"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        if request.url.path.endswith("/uevcb-list"):
+            return httpx.Response(
+                200,
+                json={"items": [{"id": UNIT, "eic": EIC}, {"id": second_unit, "eic": second_eic}]},
+            )
+        body = json.loads(request.content)
+        page = body["page"]
+        rows = [kgup_row(i, gunes=2, toplam=2) for i in range(24)]
+        return httpx.Response(
+            200, json={"items": rows, "page": page | {"total": 24}, "edition": "same-undocumented"}
+        )
+
+    system, plant = make_plant(monkeypatch)
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        for unit in (UNIT, second_unit):
+            day = client.first_kgup(ORG, unit, DAY)
+            assert day.provider_revision_token is None
+        mapping = configure_official_schedule(
+            plant.pk,
+            actor=system.admin,
+            starts_on=DAY,
+            ends_before=None,
+            units=(
+                OfficialScheduleUnitInput(ORG, UNIT, EIC),
+                OfficialScheduleUnitInput(ORG, second_unit, second_eic),
+            ),
+            client=client,
+        )
+        receipt = collect_official_schedule(mapping.pk, DAY, client=client)
+        assert receipt is not None
+        assert (receipt.completeness, receipt.outcome, receipt.proof_kind, receipt.snapshot_id) == (
+            "complete",
+            "withheld",
+            "unproven",
+            None,
+        )
+        assert not OfficialScheduleSnapshot.objects.exists()
+        assert official_schedule_hours(plant, *epias.kgup_day_bounds(DAY)) == []
+        assert all("hours" not in item for item in receipt.unit_evidence)
+        assert {item["uevcb_eic"] for item in receipt.unit_evidence} == {EIC, second_eic}
+        assert set(OfficialInput.objects.filter(receipt=receipt).values_list("uevcb_eic", flat=True)) == {
+            EIC,
+            second_eic,
+        }

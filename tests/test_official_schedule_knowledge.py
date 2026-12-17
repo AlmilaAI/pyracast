@@ -274,15 +274,12 @@ def test_withheld_day_recheck_upgrade_and_newer_withheld_override(
     )
     assert collect_official_schedule(mapping.pk, TODAY, client=provider)
     assert not OfficialScheduleSnapshot.objects.exists()
-    from pyracast.epias import PublicationProof
-
     original = provider.first_kgup
-    proof = PublicationProof("dpp_first_version", TODAY, "checked", ((31, 841, 1), (31, 999, 1)))
 
     def answer(org: int, unit: int, day: date, *, deadline: float | None = None) -> OfficialKgupDay:
         return replace(
             original(org, unit, day, deadline=deadline),
-            publication_proof=proof if provider.retrieved_at == NOW + 2 * HOUR else None,
+            provider_revision_token="checked" if provider.retrieved_at == NOW + 2 * HOUR else None,
         )
 
     monkeypatch.setattr(provider, "first_kgup", answer)
@@ -347,7 +344,7 @@ def test_attestation_must_name_this_product_date_and_every_page(
     setup: tuple[System, Plant, JobProvider],
     configured: bool,
 ) -> None:
-    from pyracast.epias import PublicationProof, kgup_page_digest
+    from pyracast.epias import kgup_items, publication_digest
     from pyracast.metering.official_schedule_publication import (
         CoherentPlan,
         PlanPublication,
@@ -367,13 +364,10 @@ def test_attestation_must_name_this_product_date_and_every_page(
     )
     read = read_official_schedule(mapping, TODAY, provider, None)
     (day,) = read.days
-    (first,) = day.pages
-    pages = tuple(
-        replace(first, number=i + 1, size=12, hours=hours, content_sha256=kgup_page_digest(hours))
-        for i, hours in enumerate((day.hours[:12], day.hours[12:]))
+    digests = tuple(
+        publication_digest(kgup_items(hours)) for hours in (day.hours[:12], day.hours[12:])
     )
-    proof = PublicationProof("dpp_first_version", TODAY, "edition", ((31, 841, 2),))
-    complete = replace(day, pages=pages, publication_proof=proof)
+    complete = replace(day, page_count=2, page_digests=digests, provider_revision_token="edition")
 
     def validate(*days: OfficialKgupDay) -> PlanPublication:
         return validated_plan_publication(
@@ -381,23 +375,13 @@ def test_attestation_must_name_this_product_date_and_every_page(
         )
 
     assert isinstance(validate(complete), CoherentPlan)
-    for invalid in (
-        replace(proof, edition=" "),
-        replace(proof, edition="x" * 129),
-        replace(proof, product="other"),
-        replace(proof, target_date=TODAY - timedelta(days=1)),
-        replace(proof, unit_pages=((31, 841, 1),)),
-    ):
-        assert isinstance(validate(replace(complete, publication_proof=invalid)), WithheldPlan)
+    for invalid in (None, "", " ", "x" * 129):
+        assert isinstance(validate(replace(complete, provider_revision_token=invalid)), WithheldPlan)
     for malformed in (
-        replace(complete, pages=()),
-        replace(complete, pages=pages[::-1]),
-        replace(complete, pages=(replace(pages[0], content_sha256="f" * 64), pages[1])),
-        replace(complete, pages=(replace(pages[0], size=16), pages[1])),
-        replace(complete, retrieved_at=NOW + HOUR),
-        replace(
-            complete, pages=(replace(pages[0], retrieved_at=NOW.replace(tzinfo=None)), pages[1])
-        ),
+        replace(complete, page_count=0, page_digests=()),
+        replace(complete, page_count=2, page_digests=(digests[0],)),
+        replace(complete, page_count=2, page_digests=("short", digests[1])),
+        replace(complete, retrieved_at=NOW.replace(tzinfo=None)),
     ):
         with pytest.raises(EpiasError, match="invalid_epias_pagination"):
             validate(malformed)

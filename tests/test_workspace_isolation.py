@@ -2942,7 +2942,7 @@ def test_an_unpublished_unit_does_not_discard_a_neighbors_complete_plan(
         assert shared.uevcb_eic == other.uevcb_eic
         assert run_official_schedule_job(OfficialScheduleJob.objects.get(mapping=b).pk, now=NOW)
         saved = OfficialScheduleSnapshot.objects.get(mapping=b)
-        assert saved.inputs.get().edition_id == shared.pk
+        assert saved.receipts.get().inputs.get().edition_id == shared.pk
         market.missing_unit = None
         job.refresh_from_db()
         assert not run_official_schedule_job(job.pk, now=job.available_at)

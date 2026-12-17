@@ -95,7 +95,7 @@ def test_existing_single_unit_history_stays_private_during_enrollment(
     job = OfficialScheduleJob.objects.get(mapping=current, target_date=TODAY)
     assert run_official_schedule_job(job.pk, now=at)
     assert provider.requests == [TODAY]
-    assert OfficialInput.objects.get().snapshot.mapping_id == current.pk
+    assert OfficialInput.objects.get().receipt.mapping_id == current.pk
 
 
 def test_a_suspended_manual_mapping_keeps_its_veto_and_unknown_history_private(

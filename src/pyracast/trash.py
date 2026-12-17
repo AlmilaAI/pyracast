@@ -447,7 +447,7 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
-    _delete(OfficialInput.objects.filter(snapshot__mapping__plant=plant), budget)
+    _delete(OfficialInput.objects.filter(receipt__knowledge__plant=plant), budget)
     _delete(OfficialSubscription.objects.filter(mapping__plant=plant), budget)
     _delete(ScheduleReceipt.objects.filter(knowledge__plant=plant), budget)
     _delete(ScheduleState.objects.filter(knowledge__plant=plant), budget)
