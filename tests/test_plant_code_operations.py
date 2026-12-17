@@ -53,6 +53,7 @@ from pyracast.metering.directory_reconcile import (
     _apply_proposal,
     reconcile_market_directory,
 )
+from pyracast.metering.eic_directory import matching_plants
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -3690,8 +3691,17 @@ def test_same_name_id_swap_away_and_back_retires_proposal_and_refuses_old_submis
                 a.plant,
                 None,
                 PlantCodeProposal.objects.get(pk=pk),
-                DirectoryMatches(reply.realtime, reply.settlement),
+                DirectoryMatches(
+                    matching_plants(reply.realtime, CODE_A),
+                    matching_plants(reply.settlement, CODE_A),
+                ),
                 NOW,
+            )
+            replaced = PlantCodeProposal.objects.open().get(plant=a.plant)
+            assert (replaced.outcome, replaced.epias_name, replaced.offer_realtime_id) == (
+                "matched",
+                "",
+                None,
             )
         else:
             _retry_match(a, reply)
