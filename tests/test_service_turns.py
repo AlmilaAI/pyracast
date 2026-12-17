@@ -535,6 +535,87 @@ def test_an_internal_import_rechecks_ordinary_demand_at_reservation_and_claim(
     assert ServiceCursor.objects.get(workspace_id=0).ordinary_claims == 1
 
 
+def test_ready_weather_blocks_internal_background_work_only_when_allowed(
+    weather: WeatherScenario,
+) -> None:
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from pyracast.accounts.models import Membership
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+    from pyracast.method_forecasts.background_admission import BackgroundKind, ready_weather
+    from pyracast.method_forecasts.background_candidates import (
+        ranked_background_candidates,
+        reserve_background_candidate,
+    )
+    from pyracast.orchestration.kinds import PRODUCTION_IMPORT, WEATHER_FEED
+    from pyracast.plants.models import ProductionImportJob, ProductionImportJobStatus
+    from pyracast.plants.production_import_jobs import upload
+    from tests.support.approvals import approve_region
+    from tests.support.weather_accounts import seed_calls
+    from tests.support.weather_loads import SECOND
+
+    internal = weather.plant("Internal", approved=False)
+    set_workspace_designation(
+        Platform(weather.admin),
+        internal.region.tenant_id,
+        is_internal=True,
+        expected_revision=1,
+    )
+    approve_region(weather.admin, internal.region_id, None, AS_OF, verified_market_code=False)
+    internal.refresh_from_db()
+    assert not WeatherFeed.objects.exists()
+
+    member = Membership.objects.get(tenant_id=internal.region.tenant_id).user
+    job, created = upload(
+        WorkspaceMember(member),
+        internal.region.tenant_id,
+        internal.region_id,
+        internal.pk,
+        SimpleUploadedFile("history.csv", b"Start,End,MW\n2026-11-01 12:00,2026-11-01 13:00,10\n"),
+    )
+    assert created
+    assert isinstance(job, ProductionImportJob)
+    (candidate,) = ranked_background_candidates(AS_OF)
+    assert (candidate.kind, candidate.job_id) == (BackgroundKind.PRODUCTION_IMPORT, job.pk)
+
+    ordinary = weather.plant()
+    feed = weather.feeds(ordinary).get()
+    assert ready_weather(AS_OF).filter(pk=feed.pk).exists()
+    with transaction.atomic():
+        assert not reserve_background_candidate(candidate, AS_OF)
+    weather.actors[PRODUCTION_IMPORT.actor](job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.dispatched_at) == (ProductionImportJobStatus.UPLOADED, None)
+    assert not ServiceCursor.objects.exists()
+
+    published = weather.publish()
+    assert [(m.actor_name, tuple(m.args)) for m in published] == [(WEATHER_FEED.actor, (feed.pk,))]
+    job.refresh_from_db()
+    assert job.dispatched_at is None
+
+    weather.clock.advance(DISPATCH_RESERVATION + SECOND)
+    weather.limits(1, 1)
+    seed_calls(weather.clock.now.date(), 1)
+    assert ready_weather(weather.clock.now).filter(pk=feed.pk).exists()
+
+    published = weather.publish()
+    assert [(m.actor_name, tuple(m.args)) for m in published] == [
+        (PRODUCTION_IMPORT.actor, (job.pk,))
+    ]
+    weather.actors[PRODUCTION_IMPORT.actor](job.pk)
+    job.refresh_from_db()
+    internal.refresh_from_db()
+    assert (job.status, job.reviewed_at) == (ProductionImportJobStatus.REVIEW, weather.clock.now)
+    assert internal.last_background_served_at == weather.clock.now
+    assert (
+        ServiceCursor.objects.get(
+            scope="production_import:internal", workspace_id=internal.region.tenant_id
+        ).last_item_id
+        == internal.pk
+    )
+    assert weather.requests == []
+
+
 def test_an_internal_retrospective_waits_for_a_live_point_opportunity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
