@@ -1061,8 +1061,7 @@ def test_withdrawn_retry_at_a_rowless_point_recovers_after_the_next_check(
     withdraw(morning.system.admin, old, morning.now)
     assert not MorningOpportunity.objects.exists()
     deliver_method_issue(job.pk)
-    job.refresh_from_db()
-    assert job.check_retry is None
+    assert morning.job().check_retry is None
     assert not MorningOpportunity.objects.exists()
     assert morning.checks().get().check_at == WINDOW[1]
     assert old not in morning.rows().get(target_date=TOMORROW).inputs["weather_ids"]
