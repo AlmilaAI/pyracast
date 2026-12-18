@@ -386,8 +386,6 @@ def _mark_withdrawn_periods(periods: list[MeterPeriod], now: datetime) -> None:
             "pk", "edition_id"
         )
     )
-    if not edition_by_receipt:
-        return
     withdrawn_at = dict(
         MeterWithdrawal.objects.filter(
             edition_id__in=edition_by_receipt.values(), effective_at__lte=now

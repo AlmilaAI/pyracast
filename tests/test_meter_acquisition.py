@@ -315,6 +315,8 @@ def test_a_held_empty_reread_preserves_the_last_complete_check_without_inventing
 def test_only_one_claim_wins_and_a_late_answer_cannot_release_its_successor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.metering.periods import store_answer
+
     install_store(monkeypatch)
     req = pending()
     clock = Clock(NOW)
@@ -330,7 +332,10 @@ def test_only_one_claim_wins_and_a_late_answer_cannot_release_its_successor(
     second = acquisition.claim_requirement(req.pk, later)
     assert second
     assert second.requirement.generation > first.requirement.generation
-    acquisition._settle(first, later, Receipt(day_data(PROVIDER_PLANT, TARGET), later.now()))
+    stored = store_answer(
+        first.request.pk, first.token, later.now(), day_data(PROVIDER_PLANT, TARGET)
+    )
+    assert not acquisition._settle_stored(first, later, stored)
     req.refresh_from_db()
     assert req.lease_token == MarketAccount.objects.get().lease_token == second.token
     assert req.period.latest_complete_at is None
@@ -504,7 +509,9 @@ def test_three_year_archive_does_not_extend_either_entry_limit(
 def test_late_retained_answer_resolves_its_own_incident_on_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = install_store(monkeypatch)
+    from pyracast.metering.periods import store_answer
+
+    install_store(monkeypatch)
     req = pending()
     incident = MeterIncident.objects.create(
         collection=req.period.collection,
@@ -518,9 +525,10 @@ def test_late_retained_answer_resolves_its_own_incident_on_recovery(
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
     acquisition.expire_requirements(NOW + 2 * LEASE)
     late = Clock(NOW + 3 * LEASE)
-    receipt = Receipt(day_data(PROVIDER_PLANT, TARGET), late.now())
-    store.retain(claim.requirement, receipt)
-    acquisition._settle(claim, late, receipt)
+    stored = store_answer(
+        claim.request.pk, claim.token, late.now(), day_data(PROVIDER_PLANT, TARGET)
+    )
+    assert not acquisition._settle_stored(claim, late, stored)
     req.refresh_from_db()
     assert req.status == "pending"
     tx = MeterTransmission.objects.get(requirement=req)
@@ -539,6 +547,7 @@ def test_stop_between_claim_and_send_blocks_the_call_without_repair_debit(
 ) -> None:
     from pyracast.epias import EpiasError
     from pyracast.metering.collection_controls import set_collection_active
+    from pyracast.metering.periods import store_answer
 
     system, _ = unconnected(monkeypatch)
     req = pending()
@@ -557,7 +566,8 @@ def test_stop_between_claim_and_send_blocks_the_call_without_repair_debit(
     )
     with pytest.raises(EpiasError) as refused:
         acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
-    acquisition._settle(claim, clock, refused.value)
+    stored = store_answer(claim.request.pk, claim.token, clock.now(), refused.value)
+    assert not acquisition._settle_stored(claim, clock, stored)
     req.refresh_from_db()
     assert req.status == "superseded"
     assert req.attempts == req.period.repair_nights_used == 0
@@ -746,6 +756,7 @@ def test_later_page_rate_limit_does_not_erase_an_earlier_sent_repair_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.epias import EpiasError
+    from pyracast.metering.periods import store_answer
 
     install_store(monkeypatch)
     req = pending()
@@ -757,9 +768,13 @@ def test_later_page_rate_limit_does_not_erase_an_earlier_sent_repair_page(
     assert claim
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
-    acquisition._settle(
-        claim, clock, EpiasError("limited", http_status=429, retry_after_seconds=3600)
+    stored = store_answer(
+        claim.request.pk,
+        claim.token,
+        clock.now(),
+        EpiasError("limited", http_status=429, retry_after_seconds=3600),
     )
+    assert not acquisition._settle_stored(claim, clock, stored)
     req.refresh_from_db()
     assert req.status == "failed"
     assert list(
@@ -847,6 +862,7 @@ def test_refused_page_keeps_its_own_outcome_and_incident(
     monkeypatch: pytest.MonkeyPatch, error: str, expected: str
 ) -> None:
     from pyracast.epias import EpiasError
+    from pyracast.metering.periods import store_answer
 
     install_store(monkeypatch)
     req = pending()
@@ -855,9 +871,14 @@ def test_refused_page_keeps_its_own_outcome_and_incident(
     assert claim
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
     failure = EpiasError(
-        error, received=True, transport="too_large" if expected == "response_too_large" else None
+        error,
+        retryable=False,
+        call=EpiasCall.REALTIME_GENERATION,
+        received=True,
+        transport="too_large" if expected == "response_too_large" else None,
     )
-    acquisition._settle(claim, clock, failure)
+    stored = store_answer(claim.request.pk, claim.token, clock.now(), failure)
+    assert not acquisition._settle_stored(claim, clock, stored)
     req.refresh_from_db()
     assert (req.status, req.last_error) == ("failed", expected)
     incident = MeterIncident.objects.get(period=req.period, fault_kind=expected)
@@ -867,18 +888,81 @@ def test_refused_page_keeps_its_own_outcome_and_incident(
 def test_expiry_waiting_for_settlement_cannot_reopen_a_completed_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import connections
+
+    from pyracast.metering.periods import store_answer
+    from tests.support.concurrency import _backend_pid, _waits_for
+
     install_store(monkeypatch)
     req = pending()
     clock = Clock(NOW)
     claim = acquisition.claim_requirement(req.pk, clock)
     assert claim
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
-    receipt = Receipt(day_data(PROVIDER_PLANT, TARGET), clock.now())
-    behind_open_transaction(
-        lambda: acquisition._settle(claim, clock, receipt),
-        lambda: acquisition.expire_requirements(NOW + 2 * LEASE),
-        expect_waiter="blocks",
-    )
+
+    expiry_listed = Event()
+    settle_holding = Event()
+    release_settle = Event()
+    pids: dict[str, int] = {}
+    original_locked = acquisition._locked
+    original_publish = acquisition._publish
+
+    def ordered_locked(identifier: int) -> MeterRequirement:
+        if _backend_pid() == pids.get("expiry"):
+            expiry_listed.set()
+            assert settle_holding.wait(timeout=10)
+        return original_locked(identifier)
+
+    def pause_publish(
+        target: MeterRequirement,
+        receipt: Receipt,
+        now: datetime,
+        tx: MeterTransmission | None,
+    ) -> None:
+        settle_holding.set()
+        assert release_settle.wait(timeout=10)
+        original_publish(target, receipt, now, tx)
+
+    monkeypatch.setattr(acquisition, "_locked", ordered_locked)
+    monkeypatch.setattr(acquisition, "_publish", pause_publish)
+
+    def run_expiry() -> None:
+        try:
+            pids["expiry"] = _backend_pid()
+            acquisition.expire_requirements(NOW + 2 * LEASE)
+        finally:
+            connections.close_all()
+
+    def run_settle() -> bool:
+        try:
+            pids["settle"] = _backend_pid()
+            assert expiry_listed.wait(timeout=10)
+            stored = store_answer(
+                claim.request.pk, claim.token, clock.now(), day_data(PROVIDER_PLANT, TARGET)
+            )
+            return acquisition._settle_stored(claim, clock, stored)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(2) as pool:
+        expiry = pool.submit(run_expiry)
+        settle = pool.submit(run_settle)
+        try:
+            assert settle_holding.wait(timeout=10), settle.exception(timeout=0)
+            deadline = time.monotonic() + 10
+            while not _waits_for(pids["settle"], pids["expiry"]):
+                assert not expiry.done(), "Expected expiry to block on settlement's lock."
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+        finally:
+            release_settle.set()
+        assert settle.result(timeout=20)
+        expiry.result(timeout=20)
+
     req.refresh_from_db()
     assert (req.status, req.attempts) == ("completed", 1)
     assert MeterTransmission.objects.get().expired_at is None
@@ -2444,4 +2528,85 @@ def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_repla
     assert (
         EpiasSnapshot.objects.get(job=job_replacement, target_date=day_two).readings[0]["total_mwh"]
         == "9.5"
+    )
+
+
+def test_concurrent_recovery_settles_once_and_works_without_auxiliary_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.periods import store_answer
+    from tests.support.concurrency import paused_in
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    req = pending()
+    clock = Clock(NOW)
+    claim = acquisition.claim_requirement(req.pk, clock)
+    assert claim
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    stored = store_answer(
+        claim.request.pk, claim.token, clock.now(), day_data(PROVIDER_PLANT, TARGET)
+    )
+    monkeypatch.setattr(period_store, "store", None)
+    recover_at = NOW + 2 * LEASE
+    first, second = paused_in(
+        monkeypatch,
+        acquisition,
+        "_locked",
+        lambda: acquisition.recover_requirement(req.pk, recover_at),
+        lambda: acquisition.recover_requirement(req.pk, recover_at),
+        after=True,
+        require_blocking=True,
+    )
+    assert (first, second) == (True, False)
+    req.refresh_from_db()
+    assert (req.status, req.receipt_id, req.active_meter_request_id) == (
+        "completed",
+        stored.pk,
+        None,
+    )
+    assert req.period.latest_receipt_id == stored.pk
+    assert MeterTransmission.objects.get(requirement=req).status == "settled"
+
+
+def test_expiry_recovers_published_active_request_receipt_from_platform_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import connections
+
+    from pyracast.metering.periods import store_answer
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    req = pending()
+    clock = Clock(NOW)
+    claim = acquisition.claim_requirement(req.pk, clock)
+    assert claim
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    recover = acquisition._recover
+
+    def store_on_other_connection() -> None:
+        try:
+            store_answer(
+                claim.request.pk, claim.token, clock.now(), day_data(PROVIDER_PLANT, TARGET)
+            )
+        finally:
+            connections.close_all()
+
+    def publish_before_recover(target: MeterRequirement, now: datetime) -> bool:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(store_on_other_connection).result(timeout=20)
+        return recover(target, now)
+
+    monkeypatch.setattr(acquisition, "_recover", publish_before_recover)
+    acquisition.expire_requirements(NOW + 2 * LEASE)
+    req.refresh_from_db()
+    assert (req.status, req.active_meter_request_id) == ("completed", None)
+    assert req.receipt_id is not None
+    assert req.period.latest_receipt_id == req.receipt_id
+    tx = MeterTransmission.objects.get(requirement=req)
+    assert (tx.status, tx.outcome_code, tx.stored_receipt_id) == (
+        "settled",
+        "ok_complete",
+        req.receipt_id,
     )
