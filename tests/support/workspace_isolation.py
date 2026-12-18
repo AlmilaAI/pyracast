@@ -2155,9 +2155,16 @@ LIVE_METER_DAYS = 4
 
 
 def sample_meter_horizon(patch: pytest.MonkeyPatch) -> None:
-    from pyracast.metering import scheduler
+    from pyracast.metering import market_calendar, requirements
 
-    patch.setattr(scheduler, "HORIZON_DAYS", LIVE_METER_DAYS)
+    original = market_calendar.horizon
+
+    def sampled(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+        if settlement:
+            return original(today, settlement=True)
+        return tuple((day, day) for day in market_calendar.recent_days(today, LIVE_METER_DAYS))
+
+    patch.setattr(requirements, "horizon", sampled)
 
 
 def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
@@ -4061,6 +4068,9 @@ def exercise_plan_decisions(
         b.approve(operator)
         assert reconcile_production() == [proposal.pk]
         EpiasCollectionJob.objects.filter(plant=b.plant).delete()
+        MeterRequirement.objects.filter(
+            period__collection__metersubscription__plant=b.plant
+        ).delete()
         ScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=b.plant).delete()
         b.plant.refresh_from_db()
         _plan_history(b.plant, operator, market, OTHER_CODE, OTHER_UNIT)

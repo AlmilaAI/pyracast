@@ -914,6 +914,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     interrupted: bool,
     stable_workbook: None,
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
     if keep_neighbor:
         neighbor, remaining = make_plant(monkeypatch, label="retained")

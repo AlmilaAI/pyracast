@@ -1338,6 +1338,8 @@ def _run_history(
             )
         if index in (0, 2, 3, 6):
             _creation_step(index)
+        if index == 0 and patch is not None:
+            sample_meter_horizon(patch)
         if index == 0 and (
             history in ("earlier", "former") or (history == "connected" and publications is None)
         ):
@@ -1875,8 +1877,10 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
                 and item.at == CONNECTION_TIME
                 and item.period
             ]
-            assert len(dates) == 90
-            assert set(dates) == {MORNING.date() - timedelta(days=n) for n in range(1, 91)}
+            assert len(dates) == LIVE_METER_DAYS
+            assert set(dates) == {
+                MORNING.date() - timedelta(days=n) for n in range(1, LIVE_METER_DAYS + 1)
+            }
         assert any(
             item.identity == 82 and item.period and item.at > MORNING + timedelta(days=1)
             for _, item in market.calls

@@ -983,6 +983,7 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         if market_work == "internal_discovery_with_backfill":
             discovery.refresh_from_db()
             assert discovery.dispatched_at is None
+            monkeypatch.setattr(dispatcher, "enqueue_official_schedule_jobs", lambda _: None)
             assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
             assert cycle.messages("epias") == [("collect_first_kgup", job.pk)]
 
