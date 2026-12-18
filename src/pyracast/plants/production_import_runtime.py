@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
+from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
@@ -21,6 +22,7 @@ from pyracast.db import read_snapshot
 from pyracast.plants.capacity import plant_capacity
 from pyracast.plants.models import (
     LEASED_IMPORT_STATUSES,
+    Plant,
     ProductionImportJob,
     ProductionObservation,
 )
@@ -45,7 +47,9 @@ type Served = Callable[[int, datetime], None]
 
 
 @transaction.atomic
-def claim_import(job_id: int, admit_background: Admit) -> UUID | None:
+def claim_import(
+    job_id: int, admit_background: Admit, mark_served: Served | None = None
+) -> UUID | None:
     lock_admission()
     job = lock_job(job_id)
     now = timezone.now()
@@ -70,6 +74,18 @@ def claim_import(job_id: int, admit_background: Admit) -> UUID | None:
     status = Status.WRITING if job.status in (Status.QUEUED, Status.WRITING) else Status.ANALYSING
     token = take(job, status, now, LEASE)
     job.save()
+    if mark_served:
+        mark_served(job.plant_id, now)
+    else:
+        Plant.objects.filter(pk=job.plant_id).update(last_background_served_at=now)
+    tenant = job.plant.region.tenant
+    advance_turn(
+        band("production_import", tenant.is_internal),
+        workspace_id=tenant.pk,
+        item_id=job.plant_id,
+        is_internal=tenant.is_internal,
+        now=now,
+    )
     return token
 
 
@@ -208,7 +224,6 @@ def _write(
     token: UUID,
     result: Analysis,
     admit: Admit,
-    served: Served,
     started: float,
 ) -> None:
     for chunk in chunks(result.rows):
@@ -228,14 +243,12 @@ def _write(
             commit_chunk(current, chunk, changes)
             if current.progress["days_done"] == current.progress["days_total"]:
                 finish(current, Status.SUCCEEDED, now)
-                served(current.plant_id, now)
                 return
             if monotonic() - started >= 60 or not admit(job.pk, now):
                 current.status = Status.QUEUED
                 current.available_at = now
                 release(current)
                 current.save()
-                served(current.plant_id, now)
                 return
             current.lease_expires_at = now + LEASE
             current.save()
@@ -247,7 +260,7 @@ def _write(
 def deliver_production_import(job_id: int, *, admit_background: Admit, mark_served: Served) -> None:
     started = monotonic()
     token = claim_unless_contended(
-        "production_import", job_id, lambda: claim_import(job_id, admit_background)
+        "production_import", job_id, lambda: claim_import(job_id, admit_background, mark_served)
     )
     if not token:
         return
@@ -263,7 +276,7 @@ def deliver_production_import(job_id: int, *, admit_background: Admit, mark_serv
         if job.status == Status.ANALYSING:
             _publish(job, token, result)
         else:
-            _write(job, token, result, admit_background, mark_served, started)
+            _write(job, token, result, admit_background, started)
     except FileRefused as error:
         with transaction.atomic():
             if current := _active(job_id, token, job.status):

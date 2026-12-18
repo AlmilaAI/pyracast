@@ -37,7 +37,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.morning import hold_run, weather
+from tests.support.morning import collect_point, hold_run, weather
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -638,10 +638,10 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
 
 @pytest.mark.parametrize(
     ("point", "issued"),
-    [((39.5, 35.5), False), ((39.004, 34.996), True)],
-    ids=["other_cell", "same_cell"],
+    [((39.5, 35.5), False), ((39.004, 34.996), False), ((39, 35), True)],
+    ids=["other_cell", "same_cell", "unchanged"],
 )
-def test_a_moved_plant_issues_only_with_an_altitude_recorded_in_its_cell(
+def test_a_moved_plant_issues_only_with_an_altitude_recorded_at_its_site(
     monkeypatch: pytest.MonkeyPatch, point: tuple[float, float], issued: bool
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -672,8 +672,8 @@ def test_a_moved_plant_issues_only_with_an_altitude_recorded_in_its_cell(
         assert statuses == ["issued"] * 3
         assert calls
     else:
-        assert statuses == ["facts_incomplete"] * 3
-        assert (job.status, job.last_error) == ("failed", "facts_incomplete")
+        assert statuses == []
+        assert (job.status, job.last_error) == ("stale", "region_changed")
         assert calls == []
 
 
@@ -721,6 +721,7 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
 
     for member in Member:
         hold_run(member, gate_run(member, SLOT), SLOT)
+    collect_point(SLOT, SLOT)
     with transaction.atomic():
         deliver_method_issue(job.pk)
         calibrated = outcome()
@@ -831,11 +832,11 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     from pyracast.plants.models import MethodIssue
 
     system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch)
-    fake_version(monkeypatch)
     system.region.latitude = system.binding.latitude = 89
     system.region.save(update_fields=("latitude",))
     system.binding.save(update_fields=("latitude",))
+    enroll(system, plant, monkeypatch)
+    fake_version(monkeypatch)
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         created_at=SLOT + timedelta(seconds=1)

@@ -26,7 +26,12 @@ from pyracast.metering.market_admission import (
     request_scope,
     reserve_ids,
 )
-from pyracast.metering.market_priority import due, provider_pause_ended
+from pyracast.metering.market_priority import (
+    ExtraLiveDue,
+    due,
+    mark_market_served,
+    provider_pause_ended,
+)
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
@@ -124,16 +129,23 @@ def _save_outcome(
     job.save()
 
 
-def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
+def _claim(
+    job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> DiscoveryLease | None:
     return claim_schedule(
-        DISCOVERY_ACTOR, job_id, now, ACTORS[DISCOVERY_ACTOR].lease, _claim_private
+        DISCOVERY_ACTOR,
+        job_id,
+        now,
+        ACTORS[DISCOVERY_ACTOR].lease,
+        _claim_private,
+        extra_live_due=extra_live_due,
     )
 
 
 @transaction.atomic
 def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | None:
     job = (
-        ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
+        ScheduleDiscoveryJob.objects.select_for_update(of=("self",), skip_locked=True)
         .select_related("connection_revision__connection")
         .filter(provider_pause_ended(now), pk=job_id)
         .first()
@@ -160,6 +172,7 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | 
         take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
         job.lease_token = token
         job.save()
+        mark_market_served(DISCOVERY_ACTOR, job_id, 2, now)
         return DiscoveryLease(
             job.pk, revision.pk, revision.connection_id, revision.revision, token, job.attempts > 1
         )
@@ -235,9 +248,15 @@ def _finish_private(
     return False
 
 
-def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None) -> bool:
+def run_official_schedule_discovery(
+    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     clock = Clock(now or timezone.now())
-    lease = claim_unless_contended(DISCOVERY_ACTOR, job_id, lambda: _claim(job_id, clock.now()))
+    lease = claim_unless_contended(
+        DISCOVERY_ACTOR,
+        job_id,
+        lambda: _claim(job_id, clock.now(), extra_live_due=extra_live_due),
+    )
     if lease is None:
         return False
     verified = False
@@ -282,8 +301,10 @@ def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None)
     return _finish(lease, clock.now(), verified=verified, error=error)
 
 
-def deliver_official_schedule_discovery(job_id: int) -> None:
-    run_official_schedule_discovery(job_id)
+def deliver_official_schedule_discovery(
+    job_id: int, *, extra_live_due: ExtraLiveDue | None = None
+) -> None:
+    run_official_schedule_discovery(job_id, extra_live_due=extra_live_due)
 
 
 def due_discoveries(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
@@ -296,7 +317,13 @@ def actionable_discovery(now: datetime) -> bool:
         plant_id=OuterRef("connection_revision__connection__plant_id"),
     )
     return (
-        due_discoveries(now).filter(~Exists(covered), connection_revision__in=_revisions()).exists()
+        due_discoveries(now)
+        .filter(
+            ~Exists(covered),
+            connection_revision__in=_revisions(),
+            connection_revision__connection__plant__region__tenant__is_internal=False,
+        )
+        .exists()
     )
 
 

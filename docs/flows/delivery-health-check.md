@@ -1,5 +1,7 @@
 # Delivery health
 
+Internal workspace counters are separate from ordinary alarms. Shared spending and personal mail stay visible.
+
 One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog, the `check_delivery_health`
 command and the console, which only reads it ([platform-console.md](platform-console.md)).
 
@@ -16,14 +18,16 @@ command and the console, which only reads it ([platform-console.md](platform-con
 - Each check is one entry in `pyracast.orchestration.delivery_health.CHECKS`, whose one condition serves the
   count and the console list, so they cannot disagree. Make it an alarm only when the operator must act: a
   customer's own empty or over-limit recipient list never pages.
-- Weather checks stay active even with no plants. A stopped point or a refusal of account access
-  raises `weather_history_stopped`, one count per retry action. Repeated empty replies raise
+- Weather checks stay active even with no plants. Each stopped point, open paid incident and paused or
+  mismatched credential adds one to `weather_history_stopped`. Repeated empty replies raise
   `weather_history_no_data`. The advisory `weather_history_load_limit` counts points blocked by
   their entry or repair limit. All three link to the affected items in Settings.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
   below: the restore that set it has already told its operator. A delivery recorded as skipped after a
   restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
+- `weather_grid_cell_changed` counts open occurrences once each, regardless of age, plants or active
+  feeds. It never pages. Review the evidence at `/admin/weather-grid/`.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
 - Overdue checks compare a job's due time with the lag. Work that waits by design moves its due time while
   it waits, as a reminder waiting for the morning forecast and a collection held for it do; a check never
@@ -31,7 +35,8 @@ command and the console, which only reads it ([platform-console.md](platform-con
   have, listed by plant. `failed_method_jobs` excludes failed morning jobs whose stored `last_error` is one
   of `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
   runtime faults alarming. `tomorrow_missing` alarms only for an enrolled plant that already has a live paid
-  issue at its current location and measurement basis and a computable layout.
+  issue at its current location and measurement basis and a computable layout. Withdrawing the
+  weather behind the site's altitude can hold issuance but leaves the plant enrolled.
   There is no timing exemption. Approved plants refused by `LAYOUT_REFUSALS`, and forecastable plants in supported
   time zones waiting for weather data, method facts or warming up before their first live paid issue on that basis, appear
   under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`; waiting for weather data

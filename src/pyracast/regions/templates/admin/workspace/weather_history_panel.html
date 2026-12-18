@@ -12,3 +12,4 @@
       <a class="btn btn--quiet weather-history-action" href="{% url 'admin:workspace_settings' %}#weather-history">{% translate "Manage in settings" %}</a>
     {% endif %}
   </div>
+  {% if earlier_weather %}{% include "admin/workspace/earlier_weather.html" with estimate=earlier_weather only %}{% endif %}

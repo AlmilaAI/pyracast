@@ -21,11 +21,14 @@ from pyracast.metering.market_priority import (
     CONSOLE,
     DIRECTORY,
     DISCOVERY,
+    JOBS,
     METER,
     PLAN,
     PUBLICATION,
+    Candidate,
     ExtraLiveDue,
     history_allowed,
+    internal_job,
     leading,
     meter_priority,
     provider_pause_ended,
@@ -100,6 +103,7 @@ def _reserved(account: MarketAccount, now: datetime) -> bool:
     return account.reserved_until is not None and account.reserved_until > now
 
 
+@transaction.atomic
 def _set_dispatch_time(kind: str, work_id: int | None, at: datetime | None) -> bool:
     model = SCHEDULE_JOBS.get(kind)
     if model is None or work_id is None:
@@ -107,6 +111,8 @@ def _set_dispatch_time(kind: str, work_id: int | None, at: datetime | None) -> b
     jobs = model.objects.filter(pk=work_id)
     if at is not None:
         jobs = jobs.filter(provider_pause_ended(at))
+    if not jobs.select_for_update(skip_locked=True).exists():
+        return False
     return bool(jobs.update(dispatched_at=at))
 
 
@@ -118,6 +124,61 @@ def _clear_reservation(account: MarketAccount) -> None:
     account.save(update_fields=("kind", "work_id", "reserved_until"))
 
 
+@transaction.atomic
+def _row_unlocked(kind: str, work_id: int) -> bool:
+    return JOBS[kind].filter(pk=work_id).select_for_update(skip_locked=True).exists()
+
+
+def _confirm_reservation(kind: str, work_id: int, now: datetime) -> bool:
+    if kind in SCHEDULE_JOBS:
+        return _set_dispatch_time(kind, work_id, now)
+    if kind == DIRECTORY:
+        return True
+    return _row_unlocked(kind, work_id)
+
+
+def _locked_ahead(
+    kind: str,
+    work_id: int,
+    now: datetime,
+    extra_live_due: ExtraLiveDue | None,
+) -> dict[str, list[int]]:
+    skipped: dict[str, list[int]] = {}
+    for _ in range(5):
+        choice = leading(
+            now,
+            reserved=(kind, work_id),
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        )
+        if choice is None or choice.kind == DIRECTORY or _row_unlocked(choice.kind, choice.work_id):
+            break
+        skipped.setdefault(choice.kind, []).append(choice.work_id)
+    return skipped
+
+
+def _unlocked_leader(
+    now: datetime,
+    extra_live_due: ExtraLiveDue | None,
+    *,
+    reserved: tuple[str, int] | None = None,
+) -> Candidate | None:
+    skipped: dict[str, list[int]] = {}
+    for _ in range(5):
+        choice = leading(
+            now,
+            reserved=reserved,
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        )
+        if choice is None or choice.kind == DIRECTORY:
+            return choice
+        if JOBS[choice.kind].filter(pk=choice.work_id).select_for_update(skip_locked=True).exists():
+            return choice
+        skipped.setdefault(choice.kind, []).append(choice.work_id)
+    return None
+
+
 def reserve(
     now: datetime,
     kind: str | None = None,
@@ -125,13 +186,24 @@ def reserve(
     background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> tuple[str, int] | None:
-    chosen = _reserve_account(now, kind, background_meter_id, extra_live_due=extra_live_due)
-    if not chosen or _set_dispatch_time(*chosen, now):
-        return chosen
-    # A purge or cooldown can win between the account reservation and the job update.
-    MarketAccount.objects.filter(
-        pk=1, kind=chosen[0], work_id=chosen[1], reserved_until=now + DISPATCH_RESERVATION
-    ).update(kind="", work_id=None, reserved_until=None)
+    skipped: dict[str, list[int]] = {}
+    for _ in range(5):
+        chosen = _reserve_account(
+            now,
+            kind,
+            background_meter_id,
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        )
+        if not chosen:
+            return None
+        if _confirm_reservation(*chosen, now):
+            return chosen
+        # A purge, row lock or cooldown can win between the account reservation and the job update.
+        MarketAccount.objects.filter(
+            pk=1, kind=chosen[0], work_id=chosen[1], reserved_until=now + DISPATCH_RESERVATION
+        ).update(kind="", work_id=None, reserved_until=None)
+        skipped.setdefault(chosen[0], []).append(chosen[1])
     return None
 
 
@@ -142,11 +214,17 @@ def _reserve_account(
     background_meter_id: int | None,
     *,
     extra_live_due: ExtraLiveDue | None = None,
+    skipped: dict[str, list[int]] | None = None,
 ) -> tuple[str, int] | None:
     account = _account()
     if account is None or _busy(account, now) or _reserved(account, now):
         return None
-    choice = leading(now, background_meter_id=background_meter_id, extra_live_due=extra_live_due)
+    choice = leading(
+        now,
+        background_meter_id=background_meter_id,
+        extra_live_due=extra_live_due,
+        skipped=skipped,
+    )
     if choice is None or (kind is not None and choice.kind != kind):
         return None
     if background_meter_id is not None and (choice.kind, choice.work_id) != (
@@ -204,6 +282,7 @@ def may_claim(
     *,
     require_reservation: bool = False,
     extra_live_due: ExtraLiveDue | None = None,
+    skipped: dict[str, list[int]] | None = None,
 ) -> bool:
     account = _account()
     if account is None or _busy(account, now):
@@ -215,7 +294,9 @@ def may_claim(
         return False
     if reserved:
         _clear_reservation(account)
-    allowed = _claim_has_priority(kind, work_id, now, reserved, extra_live_due=extra_live_due)
+    allowed = _claim_has_priority(
+        kind, work_id, now, reserved, extra_live_due=extra_live_due, skipped=skipped
+    )
     if reserved and not allowed and kind == METER:
         EpiasCollectionJob.objects.filter(pk=work_id, background=True).update(dispatched_at=None)
     return allowed
@@ -228,19 +309,27 @@ def _claim_has_priority(
     reserved: bool,
     *,
     extra_live_due: ExtraLiveDue | None = None,
+    skipped: dict[str, list[int]] | None = None,
 ) -> bool:
     if kind == CONSOLE:
         return True
     priority, deadline = _priority(kind, work_id, now)
-    if (priority == 5 or kind == DIRECTORY) and not history_allowed(
+    internal = internal_job(kind, work_id)
+    if (internal or priority == 5 or kind == DIRECTORY) and not history_allowed(
         now, extra_live_due=extra_live_due
     ):
         return False
-    ahead = leading(
-        now,
-        reserved=(kind, work_id) if reserved else None,
-        extra_live_due=extra_live_due,
-    )
+    if reserved and skipped is None:
+        ahead = _unlocked_leader(now, extra_live_due, reserved=(kind, work_id))
+    else:
+        ahead = leading(
+            now,
+            reserved=(kind, work_id) if reserved else None,
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        )
+    if ahead and ahead.internal != internal:
+        return not internal
     if ahead is None or (ahead.kind, ahead.work_id) == (kind, work_id):
         return True
     if reserved and ahead.priority == priority:
@@ -266,10 +355,17 @@ def claim_schedule[T](
     now: datetime,
     duration: timedelta,
     claim: Callable[[int, datetime, UUID], T | None],
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> T | None:
+    skipped: dict[str, list[int]] = {}
+    if MarketAccount.objects.filter(
+        pk=1, kind=kind, work_id=job_id, reserved_until__gt=now
+    ).exists():
+        skipped = _locked_ahead(kind, job_id, now, extra_live_due)
     token = uuid4()
     with transaction.atomic():
-        if not may_claim(kind, job_id, now):
+        if not may_claim(kind, job_id, now, extra_live_due=extra_live_due, skipped=skipped):
             return None
         grant(kind, job_id, token, now + duration)
     lease = None

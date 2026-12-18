@@ -9,7 +9,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from pyracast.accounts.models import Tenant, WorkspaceInvitation
-from tests.support.migrations import checks, forward, migrate
+from tests.support.migrations import checks, forward, historical_rows, historical_state, migrate
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -48,7 +48,7 @@ def previous_invitations() -> models.Manager[models.Model]:
 def test_the_lifecycle_migration_keeps_every_invitation_and_records_no_reason_it_cannot_know() -> (
     None
 ):
-    tenant = Tenant.objects.create(name="Migrated workspace")
+    tenant = historical_rows(historical_state(PREVIOUS), Tenant).create(name="Migrated workspace")
     sender = User.objects.create_user(username="sender")
     invitee = User.objects.create_user(username="invitee")
     now = timezone.now()

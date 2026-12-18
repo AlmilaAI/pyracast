@@ -10,9 +10,10 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from pyracast.accounts.fairness import preferred
 from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
@@ -95,7 +96,12 @@ def _claim(run_id: int, now: datetime) -> _Lease | None:
         return None
     tenant_id = identity.plant.region.tenant_id
     with transaction.atomic():
-        Tenant.objects.select_for_update().get(pk=tenant_id)
+        tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+        if (
+            tenant.is_internal
+            and ready_calibrations(now).filter(plant__region__tenant__is_internal=False).exists()
+        ):
+            return None
         if not Region.objects.select_for_update().filter(pk=identity.plant.region_id).exists():
             return None
         plant = Plant.objects.select_for_update().get(pk=identity.plant_id)
@@ -235,14 +241,17 @@ def run_calibration(run_id: int, now: datetime | None = None) -> bool:
         return False
 
 
+def ready_calibrations(now: datetime) -> QuerySet[CalibrationRun]:
+    return CalibrationRun.objects.filter(
+        active_plant("plant__"), Q(status__in=WAITING) | claimable(CalibrationStatus.RUNNING, now)
+    )
+
+
 def pending_calibration_ids(now: datetime, limit: int = 100) -> list[int]:
     if now.utcoffset() is None or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValidationError("Use an aware timestamp and a limit between 1 and 1000.")
     return list(
-        CalibrationRun.objects.filter(
-            active_plant("plant__"),
-            Q(status__in=WAITING) | claimable(CalibrationStatus.RUNNING, now),
-        )
+        preferred(ready_calibrations(now), "plant__region__tenant__is_internal")
         .order_by("created_at", "pk")
         .values_list("pk", flat=True)[:limit]
     )

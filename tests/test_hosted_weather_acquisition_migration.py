@@ -11,7 +11,6 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
-    WeatherHistoryAllowance,
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
@@ -22,6 +21,7 @@ from pyracast.plants.models import MethodIssue, PlantMethodFacts
 from tests.support.forecast_replay import replay_plant
 from tests.support.method_issues import LIVE_SLOT
 from tests.support.migrations import forward, historical_rows, migrate_schema, table_columns
+from tests.support.weather_accounts import history_calls, seed_calls
 from tests.support.weather_acquisitions import FIXED, POINT, purchase, series
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -34,7 +34,6 @@ def _inventory() -> list[object]:
             HostedRun,
             HostedRunAvailability,
             HostedRunEvidence,
-            WeatherHistoryAllowance,
             MethodIssue,
             PlantMethodFacts,
         )
@@ -79,7 +78,7 @@ def test_migration_preserves_confirmed_dates_and_reopens_only_unverified_history
     complete = replace(_named(midnight), model=Model.ECMWF_AIFS025_SINGLE)
     for extra in (occupied, complete):
         assert store_series(extra, series(extra, now), POINT, clock=lambda: now) == "stored"
-    WeatherHistoryAllowance.objects.create(month=now.date().replace(day=1), calls=11)
+    seed_calls(month=now.date().replace(day=1), calls=11)
     before = _inventory()
     due = now + timedelta(hours=1)
 
@@ -130,6 +129,7 @@ def test_migration_preserves_confirmed_dates_and_reopens_only_unverified_history
         assert "set_aside" not in table_columns("hosted_weather_weatherhistoryload")
         forward()
     assert _inventory() == before
+    assert history_calls() == 11
     for extra in (occupied, complete):
         assert not HostedRunRecheck.objects.filter(
             first_hour=extra.window.start, model=extra.model

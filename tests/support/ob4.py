@@ -11,7 +11,11 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.plants.approval import declaration_fingerprint
+from pyracast.method_forecasts.weather_extension_preview import (
+    initial_requests,
+    sign_extension_preview,
+)
+from pyracast.plants.approval import declaration_fingerprint, declarations
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import MountingType, Plant
 from pyracast.plants.parameters import PlantParameters
@@ -59,6 +63,9 @@ def site_free(monkeypatch: pytest.MonkeyPatch) -> SiteFree:
 def site_free_approval(region: Region) -> dict[str, object]:
     return {
         "action": "approve",
+        "weather_preview_token": sign_extension_preview(
+            initial_requests(declarations(region.pk), timezone.now())
+        ),
         "binding_id": "",
         "credential_revision": "",
         "expected_revision": region.revision,

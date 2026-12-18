@@ -3,7 +3,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 
 from pyracast.accounts.models import Tenant
-from tests.support.migrations import migrate
+from tests.support.migrations import historical_rows, historical_state, migrate
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -27,9 +27,10 @@ def _name_index() -> bool:
 def test_workspaces_may_share_a_name_after_the_migration_and_the_migration_reverses() -> None:
     try:
         _migrate(PREVIOUS)
-        first = Tenant.objects.create(name="Harbor Solar")
+        tenants = historical_rows(historical_state(PREVIOUS), Tenant)
+        first = tenants.create(name="Harbor Solar")
         with pytest.raises(IntegrityError), transaction.atomic():
-            Tenant.objects.create(name=" harbor solar ")
+            tenants.create(name=" harbor solar ")
         assert _name_index()
 
         _forward()
@@ -47,6 +48,6 @@ def test_workspaces_may_share_a_name_after_the_migration_and_the_migration_rever
         Tenant.objects.exclude(pk=first.pk).delete()
         _migrate(PREVIOUS)
         assert _name_index()
-        assert Tenant.objects.get().name == "Harbor Solar"
+        assert tenants.get().name == "Harbor Solar"
     finally:
         _forward()

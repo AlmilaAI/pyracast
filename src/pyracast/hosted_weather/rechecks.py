@@ -16,6 +16,7 @@ from .models import (
     WeatherPurchaseAttempt,
 )
 from .plan import DAY, run_published_at
+from .withdrawals import coverage_without
 
 HISTORY_RECHECK_INTERVAL = timedelta(days=30)
 ABSENCE = (AttemptOutcome.EXPLICIT_EMPTY, AttemptOutcome.VERIFIED_ABSENCE)
@@ -37,13 +38,23 @@ def observe(
         item.last_confirmed_fetched_at = max(
             fetched_at, item.last_confirmed_fetched_at or fetched_at
         )
-    if not usable and attempt.generation < item.last_validated_generation:
+    repair = item.cause == RecheckCause.WITHDRAWN_REPAIR
+    if (repair or not usable) and attempt.generation < item.last_validated_generation:
         if fetched_at is not None:
             item.save(update_fields=("last_confirmed_fetched_at",))
         return
-    covered = usable or any(
-        compatible(row, item) and usable_run(row) for row in physical_runs(item)
-    )
+    rows = [] if usable else physical_runs(item)
+    if repair or any(hasattr(row, "withdrawal") for row in rows):
+        item.last_validated_generation = attempt.generation
+        item.last_validated_outcome = attempt.outcome
+        if repair and attempt.armed_at and item.due_at and attempt.armed_at >= item.due_at:
+            item.cause = ""
+            item.due_at = None
+            item.recorded_at = now
+            item.recovery_observed_at = now
+        item.save()
+        return
+    covered = usable or any(compatible(row, item) and usable_run(row) for row in rows)
     if covered and attempt.outcome == AttemptOutcome.UNSUPPORTED_REQUEST:
         return
     item.last_validated_generation = max(attempt.generation, item.last_validated_generation)
@@ -119,6 +130,13 @@ def apply_history_response(
         and attempt.stored_run
         and usable_run(attempt.stored_run)
     ):
+        # Historical migration models predate withdrawals and use the original outcome rules.
+        if recheck and isinstance(attempt, WeatherPurchaseAttempt) and attempt.settled_at:
+            withdrawn = next(
+                (row for row in physical_runs(attempt.item) if hasattr(row, "withdrawal")), None
+            )
+            if withdrawn and not coverage_without(withdrawn, feed, attempt.settled_at).ready:
+                return DeliveryOutcome.NEUTRAL
         feed.no_data_count = 0
         feed.next_trial_at = None
         outcome = (

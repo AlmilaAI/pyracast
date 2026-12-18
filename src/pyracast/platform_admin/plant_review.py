@@ -63,6 +63,11 @@ from pyracast.method_forecasts.operator import (
 )
 from pyracast.method_forecasts.readiness import ForecastWaitCode, plant_forecast_reasons
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
+from pyracast.method_forecasts.weather_extension_preview import (
+    confirm_move,
+    initial_requests,
+    verify_extension_preview,
+)
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
 from pyracast.plants.approval import (
@@ -76,6 +81,8 @@ from pyracast.plants.approval import (
     decide_review,
     declarations,
     fingerprint_of,
+    lock_approval_region,
+    mark_location_error,
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
@@ -110,6 +117,7 @@ from pyracast.platform_admin.forms import (
     EpiasContradictionResolutionForm,
     EpiasProposeForm,
     EpiasVersionForm,
+    LocationCorrectionForm,
     ProviderSetupForm,
     RegimeEvidenceForm,
     ReviewDecisionForm,
@@ -128,6 +136,7 @@ from pyracast.platform_admin.read_models import (
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     approval_estimate,
+    move_estimate,
     preparation_context,
     weather_history_notices,
 )
@@ -138,7 +147,11 @@ from pyracast.regions.models import (
     RegionStatus,
     active_region,
 )
-from pyracast.regions.operations import approve_location_change, reject_location_change
+from pyracast.regions.operations import (
+    approve_location_change,
+    correct_location,
+    reject_location_change,
+)
 from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
 
 if TYPE_CHECKING:
@@ -459,7 +472,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
         )
         try:
             with transaction.atomic():
-                locked_region = Region.objects.active().select_for_update().get(pk=page.region.pk)
+                locked_region = lock_approval_region(page.region.pk)
                 locked_binding = SiteBinding.objects.filter(
                     region=locked_region, region_revision=locked_region.revision
                 ).first()
@@ -484,6 +497,12 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     credential_revision=form.cleaned_data["credential_revision"],
                     verified_market_code=market_code,
                     on_approved=open_feeds_for_approval,
+                    on_before_approve=lambda rows: verify_extension_preview(
+                        form.cleaned_data["weather_preview_token"],
+                        None
+                        if locked_region.tenant.is_internal
+                        else initial_requests(rows, timezone.now(), lock=True),
+                    ),
                 )
         except Region.DoesNotExist as missing:
             raise Http404 from missing
@@ -922,6 +941,16 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if approvable and not stale_review and (binding or has_declaration)
         else None
     )
+    if quote:
+        if page.action_form.is_bound:
+            page.action_form.data = dict(
+                page.action_form.data.items(), weather_preview_token=quote.token
+            )
+        else:
+            page.action_form.initial["weather_preview_token"] = quote.token
+    for location in review["location_changes"]:
+        change = RegionLocationChangeRequest.objects.get(pk=location["id"])
+        location["weather"] = move_estimate(shown, change, now)
     loaded_regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
     regime_view_rows: list[dict[str, Any]] = []
     if loaded_regime is not None:
@@ -1108,6 +1137,20 @@ def code_holder(
 
 
 def _apply_action(request: HttpRequest, page: PlantPage, action: str) -> Notice | None:
+    if action == "correct_location":
+        correction = LocationCorrectionForm(request.POST)
+        if not correction.is_valid() or page.region.status != "suspended":
+            return (messages.ERROR, _("Check the highlighted values and try again."))
+        try:
+            correct_location(
+                Platform(_actor(request)),
+                page.region.pk,
+                **correction.cleaned_data,
+                expected_status="suspended",
+            )
+        except ValidationError as refusal:
+            return (messages.ERROR, " ".join(refusal.messages))
+        return (messages.SUCCESS, _("Location corrected. Plant returned to review."))
     operation = ACTIONS.get(action, unknown)
     if action not in CONNECTION_ACTIONS:
         return operation(request, page)
@@ -1172,6 +1215,10 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
 
 
 DECISION_NOTICES = {
+    "mark_location_error": (
+        gettext_lazy("Plant suspended for a location error."),
+        gettext_lazy("This plant is already suspended."),
+    ),
     "reject": (
         gettext_lazy("Plant not approved."),
         gettext_lazy("This plant is already marked not approved."),
@@ -1191,14 +1238,16 @@ DECISION_NOTICES = {
 }
 
 
-LOCATION_DECISIONS = {
-    "approve_location": approve_location_change,
-    "reject_location": reject_location_change,
-}
-
-
 def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
     action = form.cleaned_data["action"]
+    if action == "mark_location_error":
+        return mark_location_error(
+            actor,
+            region_id,
+            reason=form.cleaned_data["decision_reason"],
+            seen=form.seen(),
+            location_change_id=form.cleaned_data["location_change_id"],
+        )
     if action in ReviewDecision.values:
         return decide_review(
             actor, region_id, action, reason=form.cleaned_data["decision_reason"], seen=form.seen()
@@ -1206,7 +1255,20 @@ def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
     change = RegionLocationChangeRequest.objects.get(
         active_region("region__"), pk=form.cleaned_data["location_change_id"], region_id=region_id
     )
-    return LOCATION_DECISIONS[action](
+    if action == "approve_location":
+        return approve_location_change(
+            actor,
+            change.pk,
+            expected_revision=form.cleaned_data["expected_revision"],
+            expected_status=form.cleaned_data["expected_status"],
+            reason=form.cleaned_data["decision_reason"],
+            on_before_approve=lambda current: (
+                None
+                if current.region.tenant.is_internal
+                else confirm_move(form.cleaned_data["weather_preview_token"], current)
+            ),
+        ).changed
+    return reject_location_change(
         actor,
         change.pk,
         expected_revision=form.cleaned_data["expected_revision"],

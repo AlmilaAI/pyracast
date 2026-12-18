@@ -5,7 +5,7 @@ from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.timing import update_start
-from pyracast.method_forecasts.inputs import has_facts_in_cell
+from pyracast.method_forecasts.inputs import has_valid_site_facts
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
 from pyracast.notifications.jobs import list_refusal
@@ -271,7 +271,7 @@ def _addresses(
 
 
 def _morning_update(region: Region, now: datetime) -> str | None:
-    if update_start(region) is None or not has_facts_in_cell(region):
+    if update_start(region) is None or not has_valid_site_facts(region):
         return None
     day = now.astimezone(ZoneInfo(region.timezone)).date()
     return morning_clock(day, region.timezone)

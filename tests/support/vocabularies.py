@@ -116,6 +116,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     ProductionPlanSource,
     PublishedSeries,
+    WithdrawalIssueImpact,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -759,6 +760,32 @@ def _plant_method_facts(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return enroll(system, plant, monkeypatch)
 
 
+def _withdrawal_impact(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    from pyracast.hosted_weather.models import HostedRunWithdrawal
+    from tests.support.retrospective import held_issue, held_run
+
+    system, plant = make_plant(monkeypatch)
+    issue = held_issue(enroll(system, plant, monkeypatch))
+    run = held_run(SLOT.replace(hour=0, minute=0), fetched_at=SLOT)
+    withdrawal = HostedRunWithdrawal.objects.create(
+        run=run,
+        actor=system.admin,
+        withdrawn_at=SLOT,
+        reason="Unusable",
+        replacement_state="explicit_gap_no_feed",
+    )
+    return WithdrawalIssueImpact.objects.create(
+        plant=plant,
+        withdrawal=withdrawal,
+        recorded_issue_id=issue.pk,
+        issue_origin=issue.origin,
+        slot_at=issue.slot_at,
+        target_date=issue.target_date,
+        usage_kind="target_weather",
+        mail_status="none",
+    )
+
+
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
@@ -1029,6 +1056,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantConsumptionSite, "voltage_level", _plant_consumption_site),
     StoredVocabulary(PlantConsumptionSite, "tariff_time_structure", _plant_consumption_site),
     StoredVocabulary(PlantRegimeEvidence, "kind", _plant_regime_evidence, published=False),
+    StoredVocabulary(WithdrawalIssueImpact, "mail_status", _withdrawal_impact, published=False),
+    StoredVocabulary(WithdrawalIssueImpact, "usage_kind", _withdrawal_impact, published=False),
+    StoredVocabulary(WithdrawalIssueImpact, "issue_origin", _withdrawal_impact, published=False),
     StoredVocabulary(PlantMethodFacts, "origin", _plant_method_facts, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
@@ -1408,6 +1438,7 @@ INPUT_VOCABULARIES = (
 FREE_TEXT = frozenset(
     {
         ("accounts.Tenant", "name"),
+        ("accounts.ServiceCursor", "scope"),
         ("accounts.WorkspaceInvitation", "email"),
         ("accounts.WorkspaceInvitation", "token_hash"),
         ("accounts.SupportVisit", "workspace"),

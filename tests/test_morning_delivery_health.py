@@ -11,6 +11,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.forecasts.models import CollectionJob
+from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, delivery_health
@@ -34,7 +35,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
-from tests.support.weather_loads import complete_horizon, seed_held
+from tests.support.weather_loads import complete_horizon, seed_held, verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -100,7 +101,7 @@ def production_cycles(start: datetime, end: datetime) -> Iterator[datetime]:
 def late_icon_gate(morning: Morning) -> Callable[[httpx.Request], httpx.Response]:
     def answer(request: httpx.Request) -> httpx.Response:
         if morning.now < ICON_GATE_PUBLISHED and is_gate(request, ICON):
-            return httpx.Response(400)
+            return verified_absence(request)
         return weather(request)
 
     return answer
@@ -142,11 +143,20 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     last_day = WALK_START.date() - 2 * DAY
     seed_held(
         morning.plant,
-        complete_horizon(last_day - 365 * DAY, last_day),
+        complete_horizon(WeatherFeed.objects.get().entry_first_day, last_day),
         fetched_at=WALK_START - DAY - timedelta(hours=6),
     )
-    for at in production_cycles(WALK_START - DAY, WALK_END - DAY):
+    # Prepare yesterday at the window checks and reminder times. Poll today at production cadence.
+    for at in every(5 * MINUTE, WALK_START - DAY, WALK_END - DAY):
         worker.cycle(at)
+    previous = CollectionJob.objects.filter(
+        binding=morning.system.binding, scheduled_for=REFERENCE - DAY
+    )
+    assert dict(previous.values_list("endpoint", "status")) == {
+        "forecasts": "succeeded",
+        "estimated_actuals": "succeeded",
+    }
+    assert len(mail.outbox) == len(REMINDERS)
     mail.outbox.clear()
     if weather_run == "late_run":
         morning.transport(late_icon_gate(morning))

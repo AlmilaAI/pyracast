@@ -11,6 +11,7 @@ from pyracast.db import violated_constraint
 from pyracast.openmeteo.series import ModelSeries, Point
 
 from .contracts import CONTRACT_VERSION, contract_sha256, evidence_values
+from .grid_changes import lock_grid_series, record_grid_changes_for_run
 from .models import RUN_UNIQUE, HostedRun, HostedRunAvailability, HostedRunEvidence
 from .plan import HistoryItem
 from .rows import SeriesMismatchError as SeriesMismatch
@@ -53,9 +54,22 @@ def reconcile_pending_availability(*, clock: Clock | None = None, limit: int = 2
 
 
 def insert_run(run: HostedRun, evidence: HostedRunEvidence, clock: Clock | None) -> None:
+    lock_grid_series(
+        run.latitude,
+        run.longitude,
+        run.mode,
+        evidence.contract_version,
+        evidence.contract_sha256,
+        run.model,
+        run.kind,
+        run.first_hour,
+    )
     run.save(force_insert=True)
     evidence.run = run
     evidence.save(force_insert=True)
+    record_grid_changes_for_run(
+        run, evidence, detected_at=evidence.received_at or (clock or timezone.now)()
+    )
     transaction.on_commit(partial(publish_availability, run.pk, clock=clock), robust=True)
 
 

@@ -32,7 +32,13 @@ from pyracast.metering.market_admission import (
     request_scope,
     reserve_ids,
 )
-from pyracast.metering.market_priority import delivery_days_open, due, provider_pause_ended
+from pyracast.metering.market_priority import (
+    ExtraLiveDue,
+    delivery_days_open,
+    due,
+    mark_market_served,
+    provider_pause_ended,
+)
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -127,14 +133,23 @@ def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
     return None if _is_returning(job) else job.retry_until
 
 
-def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
-    return claim_schedule(ACTOR, job_id, now, ACTORS[ACTOR].lease, _claim_private)
+def claim_official_schedule(
+    job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> JobLease | None:
+    return claim_schedule(
+        ACTOR,
+        job_id,
+        now,
+        ACTORS[ACTOR].lease,
+        _claim_private,
+        extra_live_due=extra_live_due,
+    )
 
 
 @transaction.atomic
 def _claim_private(job_id: int, now: datetime, token: UUID) -> JobLease | None:
     job = (
-        OfficialScheduleJob.objects.select_for_update(of=("self",))
+        OfficialScheduleJob.objects.select_for_update(of=("self",), skip_locked=True)
         .select_related("mapping")
         .filter(delivery_days_open(now), provider_pause_ended(now), pk=job_id)
         .first()
@@ -170,6 +185,9 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> JobLease | None:
     take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
     job.lease_token = token
     job.save()
+    mark_market_served(
+        ACTOR, job_id, 0 if job.retry_until else 3 if job.recheck_requested_at else 4, now
+    )
     return JobLease(job, token)
 
 
@@ -321,10 +339,14 @@ def _finish_private(
     return False
 
 
-def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bool:
+def run_official_schedule_job(
+    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     clock = Clock(now or timezone.now())
     lease = claim_unless_contended(
-        ACTOR, job_id, lambda: claim_official_schedule(job_id, clock.now())
+        ACTOR,
+        job_id,
+        lambda: claim_official_schedule(job_id, clock.now(), extra_live_due=extra_live_due),
     )
     if lease is None:
         return False
@@ -380,13 +402,15 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
     return _finish(lease, clock.now(), error, collected=collected)
 
 
-def deliver_official_schedule(job_id: int) -> None:
-    run_official_schedule_job(job_id)
+def deliver_official_schedule(job_id: int, *, extra_live_due: ExtraLiveDue | None = None) -> None:
+    run_official_schedule_job(job_id, extra_live_due=extra_live_due)
 
 
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
     candidates = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
-    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
+    if ScheduleDiscoveryJob.objects.filter(
+        due(now), connection_revision__connection__plant__region__tenant__is_internal=False
+    ).exists():
         candidates = candidates.filter(retry_until__gt=now)
     return candidates
 
@@ -398,6 +422,7 @@ def actionable_official_collection(now: datetime) -> bool:
     )
     due_jobs = (
         due_official_collections(now)
+        .filter(mapping__plant__region__tenant__is_internal=False)
         .filter(Exists(mappings.filter(pk=OuterRef("mapping_id"))))
         .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
     )

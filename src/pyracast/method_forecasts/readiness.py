@@ -35,7 +35,7 @@ from pyracast.plants.registration_rules import BuiltRegistration
 from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
-from .inputs import facts_in_cell_queryset
+from .inputs import valid_site_facts_queryset
 from .weather_feeds import active_feeds
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
@@ -468,11 +468,7 @@ def _has_readiness(
 def with_readiness(
     plants: QuerySet[Plant], now: datetime
 ) -> QuerySet[WithAnnotations[Plant, _ReadinessFields]]:
-    facts = (
-        facts_in_cell_queryset(OuterRef("cell_latitude"), OuterRef("cell_longitude"))
-        .filter(plant_id=OuterRef("pk"))
-        .order_by("-revision")
-    )
+    facts = valid_site_facts_queryset().filter(plant_id=OuterRef("pk")).order_by("-revision")
     history = active_feeds().filter(
         latitude=OuterRef("cell_latitude"),
         longitude=OuterRef("cell_longitude"),

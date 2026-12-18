@@ -1,0 +1,63 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-head"><h2>#{{ run.pk|unlocalize }} · {{ run.model }}</h2></div>
+    <p class="row-meta">{{ run.latitude }}°, {{ run.longitude }}° · {{ run.kind }} · {{ run.first_hour|date:"j M Y, H:i T" }} · v{{ run.version }} · {{ run.mode }}</p>
+    {% if run.withdrawal %}
+      <p>{{ run.withdrawal.withdrawn_at|date:"j M Y, H:i T" }} · {{ run.withdrawal.actor }}</p>
+      <p>{{ run.withdrawal.reason }}</p>
+    {% endif %}
+    <div class="callout callout--warn"><p>{{ state }}</p></div>
+  </section>
+  {% if preview.changes %}
+    <section class="panel">
+      <div class="panel-head"><h2>{% translate "Affected automatic altitude details" %}</h2></div>
+      <ul class="rows">{% for facts in preview.changes %}
+        <li class="row row--block">{{ facts.plant.name }} · {{ facts.plant.region.tenant.name }}
+          <p class="row-meta">{{ facts.altitude_m }} m → {% if not preview.survivor %}{% translate "Waiting for weather data." %}{% elif preview.survivor.1 == facts.altitude_m %}{% translate "Altitude confirmed from another observation." %}{% else %}{{ preview.survivor.1 }} m{% endif %}</p>
+        </li>
+      {% endfor %}</ul>
+    </section>
+  {% endif %}
+  <section class="panel">
+    <div class="panel-head"><h2>{% translate "Affected live forecasts (today and later)" %}</h2></div>
+    <p class="row-meta">{% translate "Existing live forecasts and frozen emails stay unchanged. Future checks will select without this observation." %}</p>
+    <ul class="rows">{% for row in live %}
+      <li class="row row--block">{{ row.plant.name }} · {{ row.plant.region.tenant.name }}
+        <p class="row-meta">{{ row.target_date|date:"j M Y" }} · #{{ row.recorded_issue_id|unlocalize }} · {% translate "Forecast email" %} · {% if row.mail_status == "sent" %}{% translate "Sent" %}{% elif row.mail_status == "pending" %}{% translate "Pending" %}{% else %}{% translate "Not scheduled" %}{% endif %}</p>
+      </li>
+    {% empty %}<li class="empty">{% translate "No live forecast for today or later used this observation." %}</li>{% endfor %}</ul>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>{% translate "Affected past-day estimates" %}</h2></div>
+    {% if preview.token %}<p class="row-meta">{% translate "Past-day estimates are not recalculated automatically. After withdrawing, you can start replacement for the listed days." %}</p>{% endif %}
+    <ul class="rows">{% for group in past %}
+      <li class="row row--block">{{ group.plant.name }} · {{ group.plant.region.tenant.name }}
+        <p class="row-meta">{% for day in group.dates %}{{ day|date:"j M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+        {% if group.inputs %}
+          <form method="post" class="form">
+            {% csrf_token %}
+            <input type="hidden" name="region_id" value="{{ group.plant.region_id|unlocalize }}">
+            <input type="hidden" name="expected_facts" value="{{ group.inputs.0.pk|unlocalize }}">
+            <input type="hidden" name="expected_capacity" value="{{ group.inputs.1.pk|unlocalize }}">
+            <div class="form-actions"><button name="action" value="replace" class="btn btn--primary">{% translate "Replace listed past-day estimates" %}</button></div>
+          </form>
+        {% endif %}
+      </li>
+    {% empty %}<li class="empty">{% translate "No saved past-day estimate used this observation." %}</li>{% endfor %}</ul>
+  </section>
+  {% if preview.token %}
+    <section class="panel panel--narrow">
+      <form method="post" class="form">
+        {% csrf_token %}{{ form.preview_token }}
+        {% include "admin/workspace/field.html" with field=form.reason %}
+        <label>{{ form.confirm }} {{ form.confirm.label }}</label>{{ form.confirm.errors }}
+        <div class="form-actions"><button class="btn btn--danger">{% translate "Withdraw observation" %}</button></div>
+      </form>
+    </section>
+  {% endif %}
+  <p><a href="{% url 'admin:workspace_weather_runs' %}">{% translate "Weather observations" %}</a></p>
+{% endblock %}

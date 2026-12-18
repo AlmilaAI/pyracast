@@ -19,7 +19,9 @@ from pyracast.method_forecasts.assemble import (
     history_digest,
 )
 from pyracast.method_forecasts.fetching import Fetches
+from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, history_refusal, prepare, read_weather
+from pyracast.method_forecasts.issue import HISTORY_THRESHOLDS
 from pyracast.method_forecasts.retrospective_runtime import past_weather_site
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -53,14 +55,12 @@ def _site(morning: Morning) -> WeatherSite:
 def _fetches(site: WeatherSite) -> Fetches:
     return Fetches(
         configured_access(),
-        site,
+        site.point,
+        site.plant.timezone,
         site.slot,
+        site.slot,
+        None,
         lambda: 0,
-        lambda: None,
-        lambda _: None,
-        False,
-        False,
-        True,
         lease_deadline=lambda: timezone.now() + DAY,
         clock=timezone.now,
         wait=lambda _: None,
@@ -71,7 +71,7 @@ def test_morning_records_a_missing_run_and_defers_history(morning: Morning) -> N
     morning.now = datetime(2020, 1, 1, 5, 40, tzinfo=UTC)
     morning.transport(lambda _: httpx.Response(400, content=body("run-unavailable-icon_global")))
     fetches = _fetches(replace(_site(morning), slot=morning.now))
-    (check,) = fetches.run({morning.now.date() + DAY: {ICON}})
+    (check,) = fetches._member(ICON, gate_run(ICON, morning.now), (morning.now.date() + DAY,))
 
     assert len(morning.received) == 1
     assert check.requested
@@ -136,7 +136,7 @@ def test_morning_uses_whole_versions_per_day_and_keeps_fixed_gaps(
         _store(morning, GATE_ICON, version=2, gaps=range(b, b + 1)),
     ]
     morning.now = REFERENCE
-    checks = _fetches(site).run({TOMORROW: {ICON}, AFTER: {ICON}})
+    checks = _fetches(site)._member(ICON, gate_run(ICON, site.slot), (TOMORROW, AFTER))
     assert morning.received == []
     assert [check.version for check in checks] == ([2, 1] if reverse else [1, 2])
     prepared = prepare(site, REFERENCE, {})
@@ -165,7 +165,7 @@ def test_split_day_needs_one_repair_without_splicing_hours(morning: Morning) -> 
     _store(morning, GATE_ICON, version=2, gaps=range(34, 43))
     morning.now = REFERENCE
     assert prepare(site, REFERENCE, {}).target_runs[TOMORROW.isoformat()] == {}
-    _fetches(site).run({TOMORROW: {ICON}})
+    _fetches(site)._member(ICON, gate_run(ICON, site.slot), (TOMORROW,))
     assert len(morning.received) == 1
     assert (
         HostedRun.objects.get(version=3).pk
@@ -182,7 +182,7 @@ def test_shared_repair_ignores_a_private_sunrise_gap(morning: Morning) -> None:
     for longitude, usable in ((34.9251, True), (34.9349, False)):
         site = replace(base, slot=slot, plant=replace(base.plant, site=Site(39, longitude, 1000)))
         assert bool(prepare(site, slot, {}, target_days=(slot.date(),)).inputs.runs) == usable
-        _fetches(site).run({slot.date(): {ICON}})
+        _fetches(site)._member(ICON, gate_run(ICON, site.slot), (slot.date(),))
         assert morning.received == []
 
 
@@ -205,6 +205,27 @@ def test_exchange_and_open_transaction_cannot_backdate_a_snapshot(morning: Morni
     assert retrospective.manifest["weather_ids"] == []
     assert prepare(site, REFERENCE, {}).manifest["weather_ids"] == []
     assert prepare(site, REFERENCE + TICK, {}).manifest["weather_ids"] == []
+
+
+def test_preflight_keeps_an_empty_weather_snapshot_after_history_arrives(morning: Morning) -> None:
+    morning.now = REFERENCE - TICK
+    morning.meter_day(REFERENCE.date() - 4 * DAY)
+    site = _site(morning)
+    morning.now = REFERENCE
+    pins = prepare(site, REFERENCE, {}).manifest["weather_ids"]
+    assert isinstance(pins, list)
+    assert pins == []
+    held_run(GATE_ICON - 5 * DAY, fetched_at=morning.now)
+
+    current = history_refusal(site, (TOMORROW,), HISTORY_THRESHOLDS, as_of=REFERENCE)
+    pinned = history_refusal(
+        site, (TOMORROW,), HISTORY_THRESHOLDS, as_of=REFERENCE, weather_ids=pins
+    )
+    assert current is not None
+    assert pinned is not None
+    assert (1, 11) in current[TOMORROW].member_meter_counts
+    assert pinned[TOMORROW].status == "short_meter_history"
+    assert set(pinned[TOMORROW].member_meter_counts) == {(0, 0)}
 
 
 @pytest.mark.parametrize("guard", [False, True])

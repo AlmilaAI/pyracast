@@ -32,6 +32,12 @@ def published_days(
     return issued_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
 
 
+def upcoming_slot_issues(
+    plant_id: int, day: date, slot: datetime, now: datetime
+) -> dict[date, Issued]:
+    return issued_days(plant_id, day, day + timedelta(days=1), known_by=now, slot_until=slot)
+
+
 def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | None:
     start = update_start(delivery.schedule.region)
     reference = morning_of(moment)

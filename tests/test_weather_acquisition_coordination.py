@@ -13,9 +13,8 @@ from django.db import connection, connections
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LEASE
-from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherHistoryHold
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherService
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.settlement import refuse_history_access
 from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotPhase
@@ -37,6 +36,7 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.method_issues import fake_version, pending_slot
 from tests.support.openmeteo import payload
+from tests.support.weather_accounts import confirm_point_fix, deny_access, refused, seed_calls
 from tests.support.weather_loads import (
     AS_OF,
     DAY,
@@ -149,12 +149,14 @@ def _gate_rows() -> list[tuple[int, float | None]]:
     ]
 
 
-def _morning(weather: WeatherScenario, plant: Plant) -> MethodSlotJob:
+def _morning(
+    weather: WeatherScenario, plant: Plant, *, wait: Callable[[float], None] = time.sleep
+) -> MethodSlotJob:
     job = pending_slot(plant, SLOT)
     if weather.clock.now >= RUN + 6 * HOUR:
         job.phase = SlotPhase.CATCH_UP
         job.save(update_fields=["phase"])
-    deliver_method_issue(job.pk, monotonic=weather.clock.monotonic)
+    deliver_method_issue(job.pk, monotonic=weather.clock.monotonic, wait=wait)
     return job
 
 
@@ -207,14 +209,16 @@ def test_buyers_share_one_transmission_and_issue_within_budget(
     weather: WeatherScenario, race: str
 ) -> None:
     at = RUN + 9 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
-    a = _site(weather, GATE, at=at)
+    a = _site(weather, GATE, at=SLOT - DAY)
+    weather.clock.now = at
     if race == "repair":
         _seed_partial(weather, GATE, SLOT)
     if race == "history":
         load = _load(weather, a)
     weather.clock.now = SLOT - DAY
     b = _plant(weather)
-    weather.clock.now = at
+    # Adjacent checks share one in-flight gate. Consumers of the same check share its view.
+    weather.clock.now = at if race == "history" else at - SECOND
 
     def first() -> None:
         if race == "history":
@@ -231,9 +235,8 @@ def test_buyers_share_one_transmission_and_issue_within_budget(
             else:
                 finish()
 
-        with weather.monkeypatch.context() as patch:
-            patch.setattr(time, "sleep", wait)
-            job = _morning(weather, b)
+        weather.clock.now = at
+        job = _morning(weather, b, wait=wait)
         assert _sent(weather) == [GATE]
         if race == "hung":
             assert weather.clock.seconds == 40
@@ -297,15 +300,15 @@ def test_history_evidence_and_feedback_survive_consumer_loss(
         assert load.status == "active"
         assert load.pending_attempt_token is None
         assert bool(load.entry_complete_at) == (status == 200)
-    hold = WeatherHistoryHold.objects.get()
+    hold = WeatherService.objects.get(mode="paid")
     if status == 200:
         assert HostedRun.objects.filter(
             first_hour=RUN, model=key.model, longitude=load.longitude
         ).exists()
     elif status == 429:
-        assert hold.until == weather.clock.now + 2 * HOUR
+        assert hold.rate_limited_until == weather.clock.now + 2 * HOUR
     else:
-        assert hold.access_refused
+        assert refused()
 
 
 def test_morning_feedback_survives_the_first_plant(weather: WeatherScenario) -> None:
@@ -404,6 +407,7 @@ def test_unverified_refusal_stops_at_the_same_item_until_repair(
     weather.answer = lambda _: httpx.Response(400, json={"error": True, "reason": reason})
     for count in (1, 2):
         if count == 2:
+            confirm_point_fix(weather.admin)
             retry_weather_feed(
                 Platform(weather.admin),
                 load.pk,
@@ -418,7 +422,7 @@ def test_unverified_refusal_stops_at_the_same_item_until_repair(
             "request_refused",
             0,
         )
-        assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
+        assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 2
         assert weather.feeds(plant).get().stop_reason == "request_refused"
         progress = weather_history_progress(plant, weather.clock.now)
         assert (progress.state, progress.stop_reason) == ("stopped", "request_refused")
@@ -474,16 +478,14 @@ def test_fulfilled_work_closes_without_spending(weather: WeatherScenario, barrie
     plant = _site(weather, OLDER)
     load = _load(weather, plant)
     if barrier == "rate":
-        WeatherHistoryHold.objects.update(until=AS_OF + HOUR)
+        WeatherService.objects.filter(mode="paid").update(rate_limited_until=AS_OF + HOUR)
     elif barrier == "access":
-        refuse_history_access(WeatherHistoryHold.objects.get(), AS_OF)
+        deny_access(AS_OF)
     else:
         weather.limits(1, 1)
         weather_feed(plant, calls=int(barrier == "limit"))
         if barrier == "monthly":
-            from pyracast.hosted_weather.models import WeatherHistoryAllowance
-
-            WeatherHistoryAllowance.objects.create(month=AS_OF.date().replace(day=1), calls=1)
+            seed_calls(month=AS_OF.date().replace(day=1), calls=1)
     weather.reconcile()
     assert not weather.feeds(plant).get().entry_complete_at
     seed_held(plant, {OLDER})
@@ -503,13 +505,14 @@ def test_a_late_answer_cannot_displace_the_replacement(
     b, c = _plant(weather), _plant(weather)
     weather.clock.now = SLOT
     with _blocked(weather, lambda: _morning(weather, a), _partial) as first:
-        weather.clock.now = SLOT + 301 * SECOND
+        next_check = SLOT + 600 * SECOND
+        weather.clock.now = next_check - SECOND
         with _blocked(weather, lambda: _morning(weather, b)) as second:
             first()
             assert _gate_rows() == [(1, None)]
             if third:
-                weather.monkeypatch.setattr(time, "sleep", lambda _: second())
-                job = _morning(weather, c)
+                weather.clock.now = next_check
+                job = _morning(weather, c, wait=lambda _: second())
                 assert _sent(weather) == [GATE, GATE]
                 assert _checks(job) == {("held", 2, False)}
     assert _gate_rows() == [(1, None), (2, 15)]

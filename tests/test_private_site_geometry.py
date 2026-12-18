@@ -121,19 +121,17 @@ def test_private_sunrise_gap_never_requests_a_shared_repair(weather: WeatherScen
     assert not held.buyable(SLOT + DAY)
     fetches = Fetches(
         configured_access(),
-        site,
-        SLOT,
+        site.point,
+        site.plant.timezone,
+        site.slot,
+        site.slot,
+        None,
         lambda: 0,
-        lambda: None,
-        lambda _: None,
-        key_refused=False,
-        blocked=False,
-        paid_check=True,
         lease_deadline=lambda: timezone.now() + DAY,
         clock=timezone.now,
         wait=lambda _: None,
     )
-    (check,) = fetches.run({SLOT.date(): {Member.ICON_GLOBAL}})
+    (check,) = fetches._member(Member.ICON_GLOBAL, RUN, (SLOT.date(),))
     assert check.outcome == RunOutcome.HELD
     assert not check.requested
     assert weather.requests == []

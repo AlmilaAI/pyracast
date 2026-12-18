@@ -25,13 +25,16 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def arrival(scenario: Morning, at: datetime) -> Callable[[httpx.Request], httpx.Response]:
     return lambda request: (
-        httpx.Response(400) if is_gate(request, ICON) and scenario.now < at else weather(request)
+        verified_absence(request)
+        if is_gate(request, ICON) and scenario.now < at
+        else weather(request)
     )
 
 

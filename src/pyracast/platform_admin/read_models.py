@@ -3,14 +3,12 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, TypedDict
 from zoneinfo import ZoneInfo
 
-from django.contrib.postgres.expressions import ArraySubquery
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet, Subquery, TextChoices
-from django.db.models.functions import JSONObject
+from django.db.models import Count, Exists, Max, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
@@ -18,6 +16,7 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, gettext_noop
 
+from pyracast.accounts.models import ServiceCursor, Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
@@ -35,6 +34,7 @@ from pyracast.metering.market_controls import RECHECK_WAIT
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnection,
     EpiasJobError,
     EpiasJobStatus,
     LookupOutcome,
@@ -45,7 +45,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
-from pyracast.method_forecasts.grid_cells import grid_cell_changes
+from pyracast.method_forecasts.grid_cells import grid_review_summary
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastWaitCode,
@@ -112,6 +112,7 @@ from pyracast.regions.models import (
     RegionStatus,
     active_region,
 )
+from pyracast.regions.operations import canonical_coordinate_decimal
 from pyracast.regions.review import REVIEW_DECISIONS
 
 if TYPE_CHECKING:
@@ -244,52 +245,6 @@ def workspace_regions(
         ),
         workspace_last_collected_at=Subquery(snapshot.values("collected_at")[:1]),
     ).order_by("-created_at", "-pk")
-
-
-class GridChange(TypedDict):
-    model: str
-    instant: str
-    height_only: bool
-
-
-def grid_changes_by_region(window: Window) -> dict[int, tuple[str, ...]]:
-    changes = grid_cell_changes(window.now, OuterRef("latitude"), OuterRef("longitude")).order_by(
-        "-first_hour", "model", "mode", "kind"
-    )
-    details = changes.values(
-        detail=JSONObject(
-            model=F("model"),
-            instant=F("first_hour"),
-            height_only=Q(
-                cell_latitude=F("previous_latitude"), cell_longitude=F("previous_longitude")
-            ),
-        )
-    )
-    rows = (
-        Region.objects.active()
-        .filter(
-            Exists(Plant.objects.filter(region_id=OuterRef("pk"))), status=RegionStatus.APPROVED
-        )
-        .annotate(grid_changes=ArraySubquery(details))
-        .values_list("pk", "grid_changes")
-    )
-    return {
-        region_id: tuple(
-            dict.fromkeys(grid_change_reason(change) for change in cast(list[GridChange], changes))
-        )
-        for region_id, changes in rows
-        if changes
-    }
-
-
-def grid_change_reason(change: GridChange) -> str:
-    run = date_format(datetime.fromisoformat(change["instant"]).astimezone(UTC), "j M Y, H:i")
-    message = (
-        _("%(model)s: height changed on the run of %(run)s UTC")
-        if change["height_only"]
-        else _("%(model)s: grid cell changed on the run of %(run)s UTC")
-    )
-    return message % {"model": change["model"], "run": run}
 
 
 def late_weather_reasons(window: Window) -> dict[int, tuple[str, ...]]:
@@ -466,7 +421,6 @@ def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
-    "weather_grid_cell_changed": grid_changes_by_region,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
 }
 
@@ -654,7 +608,12 @@ class ScheduleOverviewRow:
 
 
 def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
-    candidates = plan_linked_plants().select_related("region__tenant").order_by("name", "pk")
+    candidates = (
+        plan_linked_plants()
+        .filter(region__tenant__is_internal=False)
+        .select_related("region__tenant")
+        .order_by("name", "pk")
+    )
     rows = []
     for plant in candidates:
         steps = schedule_steps(plant, now)
@@ -746,9 +705,10 @@ def _production_attention(
     )
 
 
-def _market_production_overview(now: datetime) -> MarketProductionOverview:
-    account = MarketAccount.objects.filter(pk=1).first()
-    jobs = EpiasCollectionJob.objects.filter(active_plant("plant__"))
+def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
+    jobs = EpiasCollectionJob.objects.filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=internal
+    )
     production = jobs.aggregate(
         running=Count("pk", filter=Q(status=EpiasJobStatus.RUNNING, lease_expires_at__gt=now)),
         waiting=Count(
@@ -757,16 +717,36 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
             | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
         ),
     )
-    lookups = PlantCodeProposal.objects.open().filter(active_plant("plant__"))
+    lookups = PlantCodeProposal.objects.open().filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=internal
+    )
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
-    running = DirectoryRefresh.objects.filter(
-        status=DirectoryRefreshStatus.RUNNING, lease_expires_at__gt=now
-    ).count()
+    running = (
+        0
+        if internal
+        else DirectoryRefresh.objects.filter(
+            status=DirectoryRefreshStatus.RUNNING, lease_expires_at__gt=now
+        ).count()
+    )
+    return {
+        "production_waiting": production["waiting"],
+        "production_running": production["running"],
+        "eic_waiting": lookups.filter(live).count(),
+        "eic_running": running,
+    }
+
+
+def _market_production_overview(now: datetime) -> MarketProductionOverview:
+    account = MarketAccount.objects.filter(pk=1).first()
+    totals = _market_totals(now, internal=False)
+    lookups = PlantCodeProposal.objects.open().filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=False
+    )
     counts = (
-        (_("Production jobs waiting"), production["waiting"]),
-        (_("Production jobs running"), production["running"]),
-        (_("EIC checks waiting"), lookups.filter(live).count()),
-        (_("EIC checks running"), running),
+        (_("Production jobs waiting"), totals["production_waiting"]),
+        (_("Production jobs running"), totals["production_running"]),
+        (_("EIC checks waiting"), totals["eic_waiting"]),
+        (_("EIC checks running"), totals["eic_running"]),
     )
     pause = account.provider_pause_until if account is not None else None
     request, request_url = _market_request(account, now)
@@ -781,9 +761,40 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
     )
 
 
+def distinct_observed_plant_count(regions: QuerySet[Region]) -> int:
+    held = EpiasConnection.objects.filter(
+        Q(enabled=True) | Q(reconnect_required=True), plant__region_id=OuterRef("pk")
+    )
+    proposed = PlantCodeProposal.objects.open().filter(plant__region_id=OuterRef("pk"))
+    records = regions.order_by().values_list(
+        "latitude",
+        "longitude",
+        Subquery(held.values("eic")[:1]),
+        Subquery(proposed.values("eic")[:1]),
+    )
+    codes = set()
+    coded = set()
+    uncoded = set()
+    for lat, lon, current, proposal in records.iterator():
+        place = canonical_coordinate_decimal(lat), canonical_coordinate_decimal(lon)
+        if code := (current or proposal or "").strip().upper():
+            codes.add(code)
+            coded.add(place)
+        else:
+            uncoded.add(place)
+    return len(codes) + len(uncoded - coded)
+
+
 def overview_context() -> dict[str, Any]:
     now = timezone.now()
-    regions = workspace_regions()
+    regions = workspace_regions().filter(tenant__is_internal=False)
+    internal = Region.objects.active().filter(tenant__is_internal=True)
+    totals = internal.aggregate(
+        plants=Count("pk"),
+        **{state: Count("pk", filter=Q(status=state)) for state in RegionStatus.values},
+    )
+    totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
+    totals.update(_market_totals(now, internal=True))
     health = delivery_health(now)
     counts = dict.fromkeys(RegionStatus.values, 0)
     counts.update(
@@ -792,14 +803,32 @@ def overview_context() -> dict[str, Any]:
             for row in regions.values("status").annotate(count=Count("pk")).order_by()
         }
     )
+    counts["distinct_observed_plants"] = distinct_observed_plant_count(Region.objects.active())
     counts["needs_attention"] = sum(
         summarize_plant(region).connection == "Needs attention" for region in regions
     )
     counts["location_changes"] = RegionLocationChangeRequest.objects.filter(
-        active_region("region__"), status=LocationChangeStatus.PENDING
+        active_region("region__"),
+        status=LocationChangeStatus.PENDING,
+        region__tenant__is_internal=False,
     ).count()
     return {
         "counts": counts,
+        "internal_counts": totals,
+        "internal_totals": [
+            (label, totals[key])
+            for label, key in (
+                (_("Internal plants"), "plants"),
+                (_("Internal approved"), "approved"),
+                (_("Internal in review"), "pending"),
+                (_("Suspended"), "suspended"),
+                (_("Internal production jobs waiting"), "production_waiting"),
+                (_("Internal production jobs running"), "production_running"),
+                (_("EIC checks waiting"), "eic_waiting"),
+                (_("EIC checks running"), "eic_running"),
+            )
+            if totals[key]
+        ],
         "schedule_rows": _schedule_overview_rows(now),
         "market_production": _market_production_overview(now),
         "review_plants": [
@@ -1194,6 +1223,31 @@ def _official_operations(selected: Check | None, now: datetime, query: QueryDict
     return result
 
 
+def _claimed_turns() -> list[tuple[str, int, int]]:
+    totals: dict[str, list[int]] = {}
+    for row in ServiceCursor.objects.filter(workspace_id=0).exclude(scope__startswith="reconcile:"):
+        counts = totals.setdefault(row.scope.rpartition(":")[0], [0, 0])
+        counts[0] += row.ordinary_claims
+        counts[1] += row.internal_claims
+    labels = {
+        "method": _("Forecast check"),
+        "past_day": _("Past estimates"),
+        "production_import": _("Production imports"),
+        "mail:reminders": _("Forecast email"),
+        "mail:notices": _("Workspace notifications"),
+    }
+    return [
+        (
+            f"{_('Market data')} {lane[-1]}"
+            if lane.startswith("market:t")
+            else labels.get(lane, lane),
+            counts[0],
+            counts[1],
+        )
+        for lane, counts in sorted(totals.items())
+    ]
+
+
 def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[str, Any]:
     now = timezone.now()
     health = delivery_health(now, broker=read_broker())
@@ -1208,7 +1262,12 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
     return {
         "health": health,
         "health_summary": summary,
+        "turns": _claimed_turns(),
+        "internal_checks": [
+            presented(key, count) for key, count in health.internal_counts.items() if count
+        ],
         "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
+        "grid_summary": grid_review_summary(),
         "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",
