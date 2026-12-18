@@ -108,7 +108,11 @@ def _edition_day(receipt: MeterReceipt, edition: MeterEdition, plant: EpiasPlant
 
 
 def receipt_from_record(receipt: MeterReceipt, feed: MeterCollection) -> Receipt | None:
-    if receipt.outcome != MeterReceiptOutcome.ADMITTED or receipt.edition_id is None:
+    if (
+        receipt.outcome != MeterReceiptOutcome.ADMITTED
+        or receipt.edition_id is None
+        or (receipt.request.eic and receipt.request.eic != feed.eic)
+    ):
         return None
     publication = (
         MeterPublication.objects.select_related("edition")

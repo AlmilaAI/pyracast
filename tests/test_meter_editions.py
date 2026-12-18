@@ -765,9 +765,11 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
     assert all(len(page["body_sha256"]) == 64 for page in receipt.pages)
     assert EpiasSnapshot.objects.filter(meter_publication=edition.publication).count() == 31
 
+    from pyracast.metering.directory_models import DirectoryHead
     from pyracast.metering.models import EpiasConnectionRevision, EpiasMeterEvidence
     from tests.support.meter_periods import seed_meter_evidence
 
+    DirectoryHead.objects.filter(scope=DirectoryScope.SETTLEMENT).update(current_edition=None)
     EpiasConnection.objects.filter(pk=link.pk).update(revision=2, settlement_plant_id=99)
     link.refresh_from_db()
     rev2 = EpiasConnectionRevision.objects.create(

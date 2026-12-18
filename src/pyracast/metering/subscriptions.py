@@ -27,7 +27,10 @@ from pyracast.metering.meter_periods import (
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSourceKind,
+    MeterEvidenceKind,
     MeterReceipt,
     MeterReceiptOutcome,
 )
@@ -39,6 +42,56 @@ from pyracast.plants.operations import configuration_is_current
 SETTLEMENT = EpiasSourceKind.SETTLEMENT_INJECTION
 REALTIME = EpiasSourceKind.REALTIME_GENERATION
 DAY = timedelta(days=1)
+_UNSET = object()
+
+
+def replacement_floors(subscriptions: Iterable[MeterSubscription]) -> dict[int, datetime]:
+    items = list(subscriptions)
+    if not items:
+        return {}
+    keys = {(sub.connection_id, sub.meter_period_start) for sub in items}
+    rev_filter = Q()
+    for conn_id, period_start in keys:
+        rev_filter |= Q(connection_id=conn_id, revision=period_start)
+    code_runs = {
+        (conn_id, rev): run_start
+        for conn_id, rev, run_start in EpiasConnectionRevision.objects.filter(
+            rev_filter
+        ).values_list("connection_id", "revision", "code_run_start")
+    }
+    if not code_runs:
+        return {}
+    ev_filter = Q()
+    for (conn_id, _rev), run_start in code_runs.items():
+        ev_filter |= Q(connection_id=conn_id, connection_revision__revision=run_start)
+    by_run = {
+        (conn_id, rev): effective_at
+        for conn_id, rev, effective_at in EpiasMeterEvidence.objects.filter(
+            ev_filter,
+            entry_kind=MeterEvidenceKind.OPENING,
+            connection_revision__code_run_start=F("connection_revision__revision"),
+        )
+        .exclude(local_replacement_reason="")
+        .order_by(
+            "connection_id",
+            "connection_revision__revision",
+            "-effective_at",
+            "-known_at",
+            "-pk",
+        )
+        .distinct("connection_id", "connection_revision__revision")
+        .values_list("connection_id", "connection_revision__revision", "effective_at")
+    }
+    floors: dict[int, datetime] = {}
+    for sub in items:
+        run_start = code_runs.get((sub.connection_id, sub.meter_period_start))
+        if run_start is not None and (effective := by_run.get((sub.connection_id, run_start))):
+            floors[sub.pk] = effective
+    return floors
+
+
+def replacement_floor(subscription: MeterSubscription) -> datetime | None:
+    return replacement_floors((subscription,)).get(subscription.pk)
 
 
 def _products(
@@ -54,14 +107,27 @@ def _products(
     return products
 
 
-def private_start(subscription: MeterSubscription, configuration: PlantConfiguration) -> datetime:
+def private_start(
+    subscription: MeterSubscription,
+    configuration: PlantConfiguration,
+    *,
+    replacement_at: datetime | None | object = _UNSET,
+) -> datetime:
     local_start = datetime.combine(
         configuration.production_start, time.min, ZoneInfo(configuration.timezone)
     )
-    start = max(
+    bounds = [
         local_start.astimezone(TIMEZONE),
         datetime.combine(subscription.entry_floor_day, time.min, TIMEZONE),
+    ]
+    replaced = (
+        replacement_floor(subscription)
+        if replacement_at is _UNSET
+        else cast(datetime | None, replacement_at)
     )
+    if replaced is not None:
+        bounds.append(replaced.astimezone(TIMEZONE))
+    start = max(bounds)
     # A reading belongs to its hour start, even at a fractional local offset.
     hour = start.replace(minute=0, second=0, microsecond=0)
     return (hour if hour == start else hour + timedelta(hours=1)).astimezone(UTC)
@@ -429,12 +495,14 @@ def batched_expected_meter_delivery_days(
         collection__eic=F("connection__eic"),
         plant_id=F("connection__plant_id"),
     ).select_related("plant__current_configuration", "collection")
+    subs_list = list(subs)
+    floors = replacement_floors(subs_list)
     eligible_settlements = set(
         settlement_connections().filter(pk__in=days).values_list("pk", flat=True)
     )
     bounds: dict[int, tuple[int, date, date]] = {}
     feeds: dict[int, list[int]] = {}
-    for sub in subs:
+    for sub in subs_list:
         window = windows[sub.plant_id]
         link = links[sub.plant_id][0]
         config = sub.plant.current_configuration
@@ -445,7 +513,12 @@ def batched_expected_meter_delivery_days(
             != sub.collection.provider_plant_id
         ):
             continue
-        first = max(window.first, private_start(sub, config).astimezone(TIMEZONE).date())
+        first = max(
+            window.first,
+            private_start(sub, config, replacement_at=floors.get(sub.pk))
+            .astimezone(TIMEZONE)
+            .date(),
+        )
         if first <= window.last:
             bounds[sub.pk] = link.pk, first, window.last
             feeds.setdefault(sub.collection_id, []).append(sub.pk)

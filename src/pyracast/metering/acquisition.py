@@ -48,7 +48,8 @@ from pyracast.metering.collection_models import (
     RequirementState,
     TransmissionState,
 )
-from pyracast.metering.directory_models import DirectoryEntry, DirectoryHead, DirectoryScope
+from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
+from pyracast.metering.directory_reconcile import block_feed_for_directory, feed_directory_fault
 from pyracast.metering.market_admission import (
     finish_permit,
     grant,
@@ -101,7 +102,7 @@ def _locked(identifier: int) -> MeterRequirement:
     return req
 
 
-def _directory_attestation(feed: MeterCollection) -> tuple[str, datetime | None, str]:
+def _directory_check(feed: MeterCollection) -> tuple[Fault | None, str, datetime | None, str]:
     scope = (
         DirectoryScope.SETTLEMENT
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
@@ -113,22 +114,24 @@ def _directory_attestation(feed: MeterCollection) -> tuple[str, datetime | None,
         .first()
     )
     if head is None or head.current_edition is None:
-        return "", None, ""
+        return None, "", None, ""
     edition = head.current_edition
-    matched = DirectoryEntry.objects.filter(
-        content_id=edition.content_id,
-        provider_plant_id=feed.provider_plant_id,
-        match_eic=feed.eic,
-    ).exists()
-    if not matched:
-        return "", None, ""
-    return feed.eic, edition.acquired_at, f"edition:{edition.pk}"
+    fault = feed_directory_fault(edition, feed.eic, feed.provider_plant_id)
+    if fault is not None:
+        return fault, "", None, ""
+    return None, feed.eic, edition.acquired_at, f"edition:{edition.pk}"
 
 
-def _bind_request(req: MeterRequirement, now: datetime) -> MeterRequest:
+def _bind_request(
+    req: MeterRequirement,
+    now: datetime,
+    *,
+    eic: str,
+    matched_at: datetime | None,
+    edition_ref: str,
+) -> MeterRequest:
     period = req.period
     feed = period.collection
-    eic, matched_at, edition_ref = _directory_attestation(feed)
     endpoint = (
         "injection-quantity"
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
@@ -299,6 +302,10 @@ def claim_requirement(
             return None
         if _recover(req, now):
             return None
+        fault, eic, matched_at, edition_ref = _directory_check(feed)
+        if fault is not None:
+            block_feed_for_directory(feed, fault, now)
+            return None
         if req.background:
             if in_update_window(clock.entered) or admit is None or not admit(identifier, now):
                 req.dispatched_at = None
@@ -311,7 +318,9 @@ def claim_requirement(
         req.period.save(update_fields=("next_generation",))
         req.dispatched_at = None
         token = take(req, RequirementState.RUNNING, now, LEASE)
-        request = _bind_request(req, now)
+        request = _bind_request(
+            req, now, eic=eic, matched_at=matched_at, edition_ref=edition_ref
+        )
         req.active_meter_request = request
         req.save()
         grant(METER, identifier, token, now + LEASE)
@@ -322,7 +331,7 @@ def claim_requirement(
 
 
 @transaction.atomic
-def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> None:
+def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> bool:
     permit = owns_permit(claim.token, clock.now(), lock=True)
     req = _locked(claim.requirement.pk)
     now = clock.now()
@@ -336,6 +345,10 @@ def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> None:
         or clock.elapsed() >= LAST_REQUEST_START.total_seconds()
     ):
         raise EpiasError("market_request_cancelled", retryable=False)
+    fault, _, _, _ = _directory_check(req.period.collection)
+    if fault is not None:
+        block_feed_for_directory(req.period.collection, fault, now)
+        return False
     pages = MeterTransmission.objects.filter(requirement=req, generation=req.generation)
     previous = pages.filter(status=TransmissionState.ARMED).first()
     if previous:
@@ -367,6 +380,7 @@ def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> None:
     tx.armed_at = now
     tx.claim_expires_at = req.lease_expires_at
     tx.save()
+    return True
 
 
 def _failure(error: Exception) -> Outcome:
@@ -661,7 +675,8 @@ def _acquire(claim: Claim, clock: Clock) -> EpiasDay:
 
     def sent(event: SendEvent) -> None:
         nonlocal sequence
-        _arm(claim, clock, event.call)
+        if not _arm(claim, clock, event.call):
+            raise EpiasError("market_request_cancelled", retryable=False)
         sequence += 1
         record_send(claim.request.pk, sequence, event, clock.now())
 

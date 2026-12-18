@@ -1500,3 +1500,271 @@ def test_projection_equality_guard_compares_against_readers_effective_winner(
     min_proj = EpiasCollectionJob.objects.get(pk__in=min_proj_ids, target_date=minimal_day)
     assert run_epias_job(min_proj.pk, now=t4)
     assert EpiasSnapshot.objects.filter(connection=link, target_date=minimal_day).count() == 1
+
+
+def test_dated_replacement_evidence_bounds_projection_and_expected_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, time
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.metering.jobs import pending_epias_ids
+    from pyracast.metering.models import MeterRequest
+    from pyracast.metering.periods import publish_meter_edition, store_answer
+    from pyracast.metering.subscriptions import private_start
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+
+    system, plant = unconnected(monkeypatch)
+    config = plant.current_configuration
+    assert config is not None
+    # Ordinary first entry keeps its full backfill back to max(production_start, entry_floor).
+    first_at = NOW - 10 * DAY
+    first_link = attach(monkeypatch, plant, system.admin, first_at, Meter(7))
+    first_sub = MeterSubscription.objects.get(
+        connection=first_link, source_kind="realtime_generation", active=True
+    )
+    first_expected = expected_meter_delivery_days(
+        first_link, config, TARGET - 10 * DAY, TARGET, first_at
+    )
+    assert TARGET - 10 * DAY in first_expected
+    assert private_start(first_sub, config) <= datetime.combine(
+        TARGET - 10 * DAY, time.min, TIMEZONE
+    ).astimezone(UTC)
+
+    # Seed a warm archive on OTHER_CODE covering 10 days before the replacement.
+    MarketAccount.objects.get_or_create(pk=1)
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+    other_feed = MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic=OTHER_CODE,
+        provider_plant_id=88,
+        opened_at=first_at,
+    )
+    for offset in range(10, -1, -1):
+        day = TARGET - offset * DAY
+        day_start = datetime.combine(day, time.min, TIMEZONE)
+        day_end = datetime.combine(day + DAY, time.min, TIMEZONE)
+        req_row = MeterRequest.objects.create(
+            request_uuid=uuid4(),
+            product="realtime_generation",
+            market_zone=TIMEZONE.key,
+            endpoint=endpoint,
+            provider_identifier=88,
+            wire_start_day=day,
+            wire_end_day=day,
+            period_start=day_start.astimezone(UTC),
+            period_end=day_end.astimezone(UTC),
+            normalization_contract="hour-start-istanbul-v1",
+            eic=OTHER_CODE,
+            directory_matched_at=first_at,
+            directory_edition_ref="edition:1",
+            requested_at=first_at,
+        )
+        readings = tuple(
+            EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal("2.0"), None)
+            for h in range(24)
+        )
+        receipt = store_answer(
+            req_row.pk,
+            uuid4(),
+            first_at,
+            EpiasDay(
+                EpiasPlant(88, OTHER_CODE, "", ""),
+                day,
+                readings,
+                first_at,
+                '{"items": []}',
+                endpoint,
+                "realtime_generation",
+            ),
+        )
+        assert receipt.edition_id is not None
+        publish_meter_edition(receipt.edition_id, receipt.pk, first_at)
+        MeterPeriod.objects.create(
+            collection=other_feed,
+            period_start=day,
+            period_end=day,
+            coverage_state="complete",
+            missing_hours=0,
+            latest_receipt=receipt,
+            latest_complete_at=first_at,
+            latest_checked_at=first_at,
+        )
+
+    # Genuine EIC replacement dated yesterday at 10:30 Istanbul on a plant with older start.
+    replacement_day = TARGET - DAY
+    replacement_at = datetime.combine(replacement_day, time(10, 30), TIMEZONE)
+    replaced = attach(
+        monkeypatch, plant, system.admin, replacement_at, Meter(88, code=OTHER_CODE)
+    )
+    plant.refresh_from_db()
+    replaced_config = plant.current_configuration
+    assert replaced_config is not None
+    new_sub = MeterSubscription.objects.get(
+        connection=replaced,
+        source_kind="realtime_generation",
+        meter_period_start=replaced.revision,
+        active=True,
+    )
+    expected_floor = datetime.combine(replacement_day, time(11, 0), TIMEZONE).astimezone(UTC)
+    assert private_start(new_sub, replaced_config) == expected_floor
+
+    expected_days = expected_meter_delivery_days(
+        replaced, replaced_config, TARGET - 10 * DAY, TARGET, NOW
+    )
+    assert expected_days == {replacement_day, TARGET}
+
+    for job_id in pending_epias_ids(NOW, limit=100):
+        run_epias_job(job_id, now=NOW)
+    projected_days = set(
+        EpiasSnapshot.objects.filter(
+            connection=replaced, job__connection_revision=replaced.revision
+        ).values_list("target_date", flat=True)
+    )
+    assert projected_days == {replacement_day, TARGET}
+    boundary_snap = EpiasSnapshot.objects.get(
+        connection=replaced,
+        job__connection_revision=replaced.revision,
+        target_date=replacement_day,
+    )
+    assert boundary_snap.complete
+    assert [row["hour"] for row in boundary_snap.readings] == [f"{h:02}:00" for h in range(11, 24)]
+
+
+def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_verified_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import cast
+
+    from django.utils import timezone
+
+    from pyracast.epias import EpiasClient
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.jobs import pending_epias_ids
+    from tests.support.market_directory import UNRELATED, publish
+    from tests.support.meter_periods import OTHER_CODE
+
+    system, plant = unconnected(monkeypatch)
+    link = connect(plant, system.admin)
+    feed = MeterCollection.objects.get(source_kind="realtime_generation", eic=link.eic)
+    held_day = TARGET - 2 * DAY
+    held_req = MeterRequirement.objects.get(period__collection=feed, period__period_start=held_day)
+
+    class Directory:
+        def __init__(self, rows: tuple[EpiasPlant, ...]) -> None:
+            self.rows = rows
+
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return self.rows
+
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
+            return (UNRELATED,)
+
+    matched_row = EpiasPlant(feed.provider_plant_id, feed.eic, "Plant", "PLT")
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), NOW
+    ).status == "succeeded"
+    assert publish(
+        DirectoryScope.SETTLEMENT, cast(EpiasClient, Directory((matched_row, UNRELATED))), NOW
+    ).status == "succeeded"
+
+    # Collect and project one historical day so we can verify held history stays intact.
+    respond(monkeypatch, httpx.Response(200, json={"items": items(held_day, 24)}))
+    acquire(held_req, NOW)
+    proj_at = NOW + timedelta(seconds=1)
+    for job_id in pending_epias_ids(proj_at, limit=10):
+        run_epias_job(job_id, now=proj_at)
+    assert EpiasSnapshot.objects.filter(connection=link, target_date=held_day).exists()
+
+    # 1. Contradiction: numeric ID reassigned to another EIC -> blocks feed, keeps held history.
+    t1 = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t1)
+    reassigned = EpiasPlant(feed.provider_plant_id, OTHER_CODE, "Other", "OTH")
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((reassigned, UNRELATED))), t1
+    ).status == "succeeded"
+    reconcile_market_directory(t1)
+    feed.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")
+    incident = MeterIncident.objects.get(collection=feed, resolved_at__isnull=True)
+    assert incident.fault_kind == "directory_contradiction"
+    assert not MeterRequirement.objects.filter(period__collection=feed, status="pending").exists()
+    assert schedule_night(feed.pk, NEXT_NIGHT) == []
+    assert EpiasSnapshot.objects.filter(connection=link, target_date=held_day).exists()
+
+    # Newer verified evidence resumes the feed and resolves the incident.
+    t2 = t1 + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t2)
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t2
+    ).status == "succeeded"
+    reconcile_market_directory(t2)
+    feed.refresh_from_db()
+    incident.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("active", "")
+    assert incident.resolved_at == t2
+    assert MeterRequirement.objects.filter(period__collection=feed, status="pending").exists()
+
+    # 2. Omission: numeric ID disappears and worker attempts claim before reconcile runs.
+    t3 = t2 + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t3)
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((UNRELATED,))), t3
+    ).status == "succeeded"
+    next_req = (
+        MeterRequirement.objects.filter(period__collection=feed, status="pending")
+        .order_by("pk")
+        .first()
+    )
+    assert next_req is not None
+    sent_calls = respond(monkeypatch, httpx.Response(200, json={"items": items(TARGET, 24)}))
+    acquire(next_req, t3)
+    feed.refresh_from_db()
+    assert sent_calls == []
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_omitted")
+    omit_incident = MeterIncident.objects.get(collection=feed, resolved_at__isnull=True)
+    assert omit_incident.fault_kind == "directory_omitted"
+
+    # Resume from newer verified evidence.
+    t4 = t3 + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t4)
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t4
+    ).status == "succeeded"
+    reconcile_market_directory(t4)
+    feed.refresh_from_db()
+    omit_incident.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("active", "")
+    assert omit_incident.resolved_at == t4
+
+    # 3. Ambiguity: multiple directory entries share the EIC -> blocks feed until unique again.
+    t5 = t4 + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t5)
+    duplicate = EpiasPlant(feed.provider_plant_id + 99, feed.eic, "Duplicate", "DUP")
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, duplicate))), t5
+    ).status == "succeeded"
+    reconcile_market_directory(t5)
+    feed.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_ambiguous")
+    ambig_incident = MeterIncident.objects.get(collection=feed, resolved_at__isnull=True)
+    assert ambig_incident.fault_kind == "directory_ambiguous"
+
+    t6 = t5 + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t6)
+    assert publish(
+        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t6
+    ).status == "succeeded"
+    reconcile_market_directory(t6)
+    feed.refresh_from_db()
+    ambig_incident.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("active", "")
+    assert ambig_incident.resolved_at == t6

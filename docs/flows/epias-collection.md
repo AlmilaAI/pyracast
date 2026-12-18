@@ -39,8 +39,10 @@ which reading counts.
   settlement; publication stamps commit separately, and reconciliation recovers missing stamps and
   unfinished settlements without resending. Identical answers share an edition; conflicting
   revisions and lost hours stay quarantined; only confirmed `withdraw_meter_edition` notices withdraw
-  hours. Current shared directory editions attest request codes; unmatched identities leave EIC and
-  match date empty even after reconfirmation.
+  hours. Current shared directory editions attest request codes; verified omissions, ambiguities or
+  contradictions block new public acquisitions for the affected feed while keeping held history until
+  newer verified evidence arrives, and requests before any directory edition leave EIC and match date
+  empty even after later confirmation.
 - **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive revisions until gaps,
   intervening holders or changed EIC, real-time ID or established settlement ID. Subscriptions freeze
   per-product entry floors (90 days real-time; later of oldest of 12 completed months and 366 days

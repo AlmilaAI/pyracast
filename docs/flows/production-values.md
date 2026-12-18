@@ -12,8 +12,9 @@ The plants application owns entered values and file imports.
   intervals; first connection and same-code renumbering keep them. Corrections never supersede across
   runs or bases.
 - Only `net_export` with EPİAŞ enabled uses provider readings. Cutoff-known meter period and evidence
-  apply; snapshot and job must match. Delivery starts at the later of production start and frozen
-  subscription floor. Issues and replays use the last cutoff-known code run, pinning
+  apply; snapshot and job must match. Delivery starts at the later of production start, frozen
+  subscription floor and any code-run replacement boundary. Issues and replays use the last
+  cutoff-known code run, pinning
   equal-timestamp evidence. Settlement (UEVM) outranks real-time; renumbering hides prior meter periods
   until backfill while keeping entries.
 - Per configuration, meter period, product and day, use the latest complete publication by cutoff,
