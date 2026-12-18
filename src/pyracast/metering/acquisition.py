@@ -29,7 +29,6 @@ from pyracast.epias import (
     EpiasError,
     EpiasPlant,
     SendEvent,
-    response_changed,
 )
 from pyracast.metering import period_store, periods
 from pyracast.metering.client import get_epias_client
@@ -51,14 +50,12 @@ from pyracast.metering.collection_models import (
 from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
 from pyracast.metering.directory_reconcile import block_feed_for_directory, feed_directory_fault
 from pyracast.metering.market_admission import (
-    finish_permit,
     grant,
     job_retry_at,
     may_claim,
     owns_permit,
     probe_reserved,
     provider_cooldown,
-    refused_call,
     request_scope,
 )
 from pyracast.metering.market_priority import METER, ExtraLiveDue, meter_priority
@@ -176,8 +173,6 @@ def _publish(
         period.coverage_state = Coverage.COMPLETE
         period.latest_complete_at = now
         period.repair_exhausted_at = None
-        if receipt.record is not None:
-            period.latest_receipt = receipt.record
     else:
         req.status = RequirementState.PARTIAL if data.readings else RequirementState.EMPTY
         if destructive:
@@ -186,8 +181,8 @@ def _publish(
                 record_fault(period, Fault.WITHDRAWAL, now, tx)
         else:
             period.coverage_state = Coverage.PARTIAL if data.readings else Coverage.EMPTY
-            if receipt.record is not None:
-                period.latest_receipt = receipt.record
+    if period.coverage_state != Coverage.CONFLICT and receipt.record is not None:
+        period.latest_receipt = receipt.record
     period.save()
     req.receipt = receipt.record
     req.active_meter_request = None
@@ -381,31 +376,6 @@ def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> bool:
     return True
 
 
-def _failure(error: Exception) -> Outcome:
-    if isinstance(error, EpiasCredentialsError):
-        return Outcome.REJECTED if error.args[0] == CREDENTIALS_REJECTED else Outcome.MISSING
-    if isinstance(error, EpiasError):
-        if error.args[0] in ("market_request_cancelled", "epias_deadline_exceeded"):
-            return Outcome.DEADLINE
-        if error.http_status == 429:
-            return Outcome.RATE_LIMITED
-        if error.http_status:
-            return Outcome.SERVER if error.http_status >= 500 else Outcome.CLIENT
-        if error.transport:
-            return Outcome.TOO_LARGE if error.transport == "too_large" else Outcome(error.transport)
-        if error.args[0] == "unsafe_epias_response":
-            return Outcome.UNSAFE
-        if error.args[0] == "epias_response_identity_mismatch":
-            return Outcome.MISMATCH
-        if response_changed(error):
-            return (
-                Outcome.PAGINATION
-                if error.args[0] == "invalid_epias_pagination"
-                else Outcome.CHANGED
-            )
-    return Outcome.NETWORK
-
-
 def _receipt_outcome(stored: MeterReceipt) -> Outcome:
     if stored.outcome == MeterReceiptOutcome.CONFLICT:
         return Outcome.CHANGED
@@ -503,81 +473,6 @@ def _retry(req: MeterRequirement, now: datetime, at: datetime, *, terminal: bool
     req.save()
     if req.status != RequirementState.PENDING:
         account_repair(req, now)
-
-
-@transaction.atomic
-def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
-    error = answer if isinstance(answer, Exception) else None
-    permitted = finish_permit(claim.token, clock.now(), error)
-    req = _locked(claim.requirement.pk)
-    now = clock.now()
-    pages = MeterTransmission.objects.filter(
-        requirement=req, generation=claim.requirement.generation
-    )
-    pages.filter(status=TransmissionState.RESERVED).update(status=TransmissionState.CANCELLED)
-    tx = (
-        pages.filter(status__in=(TransmissionState.ARMED, TransmissionState.EXPIRED))
-        .order_by("-page_number")
-        .first()
-    )
-    outcome = _result(answer) if isinstance(answer, Receipt) else _failure(answer)
-    if tx:
-        status = (
-            200
-            if isinstance(answer, Receipt)
-            else answer.http_status
-            if isinstance(answer, EpiasError)
-            else None
-        )
-        _settle_page(
-            tx,
-            now,
-            outcome,
-            status,
-            stored_receipt=answer.record if isinstance(answer, Receipt) else None,
-        )
-    if (
-        not permitted
-        or not owns(req, claim.token, RequirementState.RUNNING, now)
-        or req.generation != claim.requirement.generation
-    ):
-        return
-    if isinstance(answer, Receipt):
-        _publish(req, answer, now, tx)
-        return
-    req.last_error = outcome
-    req.last_call, req.last_call_status = refused_call(answer)
-    req.attempt_ended_at = now
-    pause, limited = provider_cooldown(now, answer)
-    req.provider_pause_until = pause
-    free = limited or isinstance(answer, EpiasCredentialsError)
-    armed = pages.filter(armed_at__isnull=False).exists()
-    if free or not armed:
-        req.attempts -= 1
-    if tx and str(outcome) in RESPONSE_FAULTS:
-        record_fault(req.period, Fault(outcome), now, tx)
-    cancelled = isinstance(answer, EpiasError) and answer.args[0] == "market_request_cancelled"
-    at = _retry_at(
-        req,
-        now,
-        requested_at=claim.request.requested_at,
-        recorded_at=now,
-        pause=pause,
-        free=free,
-        cancelled=cancelled,
-        armed=armed,
-    )
-    _retry(
-        req,
-        now,
-        at,
-        terminal=not free
-        and not cancelled
-        and (
-            str(outcome) in RESPONSE_FAULTS
-            or (isinstance(answer, EpiasError) and not answer.retryable)
-        ),
-    )
 
 
 class _SettledClock(Clock):

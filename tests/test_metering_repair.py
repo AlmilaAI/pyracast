@@ -381,3 +381,68 @@ def test_claimed_repair_abandoned_before_send_and_expired_at_09_spends_zero_repa
         abandon_repair(day, night(offset))
     enqueue_due_epias_jobs(now=night(3))
     assert day in repairs(night(3))
+
+
+def test_withdrawing_a_complete_edition_resets_an_exhausted_repair_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering import acquisition, period_store
+    from pyracast.metering.models import MeterPeriod
+    from pyracast.metering.periods import withdraw_meter_edition
+    from tests.support.meter_acquisition import FixtureMeter
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    system, _, _ = connected(monkeypatch)
+    day = OLDEST_REPAIRABLE + timedelta(days=REPAIR_NIGHTS + 1)
+    fail([day])
+    for offset in range(REPAIR_NIGHTS):
+        enqueue_due_epias_jobs(now=night(offset))
+        assert repairs(night(offset)) == [day]
+        fail_repairs(day)
+        fail([day])
+    enqueue_due_epias_jobs(now=night(REPAIR_NIGHTS))
+    assert repairs(night(REPAIR_NIGHTS)) == []
+
+    period = MeterPeriod.objects.get(period_start=day)
+    assert (period.repair_nights_used, period.repair_exhausted_at is not None) == (
+        REPAIR_NIGHTS,
+        True,
+    )
+    recheck_at = window(night(REPAIR_NIGHTS))[1] + timedelta(hours=1)
+    recheck = MeterRequirement.objects.create(
+        period=period,
+        check_key=f"incident:recheck:{day.isoformat()}",
+        reason="incident_recheck",
+        scheduled_for=recheck_at,
+        available_at=recheck_at,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
+    acquisition.acquire_meter_period(recheck.pk, admit=lambda *_: True, now=recheck_at)
+    period.refresh_from_db()
+    assert period.coverage_state == "complete"
+    assert period.repair_nights_used == REPAIR_NIGHTS
+    assert period.latest_receipt is not None
+    edition = period.latest_receipt.edition
+    assert edition is not None
+
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=edition.period_start,
+        ends_at=edition.period_end,
+        notice_reference="reset-budget-withdrawal",
+        notice_sha256="b" * 64,
+        reason="Recalled after manual recheck",
+        now=recheck_at + timedelta(hours=1),
+    )
+
+    next_night = night(REPAIR_NIGHTS + 1)
+    enqueue_due_epias_jobs(now=next_night)
+    period.refresh_from_db()
+    assert (period.coverage_state, period.repair_nights_used, period.repair_exhausted_at) == (
+        "withdrawn",
+        0,
+        None,
+    )
+    assert day in repairs(next_night)

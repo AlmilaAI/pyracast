@@ -1320,6 +1320,7 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
     out_horizon_committed_day = cutover_day - 105 * DAY
     withdrawn_outside_day = cutover_day - 102 * DAY
     interval_withdrawn_day = cutover_day - 8 * DAY
+    prefix_withdrawn_day = cutover_day - 9 * DAY
     rt_identity = {"id": 820, "eic": LIVE_EIC, "name": "Plant 820", "short_name": ""}
 
     monkeypatch.setattr(timezone, "now", lambda: cutover_now)
@@ -1566,6 +1567,28 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
             effective_at=cutover_now - DAY,
             recorded_by_id=system.admin.pk,
         )
+        prefix_ed, prefix_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=prefix_withdrawn_day,
+            end_day=prefix_withdrawn_day,
+            at=cutover_now - 3 * DAY,
+            value="9.0",
+        )
+        historical_create(
+            old,
+            MeterWithdrawal,
+            edition_id=prefix_ed.pk,
+            starts_at=prefix_ed.period_start,
+            ends_at=prefix_ed.period_start + timedelta(hours=6),
+            notice_reference="cutover-prefix-partial-withdrawal",
+            notice_sha256="2" * 64,
+            reason="Prefix-only recall",
+            effective_at=cutover_now - DAY,
+            recorded_by_id=system.admin.pk,
+        )
 
         with CaptureQueriesContext(connection) as queries:
             forward()
@@ -1605,6 +1628,12 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
                 collection=feed, period_start=interval_withdrawn_day
             ).latest_receipt_id
             == interval_b_receipt.pk
+        )
+        assert (
+            MeterPeriod.objects.get(
+                collection=feed, period_start=prefix_withdrawn_day
+            ).latest_receipt_id
+            == prefix_receipt.pk
         )
 
         # Committed legacy receipts were published, hydrated as held, and never queued for fetch.

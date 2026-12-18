@@ -66,9 +66,7 @@ def _plant_meter_window(
 def _receipt_id(job: EpiasCollectionJob) -> int | None:
     if job.receipt_id is not None:
         return job.receipt_id
-    if job.requirement_id is not None and job.requirement is not None:
-        return job.requirement.receipt_id
-    return None
+    return job.requirement.receipt_id if job.requirement is not None else None
 
 
 def _load_incoming(jobs: Sequence[EpiasCollectionJob], now: datetime) -> dict[int, _Incoming]:
@@ -287,7 +285,7 @@ def projection_priorities(
         return result
 
     incoming_by_job = _load_incoming([job for job, _, _, _ in in_window], now)
-    grouped: dict[tuple[int, int, int, int], list[tuple[EpiasCollectionJob, date, date]]] = (
+    grouped: dict[tuple[int, int, int, int, int], list[tuple[EpiasCollectionJob, date, date]]] = (
         defaultdict(list)
     )
     for job, period_start_rev, first_day, last_day in in_window:
@@ -298,21 +296,21 @@ def projection_priorities(
             period_start_rev,
             job.connection_revision,
             job.configuration.code_run,
+            job.configuration.revision,
         )
         grouped[key].append((job, first_day, last_day))
 
     edition_cache: dict[int, list[dict[str, object]]] = {}
-    for (conn_id, period_start_rev, conn_rev, code_run), items in grouped.items():
+    for (conn_id, period_start_rev, conn_rev, code_run, cfg_rev), items in grouped.items():
         min_day = min(first for _, first, _ in items)
         max_day = max(last for _, _, last in items)
-        max_cfg_rev = max(job.configuration.revision for job, _, _ in items)
         prior_rows = list(
             winning_meter_snapshots(
                 published_meter_snapshots(now).filter(
                     connection_id=conn_id,
                     configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
                     configuration__code_run=code_run,
-                    configuration__revision__lte=max_cfg_rev,
+                    configuration__revision__lte=cfg_rev,
                     job__connection_revision__gte=period_start_rev,
                     job__connection_revision__lte=conn_rev,
                 ),
@@ -326,11 +324,11 @@ def projection_priorities(
             row.meter_publication_id for row in prior_rows if row.meter_publication_id is not None
         }
         notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
+        prior_by_day = {
+            (row.target_date, row.source_kind): row
+            for row in sorted(prior_rows, key=lambda snap: snap.configuration.revision)
+        }
         for job, first_day, last_day in items:
-            prior_by_day: dict[tuple[date, str], EpiasSnapshot] = {}
-            for row in sorted(prior_rows, key=lambda snap: snap.configuration.revision):
-                if row.configuration.revision <= job.configuration.revision:
-                    prior_by_day[(row.target_date, row.source_kind)] = row
             if _job_is_actionable_correction(
                 job,
                 first_day,

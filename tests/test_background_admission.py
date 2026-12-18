@@ -2250,6 +2250,7 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
         "realtime_generation", today - 5 * DAY, today - 5 * DAY, "1.0", t_new
     )
     no_prior = make_pending(rt_sub, today - 5 * DAY, receipt=no_prior_r)
+    assert not projection_priorities([no_prior], at)[no_prior.pk].foreground
 
     d_shadow = today - 6 * DAY
     _, st_shadow_pub = store_period("settlement_injection", d_shadow, d_shadow, "4.0", t_old)
@@ -2317,6 +2318,35 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
     r_st_new, _ = store_period("settlement_injection", d_st_st, d_st_st, "2.8", t_new)
     st_over_st = make_pending(st_sub, d_st_st, end_day=d_st_st, receipt=r_st_new)
 
+    # Multi-day settlement against legacy snapshots (edition_cache reuse), unchanged settlement,
+    # empty settlement over realtime, and settlement over an unrecorded day stay accurately classed.
+    d_st_span_1 = today - 19 * DAY
+    d_st_span_2 = today - 18 * DAY
+    make_snap(d_st_span_1, "settlement_injection", "2.0", t_old, pub=None)
+    make_snap(d_st_span_2, "settlement_injection", "3.0", t_old, pub=None)
+    r_st_span, _ = store_period("settlement_injection", d_st_span_1, d_st_span_2, "2.0", t_new)
+    st_span_changed = make_pending(st_sub, d_st_span_1, end_day=d_st_span_2, receipt=r_st_span)
+
+    d_st_same = today - 20 * DAY
+    make_snap(d_st_same, "settlement_injection", "2.0", t_old, pub=None)
+    r_st_same, _ = store_period("settlement_injection", d_st_same, d_st_same, "2.0", t_new)
+    st_same = make_pending(st_sub, d_st_same, end_day=d_st_same, receipt=r_st_same)
+
+    d_st_empty = today - 21 * DAY
+    make_snap(d_st_empty, "realtime_generation", "2.0", t_old)
+    r_st_empty, _ = store_period(
+        "settlement_injection", d_st_empty, d_st_empty, "2.0", t_new, hours=0
+    )
+    st_empty_over_rt = make_pending(st_sub, d_st_empty, end_day=d_st_empty, receipt=r_st_empty)
+
+    d_st_unrecorded = today - 22 * DAY
+    r_st_unrec, _ = store_period(
+        "settlement_injection", d_st_unrecorded, d_st_unrecorded, "2.0", t_new
+    )
+    st_unrecorded = make_pending(
+        st_sub, d_st_unrecorded, end_day=d_st_unrecorded, receipt=r_st_unrec
+    )
+
     # 5. MemoryPeriods store fallback (receipt_id is None).
     store = install_store(monkeypatch)
     d_mem = today - 16 * DAY
@@ -2376,6 +2406,10 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
                 withdrawn_replaced.pk,
                 st_over_rt.pk,
                 st_over_st.pk,
+                st_span_changed.pk,
+                st_same.pk,
+                st_empty_over_rt.pk,
+                st_unrecorded.pk,
                 mem_job.pk,
                 mem_missing.pk,
             ]
@@ -2401,5 +2435,12 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
     assert result[withdrawn_replaced.pk].foreground
     assert result[st_over_rt.pk].foreground
     assert result[st_over_st.pk].foreground
+    assert result[st_span_changed.pk].foreground
+    assert not result[st_same.pk].foreground
+    assert not result[st_empty_over_rt.pk].foreground
+    assert not result[st_unrecorded.pk].foreground
     assert result[mem_job.pk].foreground
     assert not result[mem_missing.pk].foreground
+
+    monkeypatch.setattr(period_store, "store", None)
+    assert not projection_priorities([mem_job], at)[mem_job.pk].foreground

@@ -14,13 +14,14 @@ from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.broker import make_broker
-from pyracast.epias import EpiasClient, EpiasError
+from pyracast.epias import TIMEZONE, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import client
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.runtime import dispatch_epias
 from pyracast.orchestration.kinds import METERING
 from tests.support.domain import NOW
 from tests.support.meter_acquisition import install_store, ready_projection
+from tests.support.meter_periods import OTHER_CODE, Meter, attach, second_plant
 from tests.support.metering import (
     PROVIDER_PLANT,
     FixtureClient,
@@ -66,11 +67,28 @@ def test_runtime_factory_requires_credentials_and_caches_once(
 
 @pytest.mark.django_db(transaction=True)
 def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, _, linked = connected(monkeypatch)
-    ready_ids = list(foreground_jobs_ready_at(linked, NOW).values_list("pk", flat=True)[:2])
+    system, _, linked = connected(monkeypatch)
+    other = attach(
+        monkeypatch,
+        second_plant(system, monkeypatch),
+        system.admin,
+        NOW,
+        Meter(8, code=OTHER_CODE),
+    )
+    yesterday = NOW.astimezone(TIMEZONE).date() - timedelta(days=1)
+    ready_ids = list(
+        EpiasCollectionJob.objects.filter(
+            connection_id__in=(linked.pk, other.pk), target_date=yesterday
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    assert len(ready_ids) == 2
     store = install_store(monkeypatch)
     for item in EpiasCollectionJob.objects.filter(pk__in=ready_ids):
-        ready_projection(store, item, day_data(PROVIDER_PLANT, item.target_date), NOW)
+        ready_projection(
+            store, item, day_data(EpiasPlant(**item.provider_plant), item.target_date), NOW
+        )
     deferred = EpiasCollectionJob.objects.exclude(pk__in=ready_ids)
     deferred.update(available_at=NOW + timedelta(days=1))
     monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: NOW))

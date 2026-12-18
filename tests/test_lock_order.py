@@ -1,7 +1,7 @@
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 import httpx
@@ -1230,15 +1230,19 @@ def test_public_settlement_releases_market_locks_before_writing_a_private_projec
     from pyracast.background.clock import Clock
     from pyracast.epias import EpiasCall
     from pyracast.metering import acquisition
-    from pyracast.metering.period_store import Receipt
+    from pyracast.metering.periods import store_answer
+    from pyracast.metering.subscriptions import reconcile_collection_projections
 
     clock = Clock(NOW)
     claim = acquisition.claim_requirement(req.pk, clock, admit=lambda *_: True)
     assert claim
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
-    receipt = Receipt(day_data(PROVIDER_PLANT, job.target_date), clock.now())
+    stored = store_answer(
+        claim.request.pk, claim.token, clock.now(), day_data(PROVIDER_PLANT, job.target_date)
+    )
     held = False
-    writes = []
+    writes: list[str] = []
+    before_projection: list[str] = []
 
     def inspect(execute: Callable[..., object], sql: str, *args: object) -> object:
         nonlocal held
@@ -1248,20 +1252,24 @@ def test_public_settlement_releases_market_locks_before_writing_a_private_projec
             writes.append(sql.split('"')[1])
         return execute(sql, *args)
 
-    with transaction.atomic():
-        with connection.execute_wrapper(inspect):
-            acquisition._settle(claim, clock, receipt)
+    def after_commit(requirement_id: int, now: datetime) -> None:
+        assert not connection.in_atomic_block
         assert held
-        assert "metering_meterperiod" in writes
-        assert set(writes) <= {
-            "metering_marketaccount",
-            "metering_metercollection",
-            "metering_meterperiod",
-            "metering_meterrequirement",
-            "metering_metertransmission",
-            "metering_meterincident",
-        }
+        before_projection.extend(writes)
         assert not EpiasCollectionJob.objects.filter(requirement=req).exists()
+        reconcile_collection_projections(requirement_id, now)
+
+    monkeypatch.setattr(acquisition, "reconcile_collection_projections", after_commit)
+    with connection.execute_wrapper(inspect):
+        assert acquisition._settle_stored(claim, clock, stored)
+    assert "metering_meterperiod" in before_projection
+    assert set(before_projection) <= {
+        "metering_metercollection",
+        "metering_meterperiod",
+        "metering_meterrequirement",
+        "metering_metertransmission",
+        "metering_meterincident",
+    }
     assert EpiasCollectionJob.objects.filter(requirement=req, connection=link).count() == 1
 
 
