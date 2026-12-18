@@ -438,6 +438,17 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
     assert old_rows.filter(status="superseded", requirement_id=job_id).exists()
     assert not EpiasSnapshot.objects.filter(job__requirement_id=job_id).exists()
     assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 90
+    # Yesterday's ready projection is foreground regardless of its initial purchase, so background
+    # history yields until metering delivers that projection for the revised configuration.
+    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+    proj_actor, proj_id = cycle.messages("epias")[-1]
+    assert proj_actor == "collect_epias"
+    assert (
+        EpiasCollectionJob.objects.get(pk=proj_id).configuration_id
+        == revised.current_configuration_id
+    )
+    cycle.deliver(proj_actor, proj_id)
     assert take_phase(cycle, "background") == PhaseOutcome(published=1)
     _, replacement_id = cycle.messages("epias")[-1]
     assert (
