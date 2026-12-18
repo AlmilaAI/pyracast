@@ -179,6 +179,148 @@ def test_partition_balances_file_durations_and_estimates_unmeasured_files(
     assert abs(loads[0] - loads[1]) <= max(*durations.values(), estimate)
 
 
+def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_mean(tmp_path: Path) -> None:
+    durations = tmp_path / DURATIONS
+    durations.parent.mkdir(parents=True)
+    table = {
+        "tests/heavy.py": 250.0,
+        "tests/exact.py": 100.0,
+        "tests/medium.py": 80.0,
+        "tests/small.py": 70.0,
+    }
+    durations.write_text(json.dumps(table), encoding="utf-8")
+    heavy_nodes = [
+        *[f"tests/heavy.py::test_case[{index}]" for index in range(6)],
+        *[f"tests/heavy.py::test_extra_{index}" for index in range(3)],
+    ]
+    nodes = [
+        *heavy_nodes,
+        *[
+            f"tests/{name}.py::test_{index}"
+            for name in ("exact", "medium", "small")
+            for index in range(2)
+        ],
+    ]
+    count = 5
+    mean = sum(table.values()) / count
+
+    parts = [
+        selected_nodes(nodes, index, count, durations=durations) for index in range(1, count + 1)
+    ]
+
+    assert parts == [
+        selected_nodes(list(reversed(nodes)), index, count, durations=durations)
+        for index in range(1, count + 1)
+    ]
+    assigned = [node for part in parts for node in part]
+    assert len(assigned) == len(nodes)
+    assert sorted(assigned) == sorted(nodes)
+
+    heavy_pieces = [
+        [node for node in part if node.startswith("tests/heavy.py::")] for part in parts
+    ]
+    populated_heavy = [piece for piece in heavy_pieces if piece]
+    assert len(populated_heavy) == 3
+    assert sorted(len(piece) for piece in populated_heavy) == [3, 3, 3]
+    parametrized_parts = [
+        index
+        for index, piece in enumerate(heavy_pieces)
+        if any("::test_case[" in node for node in piece)
+    ]
+    assert len(parametrized_parts) == 3
+
+    for whole in ("tests/exact.py", "tests/medium.py", "tests/small.py"):
+        assert sum(any(node.startswith(f"{whole}::") for node in part) for part in parts) == 1, (
+            whole
+        )
+
+    piece_counts = {
+        module: sum(any(node.startswith(f"{module}::") for node in part) for part in parts)
+        for module in table
+    }
+    loads = [
+        sum(
+            table[module] / piece_counts[module]
+            for module in table
+            if any(node.startswith(f"{module}::") for node in part)
+        )
+        for part in parts
+    ]
+    max_undivided = max(
+        table[module] for module in ("tests/exact.py", "tests/medium.py", "tests/small.py")
+    )
+    assert max(loads) <= mean + max_undivided
+
+    extended = [
+        *nodes,
+        "tests/small.py::test_added",
+        "tests/unmeasured.py::test_new_0",
+        "tests/unmeasured.py::test_new_1",
+    ]
+    extended_parts = [
+        selected_nodes(extended, index, count, durations=durations) for index in range(1, count + 1)
+    ]
+    extended_heavy = [
+        piece
+        for piece in (
+            [node for node in part if node.startswith("tests/heavy.py::")]
+            for part in extended_parts
+        )
+        if piece
+    ]
+    assert sorted(extended_heavy) == sorted(populated_heavy)
+
+
+def test_splitting_handles_test_count_caps_unmeasured_modules_and_any_part_count(
+    tmp_path: Path,
+) -> None:
+    durations = tmp_path / DURATIONS
+    durations.parent.mkdir(parents=True)
+    table = {
+        "tests/single.py": 250.0,
+        "tests/pair.py": 250.0,
+        "tests/heavy.py": 250.0,
+        "tests/light.py": 50.0,
+    }
+    durations.write_text(json.dumps(table), encoding="utf-8")
+    nodes = [
+        "tests/single.py::test_only",
+        "tests/pair.py::test_0",
+        "tests/pair.py::test_1",
+        *[f"tests/heavy.py::test_{index}" for index in range(7)],
+        *[f"tests/light.py::test_{index}" for index in range(2)],
+        *[f"tests/unmeasured.py::test_{index}" for index in range(12)],
+    ]
+
+    parts = [selected_nodes(nodes, index, 8, durations=durations) for index in range(1, 9)]
+    assert sum(any(node.startswith("tests/single.py::") for node in part) for part in parts) == 1
+    assert sum(any(node.startswith("tests/pair.py::") for node in part) for part in parts) == 2
+    assert sum(any(node.startswith("tests/heavy.py::") for node in part) for part in parts) == 3
+    assert (
+        sum(any(node.startswith("tests/unmeasured.py::") for node in part) for part in parts) == 1
+    )
+
+    for count in range(2, 12):
+        by_part = [
+            selected_nodes(nodes, index, count, durations=durations)
+            for index in range(1, count + 1)
+        ]
+        assert by_part == [
+            selected_nodes(list(reversed(nodes)), index, count, durations=durations)
+            for index in range(1, count + 1)
+        ]
+        assigned = [node for part in by_part for node in part]
+        assert len(assigned) == len(nodes)
+        assert sorted(assigned) == sorted(nodes)
+
+    zero_durations = tmp_path / "zero.json"
+    zero_durations.write_text(json.dumps(dict.fromkeys(table, 0.0)), encoding="utf-8")
+    zero_parts = [
+        selected_nodes(nodes, index, 4, durations=zero_durations) for index in range(1, 5)
+    ]
+    assert sorted(node for part in zero_parts for node in part) == sorted(nodes)
+
+
 def write_shard(
     root: Path,
     index: int,
@@ -1083,11 +1225,10 @@ def collection_environment(project: Path) -> dict[str, str]:
     return environment
 
 
-def test_twelve_parts_assign_every_collected_module_exactly_once(tmp_path: Path) -> None:
-    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 12
+@pytest.fixture(scope="module")
+def collected_repository_inventory(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     project = Path(__file__).resolve().parents[1]
-    inventory = tmp_path / "inventory.json"
+    inventory = tmp_path_factory.mktemp("inventory") / "inventory.json"
     environment = collection_environment(project)
     environment["PYRACAST_TEST_INVENTORY"] = str(inventory)
     result = run_command(
@@ -1113,18 +1254,81 @@ def test_twelve_parts_assign_every_collected_module_exactly_once(tmp_path: Path)
     assert result.returncode == 0, result.stdout + result.stderr
     collected: list[str] = json.loads(inventory.read_text(encoding="utf-8"))
     assert collected
+    return collected
+
+
+def test_twenty_parts_assign_every_collected_test_exactly_once(
+    collected_repository_inventory: list[str],
+) -> None:
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
+    assert part_count == 20
+    project = Path(__file__).resolve().parents[1]
+    collected = collected_repository_inventory
     durations = project / DURATIONS
+    raw = read_manifest(durations)
+    table = {
+        name: float(seconds) for name, seconds in raw.items() if isinstance(seconds, (int, float))
+    }
+    mean = sum(table.values()) / part_count
     assigned: list[str] = []
-    modules: set[str] = set()
+    module_parts: dict[str, int] = {}
     for index in range(1, part_count + 1):
         part = selected_nodes(collected, index, part_count, durations=durations)
         assert part
         assert part == selected_nodes(collected[::-1], index, part_count, durations=durations)
-        files = {node.partition("::")[0] for node in part}
-        assert modules.isdisjoint(files)
-        modules.update(files)
+        for module in {node.partition("::")[0] for node in part}:
+            module_parts[module] = module_parts.get(module, 0) + 1
         assigned.extend(part)
+    assert len(assigned) == len(collected)
     assert sorted(assigned) == collected
+    for module, parts_holding in module_parts.items():
+        seconds = table.get(module)
+        if seconds is None or seconds <= mean:
+            assert parts_holding == 1, module
+
+
+def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
+    collected_repository_inventory: list[str],
+) -> None:
+    part_count = 20
+    project = Path(__file__).resolve().parents[1]
+    collected = collected_repository_inventory
+    durations = project / DURATIONS
+    raw = read_manifest(durations)
+    table = {
+        name: float(seconds) for name, seconds in raw.items() if isinstance(seconds, (int, float))
+    }
+    mean = sum(table.values()) / part_count
+    module_totals: dict[str, int] = {}
+    for node in collected:
+        module = node.partition("::")[0]
+        module_totals[module] = module_totals.get(module, 0) + 1
+
+    parts = [
+        selected_nodes(collected, index, part_count, durations=durations)
+        for index in range(1, part_count + 1)
+    ]
+    piece_counts: dict[str, int] = {}
+    for part in parts:
+        for module in {node.partition("::")[0] for node in part}:
+            piece_counts[module] = piece_counts.get(module, 0) + 1
+
+    for index, part in enumerate(parts, start=1):
+        by_module: dict[str, int] = {}
+        for node in part:
+            module = node.partition("::")[0]
+            by_module[module] = by_module.get(module, 0) + 1
+        equal_share_load = sum(
+            table[module] / piece_counts[module] for module in by_module if module in table
+        )
+        proportional_load = sum(
+            table[module] * count / module_totals[module]
+            for module, count in by_module.items()
+            if module in table
+        )
+        assert equal_share_load <= mean * 1.15, (index, equal_share_load, mean)
+        assert proportional_load <= mean * 1.15, (index, proportional_load, mean)
+    assert piece_counts["tests/test_invariant_migrations.py"] == 2
 
 
 VOCABULARY = "tests/test_vocabulary_migrations.py"
@@ -1378,17 +1582,17 @@ def step_file(tmp_path: Path, name: str) -> str:
     return unescape(path.read_text(encoding="utf-8")) if path.is_file() else ""
 
 
-def test_the_closer_combines_twelve_parts_in_numeric_order_and_rejects_extras(
+def test_the_closer_combines_twenty_parts_in_numeric_order_and_rejects_extras(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 12
-    assert parse_shard("12/12") == (12, 12)
-    for invalid in ("0/12", "13/12"):
+    assert part_count == 20
+    assert parse_shard("20/20") == (20, 20)
+    for invalid in ("0/20", "21/20"):
         with pytest.raises(ValueError, match="shard"):
             parse_shard(invalid)
 
-    modules = [f"tests/test_{index:02}.py" for index in range(15)]
+    modules = [f"tests/test_{index:02}.py" for index in range(25)]
     nodes = [f"{module}::test_example" for module in modules]
     parts = closer_checkout(tmp_path, monkeypatch, nodes=nodes)
     table = tmp_path / DURATIONS
@@ -1407,9 +1611,9 @@ def test_the_closer_combines_twelve_parts_in_numeric_order_and_rejects_extras(
     assert re.findall(r"Part (\d+):", summary) == [str(i) for i in range(1, part_count + 1)]
     assert f"Not in the table: {modules[-1]}" in summary
 
-    (parts / "python-part-13").mkdir()
+    (parts / "python-part-21").mkdir()
     assert check.main(command) == 2
-    assert "Invalid test part artifact: python-part-13" in capsys.readouterr().err
+    assert "Invalid test part artifact: python-part-21" in capsys.readouterr().err
 
 
 def test_the_closer_reports_coverage_while_tests_failed(
