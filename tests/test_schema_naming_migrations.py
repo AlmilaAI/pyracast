@@ -783,6 +783,7 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "metering_officialreceipt",
         "metering_officialrequest",
         "metering_officialresource",
+        "metering_marketdispatchcleanup",
         "metering_officialsubscription",
         "metering_schedulereceipt",
         "metering_schedulestate",

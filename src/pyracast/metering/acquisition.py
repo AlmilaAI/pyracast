@@ -55,6 +55,7 @@ from pyracast.metering.market_admission import (
     job_retry_at,
     may_claim,
     owns_permit,
+    probe_reserved,
     provider_cooldown,
     refused_call,
     request_scope,
@@ -265,7 +266,6 @@ def pending_requirement_completion(now: datetime) -> Q:
     return claimable(RequirementState.RUNNING, now) & Q(active_meter_request__receipt__isnull=False)
 
 
-@transaction.atomic
 def claim_requirement(
     identifier: int,
     clock: Clock,
@@ -273,46 +273,52 @@ def claim_requirement(
     admit: Admission | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> Claim | None:
-    pending = MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING)
-    if not pending.exists():
+    if not MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING).exists():
         return None
-    if pending.filter(background=True).exists():
-        lock_admission()
-    if not may_claim(METER, identifier, clock.now(), extra_live_due=extra_live_due):
-        return None
-    req = _locked(identifier)
-    feed = req.period.collection
-    now = clock.now()
-    if (
-        req.status != RequirementState.PENDING
-        or feed.status != CollectionState.ACTIVE
-        or req.available_at > now
-        or (req.retry_until and now >= req.retry_until)
-        or (req.provider_pause_until and req.provider_pause_until > now)
-    ):
-        return None
-    if _recover(req, now):
-        return None
-    if req.background:
-        if in_update_window(clock.entered) or admit is None or not admit(identifier, now):
-            req.dispatched_at = None
-            req.save(update_fields=("dispatched_at",))
+    skipped = probe_reserved(METER, identifier, clock.now(), extra_live_due=extra_live_due)
+    with transaction.atomic():
+        pending = MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING)
+        if not pending.exists():
             return None
-        feed.last_served_at = now
-        feed.save(update_fields=("last_served_at",))
-    req.generation = req.period.next_generation
-    req.period.next_generation += 1
-    req.period.save(update_fields=("next_generation",))
-    req.dispatched_at = None
-    token = take(req, RequirementState.RUNNING, now, LEASE)
-    request = _bind_request(req, now)
-    req.active_meter_request = request
-    req.save()
-    grant(METER, identifier, token, now + LEASE)
-    MeterTransmission.objects.create(
-        requirement=req, token=token, generation=req.generation, reserved_at=now
-    )
-    return Claim(req, token, request)
+        if pending.filter(background=True).exists():
+            lock_admission()
+        if not may_claim(
+            METER, identifier, clock.now(), extra_live_due=extra_live_due, skipped=skipped
+        ):
+            return None
+        req = _locked(identifier)
+        feed = req.period.collection
+        now = clock.now()
+        if (
+            req.status != RequirementState.PENDING
+            or feed.status != CollectionState.ACTIVE
+            or req.available_at > now
+            or (req.retry_until and now >= req.retry_until)
+            or (req.provider_pause_until and req.provider_pause_until > now)
+        ):
+            return None
+        if _recover(req, now):
+            return None
+        if req.background:
+            if in_update_window(clock.entered) or admit is None or not admit(identifier, now):
+                req.dispatched_at = None
+                req.save(update_fields=("dispatched_at",))
+                return None
+            feed.last_served_at = now
+            feed.save(update_fields=("last_served_at",))
+        req.generation = req.period.next_generation
+        req.period.next_generation += 1
+        req.period.save(update_fields=("next_generation",))
+        req.dispatched_at = None
+        token = take(req, RequirementState.RUNNING, now, LEASE)
+        request = _bind_request(req, now)
+        req.active_meter_request = request
+        req.save()
+        grant(METER, identifier, token, now + LEASE)
+        MeterTransmission.objects.create(
+            requirement=req, token=token, generation=req.generation, reserved_at=now
+        )
+        return Claim(req, token, request)
 
 
 @transaction.atomic

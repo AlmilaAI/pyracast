@@ -119,6 +119,8 @@ __all__ = [
     "LocalReplacementReason",
     "LookupOutcome",
     "MarketAccount",
+    "MarketDispatchCleanup",
+    "MarketDispatchKind",
     "MeterCollection",
     "MeterEdition",
     "MeterEnergyUnit",
@@ -487,6 +489,27 @@ class MarketAccount(models.Model):
                 name="marketaccount_paired_lease_chk",
             ),
             *refusal_constraints(),
+        )
+
+
+class MarketDispatchKind(models.TextChoices):
+    PLAN = "collect_first_kgup"
+    PUBLICATION = "collect_official_publication"
+    DISCOVERY = "discover_first_kgup"
+
+
+class MarketDispatchCleanup(models.Model):
+    kind = models.CharField(max_length=32, choices=MarketDispatchKind)
+    work_id = models.PositiveBigIntegerField()
+    dispatched_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            choices_check("kind", MarketDispatchKind),
+            models.UniqueConstraint(
+                fields=("kind", "work_id", "dispatched_at"),
+                name="marketdispatchcleanup_key_uniq",
+            ),
         )
 
 

@@ -27,6 +27,7 @@ from pyracast.metering.market_admission import (
     job_retry_at,
     may_claim,
     owns_permit,
+    probe_reserved,
     provider_cooldown,
     refused_call,
 )
@@ -217,7 +218,6 @@ def _ready_at(row: OfficialRequest, purpose: str, now: datetime) -> datetime:
     return max(available, row.provider_pause_until or available)
 
 
-@transaction.atomic
 def _begin(
     request: OfficialRequest,
     token: UUID | None,
@@ -225,31 +225,33 @@ def _begin(
     unit: UnitIdentity | None,
     purpose: str,
 ) -> OfficialAttempt:
-    if token is None:
-        if not may_claim(PUBLICATION, request.pk, now):
-            raise EpiasError("market_account_unavailable", retryable=False)
-    elif not owns_permit(token, now, lock=True):
-        raise _cancelled()
-    resource = _locked_resource(request.resource_id)
-    locked = OfficialRequest.objects.select_for_update().get(pk=request.pk)
-    if (
-        locked.status != "pending"
-        or _ready_at(locked, purpose, now) > now
-        or (resource and resource.state == "stopped" and locked.purpose != "recheck")
-    ):
-        raise _cancelled()
-    lease = take(locked, "running", now, LEASE)
-    locked.save()
-    if token is None:
-        token = lease
-        grant(PUBLICATION, locked.pk, token, now + LEASE)
-    return OfficialAttempt.objects.create(
-        request=locked,
-        permit_token=token,
-        started_at=now,
-        organization_id=unit.organization_id if unit else None,
-        uevcb_id=unit.uevcb_id if unit else None,
-    )
+    skipped = probe_reserved(PUBLICATION, request.pk, now) if token is None else None
+    with transaction.atomic():
+        if token is None:
+            if not may_claim(PUBLICATION, request.pk, now, skipped=skipped):
+                raise EpiasError("market_account_unavailable", retryable=False)
+        elif not owns_permit(token, now, lock=True):
+            raise _cancelled()
+        resource = _locked_resource(request.resource_id)
+        locked = OfficialRequest.objects.select_for_update().get(pk=request.pk)
+        if (
+            locked.status != "pending"
+            or _ready_at(locked, purpose, now) > now
+            or (resource and resource.state == "stopped" and locked.purpose != "recheck")
+        ):
+            raise _cancelled()
+        lease = take(locked, "running", now, LEASE)
+        locked.save()
+        if token is None:
+            token = lease
+            grant(PUBLICATION, locked.pk, token, now + LEASE)
+        return OfficialAttempt.objects.create(
+            request=locked,
+            permit_token=token,
+            started_at=now,
+            organization_id=unit.organization_id if unit else None,
+            uevcb_id=unit.uevcb_id if unit else None,
+        )
 
 
 def _incident(attempt: OfficialAttempt, kind: str, now: datetime) -> None:

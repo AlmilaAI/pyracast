@@ -61,6 +61,47 @@ JOBS: dict[str, QuerySet[Any]] = {
 }
 
 
+def urgent_rank(
+    job: Candidate, now: datetime
+) -> tuple[datetime, bool, bool, tuple[int, ...], datetime, bool]:
+    horizon = now + timedelta(minutes=30)
+    return (
+        min(job.due_at, horizon),
+        job.due_at > horizon,
+        not job.turn,
+        job.turn,
+        job.due_at,
+        job.kind != PLAN,
+    )
+
+
+def candidate_outranks(
+    job: Candidate, ahead: Candidate, now: datetime, *, continuation: bool = False
+) -> bool:
+    if job.internal != ahead.internal:
+        return not job.internal
+    if job.priority != ahead.priority:
+        return job.priority < ahead.priority
+    if job.priority == 0:
+        horizon = now + timedelta(minutes=30)
+        if continuation:
+            return (min(job.due_at, horizon), job.due_at > horizon, job.kind != PLAN) <= (
+                min(ahead.due_at, horizon),
+                ahead.due_at > horizon,
+                ahead.kind != PLAN,
+            )
+        if (
+            job.kind == ahead.kind
+            and job.kind in {PLAN, PUBLICATION}
+            and job.turn == ahead.turn
+            and job.due_at > horizon
+            and ahead.due_at > horizon
+        ):
+            return job.due_at >= ahead.due_at
+        return urgent_rank(job, now) <= urgent_rank(ahead, now)
+    return True
+
+
 def market_scope(tier: int, internal: bool) -> str:
     return band(f"market:t{tier}", internal)
 
@@ -244,6 +285,60 @@ def _daily_publication(public: QuerySet[OfficialRequest], now: datetime) -> Cand
     return Candidate(PUBLICATION, row[0], 0, row[1]) if row and row[1] else None
 
 
+def _publication_candidate(work_id: int, now: datetime) -> Candidate:
+    row = OfficialRequest.objects.filter(pk=work_id).first()
+    if row is None:
+        return Candidate(PUBLICATION, work_id, 5, now)
+    if row.purpose == "daily" and row.retry_until and row.retry_until > now:
+        return Candidate(PUBLICATION, work_id, 0, row.retry_until)
+    return Candidate(
+        PUBLICATION,
+        work_id,
+        {"catalogue": 2, "recheck": 3}.get(row.purpose, 4),
+        row.available_at,
+    )
+
+
+def _plan_candidate(work_id: int, now: datetime) -> Candidate:
+    info = (
+        OfficialScheduleJob.objects.filter(pk=work_id)
+        .values_list(
+            "retry_until",
+            "recheck_requested_at",
+            "available_at",
+            "mapping__plant__region__tenant__is_internal",
+        )
+        .first()
+    )
+    if info is None:
+        return Candidate(PLAN, work_id, 4, now)
+    retry_until, recheck_at, available_at, internal = info
+    if retry_until and retry_until > now:
+        return _candidate(
+            OfficialScheduleJob.objects.filter(pk=work_id), PLAN, 0, internal, now
+        ) or Candidate(PLAN, work_id, 0, retry_until, internal)
+    return Candidate(PLAN, work_id, 3 if recheck_at is not None else 4, available_at, internal)
+
+
+def _meter_candidate(work_id: int, now: datetime) -> Candidate:
+    meter = MeterRequirement.objects.filter(pk=work_id).first()
+    if meter is None:
+        return Candidate(METER, work_id, 5, now)
+    priority = meter_priority(meter)
+    due_at = meter.retry_until if priority == 0 and meter.retry_until else meter.available_at
+    return Candidate(METER, work_id, priority, due_at)
+
+
+def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
+    if kind == PUBLICATION:
+        return _publication_candidate(work_id, now)
+    if kind == PLAN:
+        return _plan_candidate(work_id, now)
+    if kind == METER:
+        return _meter_candidate(work_id, now)
+    return Candidate(kind, work_id, 2 if kind == DISCOVERY else 3, now, internal_job(kind, work_id))
+
+
 def _leading_band(
     now: datetime,
     plans: QuerySet[OfficialScheduleJob],
@@ -264,18 +359,7 @@ def _leading_band(
         if job
     ]
     if urgent:
-        horizon = now + timedelta(minutes=30)
-        return min(
-            urgent,
-            key=lambda job: (
-                min(job.due_at, horizon),
-                job.due_at > horizon,
-                not job.turn,
-                job.turn,
-                job.due_at,
-                job.kind != PLAN,
-            ),
-        )
+        return min(urgent, key=lambda job: urgent_rank(job, now))
     if not internal and (
         nightly := _first_meter(meters.filter(background=False), 1, "available_at")
     ):

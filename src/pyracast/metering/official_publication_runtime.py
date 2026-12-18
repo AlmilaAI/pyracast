@@ -13,6 +13,7 @@ from pyracast.metering.market_admission import (
     grant,
     may_claim,
     owns_permit,
+    probe_reserved,
     refused_call,
     request_scope,
 )
@@ -105,8 +106,15 @@ def run_official_publication(
 ) -> bool:
     clock = Clock(now or timezone.now())
     token = uuid4()
+    skipped = probe_reserved(PUBLICATION, request_id, clock.now(), extra_live_due=extra_live_due)
     with transaction.atomic():
-        if not may_claim(PUBLICATION, request_id, clock.now(), extra_live_due=extra_live_due):
+        if not may_claim(
+            PUBLICATION,
+            request_id,
+            clock.now(),
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        ):
             return False
         row = OfficialRequest.objects.filter(
             provider_pause_ended(clock.now()),

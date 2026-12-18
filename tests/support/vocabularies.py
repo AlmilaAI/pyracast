@@ -58,6 +58,8 @@ from pyracast.metering.models import (
     EpiasMeterEvidence,
     EpiasSnapshot,
     MarketAccount,
+    MarketDispatchCleanup,
+    MarketDispatchKind,
     MeterCollection,
     MeterEdition,
     MeterIncident,
@@ -535,6 +537,12 @@ def _eic_verification(monkeypatch: pytest.MonkeyPatch) -> EicVerification:
 
 def _market_account(monkeypatch: pytest.MonkeyPatch) -> MarketAccount:
     return MarketAccount.objects.get_or_create(pk=1)[0]
+
+
+def _market_dispatch_cleanup(monkeypatch: pytest.MonkeyPatch) -> MarketDispatchCleanup:
+    return MarketDispatchCleanup.objects.create(
+        kind=MarketDispatchKind.PUBLICATION, work_id=1, dispatched_at=NOW
+    )
 
 
 def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -1042,6 +1050,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(EicVerification, "action", _eic_verification, published=False),
     StoredVocabulary(EpiasCollectionJob, "last_call", _epias_job, published=False),
     StoredVocabulary(MarketAccount, "last_call", _market_account, published=False),
+    StoredVocabulary(MarketDispatchCleanup, "kind", _market_dispatch_cleanup, published=False),
     StoredVocabulary(
         ScheduleDiscoveryJob, "last_call", _official_schedule_discovery_job, published=False
     ),

@@ -226,7 +226,6 @@ class Claim:
     token: UUID
 
 
-@transaction.atomic
 def _claim(
     refresh_id: int,
     clock: Clock,
@@ -235,32 +234,37 @@ def _claim(
     extra_live_due: ExtraLiveDue | None = None,
 ) -> Claim | None:
     now = clock.entered
-    if not market_admission.may_claim(
-        DIRECTORY,
-        refresh_id,
-        now,
-        require_reservation=require_reservation,
-        extra_live_due=extra_live_due,
-    ):
-        return None
-    refresh = due_directory_refreshes(now).select_for_update().filter(pk=refresh_id).first()
-    if refresh is None:
-        return None
-    if refresh.attempts >= MAX_ATTEMPTS:
-        refresh.status = DirectoryRefreshStatus.FAILED
-        refresh.last_error = EpiasJobError.ATTEMPTS_EXHAUSTED
-        refresh.lease_token = refresh.lease_expires_at = None
-        refresh.finished_at = now
+    skipped = market_admission.probe_reserved(
+        DIRECTORY, refresh_id, now, extra_live_due=extra_live_due
+    )
+    with transaction.atomic():
+        if not market_admission.may_claim(
+            DIRECTORY,
+            refresh_id,
+            now,
+            require_reservation=require_reservation,
+            extra_live_due=extra_live_due,
+            skipped=skipped,
+        ):
+            return None
+        refresh = due_directory_refreshes(now).select_for_update().filter(pk=refresh_id).first()
+        if refresh is None:
+            return None
+        if refresh.attempts >= MAX_ATTEMPTS:
+            refresh.status = DirectoryRefreshStatus.FAILED
+            refresh.last_error = EpiasJobError.ATTEMPTS_EXHAUSTED
+            refresh.lease_token = refresh.lease_expires_at = None
+            refresh.finished_at = now
+            refresh.save()
+            return None
+        token = uuid4()
+        refresh.attempts += 1
+        refresh.lease_token = token
+        refresh.lease_expires_at = now + ACTORS[DIRECTORY].lease
+        refresh.status = DirectoryRefreshStatus.RUNNING
         refresh.save()
-        return None
-    token = uuid4()
-    refresh.attempts += 1
-    refresh.lease_token = token
-    refresh.lease_expires_at = now + ACTORS[DIRECTORY].lease
-    refresh.status = DirectoryRefreshStatus.RUNNING
-    refresh.save()
-    market_admission.grant(DIRECTORY, refresh_id, token, refresh.lease_expires_at)
-    return Claim(refresh_id, DirectoryScope(refresh.scope), token)
+        market_admission.grant(DIRECTORY, refresh_id, token, refresh.lease_expires_at)
+        return Claim(refresh_id, DirectoryScope(refresh.scope), token)
 
 
 def _refused(refresh: DirectoryRefresh, error: Exception, now: datetime) -> None:

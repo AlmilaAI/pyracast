@@ -151,7 +151,6 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
             last_identity_date=local_day,
         )
         schedule_job = demand(Scope.plan(resource, local_day - DAY), at, "history")
-        OfficialRequest.objects.filter(pk=schedule_job.pk).update(dispatched_at=at)
         monkeypatch.setattr(
             official_publication_runtime,
             "get_epias_client",
@@ -162,6 +161,7 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
     row.save()
     if kind == PUBLICATION:
         assert reserve(at, PUBLICATION, extra_live_due=morning_opportunity_open) is None
+        OfficialRequest.objects.filter(pk=work_id).update(dispatched_at=at)
     MarketAccount.objects.update_or_create(
         pk=1, defaults={"kind": kind, "work_id": work_id, "reserved_until": at + TICK}
     )

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -9,25 +9,29 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION
-from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
+from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.market_admission import (
     finish_permit,
+    flush_reservation_cleanups,
     grant,
     may_claim,
     next_unit_turn,
     reserve,
 )
 from pyracast.metering.market_directory import run_market_directory_refresh
-from pyracast.metering.market_priority import DISCOVERY, PLAN, PUBLICATION
+from pyracast.metering.market_priority import DISCOVERY, METER, PLAN, PUBLICATION, leading
 from pyracast.metering.models import (
     DirectoryRefresh,
     EpiasCollectionJob,
     MarketAccount,
+    MarketDispatchCleanup,
+    MarketDispatchKind,
     OfficialEdition,
     OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
@@ -42,7 +46,10 @@ from pyracast.metering.official_schedule_runtime import (
     claim_official_schedule,
     run_official_schedule_job,
 )
-from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.metering.official_schedules import (
+    OfficialScheduleUnitInput,
+    configure_official_schedule,
+)
 from pyracast.metering.plant_codes import propose_code
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import behind_open_transaction, paused_in, row_locked_elsewhere
@@ -354,3 +361,294 @@ def test_a_reserved_publication_skips_locked_leaders_and_runs_after_probe_budget
         None,
         None,
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_refused_daily_publication_recovers_after_a_locked_cleanup_skip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    resource = OfficialResource.objects.get(uevcb_eic=UNIT.uevcb_eic)
+    at = MIDNIGHT + timedelta(hours=8, minutes=59)
+    deadline = MIDNIGHT + timedelta(hours=9)
+    publication = demand(Scope.plan(resource, TODAY - timedelta(days=1)), at, "daily")
+    OfficialRequest.objects.filter(pk=publication.pk).update(retry_until=deadline)
+    assert reserve(at) == (PUBLICATION, publication.pk)
+    publication.refresh_from_db()
+    assert publication.dispatched_at == at
+
+    plan = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=at,
+        retry_until=deadline,
+    )
+    with row_locked_elsewhere(OfficialRequest, publication.pk):
+        assert not run_official_publication(publication.pk, now=at, client=provider)
+    assert MarketAccount.objects.get(pk=1).reserved_until is None
+
+    assert reserve(at) == (PLAN, plan.pk)
+    assert run_official_schedule_job(plan.pk, now=at)
+
+    retry_at = at + timedelta(seconds=10)
+    assert retry_at < deadline
+    assert reserve(retry_at) == (PUBLICATION, publication.pk)
+    assert run_official_publication(publication.pk, now=retry_at, client=provider)
+    publication.refresh_from_db()
+    assert publication.status == "succeeded"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_probe_exhaustion_still_defers_a_reserved_catalogue_to_a_sixth_urgent_publication() -> None:
+    provider = JobProvider()
+    provider.known_units = tuple(
+        OfficialScheduleUnitInput(
+            UNIT.organization_id, UNIT.uevcb_id + i + 1, f"40W00000000084{i}C"
+        )
+        for i in range(6)
+    )
+    target = demand(Scope("plant_list", TODAY, {}), NOW, "catalogue")
+    assert reserve(NOW, PUBLICATION) == (PUBLICATION, target.pk)
+    resources = [
+        OfficialResource.objects.create(
+            uevcb_eic=unit.uevcb_eic,
+            opened_at=NOW - timedelta(days=1),
+            last_org_id=UNIT.organization_id,
+            last_uevcb_id=unit.uevcb_id,
+            last_identity_date=TODAY,
+        )
+        for unit in provider.known_units
+    ]
+    urgent = [
+        demand(Scope.plan(resource, TODAY), NOW - timedelta(minutes=6 - i), "daily")
+        for i, resource in enumerate(resources)
+    ]
+    for row in urgent:
+        OfficialRequest.objects.filter(pk=row.pk).update(retry_until=NOW + timedelta(minutes=15))
+    locked_ids = [row.pk for row in urgent[:5]]
+
+    _, collected = behind_open_transaction(
+        lambda: list(OfficialRequest.objects.filter(pk__in=locked_ids).select_for_update()),
+        lambda: run_official_publication(target.pk, now=NOW, client=provider),
+        expect_waiter="returns",
+    )
+    assert collected is False
+    target.refresh_from_db()
+    assert (target.status, target.attempts) == ("pending", 0)
+    assert provider.calls == []
+
+    # Direct reserved may_claim must also recompute the leader with exclusions after exhaustion.
+    MarketAccount.objects.filter(pk=1).update(
+        kind=PUBLICATION, work_id=target.pk, reserved_until=NOW + DISPATCH_RESERVATION
+    )
+    _, allowed = behind_open_transaction(
+        lambda: list(OfficialRequest.objects.filter(pk__in=locked_ids).select_for_update()),
+        lambda: _direct_reserved_claim(PUBLICATION, target.pk, NOW),
+        expect_waiter="returns",
+    )
+    assert allowed is False
+    # While the first five remain locked, the sixth unlocked urgent publication runs immediately.
+    _, ran_sixth = behind_open_transaction(
+        lambda: list(OfficialRequest.objects.filter(pk__in=locked_ids).select_for_update()),
+        lambda: run_official_publication(urgent[5].pk, now=NOW, client=provider),
+        expect_waiter="returns",
+    )
+    assert ran_sixth is True
+    urgent[5].refresh_from_db()
+    assert urgent[5].status == "succeeded"
+
+
+def _direct_reserved_claim(kind: str, work_id: int, at: datetime) -> bool:
+    with transaction.atomic():
+        return may_claim(kind, work_id, at, require_reservation=True)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unreserved_daily_publication_respects_dispatch_turn_order_and_preserves_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    resource = OfficialResource.objects.get(uevcb_eic=UNIT.uevcb_eic)
+    at = MIDNIGHT + timedelta(hours=1)
+    closing_today = MIDNIGHT + timedelta(hours=9)
+    closing_tomorrow = closing_today + timedelta(days=1)
+
+    publication = demand(Scope.plan(resource, TODAY - timedelta(days=1)), at, "daily")
+    OfficialRequest.objects.filter(pk=publication.pk).update(retry_until=closing_today)
+    plan = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=at,
+        retry_until=closing_tomorrow,
+    )
+    choice = leading(at)
+    assert choice is not None
+    assert (choice.kind, choice.work_id) == (PLAN, plan.pk)
+    before_calls = list(provider.calls)
+
+    # A delayed, unreserved publication must not win against the plan dispatch chose.
+    assert not run_official_publication(publication.pk, now=at, client=provider)
+    assert provider.calls == before_calls
+    publication.refresh_from_db()
+    assert publication.status == "pending"
+
+    # An explicit continuation from an already-claimed plan keeps its turn against a non-closing
+    # peer plan or daily publication, and yields once a publication enters the 30m closing span.
+    peer_system, peer_plant = make_plant(monkeypatch, label="peer")
+    peer_mapping = manual_mapping(peer_system, peer_plant)
+    peer_plan = OfficialScheduleJob.objects.create(
+        mapping=peer_mapping,
+        target_date=TODAY,
+        available_at=at,
+        retry_until=closing_tomorrow,
+    )
+    lease = claim_official_schedule(plan.pk, at)
+    assert lease is not None
+    next_unit_turn(lease.token, at)
+    assert finish_permit(lease.token, at)
+    OfficialScheduleJob.objects.filter(pk=plan.pk).update(
+        status="pending", lease_token=None, lease_expires_at=None
+    )
+    # Now peer_plan leads via workspace turn; a delayed unreserved delivery of plan yields to it.
+    peer_choice = leading(at)
+    assert peer_choice is not None
+    assert (peer_choice.kind, peer_choice.work_id) == (PLAN, peer_plan.pk)
+    assert claim_official_schedule(plan.pk, at) is None
+
+    # Within 30 minutes of the 09:00 deadline, dispatch and claim choose the closing publication.
+    closing_at = closing_today - timedelta(minutes=20)
+    assert closing_at.astimezone(TIMEZONE).hour == 8
+    lease_closing = claim_official_schedule(peer_plan.pk, at)
+    assert lease_closing is not None
+    MarketAccount.objects.filter(pk=1).update(lease_expires_at=closing_at + timedelta(minutes=5))
+    with pytest.raises(EpiasError, match="market_account_unavailable"):
+        next_unit_turn(lease_closing.token, closing_at)
+
+    closing_choice = leading(closing_at)
+    assert closing_choice is not None
+    assert (closing_choice.kind, closing_choice.work_id) == (PUBLICATION, publication.pk)
+    assert run_official_publication(publication.pk, now=closing_at, client=provider)
+    publication.refresh_from_db()
+    assert publication.status == "succeeded"
+
+    # Among two non-closing daily publications, unreserved claim also follows newer-day ordering.
+    OfficialScheduleJob.objects.filter(pk__in=(plan.pk, peer_plan.pk)).update(
+        status="succeeded", lease_token=None, lease_expires_at=None
+    )
+    older_pub = demand(Scope.plan(resource, TODAY - timedelta(days=2)), at, "daily")
+    newer_pub = demand(Scope.plan(resource, TODAY), at, "daily")
+    OfficialRequest.objects.filter(pk=older_pub.pk).update(retry_until=closing_today)
+    OfficialRequest.objects.filter(pk=newer_pub.pk).update(retry_until=closing_tomorrow)
+    pub_choice = leading(at)
+    assert pub_choice is not None
+    assert (pub_choice.kind, pub_choice.work_id) == (PUBLICATION, newer_pub.pk)
+    assert not run_official_publication(older_pub.pk, now=at, client=provider)
+    assert run_official_publication(newer_pub.pk, now=at, client=provider)
+    newer_pub.refresh_from_db()
+    assert newer_pub.status == "succeeded"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reservation_cleanup_is_conditional_on_original_stamp_and_drops_deleted_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    resource = OfficialResource.objects.get(uevcb_eic=UNIT.uevcb_eic)
+
+    # Conditional cleanup must preserve a newer dispatch stamp and remove the obsolete record.
+    request = demand(Scope.plan(resource, TODAY - timedelta(days=2)), NOW, "daily")
+    old_stamp = NOW - timedelta(minutes=1)
+    newer_stamp = NOW
+    OfficialRequest.objects.filter(pk=request.pk).update(dispatched_at=newer_stamp)
+    MarketDispatchCleanup.objects.create(
+        kind=MarketDispatchKind.PUBLICATION, work_id=request.pk, dispatched_at=old_stamp
+    )
+    # Deleted target rows drop their pending cleanup without failing recovery.
+    MarketDispatchCleanup.objects.create(
+        kind=MarketDispatchKind.PUBLICATION, work_id=request.pk + 10_000, dispatched_at=old_stamp
+    )
+    # Inside an open transaction, flush_reservation_cleanups defers to avoid mixing locks.
+    with transaction.atomic():
+        flush_reservation_cleanups()
+        assert MarketDispatchCleanup.objects.count() == 2
+    flush_reservation_cleanups()
+    assert not MarketDispatchCleanup.objects.exists()
+    request.refresh_from_db()
+    assert request.dispatched_at == newer_stamp
+
+    # If a worker clears the account reservation before _confirm_reservation stamps the job,
+    # _confirm_reservation cleans up the stale stamp and leaves the account free.
+    OfficialRequest.objects.filter(pk=request.pk).update(dispatched_at=None)
+    plan = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=NOW,
+        retry_until=NOW + timedelta(hours=1),
+    )
+
+    def clear_account_during_confirm() -> None:
+        MarketAccount.objects.filter(pk=1).update(kind="", work_id=None, reserved_until=None)
+
+    with monkeypatch.context() as patch:
+        reservation, _ = paused_in(
+            patch,
+            market_admission,
+            "_set_dispatch_time",
+            lambda: reserve(NOW, PLAN),
+            clear_account_during_confirm,
+            after=True,
+        )
+    assert reservation is None
+    plan.refresh_from_db()
+    assert plan.dispatched_at is None
+    assert not MarketDispatchCleanup.objects.exists()
+
+    # Exercise direct unreserved ranking across recheck, history, discovery and missing meter rows.
+    recheck = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - timedelta(days=3),
+        available_at=NOW,
+        recheck_requested_at=NOW,
+    )
+    history = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - timedelta(days=4),
+        available_at=NOW,
+    )
+    peer_history = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - timedelta(days=5),
+        available_at=NOW - timedelta(minutes=1),
+    )
+    OfficialRequest.objects.filter(pk=request.pk).update(status="succeeded")
+    OfficialScheduleJob.objects.filter(pk=plan.pk).update(status="succeeded")
+    with transaction.atomic():
+        assert not may_claim(PLAN, history.pk, NOW)
+        assert not may_claim(METER, 999_999, NOW)
+        assert may_claim(PLAN, recheck.pk, NOW)
+    OfficialScheduleJob.objects.filter(pk=recheck.pk).update(status="succeeded")
+    with transaction.atomic():
+        assert may_claim(PLAN, history.pk, NOW, continuation=True)
+    OfficialScheduleJob.objects.filter(pk__in=(history.pk, peer_history.pk)).update(
+        status="succeeded"
+    )
+    meter = connect(sibling_plant(system), system.admin)
+    enqueue_discovery(NOW)
+    discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    catalogue = demand(Scope("plant_list", TODAY, {}), NOW, "catalogue")
+    MarketAccount.objects.filter(pk=1).update(
+        kind=PUBLICATION, work_id=catalogue.pk, reserved_until=NOW + DISPATCH_RESERVATION
+    )
+    with transaction.atomic():
+        assert not may_claim(PUBLICATION, catalogue.pk, NOW, require_reservation=True)
+    with transaction.atomic():
+        assert may_claim(DISCOVERY, discovery.pk, NOW)
