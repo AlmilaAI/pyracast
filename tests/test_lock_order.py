@@ -1469,3 +1469,92 @@ def test_plant_notice_waits_for_authority_and_observes_a_committed_demotion(
         "recipient_unavailable",
         None,
     )
+
+
+def test_reserved_meter_claim_racing_collection_stop_holds_no_probe_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+    from pyracast.metering import market_admission
+    from pyracast.metering.acquisition import claim_requirement
+    from pyracast.metering.collection_controls import set_collection_active
+    from pyracast.metering.collection_models import (
+        CheckReason,
+        CollectionState,
+        MeterCollection,
+        MeterPeriod,
+        MeterRequirement,
+        RequirementState,
+    )
+    from pyracast.metering.market_priority import METER
+    from pyracast.metering.models import MarketAccount
+    from tests.support.concurrency import paused_in
+    from tests.support.meter_acquisition import install_store
+
+    install_store(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    operator = User.objects.create_superuser("meter-stop-operator", "stop@example.com", "pw")
+    assert PROVIDER_PLANT.eic
+    feed = MeterCollection.objects.create(
+        eic=PROVIDER_PLANT.eic,
+        provider_plant_id=PROVIDER_PLANT.id,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    first_day = NOW.date() - timedelta(days=2)
+    second_day = NOW.date() - timedelta(days=1)
+    first_period = MeterPeriod.objects.create(
+        collection=feed, period_start=first_day, period_end=first_day
+    )
+    second_period = MeterPeriod.objects.create(
+        collection=feed, period_start=second_day, period_end=second_day
+    )
+    reserved = MeterRequirement.objects.create(
+        period=first_period,
+        check_key="initial",
+        reason=CheckReason.INITIAL,
+        background=True,
+        scheduled_for=NOW,
+        available_at=NOW,
+        dispatched_at=NOW,
+    )
+    sibling = MeterRequirement.objects.create(
+        period=second_period,
+        check_key=f"nightly:{NOW.date().isoformat()}",
+        reason=CheckReason.NIGHTLY,
+        background=False,
+        scheduled_for=NOW,
+        available_at=NOW,
+    )
+    MarketAccount.objects.update_or_create(
+        pk=1,
+        defaults={
+            "kind": METER,
+            "work_id": reserved.pk,
+            "reserved_until": NOW + DISPATCH_RESERVATION,
+        },
+    )
+
+    claimed, _ = paused_in(
+        monkeypatch,
+        market_admission,
+        "_unlocked_leader",
+        lambda: claim_requirement(reserved.pk, Clock(NOW), admit=lambda *_: True),
+        lambda: set_collection_active(
+            operator.pk,
+            feed.pk,
+            active=False,
+            expected_version=feed.state_version,
+            reason="No active subscribers",
+        ),
+        after=True,
+    )
+
+    assert claimed is None
+    feed.refresh_from_db()
+    reserved.refresh_from_db()
+    sibling.refresh_from_db()
+    assert feed.status == CollectionState.STOPPED
+    assert (reserved.status, reserved.dispatched_at) == (RequirementState.SUPERSEDED, None)
+    assert sibling.status == RequirementState.SUPERSEDED

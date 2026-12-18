@@ -906,6 +906,52 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     assert OfficialIncident.objects.get().status == "open"
 
 
+@pytest.mark.parametrize(
+    ("language", "empty_error", "long_error"),
+    [
+        ("en", "Enter a reason before continuing.", "Reason must be 500 characters or fewer."),
+        ("tr", "Devam etmeden önce bir gerekçe girin.", "Gerekçe en fazla 500 karakter olabilir."),
+    ],
+)
+def test_official_unit_controls_require_bounded_reason_in_both_languages(
+    language: str, empty_error: str, long_error: str
+) -> None:
+    from django.contrib.admin.models import LogEntry
+
+    from pyracast.metering.models import OfficialResource
+
+    unit = OfficialResource.objects.create(uevcb_eic="40W000000000841Z", opened_at=NOW)
+    stop = reverse("admin:workspace_stop_official_unit", args=(unit.pk,))
+    reopen = reverse("admin:workspace_reopen_official_unit", args=(unit.pk,))
+    client, _ = verified_admin()
+    headers = {"Accept-Language": language}
+    for reason, expected in ((" ", empty_error), ("x" * 501, long_error)):
+        response = client.post(
+            stop, {"expected_revision": 1, "reason": reason}, headers=headers, follow=True
+        )
+        assert response.status_code == 200
+        assert expected in response.content.decode()
+    unit.refresh_from_db()
+    assert (unit.state, unit.revision) == ("active", 1)
+    assert not LogEntry.objects.exists()
+
+    assert (
+        client.post(
+            stop, {"expected_revision": 1, "reason": "End of service"}, headers=headers
+        ).status_code
+        == 302
+    )
+    for reason, expected in ((" ", empty_error), ("x" * 501, long_error)):
+        response = client.post(
+            reopen, {"expected_revision": 2, "reason": reason}, headers=headers, follow=True
+        )
+        assert response.status_code == 200
+        assert expected in response.content.decode()
+    unit.refresh_from_db()
+    assert (unit.state, unit.revision) == ("stopped", 2)
+    assert LogEntry.objects.count() == 1
+
+
 def test_operations_identifies_catalogue_scopes_and_explains_empty_lists() -> None:
     from pyracast.background.clock import Clock
     from pyracast.epias import EpiasError

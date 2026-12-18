@@ -1357,6 +1357,7 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     reopen = f"{page}{feed.pk}/reopen/"
     check = f"{page}incidents/{incident.pk}/recheck/"
     body = client.get(page, headers=headers).content.decode()
+    assert ("Aç\u0131k sorunlar" if tr else "Open incidents") in body
     assert ("Yeniden kontrol et" if tr else "Check again") in body
     assert ("Eksik kalan dönemler" if tr else "Remaining gaps") in body
     assert ("Yan\u0131t biçimi değişti." if tr else "The response format changed.") in body

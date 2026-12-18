@@ -15,7 +15,7 @@ from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, Weathe
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import evaluate_held_weather, summaries, summary
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.metering import official_publication_runtime, official_schedules
+from pyracast.metering import acquisition, official_publication_runtime, official_schedules
 from pyracast.metering.market_admission import may_claim, reserve
 from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, METER, PLAN, PUBLICATION
 from pyracast.metering.models import (
@@ -23,6 +23,9 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
     MarketAccount,
+    MeterCollection,
+    MeterPeriod,
+    MeterRequirement,
     OfficialRequest,
     OfficialResource,
     OfficialScheduleJob,
@@ -66,9 +69,37 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
 ) -> None:
     at = CATCH_UP[0]
     work_id = 5
-    schedule_job: OfficialScheduleJob | ScheduleDiscoveryJob | OfficialRequest | None = None
+    schedule_job: (
+        MeterRequirement | OfficialScheduleJob | ScheduleDiscoveryJob | OfficialRequest | None
+    ) = None
     resource: OfficialResource | None = None
-    if kind in (PLAN, DISCOVERY):
+    if kind == METER:
+        local_day = at.astimezone(TIMEZONE).date()
+        feed = MeterCollection.objects.create(
+            eic=UNIT.uevcb_eic,
+            provider_plant_id=71,
+            source_kind="realtime_generation",
+            opened_at=at - DAY,
+        )
+        period = MeterPeriod.objects.create(
+            collection=feed, period_start=local_day - 2 * DAY, period_end=local_day - 2 * DAY
+        )
+        schedule_job = MeterRequirement.objects.create(
+            period=period,
+            check_key="initial",
+            reason="initial",
+            background=True,
+            scheduled_for=at,
+            available_at=at,
+            dispatched_at=at,
+        )
+        monkeypatch.setattr(
+            acquisition,
+            "get_epias_client",
+            lambda: pytest.fail("Background meter job must not contact EPIAS during morning guard"),
+        )
+        work_id = schedule_job.pk
+    elif kind in (PLAN, DISCOVERY):
         with monkeypatch.context() as setup_patch:
             system, plant = make_plant(setup_patch)
             setup_patch.setattr(official_schedules, "get_epias_client", JobProvider)

@@ -155,6 +155,7 @@ from tests.support.workspace_isolation import (
     drain,
     enroll_at_covered_point,
     held_weather,
+    meter_horizon_sampled,
     observation_digests,
     point_evidence,
     reconcile_directory_at,
@@ -1338,8 +1339,6 @@ def _run_history(
             )
         if index in (0, 2, 3, 6):
             _creation_step(index)
-        if index == 0 and patch is not None:
-            sample_meter_horizon(patch)
         if index == 0 and (
             history in ("earlier", "former") or (history == "connected" and publications is None)
         ):
@@ -1447,12 +1446,13 @@ def _run_history(
             if index >= 5:
                 assert current["connection"]["state"] == "connected", current
                 if index == 5:
-                    edition_day = (
-                        clock.now.date().replace(day=1) - timedelta(days=1)
-                        if publications is not None
-                        else None
-                    )
-                    a.enter_older_days(first_day, exclude_day=edition_day)
+                    if meter_horizon_sampled():
+                        edition_day = (
+                            clock.now.date().replace(day=1) - timedelta(days=1)
+                            if publications is not None
+                            else None
+                        )
+                        a.enter_older_days(first_day, exclude_day=edition_day)
                     version = a.responses[0][1]["version"]
                     a.code(409, operation="remove", expected_version=version, code=CODE)
                     a.code(
@@ -1877,10 +1877,8 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
                 and item.at == CONNECTION_TIME
                 and item.period
             ]
-            assert len(dates) == LIVE_METER_DAYS
-            assert set(dates) == {
-                MORNING.date() - timedelta(days=n) for n in range(1, LIVE_METER_DAYS + 1)
-            }
+            assert len(dates) == 90
+            assert set(dates) == {MORNING.date() - timedelta(days=n) for n in range(1, 91)}
         assert any(
             item.identity == 82 and item.period and item.at > MORNING + timedelta(days=1)
             for _, item in market.calls

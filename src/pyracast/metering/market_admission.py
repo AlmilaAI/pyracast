@@ -157,6 +157,17 @@ def _locked_ahead(
     return skipped
 
 
+def _probe_unlocked(kind: str, work_id: int) -> bool:
+    # Roll back the savepoint so the skip-locked probe releases its row lock before
+    # the caller's outer transaction takes locks in its own lock order.
+    savepoint = transaction.savepoint_create()
+    try:
+        return JOBS[kind].filter(pk=work_id).select_for_update(skip_locked=True).exists()
+    finally:
+        transaction.savepoint_rollback(savepoint)
+        transaction.savepoint_commit(savepoint)
+
+
 def _unlocked_leader(
     now: datetime,
     extra_live_due: ExtraLiveDue | None,
@@ -173,7 +184,7 @@ def _unlocked_leader(
         )
         if choice is None or choice.kind == DIRECTORY or (choice.kind, choice.work_id) == reserved:
             return choice
-        if JOBS[choice.kind].filter(pk=choice.work_id).select_for_update(skip_locked=True).exists():
+        if _probe_unlocked(choice.kind, choice.work_id):
             return choice
         skipped.setdefault(choice.kind, []).append(choice.work_id)
     return None

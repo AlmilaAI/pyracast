@@ -28,6 +28,12 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   replay receipt. A later match requires fresh confirmation.
 - A restored reservation stays private and inactive during revalidation and corrections. Trying another
   code keeps the reservation until activation, withdrawal of the open proposal, or purge.
+- Restore rechecks interrupted codes; changed, missing or ambiguous evidence ends consent across
+  retries and restores, and activation needs approval. Restoring a plant reserves its code while
+  automatic reconnection awaits operator verification of both IDs: confirmation resumes the meter,
+  and replacement starts a new period. After workspace code removal, verification closes the hold
+  without reconnecting; new workspace requests for that code stay and verified activation closes the
+  hold.
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to
   the administrators goes ahead of it (`src/pyracast/purge_warning.py`); the purge never waits for it.
 - The purge deletes children before parents without Django cascades; a forgotten child fails at commit on a

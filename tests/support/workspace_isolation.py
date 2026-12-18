@@ -2167,6 +2167,12 @@ def sample_meter_horizon(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(requirements, "horizon", sampled)
 
 
+def meter_horizon_sampled() -> bool:
+    from pyracast.metering import market_calendar, requirements
+
+    return vars(requirements)["horizon"] is not market_calendar.horizon
+
+
 def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
     from pyracast.hosted_weather.plan import DAY, HistoryItem
     from pyracast.method_forecasts import weather_feed_planning
@@ -2189,7 +2195,6 @@ def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
         }
 
     patch.setattr(weather_feed_planning, "_entry", sample)
-    sample_meter_horizon(patch)
 
 
 def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:

@@ -8,7 +8,7 @@
 {% timezone "Europe/Istanbul" %}
   {% if credentials_rejected %}<p class="notice notice--error" role="alert">{% translate "Market account credentials were rejected. Collection will resume after a verified sign-in." %}</p>{% endif %}
   <section class="panel" aria-labelledby="incidents">
-    <h2 id="incidents">{% translate "Open incidents" %}</h2>
+    <h2 id="incidents">{% translate "Open incidents" context "market collection" %}</h2>
     {% for issue in incidents %}
       <article>
         <h3><a href="#feed-{{ issue.collection_id }}">{{ issue.collection.eic }} · {% if issue.collection.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %}</a></h3>
@@ -38,7 +38,7 @@
           <div><dt>{% translate "Latest complete" %}</dt><dd>{{ feed.latest|date:"j M Y"|default:"—" }}</dd></div>
           <div><dt>{% translate "Next check" %}</dt><dd>{{ feed.next_check|date:"j M Y H:i T"|default:"—" }}</dd></div>
           <div><dt>{% translate "Remaining gaps" %}</dt><dd>{{ feed.gaps|default:"0" }}</dd></div>
-          <div><dt>{% translate "Open incidents" %}</dt><dd>{{ feed.incidents|default:"0" }}</dd></div>
+          <div><dt>{% translate "Open incidents" context "market collection" %}</dt><dd>{{ feed.incidents|default:"0" }}</dd></div>
         </dl>
         {% if can_change and not feed.consumers and feed.status != "blocked_directory" %}
           {% if feed.status == "stopped" %}
