@@ -1758,6 +1758,7 @@ def _histories(
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
@@ -1877,8 +1878,10 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
                 and item.at == CONNECTION_TIME
                 and item.period
             ]
-            assert len(dates) == 90
-            assert set(dates) == {MORNING.date() - timedelta(days=n) for n in range(1, 91)}
+            assert len(dates) == LIVE_METER_DAYS
+            assert set(dates) == {
+                MORNING.date() - timedelta(days=n) for n in range(1, LIVE_METER_DAYS + 1)
+            }
         assert any(
             item.identity == 82 and item.period and item.at > MORNING + timedelta(days=1)
             for _, item in market.calls
@@ -2127,6 +2130,7 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
@@ -2578,6 +2582,7 @@ def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
     market = Market(clock)
     with httpx.Client(transport=httpx.MockTransport(market.respond)) as http:
         control_run(monkeypatch, clock)
+        sample_meter_horizon(monkeypatch)
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
@@ -2945,6 +2950,7 @@ def _directory_twins(moments: tuple[str, ...]) -> dict[str, dict[str, Any]]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
@@ -3247,6 +3253,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather(FIRST_DAY, MORNING.date() + timedelta(days=6))

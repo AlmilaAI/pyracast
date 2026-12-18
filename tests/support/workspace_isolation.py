@@ -2223,24 +2223,77 @@ def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
 
 
 def archived_realtime(plant: Plant, now: datetime, identity: int) -> None:
+    from pyracast.metering.models import MeterPeriod
     from tests.support.meter_periods import snapshot_of
-    from tests.support.provisional_measurements import hourly_readings
 
-    jobs = EpiasCollectionJob.objects.filter(
-        plant=plant,
-        source_kind="realtime_generation",
-        status="pending",
-        target_date__lt=now.date() - timedelta(days=1),
+    jobs = list(
+        EpiasCollectionJob.objects.filter(
+            plant=plant,
+            source_kind="realtime_generation",
+            status="pending",
+            target_date__lt=now.date() - timedelta(days=1),
+        ).order_by("target_date")
     )
-    assert jobs.exists()
+    assert jobs
+    checks = MeterRequirement.objects.filter(
+        pk__in=[job.requirement_id for job in jobs if job.requirement_id]
+    )
+    MeterPeriod.objects.filter(pk__in=checks.values("period_id")).update(
+        coverage_state="complete", latest_checked_at=now, latest_complete_at=now
+    )
+    checks.update(
+        status="completed",
+        attempt_ended_at=now,
+        lease_token=None,
+        lease_expires_at=None,
+        generation=1,
+    )
+    sample = jobs[0]
+    if meter_horizon_sampled():
+        configuration = plant.current_configuration
+        assert configuration is not None
+        day = configuration.production_start
+        extra = []
+        while day < sample.target_date:
+            extra.append(
+                EpiasCollectionJob(
+                    connection_id=sample.connection_id,
+                    plant_id=sample.plant_id,
+                    configuration_id=sample.configuration_id,
+                    connection_revision=sample.connection_revision,
+                    provider_plant=sample.provider_plant,
+                    source_kind="realtime_generation",
+                    target_date=day,
+                    scheduled_for=sample.scheduled_for,
+                    available_at=now,
+                    status="succeeded",
+                    attempts=1,
+                )
+            )
+            day += timedelta(days=1)
+        if extra:
+            jobs.extend(EpiasCollectionJob.objects.bulk_create(extra))
     for job in jobs:
         assert job.provider_plant["id"] == identity
         start = datetime.combine(job.target_date, time.min, TIMEZONE)
-        values: list[str | None] = [
-            str(round(_sun(start + timedelta(hours=h)) * 60, 3)) for h in range(24)
-        ]
-        snapshot_of(job, job.target_date, now, readings=hourly_readings(values, job.target_date))
-    jobs.update(status="succeeded", attempts=1)
+        readings: list[dict[str, Any]] = []
+        for hour in range(24):
+            at = start + timedelta(hours=hour)
+            value = str(round(_sun(at) * 60, 3))
+            readings.append(
+                {
+                    "provider_timestamp": at.isoformat(),
+                    "hour": f"{hour:02}:00",
+                    "period_start": at.isoformat(),
+                    "period_end": (at + timedelta(hours=1)).isoformat(),
+                    "total_mwh": value,
+                    "sun_mwh": value,
+                }
+            )
+        snapshot_of(job, job.target_date, now, readings=readings)
+    EpiasCollectionJob.objects.filter(pk__in=[job.pk for job in jobs]).update(
+        status="succeeded", attempts=1
+    )
 
 
 def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
