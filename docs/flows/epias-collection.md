@@ -7,9 +7,9 @@
   Workspace administrators confirm one unrestricted realtime name (at most one settlement match).
   Versions hash visible state. Receipts bind submissions to displayed proposals through live
   connection changes. Private evidence pins code, name and IDs.
-- Workspaces share one complete directory per source. Matches last six hours. Absence requires
-  retrieval since request; earlier misses share a five-minute recheck; new listings check
-  settlement. Incomplete answers decide nothing.
+- Workspaces share one complete directory per source. Matches last six hours from retrieval.
+  Absence requires retrieval since request; earlier misses share a five-minute recheck; new
+  listings check settlement. Incomplete answers decide nothing.
 - Withdrawal ends consent. Changed or lost matches replace offers. Equivalent checks, delayed
   refreshes, administrator changes and learned settlement IDs preserve consent. Pending retries
   pause activation. Manual refusal alone keeps matching offers.
