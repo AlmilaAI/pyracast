@@ -53,7 +53,6 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.api.permissions import PLANT, REGION, TENANT
-from pyracast.background.failures import PhaseOutcome
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
 from pyracast.connections.models import SiteBinding
@@ -130,10 +129,14 @@ from pyracast.method_forecasts import (
     weather_extension_discovery,
     weather_history_reconcile,
 )
-from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.background_admission import (
+    BackgroundKind,
+    background_projections_allowed,
+)
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
+from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.models import (
@@ -142,7 +145,7 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle, phases
+from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
@@ -2997,7 +3000,6 @@ def _run_queued(
     broker: StubBroker,
     actors: Mapping[str, QueueActor[[int], None]],
     clock: Clock,
-    background: Callable[[], PhaseOutcome],
     seen: set[int],
 ) -> list[str]:
     work: list[str] = []
@@ -3028,12 +3030,18 @@ def _run_queued(
                 elif chosen := reserve(clock.now, extra_live_due=morning_opportunity_open):
                     kind, work_id = chosen
                     actors[kind].send(work_id)
-                else:
-                    assert not background().error
             queue.task_done()
             work.append(message.actor_name)
             if queue.empty() and message.actor_name in (METERING.actor, METER_ACQUISITION.actor):
-                for job_id in pending_epias_ids(clock.now, limit=10):
+                allow_background = background_projections_allowed(
+                    clock.now, extra_live_due=morning_opportunity_open
+                )
+                for job_id in pending_epias_ids(
+                    clock.now,
+                    limit=10,
+                    include_background=allow_background,
+                    classify=projection_priorities,
+                ):
                     actors[METERING.actor].send(job_id)
     return work
 
@@ -3043,18 +3051,9 @@ def drain(clock: Clock) -> None:
     actors = register_actors(broker)
     # Up to three 90-day feeds plus monthly settlement can run at one clock tick.
     seen: set[int] = set()
-    background = dict(phases(actors, clock.now))["background"]
-    work: list[str] = []
     for _ in range(150):
-        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
-        outcome = background() if work == [METER_ACQUISITION.actor] else None
-        if outcome is not None:
-            assert not outcome.error
-            if outcome.published:
-                work = _run_queued(broker, actors, clock, background, seen)
-                continue
         assert not dispatch_cycle(actors, clock.now)
-        work = _run_queued(broker, actors, clock, background, seen)
+        work = _run_queued(broker, actors, clock, seen)
         if not work:
             reservation = reserve(clock.now)
             assert reservation is None
@@ -3314,22 +3313,32 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
                 (kind, True) for kind in ("settlement_injection", "realtime_generation")
             }
             if config.measurement_basis == "net_export":
-                assert set(editions.values_list("source_kind", "complete")) == expected_products
+                expected_projected = (
+                    {("settlement_injection", True)} if index == 54 else expected_products
+                )
+                assert set(editions.values_list("source_kind", "complete")) == expected_projected
+                if index == 54:
+                    assert EpiasCollectionJob.objects.filter(
+                        connection=link,
+                        source_kind="realtime_generation",
+                        target_date=day,
+                        status="pending",
+                    ).exists()
             else:
                 assert not editions.exists()
-                assert link.settlement_plant_id is not None
-                assert (
-                    set(
-                        MeterEdition.objects.filter(
-                            provider_identifier__in=(
-                                link.provider_plant_id,
-                                link.settlement_plant_id,
-                            ),
-                            wire_end_day=day,
-                        ).values_list("product", "period_complete")
-                    )
-                    == expected_products
+            assert link.settlement_plant_id is not None
+            assert (
+                set(
+                    MeterEdition.objects.filter(
+                        provider_identifier__in=(
+                            link.provider_plant_id,
+                            link.settlement_plant_id,
+                        ),
+                        wire_end_day=day,
+                    ).values_list("product", "period_complete")
                 )
+                == expected_products
+            )
         else:
             assert not editions.exists()
             assert (

@@ -278,10 +278,17 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
 def test_a_full_market_queue_leaves_acquisition_and_projection_due_until_it_drains(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, _, linked = connected(monkeypatch)
-    job = EpiasCollectionJob.objects.filter(connection=linked).earliest("target_date")
+    system, _, _linked = connected(monkeypatch)
+    other_meter = Meter(realtime=8, code="40X0000000000002")
+    other = connect(
+        sibling_plant(system), system.admin, other_meter, identity=other_meter.identity
+    )
+    enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    job = EpiasCollectionJob.objects.get(
+        connection=other, target_date=NOW.date(), source_kind="realtime_generation"
+    )
     ready_projection(
-        install_store(monkeypatch), job, day_data(PROVIDER_PLANT, job.target_date), NOW
+        install_store(monkeypatch), job, day_data(other_meter.identity, job.target_date), NEXT_NIGHT
     )
     broker = StubBroker()
     actors = register_actors(broker)
