@@ -1,5 +1,6 @@
 from calendar import monthrange
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import batched
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -88,8 +89,7 @@ def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchem
 def _reconcile_legacy_publications(apps: StateApps, now: datetime) -> None:
     MeterPublication = apps.get_model("metering", "MeterPublication")
     MeterReceipt = apps.get_model("metering", "MeterReceipt")
-    pending: list[Any] = []
-    for edition_id, receipt_id in (
+    rows = (
         MeterReceipt.objects.filter(
             outcome="admitted",
             edition_id__isnull=False,
@@ -100,15 +100,15 @@ def _reconcile_legacy_publications(apps: StateApps, now: datetime) -> None:
         .distinct("edition_id")
         .values_list("edition_id", "pk")
         .iterator(chunk_size=_CHUNK)
-    ):
-        pending.append(
-            MeterPublication(edition_id=edition_id, receipt_id=receipt_id, available_at=now)
+    )
+    for batch in batched(rows, _CHUNK, strict=False):
+        MeterPublication.objects.bulk_create(
+            [
+                MeterPublication(edition_id=edition_id, receipt_id=receipt_id, available_at=now)
+                for edition_id, receipt_id in batch
+            ],
+            ignore_conflicts=True,
         )
-        if len(pending) >= _CHUNK:
-            MeterPublication.objects.bulk_create(pending, ignore_conflicts=True)
-            pending.clear()
-    if pending:
-        MeterPublication.objects.bulk_create(pending, ignore_conflicts=True)
 
 
 def _seed_feed(

@@ -1751,6 +1751,21 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     omit_incident = MeterIncident.objects.get(collection=feed, resolved_at__isnull=True)
     assert omit_incident.fault_kind == "directory_omitted"
 
+    # An edition not strictly newer than the block incident cannot resume the feed.
+    t4_equal = t3
+    monkeypatch.setattr(timezone, "now", lambda: t4_equal)
+    assert (
+        publish(
+            DirectoryScope.REALTIME,
+            cast(EpiasClient, Directory((matched_row, UNRELATED))),
+            t4_equal,
+        ).status
+        == "succeeded"
+    )
+    reconcile_market_directory(t4_equal)
+    feed.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_omitted")
+
     # Resume from newer verified evidence.
     t4 = t3 + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t4)
@@ -1795,6 +1810,76 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     ambig_incident.refresh_from_db()
     assert (feed.status, feed.block_reason) == ("active", "")
     assert ambig_incident.resolved_at == t6
+
+    # 4. Mid-flight contradiction between claim and _arm blocks and cancels before sending.
+    t7 = t6 + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: t7)
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t7
+        ).status
+        == "succeeded"
+    )
+    mid_req = (
+        MeterRequirement.objects.filter(period__collection=feed, status="pending")
+        .order_by("pk")
+        .first()
+    )
+    assert mid_req is not None
+    from pyracast.metering.directory_models import DirectoryHead
+    from pyracast.metering.market_directory import _publish, _validated
+    from pyracast.metering.market_priority import ExtraLiveDue
+
+    original_claim = acquisition.claim_requirement
+
+    def flip_after_claim(
+        identifier: int,
+        clock: Clock,
+        *,
+        admit: acquisition.Admission | None = None,
+        extra_live_due: ExtraLiveDue | None = None,
+    ) -> acquisition.Claim | None:
+        claim = original_claim(identifier, clock, admit=admit, extra_live_due=extra_live_due)
+        if claim is not None:
+            head = DirectoryHead.objects.get(scope=DirectoryScope.REALTIME)
+            _publish(head, _validated(DirectoryScope.REALTIME, (reassigned,), t7))
+        return claim
+
+    with monkeypatch.context() as mid:
+        mid.setattr(acquisition, "claim_requirement", flip_after_claim)
+        mid_calls = respond(mid, httpx.Response(200, json={"items": items(TARGET, 24)}))
+        acquire(mid_req, t7)
+    feed.refresh_from_db()
+    assert mid_calls == []
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")
+
+    # 5. Receipt reconstruction refuses mismatched EICs and unpublished editions, and
+    # _reconcile_feed ignores stopped feeds or stale editions cleanly.
+    from pyracast.metering.directory_reconcile import _reconcile_feed
+    from pyracast.metering.models import MeterReceipt
+
+    assert held_req.receipt_id is not None
+    held_receipt_row = MeterReceipt.objects.select_related("request").get(pk=held_req.receipt_id)
+    wrong_feed = MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic=OTHER_CODE,
+        provider_plant_id=feed.provider_plant_id,
+        opened_at=NOW,
+    )
+    assert period_store.receipt_from_record(held_receipt_row, wrong_feed) is None
+    unpublished_receipt = MeterReceipt(
+        request=held_receipt_row.request,
+        outcome="admitted",
+        edition_id=999_999,
+        recorded_at=t7,
+    )
+    assert period_store.receipt_from_record(unpublished_receipt, feed) is None
+    MeterCollection.objects.filter(pk=wrong_feed.pk).update(
+        status="stopped", stopped_at=t7, stopped_reason="test stop"
+    )
+    _reconcile_feed(wrong_feed)
+    monkeypatch.setattr(timezone, "now", lambda: t7 + timedelta(days=1))
+    _reconcile_feed(feed)
 
 
 def test_same_night_deduplication_requires_complete_acquisition_made_that_night(

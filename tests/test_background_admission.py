@@ -1315,6 +1315,16 @@ def test_held_history_projections_mark_sent_once_and_yield_to_0855_morning_work(
     )
     assert cycle.messages("epias") == first_batch
 
+    # If a held projection dispatched at 08:29:30 reaches the worker during morning live work
+    # (08:31 Istanbul) while dispatched_at is still active, the worker refuses it and clears
+    # dispatched_at without writing a snapshot.
+    assert EpiasCollectionJob.objects.get(pk=dispatched_ids[0]).dispatched_at == before_morning
+    cycle.now = before_morning + timedelta(minutes=2)
+    cycle.deliver("collect_epias", dispatched_ids[0])
+    refused = EpiasCollectionJob.objects.get(pk=dispatched_ids[0])
+    assert (refused.status, refused.dispatched_at) == ("pending", None)
+    assert not EpiasSnapshot.objects.filter(job=refused).exists()
+
     # At 08:55 Istanbul (05:55 UTC) with an urgent market acquisition due:
     # expire clears stale sent marks, zero held projections are dispatched, and an earlier queued
     # held projection yields immediately on the worker without writing a snapshot.

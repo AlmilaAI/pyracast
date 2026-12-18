@@ -683,6 +683,17 @@ def test_reserve_dispatches_sixth_urgent_publication_while_first_five_are_locked
     urgent[5].refresh_from_db()
     assert urgent[5].dispatched_at == NOW
 
+    # When all six urgent requests are locked, reserve() exhausts its six attempts and returns None.
+    OfficialRequest.objects.filter(pk=urgent[5].pk).update(dispatched_at=None)
+    MarketAccount.objects.filter(pk=1).update(kind="", work_id=None, reserved_until=None)
+    all_six = [row.pk for row in urgent]
+    _, exhausted = behind_open_transaction(
+        lambda: list(OfficialRequest.objects.filter(pk__in=all_six).select_for_update()),
+        lambda: reserve(NOW),
+        expect_waiter="returns",
+    )
+    assert exhausted is None
+
 
 @pytest.mark.django_db(transaction=True)
 def test_standalone_acquisition_priority_refusal_commits_reservation_cleanup() -> None:

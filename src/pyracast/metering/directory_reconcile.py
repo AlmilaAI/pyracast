@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from django.db import models, transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Window
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
@@ -147,8 +147,6 @@ def _reconcile_feed(feed: MeterCollection) -> None:
     heads = lock_directory_heads_for_share()
     now = timezone.now()
     edition = _fresh(heads, now).get(scope)
-    if edition is None:
-        return
     locked = (
         MeterCollection.objects.select_for_update()
         .filter(
@@ -156,8 +154,10 @@ def _reconcile_feed(feed: MeterCollection) -> None:
             status__in=(CollectionState.ACTIVE, CollectionState.BLOCKED_DIRECTORY),
         )
         .first()
+        if edition is not None
+        else None
     )
-    if locked is None:
+    if edition is None or locked is None:
         return
     fault = feed_directory_fault(edition, locked.eic, locked.provider_plant_id)
     if fault is not None:
@@ -170,9 +170,8 @@ def _reconcile_feed(feed: MeterCollection) -> None:
         fault_kind__in=DIRECTORY_FAULTS,
     )
     if locked.status == CollectionState.BLOCKED_DIRECTORY:
-        if incidents.filter(opened_at__gte=edition.acquired_at).exists():
-            return
-        if not incidents.exists() and edition.acquired_at <= locked.opened_at:
+        cutoff = incidents.aggregate(latest=Max("opened_at"))["latest"] or locked.opened_at
+        if edition.acquired_at <= cutoff:
             return
         locked.status = CollectionState.ACTIVE
         locked.block_reason = ""

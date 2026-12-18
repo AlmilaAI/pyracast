@@ -481,8 +481,6 @@ def pending_epias_ids(
     include_background: bool = True,
     reserve: bool = False,
 ) -> list[int]:
-    if limit < 1:
-        return []
     ready = _ready_projections(now, include_background=include_background)
     if not reserve:
         return list(ready.values_list("pk", flat=True)[:limit])
