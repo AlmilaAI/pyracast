@@ -120,6 +120,7 @@ ACCEPTANCE_FIELDS = (
     "accepted_at",
     "accepted_origin",
     "accepted_version",
+    "accepted_receipt_digest",
     "accepted_eic",
     "accepted_realtime_id",
     "accepted_settlement_id",
@@ -151,6 +152,7 @@ class PlantCodeProposal(models.Model):
     accepted_at = models.DateTimeField(null=True)
     accepted_origin = models.CharField(max_length=20, choices=ProposalOrigin, blank=True)
     accepted_version = models.CharField(max_length=64, blank=True)
+    accepted_receipt_digest = models.BinaryField(max_length=32, null=True)
     offer_realtime_id = models.PositiveBigIntegerField(null=True)
     offer_settlement_id = models.PositiveBigIntegerField(null=True)
     offer_registered_name = models.CharField(max_length=300, blank=True, default="")
@@ -195,11 +197,13 @@ class PlantCodeProposal(models.Model):
         self.accepted_at = None
         self.accepted_origin = ""
         self.accepted_version = ""
+        self.accepted_receipt_digest = None
         self.accepted_eic = ""
         self.accepted_realtime_id = None
         self.accepted_settlement_id = None
         self.accepted_registered_name = ""
-        self.save(update_fields=ACCEPTANCE_FIELDS)
+        self.restored_from = None
+        self.save(update_fields=(*ACCEPTANCE_FIELDS, "restored_from"))
 
     @classmethod
     def cancel_plant_work(cls, plant_id: int) -> None:

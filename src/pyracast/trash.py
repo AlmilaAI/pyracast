@@ -69,8 +69,8 @@ from pyracast.metering.operations import (
 )
 from pyracast.metering.plant_codes import (
     has_local_consent_root,
-    has_valid_carried_acceptance,
     propose_restored_code,
+    recheck_carried_acceptance,
 )
 from pyracast.method_forecasts.models import (
     MethodCheck,
@@ -359,9 +359,9 @@ def _interrupted_acceptance(
             return None
         source = _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
         return source if source is not None and has_local_consent_root(plant, source) else None
-    if not acceptance_matches(plant, meter, proposal):
+    if not recheck_carried_acceptance(plant, meter, proposal):
         return None
-    if not has_valid_carried_acceptance(plant, meter, proposal):
+    if not acceptance_matches(plant, meter, proposal):
         return None
     return proposal
 

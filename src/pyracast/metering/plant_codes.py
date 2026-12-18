@@ -45,6 +45,7 @@ from pyracast.metering.code_state import (
     is_released_connection,
     plant_code_state,
     realtime_only_match,
+    receipt_digest,
     stopped_by_pyracast,
     workspace_code_state,
 )
@@ -122,7 +123,6 @@ __all__ = [
     "connect_accepted_proposal",
     "connect_proposal",
     "has_local_consent_root",
-    "has_valid_carried_acceptance",
     "is_hidden_operator_check",
     "plant_code_state",
     "propose_code",
@@ -564,7 +564,9 @@ def _confirm_locked(
     else:
         if state.proposal.state != "found":
             raise StalePlantCodeError(state)
-        _record_acceptance(target, by, timezone.now(), version)
+        _record_acceptance(
+            target, by, timezone.now(), version, receipt_digest(version, state.proposal)
+        )
         target.save(update_fields=ACCEPTANCE_FIELDS)
     record_support_change(access)
     return _state_for(access, plant)
@@ -623,12 +625,17 @@ def remove_code(
 
 
 def _record_acceptance(
-    proposal: PlantCodeProposal, by: ActedBy, now: datetime, accepted_version: str
+    proposal: PlantCodeProposal,
+    by: ActedBy,
+    now: datetime,
+    accepted_version: str,
+    accepted_receipt_digest: bytes | None = None,
 ) -> None:
     proposal.accepted_by = by.person
     proposal.accepted_at = now
     proposal.accepted_origin = by.role
     proposal.accepted_version = accepted_version
+    proposal.accepted_receipt_digest = accepted_receipt_digest
     proposal.accepted_eic = proposal.eic
     proposal.accepted_realtime_id = proposal.provider_plant_id
     proposal.accepted_settlement_id = proposal.settlement_plant_id
@@ -955,7 +962,7 @@ def has_local_consent_root(plant: Plant, source: PlantCodeProposal) -> bool:
     )
 
 
-def has_valid_carried_acceptance(
+def _has_valid_carried_acceptance(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> bool:
     if proposal.accepted_at is None or proposal.accepted_version:
@@ -976,7 +983,7 @@ def has_valid_carried_acceptance(
 def recheck_carried_acceptance(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> bool:
-    if has_valid_carried_acceptance(plant, connection, proposal):
+    if _has_valid_carried_acceptance(plant, connection, proposal):
         return True
     proposal.clear_acceptance()
     return False
@@ -1050,6 +1057,7 @@ def _carry_restored_acceptance(
     proposal.accepted_at = source.accepted_at
     proposal.accepted_origin = source.accepted_origin
     proposal.accepted_version = ""
+    proposal.accepted_receipt_digest = None
     proposal.accepted_eic = source.eic
     proposal.accepted_realtime_id = source.provider_plant_id
     proposal.accepted_registered_name = source.epias_name

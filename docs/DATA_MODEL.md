@@ -2024,6 +2024,7 @@ erDiagram
         timestamp_with_time_zone requested_at
         bigint realtime_edition_id FK "nullable; references metering_directoryedition.id"
         bigint settlement_edition_id FK "nullable; references metering_directoryedition.id"
+        bytea accepted_receipt_digest "nullable"
     }
     metering_schedulediscoveryjob {
         bigint id PK

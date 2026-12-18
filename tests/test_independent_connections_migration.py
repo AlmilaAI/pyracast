@@ -30,8 +30,14 @@ from pyracast.regions.operations import request_location_change
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System
 from tests.support.market_directory import UNRELATED, publish
-from tests.support.meter_periods import CODE, Meter, attach, detach
-from tests.support.migrations import forward, migrate
+from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, detach
+from tests.support.migrations import (
+    forward,
+    historical_create,
+    historical_state,
+    migrate,
+    migrate_schema,
+)
 from tests.support.plant_operations import make_plant
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
@@ -79,7 +85,7 @@ def _inventory() -> dict[str, list[object]]:
             EpiasMeterEvidence,
             DirectoryHead,
             DirectoryEdition,
-            PlantCodeProposal,
+            historical_state(BEFORE).get_model("metering", "PlantCodeProposal"),
             EicVerification,
         )
     }
@@ -90,6 +96,7 @@ def _cutover() -> None:
     with CaptureQueriesContext(connection) as queries:
         forward()
     assert _inventory() == before
+    assert not PlantCodeProposal.objects.filter(accepted_receipt_digest__isnull=False).exists()
     statements = [query["sql"] for query in queries]
     assert not any(
         sql.startswith(("UPDATE ", "INSERT INTO ", "DELETE FROM "))
@@ -127,7 +134,6 @@ def _cutover() -> None:
 def test_cutover_preserves_every_connection_disposition_and_reverses(
     monkeypatch: pytest.MonkeyPatch, populated: bool
 ) -> None:
-    migrate(BEFORE)
     if populated:
         for enabled in (True, False):
             for reconnect in (True, False):
@@ -157,6 +163,7 @@ def test_cutover_preserves_every_connection_disposition_and_reverses(
             longitude=29,
             expected_revision=primary.region.revision,
         )
+        migrate(BEFORE)
         historical = EpiasConnection.objects.create(
             plant=secondary, provider_plant_id=7, enabled=False, eic=CODE, revision=2
         )
@@ -171,6 +178,8 @@ def test_cutover_preserves_every_connection_disposition_and_reverses(
                 code_run_start=revision,
                 connected_at=NOW,
             )
+    else:
+        migrate(BEFORE)
     _cutover()
     before = _inventory()
     migrate(BEFORE)
@@ -218,9 +227,9 @@ def _confirmed(
 def test_zero_and_duplicate_revisions_are_refused_before_and_after_cutover(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    migrate(BEFORE)
     system, plant = make_plant(monkeypatch)
     meter = attach(monkeypatch, plant, system.admin, NOW)
+    migrate(BEFORE)
 
     def refusal(revision: int) -> psycopg.IntegrityError:
         with pytest.raises(IntegrityError) as error, transaction.atomic():
@@ -263,7 +272,6 @@ def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    migrate(BEFORE)
     rt, st = _publish_editions((EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED), NOW)
     system, plant = make_plant(monkeypatch, label="ahead")
     meter = EpiasConnection.objects.create(
@@ -274,6 +282,9 @@ def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
         enabled=False,
         disconnect_cause="code_removed",
     )
+    proposal = _confirmed(system, plant, realtime=rt, settlement=st)
+    waiting = _confirmed(*make_plant(monkeypatch, label="waiting"), realtime=rt, settlement=st)
+    migrate(BEFORE)
     revisions = EpiasConnectionRevision.objects.filter(connection=meter).order_by("revision")
     for revision in (1, 2, 3):
         EpiasConnectionRevision.objects.create(
@@ -286,8 +297,6 @@ def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
             connected_at=NOW,
         )
     history = list(revisions.values())
-    proposal = _confirmed(system, plant, realtime=rt, settlement=st)
-    waiting = _confirmed(*make_plant(monkeypatch, label="waiting"), realtime=rt, settlement=st)
     _cutover()
 
     with pytest.raises(ItemsFailedError) as failed:
@@ -307,9 +316,9 @@ def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
 def test_historical_unknown_settlement_is_not_borrowed_by_a_changed_realtime_meter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    migrate(BEFORE)
     system, plant = make_plant(monkeypatch)
     meter = attach(monkeypatch, plant, system.admin, NOW, Meter(7))
+    migrate(BEFORE)
     evidence = EpiasMeterEvidence.objects.filter(connection=meter)
     evidence.delete()
     seed = evidence.create(
@@ -342,8 +351,8 @@ def test_an_enabled_meter_without_its_revision_skips_enrichment_and_restarts_loc
     from pyracast.metering.operations import reconnect_epias
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    migrate(BEFORE)
     system, plant = make_plant(monkeypatch)
+    migrate(BEFORE)
     meter = EpiasConnection.objects.create(
         plant=plant, revision=3, provider_plant_id=7, eic=CODE, enabled=True
     )
@@ -374,14 +383,15 @@ def test_an_enabled_meter_without_its_revision_skips_enrichment_and_restarts_loc
     assert EpiasMeterEvidence.objects.get(connection_revision=revision).entry_kind == "opening"
 
 
-@pytest.mark.parametrize("invalid", ["foreign", "stale", "origin"])
+@pytest.mark.parametrize("invalid", ["foreign", "stale", "origin", "changed_live"])
 def test_first_dispatch_clears_unproven_consent_on_the_original_offer(
     monkeypatch: pytest.MonkeyPatch, invalid: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    migrate(BEFORE)
     rt, st = _publish_editions((EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED), NOW)
     system, plant = make_plant(monkeypatch, label="local")
+    if invalid == "changed_live":
+        original = attach(monkeypatch, plant, system.admin, NOW, Meter(8, code=OTHER_CODE))
     proposal = _confirmed(system, plant, realtime=rt, settlement=st)
     if invalid == "foreign":
         source = _confirmed(*make_plant(monkeypatch, label="foreign"))
@@ -390,18 +400,26 @@ def test_first_dispatch_clears_unproven_consent_on_the_original_offer(
         source.save()
         proposal.restored_from = source
         proposal.accepted_version = ""
+    elif invalid == "changed_live":
+        EpiasConnection.objects.filter(pk=original.pk).update(name="Renamed")
     elif invalid == "stale":
         proposal.accepted_version = "a" * 64
     else:
         proposal.accepted_origin = "system"
     proposal.save()
+    migrate(BEFORE)
     _cutover()
     for _ in range(2):
         _schedule_market(NOW)
-        assert not EpiasConnection.objects.filter(plant=plant).exists()
+        if invalid == "changed_live":
+            assert EpiasConnection.objects.get(plant=plant).eic == original.eic
+        else:
+            assert not EpiasConnection.objects.filter(plant=plant).exists()
         assert PlantCodeProposal.objects.open().get(plant=plant).pk == proposal.pk
         proposal.refresh_from_db()
         assert proposal.accepted_at is None
+        assert proposal.accepted_receipt_digest is None
+        assert proposal.restored_from_id is None
         assert workspace_code_state(plant).proposal.state == "found"
 
 
@@ -409,12 +427,11 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    migrate(BEFORE)
     live, primary = make_plant(monkeypatch, label="live")
     attach(monkeypatch, primary, live.admin, NOW)
     waiting = _confirmed(*make_plant(monkeypatch, label="waiting"))
-    legacy = []
-    for tail in (False, True):
+    legacy = {}
+    for tail in ("missing", "gapped"):
         system, plant = make_plant(monkeypatch, label=f"legacy-{tail}")
         meter = EpiasConnection.objects.create(
             plant=plant,
@@ -424,17 +441,7 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
             enabled=False,
             disconnect_cause="code_removed",
         )
-        if tail:
-            EpiasConnectionRevision.objects.create(
-                connection=meter,
-                revision=1,
-                meter_period_start=1,
-                code_run_start=1,
-                provider_plant_id=7,
-                eic=CODE,
-                connected_at=NOW,
-            )
-        legacy.append((system, meter, _confirmed(system, plant)))
+        legacy[tail] = system, meter, _confirmed(system, plant)
     held: dict[str, PlantCodeProposal] = {}
     extra_entries: list[EpiasPlant] = []
     restrictions: dict[str, dict[str, object]] = {
@@ -504,15 +511,23 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
         NOW,
     )
     PlantCodeProposal.objects.open().update(realtime_edition=rt, settlement_edition=st)
-    before = _inventory()
-    forward()
-    assert _inventory() == before
+    migrate(BEFORE)
+    EpiasConnectionRevision.objects.create(
+        connection=legacy["gapped"][1],
+        revision=1,
+        meter_period_start=1,
+        code_run_start=1,
+        provider_plant_id=7,
+        eic=CODE,
+        connected_at=NOW,
+    )
+    _cutover()
 
     for _ in range(2):
         _schedule_market(NOW)
         assert set(
             EpiasConnection.objects.filter(enabled=True).values_list("plant_id", flat=True)
-        ) == {primary.pk, waiting.plant_id, *(meter.plant_id for _, meter, _ in legacy)}
+        ) == {primary.pk, waiting.plant_id, *(meter.plant_id for _, meter, _ in legacy.values())}
         for reason, original in [*held.items(), ("unnamed", late)]:
             original.refresh_from_db()
             current = PlantCodeProposal.objects.open().get(plant=original.plant)
@@ -535,7 +550,7 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
                 assert (
                     PlantCodeProposal.objects.open().needs_review().filter(pk=current.pk).exists()
                 )
-    for system, meter, proposal in legacy:
+    for system, meter, proposal in legacy.values():
         meter.refresh_from_db()
         assert meter.revision == 4
         revisions = EpiasConnectionRevision.objects.filter(connection=meter)
@@ -543,3 +558,198 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
         detach(monkeypatch, proposal.plant, system.admin, NOW)
         attach(monkeypatch, proposal.plant, system.admin, NOW, Meter(7))
         assert revisions.filter(revision=5, meter_period_start=4, code_run_start=4).exists()
+
+
+def _two_revisions(plant: Plant, *, inverted: bool = False) -> EpiasConnection:
+    meter = EpiasConnection.objects.create(
+        plant=plant, revision=2, provider_plant_id=7, eic=CODE, settlement_plant_id=21, enabled=True
+    )
+    for number in (1, 2):
+        at = NOW.replace(hour=9 + number)
+        revision = EpiasConnectionRevision.objects.create(
+            connection=meter,
+            revision=number,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=7,
+            eic=CODE,
+            connected_at=at,
+        )
+        EpiasMeterEvidence.objects.create(
+            connection=meter,
+            connection_revision=revision,
+            entry_kind="opening",
+            source="activation",
+            outcome="established",
+            settlement_plant_id=21,
+            observed_at=at,
+            effective_at=at,
+            known_at=NOW.replace(hour=12) if inverted and number == 1 else at,
+        )
+    return meter
+
+
+def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.errors import DomainError, ErrorCode
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.models import MeterEvidenceSource
+    from pyracast.metering.operations import (
+        VerifiedMeter,
+        evidence_head,
+        plan_connection_write,
+        resolve_settlement_contradiction,
+    )
+    from pyracast.metering.plant_codes import connect_proposal, propose_code
+    from pyracast.orchestration.onboarding import reconcile_production
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch)
+    apps = migrate_schema(BEFORE)
+    meter = _two_revisions(plant)
+    hold = EpiasMeterEvidence.objects.create(
+        connection=meter,
+        connection_revision=EpiasConnectionRevision.objects.get(connection=meter, revision=2),
+        entry_kind="update",
+        source="scheduled_settlement",
+        outcome="contradicted",
+        settlement_plant_id=21,
+        settlement_candidates=[{"directory": "settlement", "id": 22, "name": "Solar"}],
+        effective_at=NOW,
+        observed_at=NOW,
+        known_at=NOW,
+    )
+    EpiasConnection.objects.filter(pk=meter.pk).update(
+        revision=3, enabled=False, disconnect_cause="code_removed"
+    )
+    meter.refresh_from_db()
+    proposal = historical_create(
+        apps,
+        PlantCodeProposal,
+        plant_id=plant.pk,
+        eic=CODE,
+        proposed_by_id=system.admin.pk,
+        origin="platform",
+        proposed_at=NOW,
+        requested_at=NOW,
+        available_at=NOW,
+        manual_only=True,
+    )
+    EicVerification.objects.create(
+        lookup_id=proposal.pk,
+        operator=system.admin,
+        action="resolve_contradiction",
+        expected_eic=CODE,
+        connection_revision=3,
+        contradiction=hold,
+        provider_plant_id=7,
+        settlement_plant_id=22,
+        requested_at=NOW,
+    )
+    _cutover()
+    _publish_editions(
+        (EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED),
+        NOW,
+        (EpiasPlant(22, CODE, "Solar", "Solar"),),
+    )
+    reconcile_market_directory(NOW)
+    meter.refresh_from_db()
+    assert not meter.enabled
+    assert (meter.revision, meter.disconnect_cause, meter.reconnect_required) == (
+        3,
+        "code_removed",
+        False,
+    )
+    assert not EpiasCollectionJob.objects.filter(connection=meter).exists()
+    assert not EicVerification.objects.filter(lookup__plant=plant).exists()
+    prior = evidence_head(meter)
+    assert prior.hold_id == hold.pk
+    with pytest.raises(DomainError) as refused:
+        plan_connection_write(
+            meter,
+            VerifiedMeter(CODE, 7, 22, "Solar"),
+            prior=prior,
+            source=MeterEvidenceSource.CONTRADICTION_RESOLUTION,
+            resolves=hold.pk,
+        )
+    assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    with pytest.raises(DomainError) as blocked:
+        resolve_settlement_contradiction(
+            plant.pk,
+            access=Platform(system.admin),
+            expected_version=plant_code_state(plant).version,
+            contradiction_id=hold.pk,
+            provider_plant_id=7,
+            settlement_plant_id=22,
+        )
+    assert blocked.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    member = Member(system.member)
+    propose_code(
+        member,
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        CODE,
+        workspace_code_state(plant).version,
+    )
+    reconcile_market_directory(NOW)
+    offer = workspace_code_state(plant)
+    assert offer.proposal.state == "found"
+    connect_proposal(
+        member, system.tenant.pk, plant.region_id, plant.pk, offer.proposal.id, offer.version
+    )
+    assert reconcile_production() == [offer.proposal.id]
+    meter.refresh_from_db()
+    assert (meter.enabled, meter.revision, meter.settlement_plant_id) == (True, 4, 22)
+    opening = EpiasMeterEvidence.objects.get(resolves=hold)
+    assert opening.source == "activation"
+    assert (
+        opening.connection_revision.meter_period_start,
+        opening.connection_revision.code_run_start,
+    ) == (4, 4)
+
+
+@pytest.mark.parametrize("kind", ["update", "opening"])
+def test_inverted_knowledge_across_revisions_preserves_the_current_meter(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    _, plant = make_plant(monkeypatch)
+    migrate(BEFORE)
+    meter = _two_revisions(plant, inverted=True)
+    _cutover()
+
+    def write(at: datetime) -> EpiasMeterEvidence:
+        with transaction.atomic():
+            if kind == "opening":
+                EpiasConnection.objects.filter(pk=meter.pk).update(revision=3)
+                revision = EpiasConnectionRevision.objects.create(
+                    connection=meter,
+                    revision=3,
+                    meter_period_start=1,
+                    code_run_start=1,
+                    provider_plant_id=7,
+                    eic=CODE,
+                    connected_at=at,
+                )
+            else:
+                revision = EpiasConnectionRevision.objects.get(connection=meter, revision=2)
+            return EpiasMeterEvidence.objects.create(
+                connection=meter,
+                connection_revision=revision,
+                entry_kind=kind,
+                source="activation" if kind == "opening" else "scheduled_settlement",
+                outcome="established",
+                settlement_plant_id=21,
+                observed_at=at,
+                effective_at=at,
+                known_at=at,
+            )
+
+    with pytest.raises(IntegrityError, match="advance in knowledge order"):
+        write(NOW.replace(hour=11, minute=30))
+    evidence = write(NOW)
+    assert evidence.connection_revision.revision == (3 if kind == "opening" else 2)
+    assert evidence.connection_revision.meter_period_start == 1
+    assert evidence.known_at == NOW

@@ -409,25 +409,27 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
 
 
 @pytest.mark.parametrize(
-    ("period", "run", "identifier", "reason", "outcome", "source", "with_hold", "accepted"),
+    ("period", "run", "identifier", "reason", "outcome", "source", "scenario", "accepted"),
     [
-        (2, 1, 10, "", "established", "activation", False, False),
-        (2, 1, 10, "settlement_changed", "established", "activation", False, False),
-        (1, 1, 20, "", "established", "activation", False, False),
-        (1, 1, 20, "settlement_changed", "established", "activation", False, False),
-        (2, 1, 20, "", "established", "activation", False, False),
-        (2, 2, 20, "settlement_changed", "established", "activation", False, False),
-        (1, 1, None, "", "absent", "activation", False, False),
-        (2, 1, None, "settlement_changed", "absent", "activation", False, False),
-        (2, 1, 10, "settlement_changed", "absent", "activation", False, False),
-        (1, 1, 20, "settlement_changed", "absent", "activation", False, False),
-        (2, 1, 20, "", "absent", "activation", False, False),
-        (2, 2, 20, "settlement_changed", "absent", "activation", False, False),
-        (2, 1, 20, "settlement_changed", "absent", "contradiction_resolution", True, False),
-        (2, 1, 20, "settlement_changed", "established", "activation", False, True),
-        (2, 1, 20, "settlement_changed", "established", "contradiction_resolution", True, True),
-        (2, 1, 20, "settlement_changed", "absent", "activation", False, True),
-        (2, 1, 20, "settlement_changed", "absent", "activation", True, True),
+        (2, 1, 10, "", "established", "activation", "direct", False),
+        (2, 1, 10, "settlement_changed", "established", "activation", "direct", False),
+        (1, 1, 20, "", "established", "activation", "direct", False),
+        (1, 1, 20, "settlement_changed", "established", "activation", "direct", False),
+        (2, 1, 20, "", "established", "activation", "direct", False),
+        (2, 2, 20, "settlement_changed", "established", "activation", "direct", False),
+        (1, 1, None, "", "absent", "activation", "direct", False),
+        (2, 1, None, "settlement_changed", "absent", "activation", "direct", False),
+        (2, 1, 10, "settlement_changed", "absent", "activation", "direct", False),
+        (1, 1, 20, "settlement_changed", "absent", "activation", "direct", False),
+        (2, 1, 20, "", "absent", "activation", "direct", False),
+        (2, 2, 20, "settlement_changed", "absent", "activation", "direct", False),
+        (2, 1, 20, "settlement_changed", "absent", "contradiction_resolution", "hold", False),
+        (2, 1, 20, "settlement_changed", "established", "activation", "direct", True),
+        (2, 1, 20, "settlement_changed", "established", "contradiction_resolution", "hold", True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", "direct", True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", "hold", True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", "anonymous", False),
+        (1, 1, 10, "", "established", "activation", "inverted", False),
     ],
     ids=[
         "split",
@@ -447,6 +449,8 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
         "contradiction-resolution-verified-switch",
         "confirmed-retry-retained-settlement",
         "confirmed-retry-retained-settlement-with-hold",
+        "anonymous-retained-settlement",
+        "inverted-knowledge",
     ],
 )
 def test_opening_evidence_must_agree_with_the_enriched_predecessor(
@@ -457,7 +461,7 @@ def test_opening_evidence_must_agree_with_the_enriched_predecessor(
     reason: str,
     outcome: str,
     source: str,
-    with_hold: bool,
+    scenario: str,
     accepted: bool,
 ) -> None:
     from pyracast.metering.meter_periods import settlement_collection_eligible
@@ -466,7 +470,7 @@ def test_opening_evidence_must_agree_with_the_enriched_predecessor(
     meter = attach(monkeypatch, plant, system.admin, NOW, Meter())
     record_settlement_identity(meter, 10, at=NOW + HOUR)
     hold_id: int | None = None
-    if with_hold:
+    if scenario == "hold":
         hold_at = NOW + 90 * MINUTE
         hold_id = EpiasMeterEvidence.objects.create(
             connection=meter,
@@ -482,7 +486,7 @@ def test_opening_evidence_must_agree_with_the_enriched_predecessor(
         ).pk
     EpiasConnection.objects.filter(pk=meter.pk).update(revision=2, settlement_plant_id=identifier)
     meter.refresh_from_db()
-    at = NOW + 2 * HOUR
+    at = NOW + (30 * MINUTE if scenario == "inverted" else 2 * HOUR)
 
     def write() -> None:
         with transaction.atomic():
@@ -504,6 +508,7 @@ def test_opening_evidence_must_agree_with_the_enriched_predecessor(
                 settlement_plant_id=identifier,
                 local_replacement_reason=reason,
                 resolves_id=hold_id,
+                operator=None if scenario == "anonymous" else system.admin,
                 effective_at=at,
                 observed_at=at,
                 known_at=at,
@@ -513,8 +518,13 @@ def test_opening_evidence_must_agree_with_the_enriched_predecessor(
         with pytest.raises(IntegrityError) as error:
             write()
         assert refused(error) == "23514"
-        if source == "contradiction_resolution":
-            assert "Unconfirmed settlement switch requires activation" in str(error.value)
+        if scenario == "inverted":
+            assert "advance in knowledge order" in str(error.value)
+        if source == "contradiction_resolution" or scenario == "anonymous":
+            assert (
+                "Unconfirmed settlement switch requires activation by a recorded operator"
+                in str(error.value)
+            )
         return
     write()
     assert starts(meter) == [(1, 1), (2, 2)]

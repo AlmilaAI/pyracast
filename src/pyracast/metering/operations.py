@@ -362,6 +362,15 @@ def connect_epias(
         )
 
 
+def _hold_resolution_available(connection: EpiasConnection) -> bool:
+    return (
+        not is_released_connection(connection)
+        or EpiasConnectionRevision.objects.filter(
+            connection=connection, revision=connection.revision
+        ).exists()
+    )
+
+
 def resolve_settlement_contradiction(
     plant_id: int,
     *,
@@ -395,6 +404,8 @@ def resolve_settlement_contradiction(
             raise DomainError(ErrorCode.CONFLICT)
         if proposal is not None and proposal.eic != hold.eic:
             raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
+        if not _hold_resolution_available(connection):
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         now = timezone.now()
         if proposal is not None and (not proposal.manual_only or proposal.proposed_by_id is None):
             _retire_proposal(proposal, ProposalResolution.REPLACED, now)
@@ -551,6 +562,7 @@ def verification_is_current(
             return (
                 intent.contradiction_id is not None
                 and holds.filter(pk=intent.contradiction_id).exists()
+                and _hold_resolution_available(connection)
             )
         if holds.exists():
             return False
@@ -620,7 +632,9 @@ def plan_connection_write(
         if scheduled:
             return unchanged
         if source == MeterEvidenceSource.CONTRADICTION_RESOLUTION and resolves == prior.hold_id:
-            if released and current:
+            if released:
+                if not current:
+                    raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
                 confirmed = same_meter and settlement == retained
                 return EvidenceUpdateWrite(
                     connection.revision,

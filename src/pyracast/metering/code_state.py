@@ -644,6 +644,11 @@ def plant_code_state(plant: Plant) -> PlantCodeState:
     return code_review(plant).state
 
 
+def receipt_digest(version: str, proposal: FoundProposal) -> bytes:
+    displayed = workspace_code_payload(NoConnection(), proposal)["proposal"]
+    return _version_digest({"version": version, "proposal": displayed})
+
+
 def acceptance_matches(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> bool:
@@ -661,11 +666,10 @@ def acceptance_matches(
         ProposalOrigin.SUPPORT_VISIT,
     ):
         return False
+    if proposal.accepted_receipt_digest is not None:
+        return proposal.accepted_receipt_digest == receipt_digest(proposal.accepted_version, state)
+    # Older receipts must still be reproducible. Migrated versions included private IDs.
     live = _connection_state(connection)
-    if isinstance(live, LiveConnection):
-        return True
-    # Without a live connection the workspace receipt hashes only the displayed offer;
-    # migrated receipts included private identifiers known at consent.
     return proposal.accepted_version in (
         _workspace_version(live, state),
         _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id)),

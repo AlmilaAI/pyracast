@@ -472,14 +472,24 @@ _METER_EVIDENCE_GUARD = """
                     RAISE EXCEPTION 'Invalid meter contradiction resolution'
                         USING ERRCODE = '23514';
                 END IF;
-                SELECT * INTO previous FROM metering_epiasmeterevidence
-                WHERE connection_id = NEW.connection_id ORDER BY known_at DESC, id DESC LIMIT 1;
-                IF FOUND AND (NEW.known_at < previous.known_at OR NEW.id <= previous.id) THEN
+                IF EXISTS (
+                    SELECT FROM metering_epiasmeterevidence
+                    WHERE connection_id = NEW.connection_id
+                        AND (known_at > NEW.known_at OR id >= NEW.id)
+                ) THEN
                     RAISE EXCEPTION 'Meter evidence must advance in knowledge order'
                         USING ERRCODE = '23514';
                 END IF;
+                IF NEW.entry_kind = 'opening' THEN
+                    SELECT * INTO predecessor FROM metering_epiasconnectionrevision
+                    WHERE connection_id = NEW.connection_id AND revision = activation.revision - 1;
+                END IF;
+                SELECT * INTO previous FROM metering_epiasmeterevidence
+                WHERE connection_revision_id = CASE WHEN NEW.entry_kind = 'update'
+                    THEN activation.id ELSE predecessor.id END
+                ORDER BY known_at DESC, id DESC LIMIT 1;
                 IF NEW.entry_kind = 'update' THEN
-                    IF previous.connection_revision_id IS DISTINCT FROM activation.id
+                    IF previous.id IS NULL
                         OR NEW.effective_at < previous.effective_at
                         OR (NEW.outcome = 'contradicted' AND (
                             previous.settlement_plant_id IS NULL
@@ -499,14 +509,12 @@ _METER_EVIDENCE_GUARD = """
                     THEN
                         RAISE EXCEPTION 'Invalid opening evidence' USING ERRCODE = '23514';
                     END IF;
-                    SELECT * INTO predecessor FROM metering_epiasconnectionrevision
-                    WHERE connection_id = NEW.connection_id AND revision = activation.revision - 1;
-                    IF FOUND THEN
+                    IF predecessor.id IS NOT NULL THEN
                         IF predecessor.eic <> activation.eic THEN
                             reason := 'eic_changed';
                         ELSIF predecessor.provider_plant_id <> activation.provider_plant_id THEN
                             reason := 'realtime_changed';
-                        ELSIF previous.connection_revision_id IS DISTINCT FROM predecessor.id THEN
+                        ELSIF previous.id IS NULL THEN
                             RAISE EXCEPTION 'Missing predecessor settlement evidence'
                                 USING ERRCODE = '23514';
                         ELSIF previous.settlement_plant_id IS NOT NULL
@@ -517,8 +525,11 @@ _METER_EVIDENCE_GUARD = """
                                 RAISE EXCEPTION 'Missing retained settlement ID'
                                     USING ERRCODE = '23514';
                             END IF;
-                            IF NEW.outcome <> 'established' AND NEW.source <> 'activation' THEN
+                            IF NEW.outcome <> 'established'
+                                AND (NEW.source <> 'activation' OR NEW.operator_id IS NULL)
+                            THEN
                                 RAISE EXCEPTION 'Unconfirmed settlement switch requires activation'
+                                    ' by a recorded operator'
                                     USING ERRCODE = '23514';
                             END IF;
                             reason := 'settlement_changed';

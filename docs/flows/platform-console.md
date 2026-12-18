@@ -39,9 +39,10 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   Outside a support visit, verify a pair against both directories; a mismatch refreshes choices and
   keeps the hold. The console shows checks in progress and verification errors. Restoring a plant
   marks its code for local reconnection, while automatic reconnection waits for operator verification
-  of both identities. Confirmation resumes the same meter; replacement starts a new period. After
-  workspace code removal, verification closes the hold without reconnecting; a new workspace request
-  for that code stays in place and its verified activation closes the hold.
+  of both identities. Confirmation resumes the same meter. Replacement starts a new period.
+  After workspace code removal, verification can close the hold without reconnecting only if
+  the current revision exists. Otherwise the hold requires authorized reconnection. A new workspace
+  request for that code stays in place and its verified activation closes the hold.
 - Production data and approval summaries show only this plant's connection. “Reconnection pending”
   means that the previously enabled connection awaits checks after restoration. During a support visit
   all sessions of that operator lose console connection and reconnection actions.

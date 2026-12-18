@@ -4365,28 +4365,28 @@ def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activ
     )
     first = _match_code(a, CODE_A, MarketStub())
     assert a.post("connect", first).status_code == 200
-    if stage == "cycle":
-        local_id = first["proposal"]["id"]
-        PlantCodeProposal.objects.filter(pk=local_id).update(
-            accepted_version="", restored_from_id=local_id
-        )
-    elif stage == "drifted_parent":
+    if stage == "drifted_parent":
         PlantCodeProposal.objects.filter(pk=first["proposal"]["id"]).update(
             retired_at=NOW, resolution="superseded", offer_settlement_id=999
         )
         second = _match_code(a, CODE_A, MarketStub())
         assert a.post("connect", second).status_code == 200
         local_id = second["proposal"]["id"]
-        PlantCodeProposal.objects.filter(pk=local_id).update(
-            accepted_version="", restored_from_id=first["proposal"]["id"]
-        )
+        parent_id = first["proposal"]["id"]
     else:
         local_id = first["proposal"]["id"]
+        parent_id = local_id if stage == "cycle" else foreign["proposal"]["id"]
+    if stage == "live_bin":
         PlantCodeProposal.objects.filter(pk=local_id).update(
-            accepted_version="", restored_from_id=foreign["proposal"]["id"]
+            accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
         )
     _bin_applicant(a)
-    if stage != "live_bin":
+    if stage == "live_bin":
+        assert PlantCodeProposal.objects.get(pk=local_id).restored_from_id is None
+    else:
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
+        )
         AuditEvent.objects.filter(
             region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED
         ).update(
@@ -4944,34 +4944,44 @@ def test_confirmed_replacement_survives_live_connection_changes(
     assert (meter.enabled, meter.eic) == (True, CODE_B)
 
 
-@pytest.mark.parametrize("invalid", ["id", "code", "registered_name", "origin_live"])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "id",
+        "code",
+        "registered_name",
+        "origin_live",
+        "id_live",
+        "code_live",
+        "registered_name_live",
+    ],
+)
 @pytest.mark.parametrize("stage", ["activate", "bin"])
 def test_receipt_with_different_displayed_proposal_or_origin_is_cleared(
     monkeypatch: pytest.MonkeyPatch,
     invalid: str,
     stage: str,
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    live = invalid.endswith("_live")
+    a = _live_applicant(monkeypatch) if live else _applicant("north")
+    found = _match_code(a, CODE_B if live else CODE_A, MarketStub())
+    assert a.post("connect", found).status_code == 200
     if invalid == "origin_live":
-        a = _live_applicant(monkeypatch)
-        found = _match_code(a, CODE_B, MarketStub())
-        assert a.post("connect", found).status_code == 200
         PlantCodeProposal.objects.filter(pk=found["proposal"]["id"]).update(
             accepted_origin="system"
         )
     else:
-        monkeypatch.setattr(timezone, "now", lambda: NOW)
-        a = _applicant("north")
-        found = _match_code(a, CODE_A, MarketStub())
-        assert a.post("connect", found).status_code == 200
+        field = invalid.removesuffix("_live")
         altered = {
             "connection": found["connection"],
             "proposal": {
                 **found["proposal"],
-                invalid: {
+                field: {
                     "id": found["proposal"]["id"] + 1,
-                    "code": CODE_B,
+                    "code": CODE_A if live else CODE_B,
                     "registered_name": "Different Solar GES",
-                }[invalid],
+                }[field],
             },
         }
         PlantCodeProposal.objects.filter(pk=found["proposal"]["id"]).update(
@@ -4982,8 +4992,9 @@ def test_receipt_with_different_displayed_proposal_or_origin_is_cleared(
         proposal = PlantCodeProposal.objects.open().get(plant=a.plant)
         assert proposal.pk == found["proposal"]["id"]
         assert proposal.accepted_at is None
+        assert proposal.accepted_receipt_digest is None
         assert a.state()["proposal"]["state"] == "found"
-        if invalid == "origin_live":
+        if live:
             assert EpiasConnection.objects.get(plant=a.plant).eic == CODE_A
         else:
             assert not EpiasConnection.objects.filter(plant=a.plant).exists()
@@ -4995,3 +5006,29 @@ def test_receipt_with_different_displayed_proposal_or_origin_is_cleared(
         assert restored.accepted_at is None
         assert a.state()["proposal"]["state"] == "found"
         assert reconcile_production() == []
+
+
+@pytest.mark.parametrize("stage", ["activate", "bin"])
+def test_rejecting_foreign_consent_allows_the_source_plant_to_be_purged(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north"), _applicant("south")
+    foreign = _stored_confirmation(b.system, b.plant)
+    _bin_applicant(b)
+    local = _stored_confirmation(a.system, a.plant)
+    PlantCodeProposal.objects.filter(pk=local.pk).update(
+        accepted_version="", accepted_receipt_digest=None, restored_from=foreign
+    )
+    if stage == "activate":
+        assert reconcile_production() == []
+    else:
+        _bin_applicant(a)
+        _restore_applicant(a)
+    assert purge_expired(NOW + timedelta(days=31)) == {"regions": 1, "plants": 1}
+    assert not PlantCodeProposal.objects.filter(pk=foreign.pk).exists()
+    local.refresh_from_db()
+    assert local.accepted_at is None
+    assert local.accepted_receipt_digest is None
+    assert local.restored_from_id is None
+    assert not EpiasConnection.objects.filter(plant=a.plant).exists()
