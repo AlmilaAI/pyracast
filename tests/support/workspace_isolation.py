@@ -94,6 +94,9 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterSend,
     MeterWithdrawal,
+    OfficialEdition,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -2470,6 +2473,10 @@ class Market:
             ).get(pk=account.work_id)
             plant_id = discovery.connection_revision.connection.plant_id
             attempt = discovery.attempts
+        elif account.kind == "collect_official_publication":
+            request_row = OfficialRequest.objects.get(pk=account.work_id)
+            plant_id = None
+            attempt = request_row.attempts
         else:
             assert account.kind == "collect_epias"
             job = EpiasCollectionJob.objects.get(pk=account.work_id)
@@ -2548,6 +2555,52 @@ def _market_answer(
             for i, code in listing.items()
         ]
         return httpx.Response(200, json={"items": items}), "directory"
+    if endpoint == "uevcb-list":
+        org = body.get("organizationId")
+        units = (
+            {
+                17: [{"id": 29, "eic": "40W0123456789ABC", "name": "Solar 29"}],
+                31: [{"id": 841, "eic": "40W000000000841Z", "name": "Solar 841"}],
+            }.get(org, [])
+            if isinstance(org, int)
+            else []
+        )
+        return httpx.Response(200, json={"items": units}), "directory"
+    if endpoint == "uevcb-list-by-power-plant-id":
+        return httpx.Response(200, json={"items": []}), "directory"
+    if endpoint == "organization-list":
+        return (
+            httpx.Response(200, json={"items": [{"organizationId": 17}, {"organizationId": 31}]}),
+            "directory",
+        )
+    if endpoint == "uevcb-list-bulk":
+        return (
+            httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"id": 29, "eic": "40W0123456789ABC", "name": "Solar 29", "orgId": 17},
+                        {"id": 841, "eic": "40W000000000841Z", "name": "Solar 841", "orgId": 31},
+                    ]
+                },
+            ),
+            "directory",
+        )
+    if endpoint == "dpp-first-version":
+        start = datetime.fromisoformat(body["startDate"])
+        rows = [
+            {
+                "date": (start + timedelta(hours=hour)).isoformat(),
+                "time": f"{hour:02}:00",
+                "gunes": 4,
+                "toplam": 4,
+                "organizationId": body["organizationId"],
+                "uevcbId": body["uevcbId"],
+            }
+            for hour in range(24)
+        ]
+        page = body.get("page", {"number": 1, "size": 24})
+        return httpx.Response(200, json={"items": rows, "page": {**page, "total": 24}}), "complete"
     assert endpoint in ("realtime-generation", "injection-quantity")
     settlement = endpoint == "injection-quantity"
     assert identity is not None
@@ -3252,6 +3305,14 @@ class Comparison:
                         row[column] = DirectoryEdition.objects.values_list(
                             "scope", "content__content_sha256"
                         ).get(pk=value)
+                    elif target is OfficialEdition:
+                        row[column] = OfficialEdition.objects.values_list(
+                            "scope_key", "content_sha256"
+                        ).get(pk=value)
+                    elif target is OfficialResource:
+                        row[column] = OfficialResource.objects.values_list(
+                            "provider", "market_zone", "contract_version", "uevcb_eic"
+                        ).get(pk=value)
                     elif target is User and value == self.operator.pk:
                         row[column] = "operator"
                     else:
@@ -3401,11 +3462,11 @@ def _plan_history(
         code, (entry.units[0][0], 842, "40W000000000842Z"), pms_id=entry.pms_id
     )
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(override.pk, day, refresh=True)
+        collect_official_schedule(override.pk, day + timedelta(days=1), refresh=True)
     assert official_schedule_hours(plant, *bounds) == []
     assert revoke_official_schedule(override.pk, actor=operator)
     transport.catalogue.catalogue[code] = entry
-    assert collect_official_schedule(manual().pk, day, refresh=True)
+    assert collect_official_schedule(manual().pk, day)
     assert len(official_schedule_hours(plant, *bounds)) == 24
     assert official_schedule_hours(plant, *bounds, known_by=now) == original
 
@@ -3452,6 +3513,8 @@ def exercise_plan_decisions(
         b.confirm()
         b.approve(operator)
         assert reconcile_production() == [proposal.pk]
+        EpiasCollectionJob.objects.filter(plant=b.plant).delete()
+        ScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=b.plant).delete()
         b.plant.refresh_from_db()
         _plan_history(b.plant, operator, market, OTHER_CODE, OTHER_UNIT)
         denied(a, b.plant)
@@ -3469,8 +3532,13 @@ def exercise_plan_decisions(
     _plan_history(a.plant, operator, market, CODE, UNIT)
     neighbor("last")
     health = delivery_health(clock.now)
-    calls = [call[1:] for call in transport.calls if call[0] == a.plant.pk]
-    assert sum(call[0] == "dpp-first-version" for call in calls) == 3
+    shared = {"power-plant-list-by-organization-id", "organization-list", "uevcb-list-bulk"}
+    assert sum(call[1] == "organization-list" for call in transport.calls) == 2
+    assert sum(call[1] == "uevcb-list-bulk" for call in transport.calls) == 2
+    calls = [
+        call[1:] for call in transport.calls if call[0] == a.plant.pk and call[1] not in shared
+    ]
+    assert sum(call[0] == "dpp-first-version" for call in calls) == 1
     return {
         "calls": calls,
         "alarms": tuple(

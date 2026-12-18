@@ -1687,7 +1687,11 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         assert admissions[0].identity == 82
         assert admissions[0].status == 200
         assert admissions.index(failure) > 0
-    platform = [item for owner, item in market.calls if owner is None]
+    platform = [
+        item
+        for owner, item in market.calls
+        if owner is None and item.kind == "refresh_market_directory"
+    ]
     assert [item.endpoint for item in platform if item.at < CONNECTION_TIME] == [
         "powerplant-list",
         "injection-quantity-powerplant-list",
