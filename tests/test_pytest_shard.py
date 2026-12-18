@@ -6,7 +6,9 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from fractions import Fraction
 from html import unescape
+from math import ceil
 from pathlib import Path
 from typing import Literal
 from unittest.mock import Mock
@@ -292,12 +294,17 @@ def test_splitting_handles_test_count_caps_unmeasured_modules_and_any_part_count
         *[f"tests/unmeasured.py::test_{index}" for index in range(12)],
     ]
 
-    parts = [selected_nodes(nodes, index, 8, durations=durations) for index in range(1, 9)]
+    parts = [selected_nodes(nodes, index, 13, durations=durations) for index in range(1, 14)]
     assert sum(any(node.startswith("tests/single.py::") for node in part) for part in parts) == 1
     assert sum(any(node.startswith("tests/pair.py::") for node in part) for part in parts) == 2
     assert sum(any(node.startswith("tests/heavy.py::") for node in part) for part in parts) == 3
     assert (
         sum(any(node.startswith("tests/unmeasured.py::") for node in part) for part in parts) == 1
+    )
+
+    eight_parts = [selected_nodes(nodes, index, 8, durations=durations) for index in range(1, 9)]
+    assert (
+        sum(any(node.startswith("tests/heavy.py::") for node in part) for part in eight_parts) == 2
     )
 
     for count in range(2, 12):
@@ -1257,34 +1264,207 @@ def collected_repository_inventory(tmp_path_factory: pytest.TempPathFactory) -> 
     return collected
 
 
-def test_twenty_parts_assign_every_collected_test_exactly_once(
-    collected_repository_inventory: list[str],
-) -> None:
-    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 20
-    project = Path(__file__).resolve().parents[1]
-    collected = collected_repository_inventory
-    durations = project / DURATIONS
-    raw = read_manifest(durations)
-    table = {
-        name: float(seconds) for name, seconds in raw.items() if isinstance(seconds, (int, float))
+def expected_module_weights(
+    collected: list[str], durations: Path
+) -> tuple[dict[str, Fraction], set[str], dict[str, int]]:
+    raw: dict[str, object] = (
+        json.loads(durations.read_text(encoding="utf-8"), parse_float=Fraction, parse_int=Fraction)
+        if durations.is_file()
+        else {}
+    )
+    table = {name: seconds for name, seconds in raw.items() if isinstance(seconds, Fraction)}
+    module_totals: dict[str, int] = {}
+    for node in collected:
+        module = node.partition("::")[0]
+        module_totals[module] = module_totals.get(module, 0) + 1
+    measured = {module for module in module_totals if module in table}
+    measured_total = sum((table[module] for module in measured), Fraction(0))
+    measured_tests = sum(module_totals[module] for module in measured)
+    seconds_per_test = measured_total / measured_tests if measured_tests else Fraction(1)
+    weights = {
+        module: table[module] if module in measured else module_totals[module] * seconds_per_test
+        for module in module_totals
     }
-    mean = sum(table.values()) / part_count
+    return weights, measured, module_totals
+
+
+def partition_and_check_rule(
+    collected: list[str], part_count: int, durations: Path
+) -> tuple[list[list[str]], dict[str, int], Fraction]:
+    weights, measured, module_totals = expected_module_weights(collected, durations)
+    total = sum(weights.values(), Fraction(0))
+    mean = total / part_count
+    parts: list[list[str]] = []
     assigned: list[str] = []
     module_parts: dict[str, int] = {}
     for index in range(1, part_count + 1):
         part = selected_nodes(collected, index, part_count, durations=durations)
         assert part
         assert part == selected_nodes(collected[::-1], index, part_count, durations=durations)
+        parts.append(part)
         for module in {node.partition("::")[0] for node in part}:
             module_parts[module] = module_parts.get(module, 0) + 1
         assigned.extend(part)
     assert len(assigned) == len(collected)
-    assert sorted(assigned) == collected
+    assert sorted(assigned) == sorted(collected)
     for module, parts_holding in module_parts.items():
-        seconds = table.get(module)
-        if seconds is None or seconds <= mean:
+        if (
+            module not in measured
+            or total <= 0
+            or weights[module] * part_count <= total
+            or module_totals[module] == 1
+        ):
             assert parts_holding == 1, module
+        else:
+            expected_pieces = min(module_totals[module], ceil(weights[module] * part_count / total))
+            assert parts_holding == expected_pieces, module
+    return parts, module_parts, mean
+
+
+def expected_part_loads(
+    collected: list[str], parts: list[list[str]], durations: Path
+) -> tuple[list[Fraction], list[Fraction], dict[str, int], Fraction]:
+    weights, _, module_totals = expected_module_weights(collected, durations)
+    mean = sum(weights.values(), Fraction(0)) / len(parts)
+    piece_counts: dict[str, int] = {}
+    for part in parts:
+        for module in {node.partition("::")[0] for node in part}:
+            piece_counts[module] = piece_counts.get(module, 0) + 1
+    equal_shares: list[Fraction] = []
+    proportionals: list[Fraction] = []
+    for part in parts:
+        by_module: dict[str, int] = {}
+        for node in part:
+            module = node.partition("::")[0]
+            by_module[module] = by_module.get(module, 0) + 1
+        equal_shares.append(
+            sum((weights[module] / piece_counts[module] for module in by_module), Fraction(0))
+        )
+        proportionals.append(
+            sum(
+                (
+                    weights[module] * count / module_totals[module]
+                    for module, count in by_module.items()
+                ),
+                Fraction(0),
+            )
+        )
+    return equal_shares, proportionals, piece_counts, mean
+
+
+def test_uncollected_heavy_module_in_table_counts_nowhere(tmp_path: Path) -> None:
+    durations = tmp_path / DURATIONS
+    durations.parent.mkdir(parents=True)
+    table = {
+        "tests/deleted_heavy.py": 1000.0,
+        "tests/borderline.py": 180.0,
+        "tests/exact.py": 100.0,
+        "tests/small_a.py": 60.0,
+        "tests/small_b.py": 60.0,
+    }
+    durations.write_text(json.dumps(table), encoding="utf-8")
+    collected = [
+        *[f"tests/borderline.py::test_{index}" for index in range(4)],
+        *[f"tests/exact.py::test_{index}" for index in range(2)],
+        *[f"tests/small_a.py::test_{index}" for index in range(2)],
+        *[f"tests/small_b.py::test_{index}" for index in range(2)],
+    ]
+
+    parts, module_parts, mean = partition_and_check_rule(collected, 4, durations)
+    equal_shares, proportionals, piece_counts, load_mean = expected_part_loads(
+        collected, parts, durations
+    )
+
+    assert mean == Fraction(100)
+    assert load_mean == mean
+    assert module_parts == {
+        "tests/borderline.py": 2,
+        "tests/exact.py": 1,
+        "tests/small_a.py": 1,
+        "tests/small_b.py": 1,
+    }
+    assert piece_counts == module_parts
+    assert equal_shares == [Fraction(100), Fraction(90), Fraction(90), Fraction(120)]
+    assert proportionals == equal_shares
+    assert sum(equal_shares) == Fraction(400)
+
+
+def test_unmeasured_module_estimate_counts_in_mean_and_part_loads(tmp_path: Path) -> None:
+    durations = tmp_path / DURATIONS
+    durations.parent.mkdir(parents=True)
+    table = {
+        "tests/heavy.py": 200.0,
+        "tests/mid.py": 100.0,
+        "tests/small.py": 60.0,
+    }
+    durations.write_text(json.dumps(table), encoding="utf-8")
+    collected = [
+        *[f"tests/heavy.py::test_{index}" for index in range(4)],
+        *[f"tests/mid.py::test_{index}" for index in range(4)],
+        *[f"tests/small.py::test_{index}" for index in range(4)],
+        *[f"tests/unmeasured.py::test_{index}" for index in range(6)],
+    ]
+
+    parts, module_parts, mean = partition_and_check_rule(collected, 4, durations)
+    equal_shares, proportionals, piece_counts, load_mean = expected_part_loads(
+        collected, parts, durations
+    )
+
+    assert mean == Fraction(135)
+    assert load_mean == mean
+    assert module_parts == {
+        "tests/heavy.py": 2,
+        "tests/mid.py": 1,
+        "tests/small.py": 1,
+        "tests/unmeasured.py": 1,
+    }
+    assert piece_counts == module_parts
+    assert equal_shares == [Fraction(180), Fraction(160), Fraction(100), Fraction(100)]
+    assert proportionals == equal_shares
+    assert sum(equal_shares) == Fraction(540)
+
+
+def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
+    durations = tmp_path / DURATIONS
+    durations.parent.mkdir(parents=True)
+    durations.write_text(
+        json.dumps({"tests/first.py": 1000.0, "tests/second.py": 1000.0}),
+        encoding="utf-8",
+    )
+    collected = [
+        *[f"tests/first.py::test_{index}" for index in range(12)],
+        *[f"tests/second.py::test_{index}" for index in range(12)],
+    ]
+
+    parts, module_parts, mean = partition_and_check_rule(collected, 6, durations)
+
+    assert mean == Fraction(1000, 3)
+    assert module_parts == {"tests/first.py": 3, "tests/second.py": 3}
+    assert [len(part) for part in parts] == [4, 4, 4, 4, 4, 4]
+
+    decimal_durations = tmp_path / "decimal.json"
+    decimal_durations.write_text(
+        json.dumps({"tests/heavy.py": 0.2, "tests/other.py": 0.3}),
+        encoding="utf-8",
+    )
+    decimal_nodes = [
+        *[f"tests/heavy.py::test_{index}" for index in range(6)],
+        *[f"tests/other.py::test_{index}" for index in range(6)],
+    ]
+
+    _, decimal_parts, decimal_mean = partition_and_check_rule(decimal_nodes, 5, decimal_durations)
+
+    assert decimal_mean == Fraction(1, 10)
+    assert decimal_parts == {"tests/heavy.py": 2, "tests/other.py": 3}
+
+
+def test_twenty_parts_assign_every_collected_test_exactly_once(
+    collected_repository_inventory: list[str],
+) -> None:
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
+    assert part_count == 20
+    project = Path(__file__).resolve().parents[1]
+    partition_and_check_rule(collected_repository_inventory, part_count, project / DURATIONS)
 
 
 def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
@@ -1294,40 +1474,19 @@ def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
     project = Path(__file__).resolve().parents[1]
     collected = collected_repository_inventory
     durations = project / DURATIONS
-    raw = read_manifest(durations)
-    table = {
-        name: float(seconds) for name, seconds in raw.items() if isinstance(seconds, (int, float))
-    }
-    mean = sum(table.values()) / part_count
-    module_totals: dict[str, int] = {}
-    for node in collected:
-        module = node.partition("::")[0]
-        module_totals[module] = module_totals.get(module, 0) + 1
-
     parts = [
         selected_nodes(collected, index, part_count, durations=durations)
         for index in range(1, part_count + 1)
     ]
-    piece_counts: dict[str, int] = {}
-    for part in parts:
-        for module in {node.partition("::")[0] for node in part}:
-            piece_counts[module] = piece_counts.get(module, 0) + 1
-
-    for index, part in enumerate(parts, start=1):
-        by_module: dict[str, int] = {}
-        for node in part:
-            module = node.partition("::")[0]
-            by_module[module] = by_module.get(module, 0) + 1
-        equal_share_load = sum(
-            table[module] / piece_counts[module] for module in by_module if module in table
-        )
-        proportional_load = sum(
-            table[module] * count / module_totals[module]
-            for module, count in by_module.items()
-            if module in table
-        )
-        assert equal_share_load <= mean * 1.15, (index, equal_share_load, mean)
-        assert proportional_load <= mean * 1.15, (index, proportional_load, mean)
+    equal_shares, proportionals, piece_counts, mean = expected_part_loads(
+        collected, parts, durations
+    )
+    ceiling = mean * Fraction(115, 100)
+    for index, (equal_share_load, proportional_load) in enumerate(
+        zip(equal_shares, proportionals, strict=True), start=1
+    ):
+        assert equal_share_load <= ceiling, (index, equal_share_load, mean)
+        assert proportional_load <= ceiling, (index, proportional_load, mean)
     assert piece_counts["tests/test_invariant_migrations.py"] == 2
 
 

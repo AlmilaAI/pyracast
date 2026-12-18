@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Generator
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil, fsum, isfinite
+from math import ceil, isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
@@ -40,11 +40,11 @@ def parse_shard(value: str) -> tuple[int, int]:
 
 
 def module_pieces(
-    name: str, group: list[str], weight: float, mean: float, *, measured: bool
-) -> list[tuple[float, str, int, list[str]]]:
-    if not measured or mean <= 0 or weight <= mean or len(group) == 1:
+    name: str, group: list[str], weight: Fraction, total: Fraction, count: int, *, measured: bool
+) -> list[tuple[Fraction, str, int, list[str]]]:
+    if not measured or total <= 0 or weight * count <= total or len(group) == 1:
         return [(weight, name, 0, group)]
-    pieces = min(len(group), ceil(Fraction(weight) / Fraction(mean)))
+    pieces = min(len(group), ceil(weight * count / total))
     share = weight / pieces
     # Strided slices interleave parametrised cases of one test function across pieces.
     return [(share, name, slot, group[slot::pieces]) for slot in range(pieces)]
@@ -56,27 +56,27 @@ def selected_nodes(
     groups: dict[str, list[str]] = defaultdict(list)
     for node in sorted(nodes):
         groups[node.split("::", 1)[0]].append(node)
-    timings: dict[str, float] = (
-        json.loads(durations.read_text(encoding="utf-8")) if durations.is_file() else {}
+    timings: dict[str, Fraction] = (
+        json.loads(durations.read_text(encoding="utf-8"), parse_float=Fraction, parse_int=Fraction)
+        if durations.is_file()
+        else {}
     )
     known = groups.keys() & timings.keys()
-    measured_total = fsum(timings[name] for name in sorted(known))
+    measured_total = sum((timings[name] for name in known), Fraction(0))
     measured_count = sum(len(groups[name]) for name in known)
-    seconds_per_test = measured_total / measured_count if measured_count else 1.0
-    mean = measured_total / count
+    seconds_per_test = measured_total / measured_count if measured_count else Fraction(1)
+    weights = {
+        name: timings[name] if name in known else len(group) * seconds_per_test
+        for name, group in groups.items()
+    }
+    total = sum(weights.values(), Fraction(0))
     units = [
         unit
         for name, group in groups.items()
-        for unit in module_pieces(
-            name,
-            group,
-            timings.get(name, len(group) * seconds_per_test),
-            mean,
-            measured=name in known,
-        )
+        for unit in module_pieces(name, group, weights[name], total, count, measured=name in known)
     ]
     shards: list[list[str]] = [[] for _ in range(count)]
-    totals = [0.0] * count
+    totals = [Fraction(0)] * count
     for weight, _, _, piece in sorted(units, key=lambda unit: (-unit[0], unit[1], unit[2])):
         target = min(range(count), key=lambda slot: (totals[slot], slot))
         shards[target].extend(piece)
