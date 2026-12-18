@@ -68,9 +68,9 @@ from pyracast.metering.operations import (
     locked_open_proposal,
 )
 from pyracast.metering.plant_codes import (
-    has_local_consent_root,
     propose_restored_code,
     recheck_carried_acceptance,
+    recheck_local_consent_root,
 )
 from pyracast.method_forecasts.models import (
     MethodCheck,
@@ -346,8 +346,8 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
     else:
         source_id = details.get("acceptance_source_id")
         source = _accepted(plant, code).filter(pk=source_id).first() if source_id else None
-        if source is not None and not has_local_consent_root(plant, source):
-            source = None
+    if source is not None and not recheck_local_consent_root(plant, meter, source):
+        source = None
     propose_restored_code(plant, code, by=by, restored_from=source, admitted_code=admitted)
 
 
@@ -355,15 +355,25 @@ def _interrupted_acceptance(
     plant: Plant, meter: EpiasConnection | None, proposal: PlantCodeProposal | None
 ) -> PlantCodeProposal | None:
     if proposal is None:
-        return _connected_source(meter) if meter is not None and meter.enabled else None
+        source = _connected_source(meter) if meter is not None and meter.enabled else None
+        return (
+            source
+            if source is not None and recheck_local_consent_root(plant, meter, source)
+            else None
+        )
     if proposal.accepted_at is None:
         if proposal.looked_up_at is not None or proposal.restored_from_id is None:
             return None
         source = _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
-        return source if source is not None and has_local_consent_root(plant, source) else None
+        if source is not None and recheck_local_consent_root(plant, meter, source):
+            return source
+        proposal.restored_from = None
+        proposal.save(update_fields=("restored_from",))
+        return None
     if not recheck_carried_acceptance(plant, meter, proposal):
         return None
     if not acceptance_matches(plant, meter, proposal):
+        proposal.clear_acceptance()
         return None
     return proposal
 

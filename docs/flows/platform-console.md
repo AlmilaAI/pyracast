@@ -63,7 +63,7 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   console shows active checks and errors. Restoring a plant marks its code for local reconnection
   while automatic reconnection awaits operator verification of both IDs: confirmation resumes the
   meter, replacement starts a new period. After workspace code removal, verification closes the
-  hold without reconnecting only if the current revision exists; otherwise the workspace must
+  hold without reconnecting only if current revision evidence matches; otherwise the workspace must
   reconnect the plant. A new workspace request for that code stays and its verified activation
   closes the hold.
 - Production data and approval summaries show only this plant's connection. “Reconnection pending”

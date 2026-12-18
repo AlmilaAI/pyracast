@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, NoReturn
@@ -46,6 +46,7 @@ from pyracast.metering.code_state import (
     plant_code_state,
     realtime_only_match,
     receipt_digest,
+    root_receipt_matches,
     stopped_by_pyracast,
     workspace_code_state,
 )
@@ -79,7 +80,6 @@ from pyracast.metering.plant_code_models import (
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
-    ProposalOrigin,
     ProposalResolution,
     VerificationAction,
 )
@@ -122,12 +122,12 @@ __all__ = [
     "code_review",
     "connect_accepted_proposal",
     "connect_proposal",
-    "has_local_consent_root",
     "is_hidden_operator_check",
     "plant_code_state",
     "propose_code",
     "propose_restored_code",
     "recheck_carried_acceptance",
+    "recheck_local_consent_root",
     "record_proposal_result",
     "remove_code",
     "require_acceptable_new_code",
@@ -918,13 +918,54 @@ def _accepted_settlement(source: PlantCodeProposal) -> int | None:
     )
 
 
-def has_local_consent_root(plant: Plant, source: PlantCodeProposal) -> bool:
+def _clear_rejected_chain_rows(plant: Plant, proposal_ids: Iterable[int]) -> None:
+    ids = sorted(set(proposal_ids))
+    if not ids:
+        return
+    for locked in (
+        PlantCodeProposal.objects.select_for_update().filter(plant=plant, pk__in=ids).order_by("pk")
+    ):
+        if locked.accepted_at is not None:
+            locked.clear_acceptance()
+        else:
+            locked.restored_from = None
+            locked.save(update_fields=("restored_from",))
+
+
+def _offending_local_rows(
+    plant: Plant, start: PlantCodeProposal, visited: Iterable[int] = ()
+) -> list[int]:
+    rows = list(visited)
+    node: PlantCodeProposal | None = start
+    seen: set[int] = set()
+    while node is not None and (parent_id := node.restored_from_id) is not None:
+        seen.add(node.pk)
+        parent = (
+            None
+            if parent_id in seen
+            else PlantCodeProposal.objects.filter(pk=parent_id, plant=plant).first()
+        )
+        if parent is None:
+            rows.append(node.pk)
+            break
+        node = parent
+    return rows
+
+
+def recheck_local_consent_root(
+    plant: Plant,
+    connection: EpiasConnection | None,
+    source: PlantCodeProposal,
+) -> bool:
     node = source
+    visited: list[int] = []
     seen: set[int] = set()
     while not node.accepted_version:
-        if node.pk in seen or (parent_id := node.restored_from_id) is None:
-            return False
         seen.add(node.pk)
+        visited.append(node.pk)
+        if (parent_id := node.restored_from_id) is None or parent_id in seen:
+            _clear_rejected_chain_rows(plant, visited)
+            return False
         parent = PlantCodeProposal.objects.filter(
             pk=parent_id,
             plant=plant,
@@ -936,6 +977,7 @@ def has_local_consent_root(plant: Plant, source: PlantCodeProposal) -> bool:
             epias_name=node.epias_name,
         ).first()
         if parent is None:
+            _clear_rejected_chain_rows(plant, _offending_local_rows(plant, node, visited))
             return False
         known = {
             parent.accepted_settlement_id,
@@ -947,19 +989,18 @@ def has_local_consent_root(plant: Plant, source: PlantCodeProposal) -> bool:
         } - {None}
         known_id = next(iter(known), None)
         if (
-            (parent.accepted_realtime_id is not None and not intact_identity(parent))
+            parent.resolution not in (ProposalResolution.CONNECTED, ProposalResolution.SUPERSEDED)
+            or (parent.accepted_realtime_id is not None and not intact_identity(parent))
             or len(known) > 1
             or node.accepted_settlement_id not in (_accepted_settlement(parent), known_id)
         ):
+            _clear_rejected_chain_rows(plant, _offending_local_rows(plant, parent, visited))
             return False
         node = parent
-    return node.accepted_origin in (
-        ProposalOrigin.WORKSPACE,
-        ProposalOrigin.SUPPORT_VISIT,
-    ) or (
-        node.accepted_origin == ProposalOrigin.PLATFORM
-        and node.resolution == ProposalResolution.CONNECTED
-    )
+    if root_receipt_matches(connection, node):
+        return True
+    _clear_rejected_chain_rows(plant, _offending_local_rows(plant, node, visited))
+    return False
 
 
 def _has_valid_carried_acceptance(
@@ -1023,7 +1064,7 @@ def _restoration_source(
         return None
     if source.accepted_realtime_id is not None and not intact_identity(source):
         return None
-    if not has_local_consent_root(plant, source):
+    if not recheck_local_consent_root(plant, connection, source):
         return None
     known = {
         source.accepted_settlement_id,
@@ -1049,6 +1090,7 @@ def _carry_restored_acceptance(
         return
     proof = _restoration_source(plant, connection, proposal)
     if proof is None:
+        _clear_rejected_chain_rows(plant, _offending_local_rows(plant, proposal))
         return
     source, known = proof
     _retain_settlement(proposal, realtime, known)

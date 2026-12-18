@@ -22,8 +22,8 @@
   directories. Ambiguous reconnects need operator choice and confirmation, including held codes.
 - PostgreSQL locks connections at read committed. Knowledge advances per connection.
   Openings check the preceding revision's evidence. Absent settlement switches require activation
-  with a recorded actor. Only current revisions accept updates; missing ones require authorized
-  activation. Repair independent connections forward.
+  with a recorded actor. Updates need matching current revision evidence; incomplete histories need
+  authorized reconnection. Repair independent connections forward.
 
 ## The shared market account
 - One account serializes workspace requests. Missing or invalid credentials, 429 (Retry-After or

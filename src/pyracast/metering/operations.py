@@ -23,6 +23,7 @@ from pyracast.metering.code_state import (
     FoundProposal,
     StalePlantCodeError,
     allows_manual_selection,
+    has_applicable_current_evidence,
     hold_resolution_available,
     is_operator_hold,
     is_released_connection,
@@ -78,7 +79,10 @@ __all__ = [
     "verification_is_current",
 ]
 
-HOLD_REQUIRES_RECONNECTION = _("The workspace must reconnect the plant to close this hold.")
+HOLD_REQUIRES_RECONNECTION = _(
+    "This plant's connection history is incomplete. "
+    "The workspace must reconnect the plant to close this hold."
+)
 RECHECK_BLOCKED_BY_PROPOSAL = _(
     "Withdraw the open proposal for another code in a support visit "
     "before checking this connection again."
@@ -627,7 +631,7 @@ def plan_connection_write(
             return unchanged
         if source == MeterEvidenceSource.CONTRADICTION_RESOLUTION and resolves == prior.hold_id:
             if released:
-                if not current:
+                if not has_applicable_current_evidence(connection, previous, prior.latest):
                     raise DomainError(ErrorCode.CONFLICT, HOLD_REQUIRES_RECONNECTION)
                 confirmed = same_meter and settlement == retained
                 return EvidenceUpdateWrite(

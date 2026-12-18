@@ -4348,7 +4348,17 @@ def test_a_carried_confirmation_must_still_match_its_source(
 
 
 @pytest.mark.parametrize(
-    "stage", ["live_bin", "pre_trashed_chain", "pre_restored_chain", "cycle", "drifted_parent"]
+    "stage",
+    [
+        "live_bin",
+        "pre_trashed_chain",
+        "pre_restored_chain",
+        "unaccepted_bin",
+        "unaccepted_lookup",
+        "cycle",
+        "drifted_parent",
+        "invalid_root_origin",
+    ],
 )
 def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activates(
     monkeypatch: pytest.MonkeyPatch, stage: str
@@ -4383,7 +4393,9 @@ def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activ
     _bin_applicant(a)
     if stage == "live_bin":
         assert PlantCodeProposal.objects.get(pk=local_id).restored_from_id is None
-    else:
+    elif stage == "invalid_root_origin":
+        PlantCodeProposal.objects.filter(pk=local_id).update(accepted_origin="system")
+    elif stage not in ("pre_restored_chain", "unaccepted_bin", "unaccepted_lookup"):
         PlantCodeProposal.objects.filter(pk=local_id).update(
             accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
         )
@@ -4398,14 +4410,45 @@ def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activ
     _restore_applicant(a)
     restored = PlantCodeProposal.objects.open().get(plant=a.plant)
     if stage == "pre_restored_chain":
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
+        )
         PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=local_id)
         restored.refresh_from_db()
+    elif stage == "unaccepted_lookup":
+        PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=parent_id)
+        restored.refresh_from_db()
+    elif stage == "unaccepted_bin":
+        PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=parent_id)
+        _bin_applicant(a)
+        restored.refresh_from_db()
+        assert restored.restored_from_id is None
+        _restore_applicant(a)
+        restored = PlantCodeProposal.objects.open().get(plant=a.plant)
     _run_lookup(restored.pk, MarketStub())
     restored.refresh_from_db()
     assert restored.accepted_at is None
     assert a.state()["proposal"]["state"] == "found"
     assert reconcile_production() == []
     assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+    if stage in (
+        "live_bin",
+        "pre_trashed_chain",
+        "pre_restored_chain",
+        "unaccepted_bin",
+        "unaccepted_lookup",
+    ):
+        _bin_applicant(b)
+        assert purge_expired(NOW + timedelta(days=31)) == {"regions": 1, "plants": 1}
+        assert not Plant.objects.filter(pk=b.plant.pk).exists()
+        assert not PlantCodeProposal.objects.filter(pk=foreign["proposal"]["id"]).exists()
+    if stage not in ("unaccepted_bin", "unaccepted_lookup", "invalid_root_origin"):
+        local = PlantCodeProposal.objects.get(pk=local_id)
+        assert local.accepted_at is None
+        assert local.accepted_receipt_digest is None
+        assert local.restored_from_id is None
+    else:
+        assert restored.restored_from_id is None
 
 
 def test_replacing_a_connected_code_with_retained_settlement_evidence_activates(
@@ -5032,3 +5075,55 @@ def test_rejecting_foreign_consent_allows_the_source_plant_to_be_purged(
     assert local.accepted_receipt_digest is None
     assert local.restored_from_id is None
     assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+
+
+@pytest.mark.parametrize("root_kind", ["superseded", "connected"])
+@pytest.mark.parametrize("stage", ["restore", "carry", "revalidate"])
+def test_restoration_rejects_post_binning_altered_root_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+    root_kind: str,
+    stage: str,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    b = _applicant("south")
+    other = _match_code(b, CODE_B if root_kind == "superseded" else CODE_A, MarketStub())
+    assert b.post("connect", other).status_code == 200
+    other_version = PlantCodeProposal.objects.get(pk=other["proposal"]["id"]).accepted_version
+    PlantCodeProposal.objects.filter(pk=other["proposal"]["id"]).update(
+        retired_at=NOW, resolution="superseded"
+    )
+
+    if root_kind == "superseded":
+        a = _live_applicant(monkeypatch)
+        found = _match_code(a, CODE_B, MarketStub())
+        assert a.post("connect", found).status_code == 200
+        root_id = found["proposal"]["id"]
+    else:
+        a = _applicant("north")
+        found = a.match()
+        assert a.post("connect", found).status_code == 200
+        root_id = found["proposal"]["id"]
+        assert reconcile_production() == [root_id]
+
+    _bin_applicant(a)
+    if stage == "restore":
+        PlantCodeProposal.objects.filter(pk=root_id).update(accepted_version=other_version)
+    _restore_applicant(a)
+    restored = PlantCodeProposal.objects.open().get(plant=a.plant)
+    if stage == "carry":
+        assert restored.restored_from_id == root_id
+        PlantCodeProposal.objects.filter(pk=root_id).update(accepted_version=other_version)
+    _run_lookup(restored.pk, MarketStub())
+    if stage == "revalidate":
+        restored.refresh_from_db()
+        assert restored.accepted_at is not None
+        assert restored.accepted_version == ""
+        PlantCodeProposal.objects.filter(pk=root_id).update(accepted_version=other_version)
+    assert reconcile_production() == []
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert restored.accepted_receipt_digest is None
+    assert a.state()["proposal"]["state"] == "found"
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    assert not meter.enabled
+    assert meter.eic == CODE_A

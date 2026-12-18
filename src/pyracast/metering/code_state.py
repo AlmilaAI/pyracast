@@ -213,15 +213,33 @@ def is_released_connection(connection: EpiasConnection) -> bool:
     return not connection.enabled and not connection.reconnect_required
 
 
-def hold_resolution_available(connection: EpiasConnection) -> bool:
+def has_applicable_current_evidence(
+    connection: EpiasConnection,
+    revision: EpiasConnectionRevision | None,
+    latest: EpiasMeterEvidence | None,
+) -> bool:
     return (
-        not is_released_connection(connection)
-        or EpiasConnectionRevision.objects.filter(connection=connection)
-        .order_by("-revision")
-        .values_list("revision", flat=True)
-        .first()
-        == connection.revision
+        revision is not None
+        and revision.revision == connection.revision
+        and latest is not None
+        and latest.settlement_plant_id == connection.settlement_plant_id
     )
+
+
+def hold_resolution_available(connection: EpiasConnection) -> bool:
+    if not is_released_connection(connection):
+        return True
+    revision = (
+        EpiasConnectionRevision.objects.filter(connection=connection).order_by("-revision").first()
+    )
+    if revision is None or revision.revision != connection.revision:
+        return False
+    latest = (
+        EpiasMeterEvidence.objects.filter(connection_revision=revision)
+        .order_by("-known_at", "-pk")
+        .first()
+    )
+    return has_applicable_current_evidence(connection, revision, latest)
 
 
 def is_bin_reservation(connection: EpiasConnection | None) -> bool:
@@ -666,6 +684,78 @@ def receipt_digest(version: str, proposal: FoundProposal) -> bytes:
     return _version_digest({"version": version, "proposal": displayed})
 
 
+def _legacy_version_matches(
+    live: ConnectionState, proposal: PlantCodeProposal, state: FoundProposal
+) -> bool:
+    return proposal.accepted_version in (
+        _workspace_version(live, state),
+        _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id)),
+    )
+
+
+def _legacy_root_connections(connection: EpiasConnection | None) -> tuple[ConnectionState, ...]:
+    live = _connection_state(connection)
+    if connection is not None and is_bin_reservation(connection):
+        return (
+            live,
+            LiveConnection(
+                state="connected",
+                code=connection.eic,
+                registered_name=connection.name,
+                revision=connection.revision,
+                realtime_id=connection.provider_plant_id,
+                settlement_id=connection.settlement_plant_id,
+                settlement_candidates=tuple(connection.settlement_candidates),
+            ),
+        )
+    return (live,)
+
+
+def root_receipt_matches(connection: EpiasConnection | None, root: PlantCodeProposal) -> bool:
+    if root.accepted_origin == ProposalOrigin.PLATFORM:
+        return (
+            root.resolution == ProposalResolution.CONNECTED
+            and root.accepted_receipt_digest is None
+            and root.outcome == LookupOutcome.MATCHED
+            and root.provider_plant_id is not None
+            and bool(root.epias_name.strip())
+            and (root.accepted_realtime_id is None or intact_identity(root))
+        )
+    valid_outcome = root.outcome == LookupOutcome.MATCHED or (
+        root.outcome == LookupOutcome.PENDING and root.resolution == ProposalResolution.SUPERSEDED
+    )
+    if (
+        root.accepted_origin not in (ProposalOrigin.WORKSPACE, ProposalOrigin.SUPPORT_VISIT)
+        or not root.accepted_version
+        or root.resolution not in (ProposalResolution.CONNECTED, ProposalResolution.SUPERSEDED)
+        or not valid_outcome
+        or root.manual_only
+        or root.operator_verified
+        or root.manual_error
+        or root.provider_plant_id is None
+        or not root.epias_name.strip()
+        or (root.accepted_realtime_id is not None and not intact_identity(root))
+        or (root.resolution == ProposalResolution.SUPERSEDED and root.accepted_realtime_id is None)
+    ):
+        return False
+    displayed = FoundProposal(
+        id=root.pk,
+        code=root.eic,
+        registered_name=root.epias_name,
+        realtime_id=root.provider_plant_id,
+        settlement_id=root.settlement_plant_id,
+    )
+    if root.accepted_receipt_digest is not None:
+        return root.accepted_receipt_digest == receipt_digest(root.accepted_version, displayed)
+    # Earlier connected rows predate receipt digests and may have replaced an earlier connection.
+    if root.resolution == ProposalResolution.CONNECTED:
+        return True
+    return any(
+        _legacy_version_matches(live, root, displayed)
+        for live in _legacy_root_connections(connection)
+    )
+
+
 def acceptance_matches(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> bool:
@@ -686,11 +776,7 @@ def acceptance_matches(
     if proposal.accepted_receipt_digest is not None:
         return proposal.accepted_receipt_digest == receipt_digest(proposal.accepted_version, state)
     # Older receipts must still be reproducible. Migrated versions included private IDs.
-    live = _connection_state(connection)
-    return proposal.accepted_version in (
-        _workspace_version(live, state),
-        _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id)),
-    )
+    return _legacy_version_matches(_connection_state(connection), proposal, state)
 
 
 def _workspace_version(connection: ConnectionState, proposal: ProposalState) -> str:

@@ -22,9 +22,10 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   needs its own recorded confirmation. The code, real-time ID, registered name and known settlement IDs
   must agree. Earlier connected rows supply their recorded identity directly. Newer rows must also agree
   with the frozen offer and acceptance. Restore keeps the person, origin and time without creating a
-  replay receipt. Activation rechecks the original consent and the plant's recorded interruption.
-  Missing proof or a later match requires fresh confirmation. Rejecting carried consent also
-  removes its restoration link so a foreign reference cannot block the source plant's purge.
+  replay receipt. Carry and activation recheck the root receipt and the plant's recorded interruption;
+  superseded legacy roots need reproducible confirmation. Missing proof or a later match requires fresh
+  confirmation. Rejecting carried consent or a historical chain clears its invalid acceptance and
+  detaches foreign restoration links so they cannot block another plant's purge.
 - Pending reconnection stays local and inactive during checks and corrections. Trying another code keeps
   it pending until activation, withdrawal of the open proposal or purge. Other plants using the same code
   keep their own connections and history throughout.

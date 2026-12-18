@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -589,9 +590,12 @@ def _two_revisions(plant: Plant, *, inverted: bool = False) -> EpiasConnection:
     return meter
 
 
-def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("gap", ["missing_revision", "missing_opening_evidence"])
+def test_hold_resolution_requires_current_revision_evidence_on_released_meter(
+    monkeypatch: pytest.MonkeyPatch, gap: str
 ) -> None:
+    from html import unescape
+
     from django.urls import reverse
 
     from pyracast.accounts.authorization import Platform
@@ -625,6 +629,16 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
         observed_at=NOW,
         known_at=NOW,
     )
+    if gap == "missing_opening_evidence":
+        EpiasConnectionRevision.objects.create(
+            connection=meter,
+            revision=3,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=7,
+            eic=CODE,
+            connected_at=NOW,
+        )
     EpiasConnection.objects.filter(pk=meter.pk).update(
         revision=3, enabled=False, disconnect_cause="code_removed"
     )
@@ -654,9 +668,16 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
     )
     _cutover()
     _publish_editions(
-        (EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED),
+        (
+            EpiasPlant(7, CODE, "Solar", "Solar"),
+            EpiasPlant(8, OTHER_CODE, "Replacement", "Replacement"),
+            UNRELATED,
+        ),
         NOW,
-        (EpiasPlant(22, CODE, "Solar", "Solar"),),
+        (
+            EpiasPlant(22, CODE, "Solar", "Solar"),
+            EpiasPlant(23, OTHER_CODE, "Replacement", "Replacement"),
+        ),
     )
     reconcile_market_directory(NOW)
     meter.refresh_from_db()
@@ -673,18 +694,20 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
     client, operator = verified_admin()
     preference = UserLanguagePreference.objects.create(user=operator, language="en")
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
-    for language, expected_text in (
-        ("en", "The workspace must reconnect the plant to close this hold."),
-        (
-            "tr",
-            "Bu bekletmeyi kapatmak için çal\u0131şma alan\u0131 santrali yeniden bağlamal\u0131.",
-        ),
-    ):
+    expected_en = (
+        "This plant's connection history is incomplete. "
+        "The workspace must reconnect the plant to close this hold."
+    )
+    expected_tr = (
+        "Bu santralin bağlant\u0131 geçmişi eksik. "
+        "Bu bekletmeyi kapatmak için çal\u0131şma alan\u0131 santrali yeniden bağlamal\u0131."
+    )
+    for language, expected_text in (("en", expected_en), ("tr", expected_tr)):
         preference.language = language
         preference.save(update_fields=("language",))
         page = client.get(url)
         assert page.status_code == 200
-        rendered = page.content.decode()
+        rendered = unescape(page.content.decode())
         assert expected_text in rendered
         assert "Verify both identities to resolve." not in rendered
         assert "Çözmek için her iki kimliği doğrulay\u0131n." not in rendered
@@ -702,7 +725,7 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
             },
         )
         assert posted.status_code == 400
-        body = posted.content.decode()
+        body = unescape(posted.content.decode())
         assert expected_text in body
         assert "This plant has no current technical details." not in body
         assert "Bu santralin geçerli teknik bilgileri yok." not in body
@@ -715,7 +738,7 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
             resolves=hold.pk,
         )
     assert refused.value.code == ErrorCode.CONFLICT
-    assert refused.value.messages == ["The workspace must reconnect the plant to close this hold."]
+    assert refused.value.messages == [expected_en]
     with pytest.raises(DomainError) as blocked:
         resolve_settlement_contradiction(
             plant.pk,
@@ -726,18 +749,20 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
             settlement_plant_id=22,
         )
     assert blocked.value.code == ErrorCode.CONFLICT
-    assert blocked.value.messages == ["The workspace must reconnect the plant to close this hold."]
+    assert blocked.value.messages == [expected_en]
     hold_state = plant_code_state(plant).contradiction
     assert hold_state is not None
     assert hold_state.connection_released
     assert not hold_state.resolution_available
+    reconnect_code = CODE if gap == "missing_revision" else OTHER_CODE
+    expected_settlement = 22 if gap == "missing_revision" else 23
     member = Member(system.member)
     propose_code(
         member,
         system.tenant.pk,
         plant.region_id,
         plant.pk,
-        CODE,
+        reconnect_code,
         workspace_code_state(plant).version,
     )
     reconcile_market_directory(NOW)
@@ -748,13 +773,308 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
     )
     assert reconcile_production() == [offer.proposal.id]
     meter.refresh_from_db()
-    assert (meter.enabled, meter.revision, meter.settlement_plant_id) == (True, 4, 22)
+    assert (meter.enabled, meter.revision, meter.settlement_plant_id) == (
+        True,
+        4,
+        expected_settlement,
+    )
     opening = EpiasMeterEvidence.objects.get(resolves=hold)
     assert opening.source == "activation"
     assert (
         opening.connection_revision.meter_period_start,
         opening.connection_revision.code_run_start,
     ) == (4, 4)
+
+
+def _visible_version(
+    connection_payload: Mapping[str, object], proposal_payload: Mapping[str, object]
+) -> str:
+    import hashlib
+    import json
+
+    encoded = json.dumps(
+        {"connection": connection_payload, "proposal": proposal_payload},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+@pytest.mark.parametrize("stage", ["restore", "carry", "revalidate"])
+def test_restoration_rejects_pre_cutover_substituted_root_receipt(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    from pyracast.orchestration.onboarding import reconcile_production
+    from pyracast.regions.models import AuditAction, AuditEvent
+    from pyracast.trash import restore_region
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system_a, plant_a = make_plant(monkeypatch, label="alpha")
+    system_b, plant_b = make_plant(monkeypatch, label="beta")
+    attach(monkeypatch, plant_a, system_a.admin, NOW, Meter(8, code=OTHER_CODE))
+    apps = migrate_schema(BEFORE)
+
+    rt, st = _publish_editions((EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED), NOW)
+    foreign = historical_create(
+        apps,
+        PlantCodeProposal,
+        plant_id=plant_b.pk,
+        eic=CODE,
+        outcome="matched",
+        epias_name="Solar",
+        provider_plant_id=7,
+        offer_realtime_id=7,
+        offer_registered_name="Solar",
+        proposed_by_id=system_b.member.pk,
+        proposed_at=NOW,
+        origin="workspace",
+        requested_at=NOW,
+        available_at=NOW,
+        looked_up_at=NOW,
+        realtime_edition_id=rt.pk,
+        settlement_edition_id=st.pk,
+    )
+    foreign_version = _visible_version(
+        {"state": "none"},
+        {"id": foreign.pk, "code": CODE, "state": "found", "registered_name": "Solar"},
+    )
+    historical_model = apps.get_model("metering", "PlantCodeProposal")
+    historical_model.objects.filter(pk=foreign.pk).update(
+        retired_at=NOW,
+        resolution="superseded",
+        accepted_by_id=system_b.member.pk,
+        accepted_at=NOW,
+        accepted_origin="workspace",
+        accepted_version=foreign_version,
+        accepted_eic=CODE,
+        accepted_realtime_id=7,
+        accepted_registered_name="Solar",
+    )
+
+    superseded = historical_create(
+        apps,
+        PlantCodeProposal,
+        plant_id=plant_a.pk,
+        eic=CODE,
+        outcome="matched",
+        epias_name="Solar",
+        provider_plant_id=7,
+        offer_realtime_id=7,
+        offer_registered_name="Solar",
+        proposed_by_id=system_a.member.pk,
+        proposed_at=NOW,
+        origin="workspace",
+        requested_at=NOW,
+        available_at=NOW,
+        looked_up_at=NOW,
+        realtime_edition_id=rt.pk,
+        settlement_edition_id=st.pk,
+        retired_at=NOW,
+        resolution="superseded",
+        accepted_by_id=system_b.member.pk,
+        accepted_at=NOW,
+        accepted_origin="workspace",
+        accepted_version=foreign_version,
+        accepted_eic=CODE,
+        accepted_realtime_id=7,
+        accepted_registered_name="Solar",
+    )
+    EpiasConnection.objects.filter(plant=plant_a).update(
+        enabled=False, reconnect_required=True, disconnect_cause="bin"
+    )
+    Region.objects.filter(pk=plant_a.region_id).update(
+        deleted_at=NOW, purge_not_before=NOW + timedelta(days=30)
+    )
+    AuditEvent.objects.create(
+        actor=system_a.member,
+        region=plant_a.region,
+        action=AuditAction.REGION_TRASHED,
+        revision=plant_a.region.revision,
+        details={
+            "interrupted_proposal_id": superseded.pk,
+            "acceptance_source_id": superseded.pk,
+        },
+    )
+    restored_id: int | None = None
+    if stage in ("carry", "revalidate"):
+        Region.objects.filter(pk=plant_a.region_id).update(deleted_at=None, purge_not_before=None)
+        carried_fields: dict[str, object] = (
+            {
+                "outcome": "matched",
+                "epias_name": "Solar",
+                "provider_plant_id": 7,
+                "offer_realtime_id": 7,
+                "offer_registered_name": "Solar",
+                "looked_up_at": NOW,
+                "realtime_edition_id": rt.pk,
+                "settlement_edition_id": st.pk,
+                "accepted_by_id": system_b.member.pk,
+                "accepted_at": NOW,
+                "accepted_origin": "workspace",
+                "accepted_version": "",
+                "accepted_eic": CODE,
+                "accepted_realtime_id": 7,
+                "accepted_registered_name": "Solar",
+            }
+            if stage == "revalidate"
+            else {"outcome": "pending"}
+        )
+        restored_id = historical_create(
+            apps,
+            PlantCodeProposal,
+            plant_id=plant_a.pk,
+            eic=CODE,
+            proposed_by_id=system_a.member.pk,
+            proposed_at=NOW,
+            origin="workspace",
+            requested_at=NOW,
+            available_at=NOW,
+            restored_from_id=superseded.pk,
+            **carried_fields,
+        ).pk
+
+    _cutover()
+    if stage == "restore":
+        restore_region(Member(system_a.member), system_a.tenant.pk, plant_a.region_id)
+        restored = PlantCodeProposal.objects.open().get(plant=plant_a)
+    else:
+        assert restored_id is not None
+        restored = PlantCodeProposal.objects.get(pk=restored_id)
+    reconcile_market_directory(NOW)
+    assert reconcile_production() == []
+    restored.refresh_from_db()
+    if stage == "restore":
+        assert restored.restored_from_id is None
+    assert restored.accepted_at is None
+    assert restored.accepted_receipt_digest is None
+    assert workspace_code_state(plant_a).proposal.state == "found"
+    meter_a = EpiasConnection.objects.get(plant=plant_a)
+    assert not meter_a.enabled
+    assert meter_a.eic == OTHER_CODE
+
+
+def test_restoration_preserves_reproducible_legacy_superseded_and_connected_roots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.orchestration.onboarding import reconcile_production
+    from pyracast.regions.models import AuditAction, AuditEvent
+    from pyracast.trash import restore_region
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system_s, plant_s = make_plant(monkeypatch, label="superseded-legacy")
+    system_n, plant_n = make_plant(monkeypatch, label="unconnected-legacy")
+    system_c, plant_c = make_plant(monkeypatch, label="connected-legacy")
+    meter_s = attach(monkeypatch, plant_s, system_s.admin, NOW, Meter(8, code=OTHER_CODE))
+    attach(monkeypatch, plant_c, system_c.admin, NOW, Meter(7, code=CODE))
+    apps = migrate_schema(BEFORE)
+
+    rt, st = _publish_editions((EpiasPlant(7, CODE, "Solar plant", "Solar"), UNRELATED), NOW)
+    historical_model = apps.get_model("metering", "PlantCodeProposal")
+
+    for system, plant, connection_payload in (
+        (
+            system_s,
+            plant_s,
+            {
+                "state": "connected",
+                "code": meter_s.eic,
+                "registered_name": meter_s.name,
+                "revision": meter_s.revision,
+            },
+        ),
+        (system_n, plant_n, {"state": "none"}),
+    ):
+        superseded = historical_create(
+            apps,
+            PlantCodeProposal,
+            plant_id=plant.pk,
+            eic=CODE,
+            outcome="matched",
+            epias_name="Solar plant",
+            provider_plant_id=7,
+            offer_realtime_id=7,
+            offer_registered_name="Solar plant",
+            proposed_by_id=system.member.pk,
+            proposed_at=NOW,
+            origin="workspace",
+            requested_at=NOW,
+            available_at=NOW,
+            looked_up_at=NOW,
+            realtime_edition_id=rt.pk,
+            settlement_edition_id=st.pk,
+        )
+        legit_version = _visible_version(
+            connection_payload,
+            {"id": superseded.pk, "code": CODE, "state": "found", "registered_name": "Solar plant"},
+        )
+        historical_model.objects.filter(pk=superseded.pk).update(
+            retired_at=NOW,
+            resolution="superseded",
+            accepted_by_id=system.member.pk,
+            accepted_at=NOW,
+            accepted_origin="workspace",
+            accepted_version=legit_version,
+            accepted_eic=CODE,
+            accepted_realtime_id=7,
+            accepted_registered_name="Solar plant",
+        )
+        EpiasConnection.objects.filter(plant=plant).update(
+            enabled=False, reconnect_required=True, disconnect_cause="bin"
+        )
+        Region.objects.filter(pk=plant.region_id).update(
+            deleted_at=NOW, purge_not_before=NOW + timedelta(days=30)
+        )
+        AuditEvent.objects.create(
+            actor=system.member,
+            region=plant.region,
+            action=AuditAction.REGION_TRASHED,
+            revision=plant.region.revision,
+            details={
+                "interrupted_proposal_id": superseded.pk,
+                "acceptance_source_id": superseded.pk,
+            },
+        )
+
+    connected = historical_model.objects.get(plant_id=plant_c.pk, resolution="connected")
+    historical_model.objects.filter(pk=connected.pk).update(
+        offer_realtime_id=None,
+        offer_settlement_id=None,
+        offer_registered_name="",
+        accepted_by_id=system_c.member.pk,
+        accepted_at=NOW,
+        accepted_origin="workspace",
+        accepted_version="b" * 64,
+        accepted_eic="",
+        accepted_realtime_id=None,
+        accepted_settlement_id=None,
+        accepted_registered_name="",
+    )
+    EpiasConnection.objects.filter(plant=plant_c).update(
+        enabled=False, reconnect_required=True, disconnect_cause="bin"
+    )
+    Region.objects.filter(pk=plant_c.region_id).update(
+        deleted_at=NOW, purge_not_before=NOW + timedelta(days=30)
+    )
+    AuditEvent.objects.create(
+        actor=system_c.member,
+        region=plant_c.region,
+        action=AuditAction.REGION_TRASHED,
+        revision=plant_c.region.revision,
+        details={
+            "interrupted_proposal_id": None,
+            "acceptance_source_id": connected.pk,
+        },
+    )
+
+    _cutover()
+    for system, plant in ((system_s, plant_s), (system_n, plant_n), (system_c, plant_c)):
+        restore_region(Member(system.member), system.tenant.pk, plant.region_id)
+    reconcile_market_directory(NOW)
+    activated = reconcile_production()
+    assert len(activated) == 3
+    for plant in (plant_s, plant_n, plant_c):
+        meter = EpiasConnection.objects.get(plant=plant)
+        assert (meter.enabled, meter.eic, meter.provider_plant_id) == (True, CODE, 7)
 
 
 @pytest.mark.parametrize("kind", ["update", "opening"])

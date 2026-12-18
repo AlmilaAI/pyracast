@@ -4414,12 +4414,12 @@ msgstr ""
 #, python-format
 msgid ""
 "Settlement ID contradiction. The connection is inactive. Retained: "
-"%(retained)s · Found: %(found)s. The workspace must reconnect the plant to "
-"close this hold."
+"%(retained)s · Found: %(found)s. This plant's connection history is "
+"incomplete. The workspace must reconnect the plant to close this hold."
 msgstr ""
 "Uzlaştırma kimliği çelişkisi. Bağlantı etkin değil. Korunan: %(retained)s · "
-"Bulunan: %(found)s. Bu bekletmeyi kapatmak için çalışma alanı santrali "
-"yeniden bağlamalı."
+"Bulunan: %(found)s. Bu santralin bağlantı geçmişi eksik. Bu bekletmeyi "
+"kapatmak için çalışma alanı santrali yeniden bağlamalı."
 
 #, python-format
 msgid ""
@@ -5234,9 +5234,6 @@ msgstr ""
 "Çalışma alanı yöneticisi çıkarılamaz. Önce başka bir üyeyi çalışma alanı "
 "yöneticisi yapın."
 
-msgid "The workspace must reconnect the plant to close this hold."
-msgstr "Bu bekletmeyi kapatmak için çalışma alanı santrali yeniden bağlamalı."
-
 msgid "Their access to this workspace ends at once."
 msgstr "Bu çalışma alanına erişimi hemen sona erer."
 
@@ -5481,6 +5478,13 @@ msgid ""
 msgstr ""
 "Bu sayfayı açtıktan sonra santralin kurulu gücü değişti. Güncel değerleri "
 "görmek için sayfayı yenileyin."
+
+msgid ""
+"This plant's connection history is incomplete. The workspace must reconnect "
+"the plant to close this hold."
+msgstr ""
+"Bu santralin bağlantı geçmişi eksik. Bu bekletmeyi kapatmak için çalışma "
+"alanı santrali yeniden bağlamalı."
 
 msgid "This review decision is unavailable for the current review status."
 msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
