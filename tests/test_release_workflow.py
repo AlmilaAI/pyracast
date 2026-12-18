@@ -34,6 +34,7 @@ from tests.support.workflows import (
     ci_jobs,
     commands,
     job_names,
+    matrix_combinations,
     release_jobs,
     run_directory,
     step,
@@ -140,10 +141,13 @@ def test_the_result_requires_every_job_named_by_the_workflow() -> None:
 
 def display_name_problems(document: dict[str, Any]) -> list[str]:
     jobs = document["jobs"]
-    names = {identifier: job.get("name") for identifier, job in jobs.items()}
-    counts = Counter(
-        name for identifier, job in jobs.items() for name in job_names(identifier, job)
-    )
+    resolved = {identifier: job_names(identifier, job) for identifier, job in jobs.items()}
+    names = {
+        identifier: expanded[0] if len(expanded) == 1 else job.get("name")
+        for identifier, job in jobs.items()
+        for expanded in (resolved[identifier],)
+    }
+    counts = Counter(name for expanded in resolved.values() for name in expanded)
     problems = []
     for identifier, expected in DISPLAY_NAMES.items():
         if names.get(identifier) != expected:
@@ -247,7 +251,11 @@ def test_each_broken_shape_of_the_display_name_rule_is_named(
 
 def test_matrices_keep_every_concrete_part_independent() -> None:
     jobs = ci_jobs()
-    assert {job for job in jobs if "strategy" in jobs[job]} == {"python_part", "web_part"}
+    assert {job for job in jobs if "strategy" in jobs[job]} == {
+        "python_part",
+        "web_part",
+        "web_production",
+    }
     for job, suite in (("python_part", "Python"), ("web_part", "Web")):
         strategy = jobs[job]["strategy"]
         size = len(strategy["matrix"]["part"])
@@ -256,12 +264,23 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
         assert job_names(job, jobs[job]) == [
             f"{suite} tests (part {part})" for part in range(1, size + 1)
         ]
+    production = jobs["web_production"]
+    production_strategy = production["strategy"]
+    assert production_strategy["fail-fast"] is False
+    assert matrix_combinations(production_strategy["matrix"], releasable=False) == [{"part": 1}]
+    assert job_names("web_production", production, releasable=False) == ["Web production build"]
+    releasable = matrix_combinations(production_strategy["matrix"], releasable=True)
+    assert len(releasable) >= 2
+    assert releasable == [{"part": part} for part in range(1, len(releasable) + 1)]
+    assert job_names("web_production", production, releasable=True) == [
+        f"Web production build (part {part})" for part in range(1, len(releasable) + 1)
+    ]
 
 
 def test_each_part_count_is_written_once_in_its_matrix() -> None:
     text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     jobs = ci_jobs()
-    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 12
+    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 20
     for suite in ("python", "web"):
         part = jobs[f"{suite}_part"]
         parts = part["strategy"]["matrix"]["part"]
@@ -277,6 +296,14 @@ def test_each_part_count_is_written_once_in_its_matrix() -> None:
         assert job_names(f"{suite}_part", part) == [
             f"{suite.title()} tests (part {index})" for index in range(1, count + 1)
         ]
+    production = jobs["web_production"]
+    parts = production_matrix_parts(production)
+    assert parts is not None
+    releasable_parts, non_releasable_parts = parts
+    assert non_releasable_parts == [1]
+    assert releasable_parts == list(range(1, len(releasable_parts) + 1))
+    assert len(releasable_parts) >= 2
+    assert job_step(production, "mocked")["run"] == SHIPPED_BUILD_SHARD_COMMAND
 
 
 def part_evidence_condition(step_id: str) -> str:
@@ -2030,6 +2057,11 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
 
 
 SHIPPED_BUILD_SUITE = "Run the mocked browser suite against the production web build"
+SHIPPED_BUILD_SHARD_COMMAND = "npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}"
+SHIPPED_BUILD_MATRIX = re.compile(
+    r"^\$\{\{\s*fromJSON\((?P<condition>.+?)\s*&&\s*'(?P<yes>\[[^']+\])'\s*\|\|\s*"
+    r"'(?P<no>\[[^']+\])'\)\s*\}\}$"
+)
 RELEASABLE_RUN = (
     "github.ref == 'refs/heads/main' && "
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
@@ -2042,10 +2074,12 @@ PRODUCTION_DEPENDENCIES = {
     "web_dependencies": ("node",),
     "chromium": ("web_dependencies",),
     "build": ("web_dependencies",),
-    "second_build": ("web_dependencies",),
-    "worker": ("chromium", "build", "second_build"),
     "traces": (),
     "summary": (),
+}
+PRODUCTION_FIRST_PART_DEPENDENCIES = {
+    "second_build": ("web_dependencies",),
+    "worker": ("chromium", "build", "second_build"),
 }
 
 
@@ -2057,6 +2091,30 @@ def needed_jobs(job: dict[str, Any]) -> list[str]:
 def production_job(document: dict[str, Any]) -> dict[str, Any]:
     job: dict[str, Any] = document["jobs"]["web_production"]
     return job
+
+
+def production_matrix_parts(job: dict[str, Any]) -> tuple[list[int], list[int]] | None:
+    matrix = job.get("strategy", {}).get("matrix")
+    if not isinstance(matrix, dict) or set(matrix) != {"part"}:
+        return None
+    expression = matrix["part"]
+    if not isinstance(expression, str):
+        return None
+    match = SHIPPED_BUILD_MATRIX.fullmatch(" ".join(expression.split()))
+    if match is None or match["condition"] != RELEASABLE_RUN:
+        return None
+    try:
+        yes = json.loads(match["yes"])
+        no = json.loads(match["no"])
+    except ValueError:
+        return None
+    if not (
+        isinstance(yes, list)
+        and isinstance(no, list)
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in [*yes, *no])
+    ):
+        return None
+    return yes, no
 
 
 def shipped_suite(document: dict[str, Any]) -> dict[str, Any]:
@@ -2087,7 +2145,7 @@ def shipped_build_suite_problems(document: dict[str, Any]) -> list[str]:
         for scope, owner in scopes.items()
         if any(name in owner.get("env", {}) for name in BUILD_SELECTORS)
     ]
-    if suite.get("run") != "npm test":
+    if suite.get("run") != SHIPPED_BUILD_SHARD_COMMAND:
         problems.append("another command")
     if suite.get("if") != (
         "${{ !cancelled() && steps.chromium.outcome == 'success' && "
@@ -2104,18 +2162,73 @@ def shipped_build_suite_problems(document: dict[str, Any]) -> list[str]:
         problems.append("suite before the ordinary build")
     if "web_production" not in needed_jobs(jobs["ci_result"]):
         problems.append("result job without the production build")
+    strategy = job.get("strategy", {})
+    if strategy.get("fail-fast") is not False:
+        problems.append("parts fail fast")
+    parts = production_matrix_parts(job)
+    if parts is None:
+        problems.append("bad shard matrix")
+    else:
+        releasable_parts, other_parts = parts
+        if other_parts != [1]:
+            problems.append("non-releasable run starts extra parts")
+        if len(releasable_parts) < 2 or releasable_parts != list(
+            range(1, len(releasable_parts) + 1)
+        ):
+            problems.append("bad shard indices")
+        try:
+            other_names = job_names("web_production", job, releasable=False)
+            releasable_names = job_names("web_production", job, releasable=True)
+        except ValueError:
+            problems.append("bad part display names")
+        else:
+            expected_releasable = [
+                f"Web production build (part {part})" for part in releasable_parts
+            ]
+            if other_names != ["Web production build"] or releasable_names != expected_releasable:
+                problems.append("bad part display names")
+    for identifier, prerequisites in PRODUCTION_FIRST_PART_DEPENDENCIES.items():
+        candidate = job_step(job, identifier)
+        expected_if = after_steps(*prerequisites).removesuffix(" }}") + " && matrix.part == 1 }}"
+        if candidate.get("if") != expected_if:
+            problems.append("release scenarios repeated across parts")
+            break
+    traces = job_step(job, "traces")
+    if (
+        traces.get("with", {}).get("name")
+        != "playwright-production-results-${{ matrix.part }}-${{ github.run_attempt }}"
+    ):
+        problems.append("colliding failure trace artifact")
     return problems
 
 
 def test_the_mocked_browser_suite_runs_against_the_shipped_web_build_in_releasable_runs() -> None:
     document = workflow("ci.yml")
-    traces = step(production_job(document), "Upload Playwright failure traces")
+    job = production_job(document)
+    traces = step(job, "Upload Playwright failure traces")
     config = (ROOT / "web" / "playwright.config.ts").read_text(encoding="utf-8")
 
     assert shipped_build_suite_problems(document) == []
+    parts = production_matrix_parts(job)
+    assert parts is not None
+    releasable_parts, non_releasable_parts = parts
+    assert non_releasable_parts == [1]
+    assert releasable_parts == [1, 2, 3]
+    shards = [
+        shipped_suite(document)["run"]
+        .replace("${{ matrix.part }}", str(part))
+        .replace("${{ strategy.job-total }}", str(len(releasable_parts)))
+        for part in releasable_parts
+    ]
+    assert shards == [
+        f"npm test -- --shard={part}/{len(releasable_parts)}" for part in releasable_parts
+    ]
     assert document["jobs"]["deployment"]["env"]["RELEASE_BUILD"] == f"${{{{ {RELEASABLE_RUN} }}}}"
     assert f"process.env.{next(iter(PASS_ON_RETRY))}" in config
     assert traces["if"] == NOT_CANCELLED
+    assert traces["with"]["name"] == (
+        "playwright-production-results-${{ matrix.part }}-${{ github.run_attempt }}"
+    )
     assert {"web/test-results/**/trace.zip", "web/test-results/**/error-context.md"} <= set(
         traces["with"]["path"].split()
     )
@@ -2124,6 +2237,16 @@ def test_the_mocked_browser_suite_runs_against_the_shipped_web_build_in_releasab
 def test_production_builds_are_independent_and_only_suites_need_chromium() -> None:
     production = ci_jobs()["web_production"]
     assert_step_dependencies(production, PRODUCTION_DEPENDENCIES)
+    for identifier, prerequisites in PRODUCTION_FIRST_PART_DEPENDENCIES.items():
+        candidate = job_step(production, identifier)
+        assert candidate.get("if") == (
+            after_steps(*prerequisites).removesuffix(" }}") + " && matrix.part == 1 }}"
+        ), identifier
+        assert all(
+            production["steps"].index(job_step(production, prerequisite))
+            < production["steps"].index(candidate)
+            for prerequisite in prerequisites
+        ), identifier
     ordinary = job_step(production, "build")
     second = job_step(production, "second_build")
     assert ordinary["run"] == second["run"] == "npm run build"
@@ -2247,7 +2370,7 @@ def assert_summary_prerequisites(job: dict[str, Any]) -> None:
         )
     prerequisites = json.loads(report_env["PREREQUISITES"])
     assert list(prerequisites.items()) == list(actual.items()), "summary prerequisites"
-    assert set(report_env) - {"PREREQUISITES", "NOT_APPLICABLE_STEP"} == {
+    assert set(report_env) - {"PREREQUISITES", "NOT_APPLICABLE_STEP", "MATRIX_PART"} == {
         f"OUTCOME_{identifier}" for identifier in identifiers
     }
 
@@ -2265,11 +2388,19 @@ def test_hosted_summary_reads_only_its_jobs_declared_outcomes_and_prerequisites(
     env = job_step(jobs[identifier], "summary")["env"]
     if identifier == "deployment":
         assert env["NOT_APPLICABLE_STEP"] == "${{ env.RELEASE_BUILD != 'true' && 'retain' || '' }}"
+        assert "MATRIX_PART" not in env
     elif identifier == "web_production":
         assert job_step(jobs[identifier], "summary")["working-directory"] == "."
-        assert env["NOT_APPLICABLE_STEP"] == f"${{{{ !({RELEASABLE_RUN}) && 'mocked' || '' }}}}"
+        assert env["MATRIX_PART"] == (
+            "${{ strategy.job-total > 1 && format('{0}', matrix.part) || '' }}"
+        )
+        assert env["NOT_APPLICABLE_STEP"] == (
+            f"${{{{ !({RELEASABLE_RUN}) && 'mocked' || "
+            "matrix.part != 1 && 'second_build worker' || '' }}"
+        )
     else:
         assert "NOT_APPLICABLE_STEP" not in env
+        assert "MATRIX_PART" not in env
 
 
 @pytest.mark.parametrize(
@@ -2291,7 +2422,7 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
 
 
 @pytest.mark.parametrize(
-    ("job", "failed", "skipped", "not_applicable", "detail"),
+    ("job", "failed", "skipped", "not_applicable", "detail", "matrix_part"),
     [
         (
             "static",
@@ -2299,6 +2430,7 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
             tuple(identifier for identifier in STATIC_DEPENDENCIES if identifier != "summary"),
             "",
             "uv: Not run: needs checkout",
+            "",
         ),
         (
             "static",
@@ -2306,11 +2438,19 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
             ("migrate", "migration_check", "application_check"),
             "",
             "migrate: Not run: needs database",
+            "",
         ),
-        ("deployment", "actionlint", ("retain",), "retain", "retain: Not applicable on this event"),
-        pytest.param("deployment", None, ("retain",), "retain", None, id="green-deployment"),
+        (
+            "deployment",
+            "actionlint",
+            ("retain",),
+            "retain",
+            "retain: Not applicable on this event",
+            "",
+        ),
+        pytest.param("deployment", None, ("retain",), "retain", None, "", id="green-deployment"),
         pytest.param(
-            "web_production", None, ("mocked",), "mocked", None, id="green-web-production"
+            "web_production", None, ("mocked",), "mocked", None, "", id="green-web-production"
         ),
         pytest.param(
             "deployment",
@@ -2318,6 +2458,7 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
             ("retain",),
             "",
             "retain: Not run: needs actionlint",
+            "",
             id="retention-blocked-by-lint",
         ),
         pytest.param(
@@ -2326,6 +2467,7 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
             ("retain",),
             "",
             "retain: Not run: needs broker_rollback",
+            "",
             id="retention-blocked-by-rehearsal",
         ),
         pytest.param(
@@ -2334,17 +2476,37 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
             ("worker", "mocked"),
             "mocked",
             "mocked: Not applicable on this event",
+            "",
             id="unexpected-skip",
         ),
-        ("web_production", "worker", (), "", "Failed steps: worker"),
-        ("browser_scenarios", "build", ("scenarios",), "", "scenarios: Not run: needs build"),
+        ("web_production", "worker", (), "", "Failed steps: worker", ""),
+        ("browser_scenarios", "build", ("scenarios",), "", "scenarios: Not run: needs build", ""),
         pytest.param(
             "web_production",
             "node_release",
             ("node", "web_dependencies", "chromium", "build", "second_build", "worker", "mocked"),
             "",
             "node: Not run: needs node_release",
+            "",
             id="unread-node-release",
+        ),
+        pytest.param(
+            "web_production",
+            None,
+            ("second_build", "worker"),
+            "second_build worker",
+            None,
+            "2",
+            id="green-web-production-part",
+        ),
+        pytest.param(
+            "web_production",
+            "mocked",
+            ("second_build", "worker"),
+            "second_build worker",
+            "second_build: Not applicable in this part",
+            "2",
+            id="failed-web-production-part",
         ),
         pytest.param(
             "static",
@@ -2352,6 +2514,7 @@ def test_summary_contract_detects_a_prerequisite_change_without_a_matching_map(
             ("node", "web_dependencies"),
             "",
             "node: Not run: needs node_release",
+            "",
             id="unread-node-release-static",
         ),
     ],
@@ -2364,6 +2527,7 @@ def test_hosted_summary_reports_failures_and_skips_without_repository_files(
     skipped: tuple[str, ...],
     not_applicable: str,
     detail: str | None,
+    matrix_part: str,
 ) -> None:
     hosted = ci_jobs()[job]
     candidate = job_step(hosted, "summary")
@@ -2374,6 +2538,10 @@ def test_hosted_summary_reports_failures_and_skips_without_repository_files(
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setenv("PREREQUISITES", candidate["env"]["PREREQUISITES"])
     monkeypatch.setenv("NOT_APPLICABLE_STEP", not_applicable)
+    if matrix_part:
+        monkeypatch.setenv("MATRIX_PART", matrix_part)
+    else:
+        monkeypatch.delenv("MATRIX_PART", raising=False)
     statuses = dict.fromkeys(skipped, "skipped")
     if failed is not None:
         statuses[failed] = "failure"
@@ -2388,6 +2556,8 @@ def test_hosted_summary_reports_failures_and_skips_without_repository_files(
         assert not summary.exists()
         return
     report = summary.read_text(encoding="utf-8")
+    if matrix_part:
+        assert f"### Part {matrix_part} step outcomes" in report
     if failed is not None:
         assert f"Failed steps: {failed}" in report
     if skipped:
@@ -2457,6 +2627,61 @@ BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
         "not judged by the result job",
         lambda d: d["jobs"]["ci_result"]["needs"].remove("web_production"),
         "result job without the production build",
+    ),
+    (
+        "unsharded suite",
+        lambda d: shipped_suite(d).update(run="npm test"),
+        "another command",
+    ),
+    (
+        "fail fast enabled",
+        lambda d: production_job(d)["strategy"].update({"fail-fast": True}),
+        "parts fail fast",
+    ),
+    (
+        "no shard matrix",
+        lambda d: production_job(d).pop("strategy"),
+        "bad shard matrix",
+    ),
+    (
+        "extra parts on pull request",
+        lambda d: production_job(d)["strategy"]["matrix"].update(
+            part=f"${{{{ fromJSON({RELEASABLE_RUN} && '[1, 2, 3]' || '[1, 2]') }}}}"
+        ),
+        "non-releasable run starts extra parts",
+    ),
+    (
+        "duplicate shard index",
+        lambda d: production_job(d)["strategy"]["matrix"].update(
+            part=f"${{{{ fromJSON({RELEASABLE_RUN} && '[1, 1, 2]' || '[1]') }}}}"
+        ),
+        "bad shard indices",
+    ),
+    (
+        "single releasable shard",
+        lambda d: production_job(d)["strategy"]["matrix"].update(
+            part=f"${{{{ fromJSON({RELEASABLE_RUN} && '[1]' || '[1]') }}}}"
+        ),
+        "bad shard indices",
+    ),
+    (
+        "static part name",
+        lambda d: production_job(d).update(name="Web production build"),
+        "bad part display names",
+    ),
+    (
+        "worker runs on every part",
+        lambda d: job_step(production_job(d), "worker").update(
+            {"if": after_steps("chromium", "build", "second_build")}
+        ),
+        "release scenarios repeated across parts",
+    ),
+    (
+        "colliding trace artifact",
+        lambda d: job_step(production_job(d), "traces")["with"].update(
+            name="playwright-production-results-${{ github.run_attempt }}"
+        ),
+        "colliding failure trace artifact",
     ),
 ]
 
