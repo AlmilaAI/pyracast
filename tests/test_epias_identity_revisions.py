@@ -14,6 +14,7 @@ from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasMeterEvidence,
     PlantCodeProposal,
 )
 from pyracast.metering.plant_codes import connect_accepted_proposal
@@ -22,6 +23,7 @@ from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.market_directory import check_proposal
+from tests.support.meter_periods import seed_revision
 from tests.support.metering import (
     PROVIDER_PLANT,
     FixtureClient,
@@ -187,7 +189,7 @@ def test_historical_identity_is_read_from_the_connection_revisions(
         name="Plant",
         connected_by=system.member,
     )
-    revisions().create(
+    seed_revision(
         connection=connection,
         revision=1,
         meter_period_start=1,
@@ -205,7 +207,7 @@ def test_historical_identity_is_read_from_the_connection_revisions(
     assert not PlantEvent.objects.filter(action="epias_connected").exists()
     assert production_identity_at(run, cutoff)
     EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
-    replacement = revisions().create(
+    replacement = seed_revision(
         connection=connection,
         revision=2,
         meter_period_start=2,
@@ -215,7 +217,24 @@ def test_historical_identity_is_read_from_the_connection_revisions(
         connected_at=cutoff + timedelta(minutes=30),
     )
     assert production_identity_at(run, cutoff)
-    stored_again(replacement, connected_at=cutoff - timedelta(minutes=30))
+    earlier = cutoff - timedelta(minutes=30)
+    with transaction.atomic():
+        EpiasMeterEvidence.objects.filter(connection_revision=replacement).delete()
+        stored_again(replacement, connected_at=earlier)
+        EpiasMeterEvidence.objects.create(
+            connection=connection,
+            connection_revision=replacement,
+            entry_kind="opening",
+            source="activation",
+            outcome="established",
+            settlement_plant_id=77,
+            local_replacement_reason="eic_changed",
+            observed_at=earlier,
+            effective_at=earlier,
+            known_at=cutoff + timedelta(minutes=30),
+            operator=system.member,
+        )
     assert not production_identity_at(run, cutoff)
+    EpiasMeterEvidence.objects.filter(connection=connection).delete()
     revisions().all().delete()
     assert not production_identity_at(run, cutoff)

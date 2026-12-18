@@ -40,7 +40,9 @@ BEFORE = ("metering", "0023_shared_market_directory")
 
 
 class _DirectoryStub:
-    def __init__(self, realtime: tuple[EpiasPlant, ...], settlement: tuple[EpiasPlant, ...]) -> None:
+    def __init__(
+        self, realtime: tuple[EpiasPlant, ...], settlement: tuple[EpiasPlant, ...]
+    ) -> None:
         self._realtime = realtime
         self._settlement = settlement
 
@@ -52,7 +54,9 @@ class _DirectoryStub:
 
 
 def _publish_editions(
-    realtime: tuple[EpiasPlant, ...], now: datetime, settlement: tuple[EpiasPlant, ...] = (UNRELATED,),
+    realtime: tuple[EpiasPlant, ...],
+    now: datetime,
+    settlement: tuple[EpiasPlant, ...] = (UNRELATED,),
 ) -> tuple[DirectoryEdition, DirectoryEdition]:
     client = cast(EpiasClient, _DirectoryStub(realtime, settlement))
     rt = publish(DirectoryScope.REALTIME, client, now).published_edition
@@ -96,10 +100,19 @@ def _cutover() -> None:
         cursor.execute("SELECT to_regclass('epiasconnection_held_code_uniq')")
         assert cursor.fetchone() == (None,)
         cursor.execute(
-            "SELECT tgenabled, provolatile FROM pg_trigger JOIN pg_proc ON tgfoid = pg_proc.oid "
-            "WHERE tgname = 'epiasconnectionrevision_meter_period_guard'"
+            "SELECT tgname, tgenabled, provolatile, tgdeferrable, tginitdeferred "
+            "FROM pg_trigger JOIN pg_proc ON tgfoid = pg_proc.oid "
+            "WHERE tgname IN ("
+            "'epiasconnectionrevision_meter_period_guard', "
+            "'epiasmeterevidence_insert_guard', "
+            "'epiasconnectionrevision_opening_evidence_chk'"
+            ") ORDER BY tgname"
         )
-        assert cursor.fetchall() == [("O", "v")]
+        assert cursor.fetchall() == [
+            ("epiasconnectionrevision_meter_period_guard", "O", "v", False, False),
+            ("epiasconnectionrevision_opening_evidence_chk", "O", "v", True, True),
+            ("epiasmeterevidence_insert_guard", "O", "v", False, False),
+        ]
     install = next(
         i for i, sql in enumerate(statements) if "FOR UPDATE" in sql and "parent_revision" in sql
     )
@@ -300,12 +313,21 @@ def test_historical_unknown_settlement_is_not_borrowed_by_a_changed_realtime_met
     evidence = EpiasMeterEvidence.objects.filter(connection=meter)
     evidence.delete()
     seed = evidence.create(
-        connection=meter, connection_revision=EpiasConnectionRevision.objects.get(connection=meter),
-        entry_kind="opening", source="migration_seed", outcome="unknown",
-        observed_at=NOW, effective_at=NOW, known_at=NOW,
+        connection=meter,
+        connection_revision=EpiasConnectionRevision.objects.get(connection=meter),
+        entry_kind="opening",
+        source="migration_seed",
+        outcome="unknown",
+        observed_at=NOW,
+        effective_at=NOW,
+        known_at=NOW,
     )
     _cutover()
-    _publish_editions((EpiasPlant(8, CODE, "Solar", "Solar"), UNRELATED), NOW, (EpiasPlant(95, CODE, "Solar", "Solar"),))
+    _publish_editions(
+        (EpiasPlant(8, CODE, "Solar", "Solar"), UNRELATED),
+        NOW,
+        (EpiasPlant(95, CODE, "Solar", "Solar"),),
+    )
     reconcile_market_directory(NOW)
     meter.refresh_from_db()
     assert (meter.revision, meter.provider_plant_id, meter.settlement_plant_id) == (1, 7, None)
@@ -315,6 +337,10 @@ def test_historical_unknown_settlement_is_not_borrowed_by_a_changed_realtime_met
 def test_an_enabled_meter_without_its_revision_skips_enrichment_and_restarts_locally(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.operations import reconnect_epias
+
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     migrate(BEFORE)
     system, plant = make_plant(monkeypatch)
@@ -325,7 +351,24 @@ def test_an_enabled_meter_without_its_revision_skips_enrichment_and_restarts_loc
     _cutover()
     reconcile_market_directory(NOW)
     assert not EpiasMeterEvidence.objects.filter(connection=meter).exists()
-    attach(monkeypatch, plant, system.admin, NOW, Meter(7))
+    assert reconnect_epias(
+        plant.pk,
+        access=Platform(system.admin),
+        expected_version=plant_code_state(plant).version,
+    )
+    _publish_editions(
+        (EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED),
+        NOW + timedelta(seconds=1),
+        (
+            EpiasPlant(91, CODE, "Solar A", "A"),
+            EpiasPlant(92, CODE, "Solar B", "B"),
+        ),
+    )
+    reconcile_market_directory(NOW + timedelta(seconds=1))
+    assert not EpiasMeterEvidence.objects.filter(connection=meter).exists()
+    recheck = PlantCodeProposal.objects.open().get(plant=plant)
+    assert recheck.manual_error == "epias_plant_identity_mismatch"
+    attach(monkeypatch, plant, system.admin, NOW + timedelta(seconds=2), Meter(7))
     revision = EpiasConnectionRevision.objects.get(connection=meter)
     assert (revision.revision, revision.meter_period_start, revision.code_run_start) == (4, 4, 4)
     assert EpiasMeterEvidence.objects.get(connection_revision=revision).entry_kind == "opening"
@@ -399,7 +442,10 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
         "ambiguous": {"outcome": "ambiguous"},
         "not_found": {"outcome": "not_found"},
         "unnamed": {"epias_name": " "},
-        "manual_error": {"manual_error": "epias_plant_identity_mismatch"},
+        "manual_error": {
+            "manual_error": "epias_plant_identity_mismatch",
+            "manual_candidates": [{"directory": "realtime", "id": 7, "name": "Solar"}],
+        },
         "manual_only": {"manual_only": True},
         "verified_choice": {"operator_verified": True},
         "stale": {"accepted_version": "0" * 64},
@@ -468,8 +514,13 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
             EpiasConnection.objects.filter(enabled=True).values_list("plant_id", flat=True)
         ) == {primary.pk, waiting.plant_id, *(meter.plant_id for _, meter, _ in legacy)}
         for reason, original in [*held.items(), ("unnamed", late)]:
+            original.refresh_from_db()
             current = PlantCodeProposal.objects.open().get(plant=original.plant)
-            assert current.pk == original.pk
+            if reason == "unnamed":
+                assert original.resolution == "replaced"
+                assert current.pk != original.pk
+            else:
+                assert current.pk == original.pk
             assert current.accepted_at is None
             assert current.retired_at is None
             state = workspace_code_state(original.plant).proposal

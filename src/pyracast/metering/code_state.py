@@ -659,11 +659,13 @@ def acceptance_matches(
     live = _connection_state(connection)
     # The confirmation migration validated receipts issued before the workspace payload
     # stopped including private identifiers. Rebuild those with the ID known at consent.
-    return proposal.accepted_origin in (ProposalOrigin.WORKSPACE, ProposalOrigin.SUPPORT_VISIT) and (
+    return proposal.accepted_origin in (
+        ProposalOrigin.WORKSPACE,
+        ProposalOrigin.SUPPORT_VISIT,
+    ) and (
         proposal.accepted_version == _workspace_version(live, state)
-        or proposal.accepted_version == _state_version(
-            live, replace(state, settlement_id=proposal.accepted_settlement_id)
-        )
+        or proposal.accepted_version
+        == _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id))
     )
 
 

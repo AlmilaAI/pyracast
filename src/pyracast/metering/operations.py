@@ -682,6 +682,15 @@ def plan_connection_write(
     )
 
 
+def _last_evidence_known_at(connection: EpiasConnection) -> datetime | None:
+    return (
+        EpiasMeterEvidence.objects.filter(connection=connection)
+        .order_by("-known_at", "-pk")
+        .values_list("known_at", flat=True)
+        .first()
+    )
+
+
 def _apply_connection_write(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -727,12 +736,7 @@ def _apply_connection_write(
             meter_period_start=plan.meter_period_start,
             code_run_start=plan.code_run_start,
         )
-        last_known = (
-            EpiasMeterEvidence.objects.filter(connection=connection)
-            .order_by("-known_at")
-            .values_list("known_at", flat=True)
-            .first()
-        )
+        last_known = _last_evidence_known_at(connection)
         EpiasMeterEvidence.objects.create(
             connection=connection,
             connection_revision=revision,
@@ -779,7 +783,8 @@ def _apply_connection_write(
     # A confirmed proposal or scheduled edition may predate a more recent evidence row.
     floor = max(revision.connected_at, latest.effective_at) if latest else revision.connected_at
     effective = max(observed if scheduled else moment, floor)
-    known = max(moment, effective, observed, latest.known_at if latest else floor)
+    last_known = _last_evidence_known_at(connection)
+    known = max(moment, effective, observed, last_known or floor)
     EpiasMeterEvidence.objects.create(
         connection=connection,
         connection_revision=revision,

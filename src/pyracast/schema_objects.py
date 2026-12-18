@@ -367,30 +367,7 @@ _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             END;
             """
 
-_METER_CANDIDATES_CHECK = """
-                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
-                    OR (NEW.outcome = 'ambiguous'
-                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
-                THEN
-                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
-                END IF;
-                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
-                    IF jsonb_typeof(item) <> 'object'
-                        OR NOT (item ?& ARRAY['directory','id','name'])
-                        OR jsonb_typeof(item->'id') <> 'number'
-                        OR (item->>'id') !~ '^[1-9][0-9]*$'
-                        OR jsonb_typeof(item->'name') <> 'string'
-                        OR item->>'directory' IS DISTINCT FROM 'settlement'
-                    THEN
-                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
-                    END IF;
-                END LOOP;
-                RETURN NEW;
-            END;
-            """
-
-_METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT = (
-    """
+_METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT = """
             DECLARE
                 activation metering_epiasconnectionrevision%ROWTYPE;
                 previous metering_epiasmeterevidence%ROWTYPE;
@@ -432,12 +409,29 @@ _METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT = (
                 ) THEN
                     RAISE EXCEPTION 'Invalid meter contradiction resolution'
                         USING ERRCODE = '23514';
-                END IF;"""
-    + _METER_CANDIDATES_CHECK
-)
+                END IF;
+                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
+                    OR (NEW.outcome = 'ambiguous'
+                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
+                THEN
+                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
+                END IF;
+                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
+                    IF jsonb_typeof(item) <> 'object'
+                        OR NOT (item ?& ARRAY['directory','id','name'])
+                        OR jsonb_typeof(item->'id') <> 'number'
+                        OR (item->>'id') !~ '^[1-9][0-9]*$'
+                        OR jsonb_typeof(item->'name') <> 'string'
+                        OR item->>'directory' IS DISTINCT FROM 'settlement'
+                    THEN
+                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                RETURN NEW;
+            END;
+            """
 
-_METER_EVIDENCE_GUARD = (
-    """
+_METER_EVIDENCE_GUARD = """
             DECLARE
                 parent_revision integer;
                 activation metering_epiasconnectionrevision%ROWTYPE;
@@ -453,6 +447,9 @@ _METER_EVIDENCE_GUARD = (
                 END IF;
                 SELECT revision INTO parent_revision FROM metering_epiasconnection
                 WHERE id = NEW.connection_id FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'EPIAS connection does not exist' USING ERRCODE = '23503';
+                END IF;
                 SELECT * INTO activation FROM metering_epiasconnectionrevision
                 WHERE connection_id = NEW.connection_id ORDER BY revision DESC LIMIT 1;
                 IF NOT FOUND OR activation.revision IS DISTINCT FROM parent_revision
@@ -466,7 +463,8 @@ _METER_EVIDENCE_GUARD = (
                 WHERE h.connection_id = NEW.connection_id AND h.outcome = 'contradicted'
                     AND NOT EXISTS (
                         SELECT FROM metering_epiasmeterevidence WHERE resolves_id = h.id
-                    );
+                    )
+                ORDER BY h.known_at DESC, h.id DESC LIMIT 1;
                 IF NEW.resolves_id IS DISTINCT FROM hold_id
                     OR (NEW.source = 'contradiction_resolution' AND hold_id IS NULL)
                     OR (hold_id IS NOT NULL AND NEW.outcome NOT IN ('established', 'absent'))
@@ -476,7 +474,7 @@ _METER_EVIDENCE_GUARD = (
                 END IF;
                 SELECT * INTO previous FROM metering_epiasmeterevidence
                 WHERE connection_id = NEW.connection_id ORDER BY known_at DESC, id DESC LIMIT 1;
-                IF NEW.known_at < previous.known_at OR NEW.id <= previous.id THEN
+                IF FOUND AND (NEW.known_at < previous.known_at OR NEW.id <= previous.id) THEN
                     RAISE EXCEPTION 'Meter evidence must advance in knowledge order'
                         USING ERRCODE = '23514';
                 END IF;
@@ -486,8 +484,10 @@ _METER_EVIDENCE_GUARD = (
                         OR (NEW.outcome = 'contradicted' AND (
                             previous.settlement_plant_id IS NULL
                             OR NEW.source <> 'scheduled_settlement'))
-                        OR ((previous.settlement_plant_id IS NOT NULL OR NEW.outcome <> 'established')
-                            AND NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
+                        OR ((previous.settlement_plant_id IS NOT NULL
+                            OR NEW.outcome <> 'established')
+                            AND NEW.settlement_plant_id IS DISTINCT FROM
+                                previous.settlement_plant_id)
                     THEN
                         RAISE EXCEPTION 'Invalid settlement evidence update'
                             USING ERRCODE = '23514';
@@ -510,9 +510,10 @@ _METER_EVIDENCE_GUARD = (
                             RAISE EXCEPTION 'Missing predecessor settlement evidence'
                                 USING ERRCODE = '23514';
                         ELSIF previous.settlement_plant_id IS NOT NULL
-                            AND NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id
+                            AND NEW.settlement_plant_id IS DISTINCT FROM
+                                previous.settlement_plant_id
                         THEN
-                            IF NEW.outcome <> 'established' THEN
+                            IF NEW.settlement_plant_id IS NULL THEN
                                 RAISE EXCEPTION 'Missing retained settlement ID'
                                     USING ERRCODE = '23514';
                             END IF;
@@ -520,8 +521,6 @@ _METER_EVIDENCE_GUARD = (
                         END IF;
                     END IF;
                     IF NEW.local_replacement_reason <> reason
-                        OR (reason IN ('eic_changed', 'realtime_changed')
-                            AND NEW.outcome = 'absent' AND NEW.settlement_plant_id IS NOT NULL)
                         OR activation.meter_period_start IS DISTINCT FROM
                             (CASE WHEN predecessor.id IS NULL OR reason <> ''
                                 THEN activation.revision ELSE predecessor.meter_period_start END)
@@ -532,9 +531,27 @@ _METER_EVIDENCE_GUARD = (
                         RAISE EXCEPTION 'Opening evidence does not match the meter transition'
                             USING ERRCODE = '23514';
                     END IF;
-                END IF;"""
-    + _METER_CANDIDATES_CHECK
-)
+                END IF;
+                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
+                    OR (NEW.outcome = 'ambiguous'
+                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
+                THEN
+                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
+                END IF;
+                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
+                    IF jsonb_typeof(item) <> 'object'
+                        OR NOT (item ?& ARRAY['directory','id','name'])
+                        OR jsonb_typeof(item->'id') <> 'number'
+                        OR (item->>'id') !~ '^[1-9][0-9]*$'
+                        OR jsonb_typeof(item->'name') <> 'string'
+                        OR item->>'directory' IS DISTINCT FROM 'settlement'
+                    THEN
+                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                RETURN NEW;
+            END;
+            """
 
 _OPENING_EVIDENCE_CHECK = """
             BEGIN

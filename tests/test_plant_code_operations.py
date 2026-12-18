@@ -4271,9 +4271,8 @@ def test_a_carried_confirmation_must_still_match_its_source(
     restored = _restore_again(a)
     _run_lookup(restored.pk, MarketStub())
     assert a.state()["proposal"]["state"] == "accepted"
-    PlantCodeProposal.objects.filter(pk=restored.restored_from_id).update(
-        accepted_origin="system"
-    )
+    assert restored.restored_from_id is not None
+    PlantCodeProposal.objects.filter(pk=restored.restored_from_id).update(accepted_origin="system")
     if path == "directory":
         _apply_proposal(restored)
     elif path == "confirm":
@@ -4289,6 +4288,89 @@ def test_a_carried_confirmation_must_still_match_its_source(
     assert reconcile_production() == [restored.pk]
 
 
+@pytest.mark.parametrize(
+    "stage", ["live_bin", "pre_trashed_chain", "pre_restored_chain", "cycle", "drifted_parent"]
+)
+def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activates(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    b = _applicant("south")
+    foreign = _match_code(b, CODE_A, MarketStub())
+    assert b.post("connect", foreign).status_code == 200
+    PlantCodeProposal.objects.filter(pk=foreign["proposal"]["id"]).update(
+        retired_at=NOW, resolution="superseded"
+    )
+    first = _match_code(a, CODE_A, MarketStub())
+    assert a.post("connect", first).status_code == 200
+    if stage == "cycle":
+        local_id = first["proposal"]["id"]
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", restored_from_id=local_id
+        )
+    elif stage == "drifted_parent":
+        PlantCodeProposal.objects.filter(pk=first["proposal"]["id"]).update(
+            retired_at=NOW, resolution="superseded", offer_settlement_id=999
+        )
+        second = _match_code(a, CODE_A, MarketStub())
+        assert a.post("connect", second).status_code == 200
+        local_id = second["proposal"]["id"]
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", restored_from_id=first["proposal"]["id"]
+        )
+    else:
+        local_id = first["proposal"]["id"]
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", restored_from_id=foreign["proposal"]["id"]
+        )
+    _bin_applicant(a)
+    if stage != "live_bin":
+        AuditEvent.objects.filter(
+            region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED
+        ).update(
+            details={
+                "interrupted_proposal_id": local_id,
+                "acceptance_source_id": local_id,
+            }
+        )
+    _restore_applicant(a)
+    restored = PlantCodeProposal.objects.open().get(plant=a.plant)
+    if stage == "pre_restored_chain":
+        PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=local_id)
+        restored.refresh_from_db()
+    _run_lookup(restored.pk, MarketStub())
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert a.state()["proposal"]["state"] == "found"
+    assert reconcile_production() == []
+    assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+
+
+def test_replacing_a_connected_code_with_retained_settlement_evidence_activates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import EpiasMeterEvidence
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _live_applicant(monkeypatch)
+    found = _match_code(a, CODE_B, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    _retry_match(a, MarketStub(settlement=()))
+    assert reconcile_production() == [found["proposal"]["id"]]
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    assert (meter.revision, meter.eic, meter.settlement_plant_id) == (2, CODE_B, PLANT_B_ST.id)
+    opening = EpiasMeterEvidence.objects.get(connection=meter, connection_revision__revision=2)
+    assert (
+        opening.entry_kind,
+        opening.outcome,
+        opening.settlement_plant_id,
+        opening.local_replacement_reason,
+    ) == ("opening", "absent", PLANT_B_ST.id, "eic_changed")
+
+
 def test_interrupted_consent_requires_the_recorded_source_at_activation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4300,7 +4382,9 @@ def test_interrupted_consent_requires_the_recorded_source_at_activation(
     restored = _restore_again(a)
     _run_lookup(restored.pk, MarketStub())
     assert a.state()["proposal"]["state"] == "accepted"
-    AuditEvent.objects.filter(region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED).update(
+    AuditEvent.objects.filter(
+        region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED
+    ).update(
         details={"interrupted_proposal_id": restored.restored_from_id, "acceptance_source_id": None}
     )
     assert reconcile_production() == []
@@ -4309,7 +4393,30 @@ def test_interrupted_consent_requires_the_recorded_source_at_activation(
     assert restored.retired_at is None
 
 
-@pytest.mark.parametrize("change", ["revision", "resolution", "identity"])
+def test_connect_accepted_proposal_preserves_consent_during_a_genuine_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.plant_codes import connect_accepted_proposal
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = _match_code(a, CODE_A, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    proposal_id = found["proposal"]["id"]
+    assert retry_eic_lookup(
+        a.plant.pk,
+        access=Platform(a.system.admin),
+        proposal_id=proposal_id,
+        expected_version=plant_code_state(a.plant).version,
+    )
+    assert connect_accepted_proposal(proposal_id) is False
+    proposal = PlantCodeProposal.objects.get(pk=proposal_id)
+    assert proposal.accepted_at == NOW
+    assert proposal.outcome == "pending"
+    assert proposal.realtime_edition_id is None
+
+
+@pytest.mark.parametrize("change", ["revision", "resolution", "identity", "legacy_superseded"])
 def test_first_lookup_after_restore_requires_the_original_confirmation_evidence(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -4325,6 +4432,11 @@ def test_first_lookup_after_restore_requires_the_original_confirmation_evidence(
         source.connected_revision += 1
     elif change == "resolution":
         source.resolution = "replaced"
+    elif change == "legacy_superseded":
+        source.accepted_eic = ""
+        source.accepted_realtime_id = None
+        source.accepted_settlement_id = None
+        source.accepted_registered_name = ""
     else:
         source.accepted_registered_name = "Another name"
     source.save()

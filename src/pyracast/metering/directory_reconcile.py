@@ -49,8 +49,8 @@ from pyracast.metering.plant_codes import (
     AutomaticResult,
     DirectoryMatches,
     automatic_result,
-    record_proposal_result,
     recheck_carried_acceptance,
+    record_proposal_result,
 )
 from pyracast.metering.scheduler import _open_night
 from pyracast.plants.models import Plant, active_plant
@@ -131,14 +131,62 @@ def _confirmed_by_directory(now: datetime) -> Q:
     rt = DirectoryEntry.objects.filter(content_id=heads[RT].content_id, match_eic=OuterRef("eic"))
     st = DirectoryEntry.objects.filter(content_id=heads[ST].content_id, match_eic=OuterRef("eic"))
     realtime_only = Q(settlement_plant_id=None) | Q(
-        candidates__0__directory="realtime", candidates__1__isnull=True
+        candidates__contains=[{"directory": "realtime"}],
+        candidates__1__isnull=True,
     )
     return (
-        Q(Exists(rt.filter(provider_plant_id=OuterRef("provider_plant_id"), name=OuterRef("epias_name"))))
+        Q(
+            Exists(
+                rt.filter(
+                    provider_plant_id=OuterRef("provider_plant_id"),
+                    name=OuterRef("epias_name"),
+                )
+            )
+        )
         & ~Exists(rt[1:])
         & (
             (realtime_only & ~Exists(st))
-            | (~realtime_only & Exists(st.filter(provider_plant_id=OuterRef("settlement_plant_id"))) & ~Exists(st[1:]))
+            | (
+                ~realtime_only
+                & Exists(st.filter(provider_plant_id=OuterRef("settlement_plant_id")))
+                & ~Exists(st[1:])
+            )
+        )
+    )
+
+
+def _identity_mismatch() -> Q:
+    return (
+        Q(epias_name__regex=r"^\s*$")
+        | ~Q(offer_registered_name=F("epias_name"))
+        | Q(offer_realtime_id__isnull=True)
+        | Q(provider_plant_id__isnull=True)
+        | (
+            Q(offer_realtime_id__isnull=False, provider_plant_id__isnull=False)
+            & ~Q(offer_realtime_id=F("provider_plant_id"))
+        )
+        | Q(offer_settlement_id__isnull=True, settlement_plant_id__isnull=False)
+        | Q(offer_settlement_id__isnull=False, settlement_plant_id__isnull=True)
+        | (
+            Q(offer_settlement_id__isnull=False, settlement_plant_id__isnull=False)
+            & ~Q(offer_settlement_id=F("settlement_plant_id"))
+        )
+        | ~Q(accepted_eic=F("eic"))
+        | ~Q(accepted_registered_name=F("epias_name"))
+        | Q(accepted_realtime_id__isnull=True)
+        | (
+            Q(accepted_realtime_id__isnull=False, provider_plant_id__isnull=False)
+            & ~Q(accepted_realtime_id=F("provider_plant_id"))
+        )
+        | (
+            Q(accepted_settlement_id__isnull=False)
+            & (
+                Q(offer_settlement_id__isnull=True)
+                | (
+                    Q(offer_settlement_id__isnull=False)
+                    & ~Q(accepted_settlement_id=F("offer_settlement_id"))
+                )
+            )
         )
     )
 
@@ -152,14 +200,17 @@ def activation_candidates(now: datetime) -> QuerySet[PlantCodeProposal]:
         & (
             Q(manual_only=True)
             | Q(operator_verified=True)
-            | (~Q(manual_error="") & Q(manual_candidates=[]))
-            | ~Q(offer_registered_name=F("epias_name"), offer_realtime_id=F("provider_plant_id"))
+            | ~Q(manual_error="")
+            | _identity_mismatch()
         )
     )
     ready = Q(outcome=LookupOutcome.MATCHED, manual_error="") & _confirmed_by_directory(now)
     return _proposals().filter(
-        _eligible(), invalid | ready, accepted_at__isnull=False,
-        verification__isnull=True, available_at__lte=now,
+        _eligible(),
+        invalid | ready,
+        accepted_at__isnull=False,
+        verification__isnull=True,
+        available_at__lte=now,
     )
 
 

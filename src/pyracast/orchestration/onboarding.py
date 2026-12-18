@@ -25,7 +25,8 @@ def reconcile_production() -> list[int]:
         connection__eic=OuterRef("eic"),
     )
     identifiers = list(
-        activation_candidates(now).filter(~Exists(held))
+        activation_candidates(now)
+        .filter(~Exists(held))
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]
     )

@@ -2056,7 +2056,9 @@ def test_duplicate_retry_while_manual_error_lookup_is_in_flight_applies_result_o
 
 
 @pytest.mark.parametrize("returned_id", [71, 73])
-def test_a_refused_manual_choice_rechecks_the_frozen_offer(returned_id: int) -> None:
+def test_a_refused_manual_choice_rechecks_the_frozen_offer(
+    returned_id: int, fixed_now: None
+) -> None:
     member, plant, operator = _make_approved_plant("manual-after-match")
     proposal = _matched_proposal(plant, member, CODE_A)
     _accept_match(plant, member, proposal)

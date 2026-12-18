@@ -67,7 +67,11 @@ from pyracast.metering.operations import (
     locked_connection,
     locked_open_proposal,
 )
-from pyracast.metering.plant_codes import propose_restored_code
+from pyracast.metering.plant_codes import (
+    has_local_consent_root,
+    has_valid_carried_acceptance,
+    propose_restored_code,
+)
 from pyracast.method_forecasts.models import (
     MethodCheck,
     MethodSlotJob,
@@ -340,6 +344,8 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
     else:
         source_id = details.get("acceptance_source_id")
         source = _accepted(plant, code).filter(pk=source_id).first() if source_id else None
+        if source is not None and not has_local_consent_root(plant, source):
+            source = None
     propose_restored_code(plant, code, by=by, restored_from=source, admitted_code=admitted)
 
 
@@ -351,8 +357,13 @@ def _interrupted_acceptance(
     if proposal.accepted_at is None:
         if proposal.looked_up_at is not None or proposal.restored_from_id is None:
             return None
-        return _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
-    return proposal if acceptance_matches(plant, meter, proposal) else None
+        source = _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
+        return source if source is not None and has_local_consent_root(plant, source) else None
+    if not acceptance_matches(plant, meter, proposal):
+        return None
+    if not has_valid_carried_acceptance(plant, meter, proposal):
+        return None
+    return proposal
 
 
 def _disable_plant_meter(plant: Plant, by: ActedBy) -> tuple[int | None, int | None]:

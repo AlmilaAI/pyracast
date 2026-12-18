@@ -78,6 +78,7 @@ from pyracast.metering.plant_code_models import (
     EicVerification,
     LookupOutcome,
     PlantCodeProposal,
+    ProposalOrigin,
     ProposalResolution,
     VerificationAction,
 )
@@ -120,12 +121,14 @@ __all__ = [
     "code_review",
     "connect_accepted_proposal",
     "connect_proposal",
+    "has_local_consent_root",
+    "has_valid_carried_acceptance",
     "is_hidden_operator_check",
     "plant_code_state",
     "propose_code",
     "propose_restored_code",
-    "record_proposal_result",
     "recheck_carried_acceptance",
+    "record_proposal_result",
     "remove_code",
     "require_acceptable_new_code",
     "require_eic_format",
@@ -824,7 +827,12 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
         or hasattr(proposal, "verification")
     ):
         return False
-    if proposal.outcome != LookupOutcome.MATCHED or proposal.manual_only or proposal.operator_verified or proposal.manual_error:
+    if (
+        proposal.outcome != LookupOutcome.MATCHED
+        or proposal.manual_only
+        or proposal.operator_verified
+        or proposal.manual_error
+    ):
         if proposal.outcome != LookupOutcome.PENDING or proposal.realtime_edition_id is not None:
             proposal.clear_acceptance()
         return False
@@ -836,12 +844,6 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
     ):
         return False
     if not recheck_carried_acceptance(plant, connection, proposal):
-        return False
-    if not proposal.epias_name.strip():
-        proposal.clear_acceptance()
-        proposal.offer_realtime_id = proposal.offer_settlement_id = None
-        proposal.offer_registered_name = ""
-        proposal.save(update_fields=OFFER_FIELDS)
         return False
     if not intact_identity(proposal):
         current = _successor(plant, proposal, timezone.now())
@@ -877,9 +879,12 @@ def _recorded_restoration(
         or {}
     )
     if "interrupted_proposal_id" not in details:
-        return source.resolution == ProposalResolution.CONNECTED and not PlantCodeProposal.objects.filter(
-            plant=plant, pk__gt=source.pk, pk__lt=proposal.pk
-        ).exists()
+        return (
+            source.resolution == ProposalResolution.CONNECTED
+            and not PlantCodeProposal.objects.filter(
+                plant=plant, pk__gt=source.pk, pk__lt=proposal.pk
+            ).exists()
+        )
     if details.get("acceptance_source_id") != source.pk:
         return False
     interrupted = details["interrupted_proposal_id"]
@@ -888,40 +893,102 @@ def _recorded_restoration(
     if interrupted == source.pk:
         return source.resolution == ProposalResolution.SUPERSEDED
     return PlantCodeProposal.objects.filter(
-        plant=plant, pk=interrupted, eic=proposal.eic, restored_from=source,
-        resolution=ProposalResolution.SUPERSEDED, looked_up_at=None, accepted_at=None,
+        plant=plant,
+        pk=interrupted,
+        eic=proposal.eic,
+        restored_from=source,
+        resolution=ProposalResolution.SUPERSEDED,
+        looked_up_at=None,
+        accepted_at=None,
     ).exists()
 
 
-def recheck_carried_acceptance(
+def _accepted_settlement(source: PlantCodeProposal) -> int | None:
+    return (
+        source.accepted_settlement_id
+        if source.accepted_realtime_id is not None
+        else source.settlement_plant_id
+    )
+
+
+def has_local_consent_root(plant: Plant, source: PlantCodeProposal) -> bool:
+    node = source
+    seen: set[int] = set()
+    while not node.accepted_version:
+        if node.pk in seen or (parent_id := node.restored_from_id) is None:
+            return False
+        seen.add(node.pk)
+        parent = PlantCodeProposal.objects.filter(
+            pk=parent_id,
+            plant=plant,
+            accepted_by_id=node.accepted_by_id,
+            accepted_at=node.accepted_at,
+            accepted_origin=node.accepted_origin,
+            eic=node.eic,
+            provider_plant_id=node.provider_plant_id,
+            epias_name=node.epias_name,
+        ).first()
+        if parent is None:
+            return False
+        known = {
+            parent.accepted_settlement_id,
+            parent.offer_settlement_id,
+            parent.settlement_plant_id,
+            node.accepted_settlement_id,
+            node.offer_settlement_id,
+            node.settlement_plant_id,
+        } - {None}
+        known_id = next(iter(known), None)
+        if (
+            (parent.accepted_realtime_id is not None and not intact_identity(parent))
+            or len(known) > 1
+            or node.accepted_settlement_id not in (_accepted_settlement(parent), known_id)
+        ):
+            return False
+        node = parent
+    return node.accepted_origin in (
+        ProposalOrigin.WORKSPACE,
+        ProposalOrigin.SUPPORT_VISIT,
+    ) or (
+        node.accepted_origin == ProposalOrigin.PLATFORM
+        and node.resolution == ProposalResolution.CONNECTED
+    )
+
+
+def has_valid_carried_acceptance(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> bool:
     if proposal.accepted_at is None or proposal.accepted_version:
         return True
     proof = _restoration_source(plant, connection, proposal)
-    if proof is not None and intact_identity(proposal):
-        source, known = proof
-        if (
-            proposal.accepted_by_id == source.accepted_by_id
-            and proposal.accepted_at == source.accepted_at
-            and proposal.accepted_origin == source.accepted_origin
-            and proposal.accepted_settlement_id == _accepted_settlement(source)
-            and proposal.settlement_plant_id == known
-        ):
-            return True
+    if proof is None or not intact_identity(proposal):
+        return False
+    source, known = proof
+    return (
+        proposal.accepted_by_id == source.accepted_by_id
+        and proposal.accepted_at == source.accepted_at
+        and proposal.accepted_origin == source.accepted_origin
+        and proposal.accepted_settlement_id in (_accepted_settlement(source), known)
+        and proposal.settlement_plant_id == known
+    )
+
+
+def recheck_carried_acceptance(
+    plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
+) -> bool:
+    if has_valid_carried_acceptance(plant, connection, proposal):
+        return True
     proposal.clear_acceptance()
     return False
-
-
-def _accepted_settlement(source: PlantCodeProposal) -> int | None:
-    return source.accepted_settlement_id if source.accepted_realtime_id is not None else source.settlement_plant_id
 
 
 def _restoration_source(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> tuple[PlantCodeProposal, int | None] | None:
+    if (source_id := proposal.restored_from_id) is None:
+        return None
     source = PlantCodeProposal.objects.filter(
-        pk=proposal.restored_from_id,
+        pk=source_id,
         plant=plant,
         accepted_by__isnull=False,
         eic=proposal.eic,
@@ -949,6 +1016,8 @@ def _restoration_source(
         return None
     if source.accepted_realtime_id is not None and not intact_identity(source):
         return None
+    if not has_local_consent_root(plant, source):
+        return None
     known = {
         source.accepted_settlement_id,
         source.offer_settlement_id,
@@ -967,10 +1036,8 @@ def _carry_restored_acceptance(
     proposal: PlantCodeProposal,
     realtime: EpiasPlant,
 ) -> None:
-    if (
-        proposal.restored_from_id is None
-        or proposal.accepted_at is not None
-        or not isinstance(workspace_code_state(plant).proposal, FoundProposal)
+    if proposal.accepted_at is not None or not isinstance(
+        workspace_code_state(plant).proposal, FoundProposal
     ):
         return
     proof = _restoration_source(plant, connection, proposal)
@@ -1330,15 +1397,16 @@ def _record_reconnect_verification(
                 source=MeterEvidenceSource.RECONNECT,
                 candidates=tuple(c for c in matches.candidates() if c["directory"] == "settlement"),
             )
-            _apply_connection_write(
-                plant,
-                connection,
-                meter,
-                plan,
-                ActedBy(verification.operator, ActingRole.PLATFORM),
-                source=MeterEvidenceSource.RECONNECT,
-                now=now,
-            )
+            if not isinstance(plan, NewRevisionWrite):
+                _apply_connection_write(
+                    plant,
+                    connection,
+                    meter,
+                    plan,
+                    ActedBy(verification.operator, ActingRole.PLATFORM),
+                    source=MeterEvidenceSource.RECONNECT,
+                    now=now,
+                )
             connection.realtime_edition_id = proposal.realtime_edition_id
             connection.settlement_edition_id = proposal.settlement_edition_id
             connection.save(update_fields=("realtime_edition", "settlement_edition"))
