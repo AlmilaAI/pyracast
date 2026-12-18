@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from pyracast.forecast_method.contract import Member
-from pyracast.method_forecasts import fetching, runtime
+from pyracast.method_forecasts import fetching, morning_opportunities, runtime
 from pyracast.method_forecasts.fetching import RunRecord
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -42,6 +42,7 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.openmeteo import empty_run
+from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 PREVIOUS = datetime(2026, 12, 2, 18, tzinfo=UTC)
@@ -223,7 +224,7 @@ def test_gate_requests_finish_before_the_previous_cycle(
             return empty_answer(request)
         if is_gate(request, GFS):
             if morning.now < WINDOW[-1]:
-                return httpx.Response(400)
+                return verified_absence(request)
             if last_gfs == "cooldown":
                 return httpx.Response(429, headers={"Retry-After": "600"})
         return weather(request)
@@ -233,6 +234,11 @@ def test_gate_requests_finish_before_the_previous_cycle(
         morning_support,
         "deliver_method_issue",
         partial(runtime.deliver_method_issue, monotonic=lambda: elapsed),
+    )
+    morning.monkeypatch.setattr(
+        morning_support,
+        "deliver_morning_opportunity",
+        partial(morning_opportunities.deliver_morning_opportunity, monotonic=lambda: elapsed),
     )
     assert window(morning) == [4, 2, 2, 3 if requested else 2]
     last = morning.received[-(3 if requested else 2) :]
@@ -269,7 +275,7 @@ def test_previous_cycle_outcomes_do_not_retire_the_gate(
             if kind == "partial":
                 return weather(request, missing=63)
             if kind == "refused":
-                return httpx.Response(400)
+                return verified_absence(request)
             return empty_answer(request)
         return weather(request)
 
@@ -308,7 +314,7 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
 
     def answer(request: httpx.Request) -> httpx.Response:
         if is_gate(request, ICON):
-            return httpx.Response(401 if morning.now >= WINDOW[-1] else 400)
+            return httpx.Response(401) if morning.now >= WINDOW[-1] else verified_absence(request)
         return weather(request)
 
     morning.transport(answer)
@@ -401,7 +407,7 @@ def test_a_held_only_catch_up_remembers_the_gate_miss_after_observing_the_previo
         raise OpenMeteoError("paid_mode_required", retryable=False)
 
     with morning.monkeypatch.context() as patch:
-        patch.setattr(runtime, "configured_access", unavailable)
+        patch.setattr(morning_opportunities, "configured_access", unavailable)
         morning.cycle(CATCH_UP[0] + TICK)
     retry = morning.job().available_at
     morning.cycle(retry + TICK)

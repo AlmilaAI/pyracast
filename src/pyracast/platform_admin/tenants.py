@@ -3,9 +3,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from allauth.account.models import EmailAddress
 from django import forms
 from django.contrib import messages
-from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
+from django.contrib.admin.models import ADDITION, CHANGE
 from django.contrib.auth.models import User
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
@@ -27,6 +26,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import (
     invitations_closed_by_reassignment,
+    log_workspace,
     reassign_workspace_admin,
 )
 from pyracast.errors import ConflictError, ErrorCode
@@ -100,17 +100,6 @@ class WorkspaceAdministratorForm(forms.Form):
         )
 
 
-def _log(actor: User, tenant: Tenant, flag: int, message: str) -> None:
-    LogEntry.objects.create(
-        user=actor,
-        content_type=ContentType.objects.get_for_model(Tenant),
-        object_id=str(tenant.pk),
-        object_repr=tenant.name,
-        action_flag=flag,
-        change_message=message,
-    )
-
-
 class WorkspaceNameForm(TenantForm):
     class Meta:
         model = Tenant
@@ -146,7 +135,7 @@ class WorkspaceForm(WorkspaceNameForm):
         _refuse_own_address(actor, email, "administrator_email")
         with transaction.atomic():
             self.instance.save()
-            _log(actor, self.instance, ADDITION, "Created.")
+            log_workspace(actor, self.instance, ADDITION, "Created.")
             invitation = (
                 invite_workspace_member(
                     Platform(actor),
@@ -159,6 +148,16 @@ class WorkspaceForm(WorkspaceNameForm):
                 else None
             )
         return self.instance, invitation
+
+
+class WorkspaceDesignationForm(forms.Form):
+    is_internal = forms.TypedChoiceField(
+        choices=(("0", gettext_lazy("Ordinary")), ("1", gettext_lazy("Internal"))),
+        coerce=lambda value: value == "1",
+        widget=forms.RadioSelect,
+        label=gettext_lazy("Workspace type"),
+    )
+    expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
 
 class WorkspaceRenameForm(WorkspaceNameForm):
@@ -181,7 +180,7 @@ class WorkspaceRenameForm(WorkspaceNameForm):
                 )
             tenant.name = name
             tenant.save(update_fields=("name",))
-            _log(actor, tenant, CHANGE, f"Renamed from {expected} to {name}.")
+            log_workspace(actor, tenant, CHANGE, f"Renamed from {expected} to {name}.")
         return True
 
 
@@ -244,7 +243,7 @@ def reassignment_impact(tenant: Tenant) -> dict[str, Any]:
 
 
 def tenant_list_context(
-    query: str, page: str, *, needs_administrator: bool = False
+    query: str, page: str, *, needs_administrator: bool = False, kind: str = "all"
 ) -> dict[str, Any]:
     """A query matches a workspace name or a member's address, so a ticket naming either finds
     the workspace."""
@@ -259,12 +258,19 @@ def tenant_list_context(
             pending_invitations(OuterRef("pk")).filter(role=WorkspaceRole.ADMIN)
         ),
     ).order_by("name", "pk")
+    if kind in {"ordinary", "internal"}:
+        tenants = tenants.filter(is_internal=kind == "internal")
     if query:
         members = Membership.objects.filter(tenant_id=OuterRef("pk"), user__email__icontains=query)
         tenants = tenants.filter(Q(name__icontains=query) | Exists(members))
     if needs_administrator:
         tenants = tenants.filter(administrator_active=False)
     return {
+        "kind": kind,
+        "totals": Tenant.objects.aggregate(
+            ordinary=Count("pk", filter=Q(is_internal=False)),
+            internal=Count("pk", filter=Q(is_internal=True)),
+        ),
         "page_obj": Paginator(tenants, 20).get_page(page),
         "q": query,
         "needs_administrator": needs_administrator,

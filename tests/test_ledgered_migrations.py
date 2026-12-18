@@ -21,11 +21,12 @@ from django.db.migrations.state import ProjectState
 from pyracast.accounts.management.commands import migrate as project_migrate
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.models import ForecastResult
-from pyracast.hosted_weather.models import WeatherHistoryAllowance
+from pyracast.hosted_weather.models import WeatherUsage
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from tests.support.delivery_health import NOW, recent_forecast
 from tests.support.domain import make_system
 from tests.support.interrupt_migrate import LEDGER_INSERT
+from tests.support.weather_accounts import seed_calls
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -109,7 +110,7 @@ def written_rows() -> dict[str, list[dict[str, Any]]]:
         preparation_deadline=NOW + timedelta(minutes=15),
         transmit_started_at=NOW,
     )
-    WeatherHistoryAllowance.objects.create(month=date(2026, 12, 1), calls=7)
+    seed_calls(month=date(2026, 12, 1), calls=7)
     return current_rows()
 
 
@@ -117,7 +118,7 @@ WRITTEN_MODELS: tuple[type[models.Model], ...] = (
     Tenant,
     ForecastResult,
     NotificationDelivery,
-    WeatherHistoryAllowance,
+    WeatherUsage,
 )
 
 

@@ -38,6 +38,9 @@ test("weather history controls fit both languages and show mobile action results
         {
             preparation: "Preparation",
             history: "Weather history",
+            account: "Weather account",
+            terms: "Update verified provider terms",
+            opening: "Record opening balance statement",
             stopped: "Stopped: The weather service is not responding",
             retry: "Retry point",
             manage: "Manage in settings",
@@ -60,6 +63,9 @@ test("weather history controls fit both languages and show mobile action results
         {
             preparation: "Hazırlık",
             history: "Hava geçmişi",
+            account: "Hava verisi hesabı",
+            terms: "Doğrulanmış sağlayıcı koşullarını güncelle",
+            opening: "Açılış bakiyesi beyanını kaydet",
             stopped: "Durdu: Hava servisi yanıt vermiyor",
             retry: "Noktayı yeniden dene",
             manage: "Ayarlarda yönet",
@@ -84,7 +90,7 @@ test("weather history controls fit both languages and show mobile action results
             await page.getByRole("button", { name: "Türkçe" }).click();
             await expect(page.locator("html")).toHaveAttribute("lang", "tr");
         }
-        for (const width of [390, 1440]) {
+        for (const width of [390, 1280, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await page.goto(plant);
             const panel = page.getByRole("region", {
@@ -129,6 +135,21 @@ test("weather history controls fit both languages and show mobile action results
             await visibleBox(
                 page.getByRole("button", { name: labels.retry, exact: true }),
             );
+            await expect(
+                page.getByRole("heading", {
+                    name: labels.account,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            for (const title of [labels.terms, labels.opening]) {
+                const toggle = page.getByText(title, { exact: true });
+                await toggle.click();
+                await expect(
+                    toggle.locator("..").getByRole("textbox").first(),
+                ).toBeVisible();
+                await expectPageFits(page, width);
+                await toggle.click();
+            }
             for (const field of [labels.load, labels.repair, labels.month]) {
                 const accessibleName = new RegExp(`^${field}:?$`);
                 const input = await visibleBox(page.getByLabel(accessibleName));

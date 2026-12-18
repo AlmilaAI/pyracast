@@ -6,6 +6,9 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   retiring open code work. The deletion record identifies any interrupted proposal and any confirmation
   still valid for it. An operator check alone supplies neither. Enabled meters keep their codes reserved.
   Operator stops and voluntary removals survive restoration.
+- Trashing deactivates official unit subscriptions. Suspension and renewed review keep them.
+  Purge removes private links, inputs and totals. Shared catalogues, unit editions, incidents and
+  collection continue even after the final purge until a platform administrator stops collection.
 - Deleting cancels pending review notices. Restoring cancels pending deletion warnings. Mail already in
   transmission stays uncertain and keeps its lease for the original sender's result.
 - The bin shows coordinates alongside the deletion time so operators can tell plants with the

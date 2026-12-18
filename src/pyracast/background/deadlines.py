@@ -57,6 +57,7 @@ class ActorBound:
 
 ACTORS: dict[str, ActorBound] = {
     "collect_forecast": ActorBound(LEASE, TIME_LIMIT),
+    "collect_morning_weather": ActorBound(LEASE, TIME_LIMIT),
     "issue_method_forecast": ActorBound(LEASE, TIME_LIMIT),
     "compute_retrospective_unit": ActorBound(LEASE, TIME_LIMIT),
     "import_production_history": ActorBound(LEASE, TIME_LIMIT),
@@ -66,6 +67,7 @@ ACTORS: dict[str, ActorBound] = {
     "acquire_meter_period": ActorBound(LEASE, TIME_LIMIT),
     "refresh_market_directory": ActorBound(LEASE, TIME_LIMIT),
     "collect_epias": ActorBound(LEASE, TIME_LIMIT),
+    "collect_official_publication": ActorBound(LEASE, TIME_LIMIT),
     "collect_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "discover_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "calibrate_plant": ActorBound(LEASE, TIME_LIMIT),

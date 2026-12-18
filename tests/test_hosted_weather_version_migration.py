@@ -219,6 +219,10 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         migrated_market = {
             **historical_rows(old, OfficialScheduleJob).values().get(pk=market.pk),
             "response_changed_at": None,
+            "capacity_refused_at": None,
+            "capacity_refused_configuration_id": None,
+            "capacity_refused_capacity_id": None,
+            "repair_requested": False,
         }
 
         if not account_released:
@@ -320,8 +324,12 @@ def test_history_upgrade_seeds_limits_and_enforces_open_load_and_month_uniquenes
         settings = current.get_registered_model(
             "hosted_weather", "WeatherHistorySettings"
         )._default_manager
-        holds = current.get_model("hosted_weather", "WeatherHistoryHold")._default_manager
-        allowances = current.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
+        holds = current.get_registered_model(
+            "hosted_weather", "WeatherHistoryHold"
+        )._default_manager
+        allowances = current.get_registered_model(
+            "hosted_weather", "WeatherHistoryAllowance"
+        )._default_manager
         loads = current.get_registered_model(
             "hosted_weather", "WeatherHistoryLoad"
         )._default_manager
@@ -336,11 +344,12 @@ def test_history_upgrade_seeds_limits_and_enforces_open_load_and_month_uniquenes
 
         month = date(2026, 11, 1)
         allowance = allowances.create(month=month)
-        assert allowance.calls == 0
+        assert allowances.values_list("calls", flat=True).get(pk=allowance.pk) == 0
         with pytest.raises(IntegrityError) as duplicate_month, transaction.atomic():
             allowances.create(month=month)
         assert isinstance(duplicate_month.value.__cause__, psycopg.errors.UniqueViolation)
-        assert allowances.create(month=date(2026, 12, 1)).calls == 0
+        second = allowances.create(month=date(2026, 12, 1))
+        assert allowances.values_list("calls", flat=True).get(pk=second.pk) == 0
 
         load_values = {
             "plant_id": plant.pk,
@@ -399,7 +408,9 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         old_receipts = old.get_registered_model(
             "hosted_weather", "HostedRunAbsence"
         )._default_manager
-        allowance = old.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
+        allowance = old.get_registered_model(
+            "hosted_weather", "WeatherHistoryAllowance"
+        )._default_manager
         for index, hour in enumerate(named_hours):
             old_receipts.create(
                 latitude=primary.region.latitude,
@@ -445,7 +456,9 @@ def test_weather_history_upgrade_keeps_timed_evidence_without_counting_historic_
         latest = migrate_schema(WITH_RECHECKS)
         receipts = latest.get_model("hosted_weather", "HostedRunRecheck")._default_manager
         loads = latest.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
-        allowance = latest.get_model("hosted_weather", "WeatherHistoryAllowance")._default_manager
+        allowance = latest.get_registered_model(
+            "hosted_weather", "WeatherHistoryAllowance"
+        )._default_manager
         assert list(receipts.order_by("pk").values()) == receipts_before
         assert list(allowance.values()) == allowance_before
         loads_before[0]["set_aside"] = {

@@ -76,6 +76,7 @@ from tests.support.console_records import console_records as console_records
 from tests.support.domain import NOW, seed_binding
 from tests.support.notifications import freeze
 from tests.support.passkeys import PasskeyDevice
+from tests.support.retrospective import held_run
 from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -121,7 +122,11 @@ PAGES = (
     ("workspace_plants", (), 200),
     ("workspace_operations", (), 200),
     ("workspace_market_collection", (), 200),
+    ("workspace_weather_grid", (), 200),
+    ("workspace_weather_grid_change", ("change_id",), 200),
     ("workspace_settings", (), 200),
+    ("workspace_weather_runs", (), 200),
+    ("workspace_weather_withdraw", ("run_id",), 200),
     ("workspace_plant", ("region_id",), 200),
     ("workspace_plant_code_holder", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
@@ -135,6 +140,7 @@ PAGES = (
     ("workspace_tenant_new", (), 200),
     ("workspace_tenant", ("tenant_id",), 200),
     ("workspace_tenant_name", ("tenant_id",), 200),
+    ("workspace_tenant_designation", ("tenant_id",), 200),
     ("workspace_tenant_administrator", ("tenant_id",), 200),
     ("workspace_invitation_new", ("tenant_id",), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
@@ -154,6 +160,9 @@ POST_ONLY = {
     "workspace_market_collection_reopen",
     "workspace_market_collection_incident_recheck",
     "workspace_language",
+    "workspace_check_official_incident",
+    "workspace_stop_official_unit",
+    "workspace_reopen_official_unit",
     "logout",
     "workspace_decision",
     "workspace_support_open",
@@ -187,6 +196,8 @@ def console_pages(
 ) -> list[tuple[str, int]]:
     system = records.system
     arguments = {
+        "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
+        "change_id": records.change_id,
         "region_id": system.region.pk,
         "pending_region_id": pending_region_id,
         "entry": 1,
@@ -755,6 +766,19 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
     proposal.looked_up_at = NOW
     proposal.save()
     for session in (client, operator_session(visit.user)):
+        with CaptureQueriesContext(connection) as protected:
+            assert session.get("/admin/weather-grid/").status_code == 403
+            assert session.get("/admin/weather-grid/1/").status_code == 403
+            refused = session.post("/admin/weather-grid/1/", {"reason": "invalid"})
+            assert refused.status_code == 403
+            assert (
+                "destek ziyaretini bitirin" if tr else "End the active support visit"
+            ) in refused.content.decode()
+        assert not any(
+            table in query["sql"]
+            for query in protected
+            for table in ("hosted_weather_weathergrid", "plants_plant", "regions_region")
+        )
         with CaptureQueriesContext(connection) as queries:
             refusal = session.get(holder)
         assert refusal.status_code == 403

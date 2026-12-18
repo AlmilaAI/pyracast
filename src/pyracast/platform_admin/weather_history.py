@@ -8,9 +8,15 @@ from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
+from pyracast.method_forecasts.weather_extension_preview import (
+    WeatherEstimate,
+    sign_extension_preview,
+)
 from pyracast.method_forecasts.weather_history_progress import (
     ACCESS_REFUSED,
+    InternalWeatherEstimate,
     WeatherHistoryProgress,
+    earlier_progress,
     history_budget,
     initial_requests,
     weather_history_progress,
@@ -18,9 +24,14 @@ from pyracast.method_forecasts.weather_history_progress import (
 from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import WEATHER_HISTORY_NO_DATA_HELP
+from pyracast.regions.models import RegionLocationChangeRequest
 
 HISTORY_ANCHOR = "weather-history"
 STOP_REASONS = {
+    "provider_authentication_failed": gettext_lazy("Weather credential rejected"),
+    "provider_quota_exceeded": gettext_lazy("Weather account quota reached"),
+    "admission_paused": gettext_lazy("Weather requests are paused for credential rotation."),
+    "stale_credential_generation": gettext_lazy("Weather credential needs verification"),
     ACCESS_REFUSED: gettext_lazy("The weather service refused access"),
     "provider_unavailable": gettext_lazy("The weather service is not responding"),
     "request_refused": gettext_lazy("The weather service refused the requests"),
@@ -75,18 +86,85 @@ def preparation_label(progress: WeatherHistoryProgress) -> str:
 class ApprovalEstimate:
     notice: str
     limit: str = ""
+    token: str = ""
 
 
 def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | None:
     estimate = initial_requests(shown, now)
     if not estimate:
         return None
+    if isinstance(estimate, WeatherEstimate) and not estimate.available:
+        return ApprovalEstimate(_("Estimate unavailable"))
+    ordinary = _initial_notice(estimate, now)
+    if isinstance(estimate, InternalWeatherEstimate):
+        return ordinary
+    extra = _extension_notice(estimate)
+    notice = (
+        extra if estimate.active and extra else " ".join(filter(None, (ordinary.notice, extra)))
+    )
+    return ApprovalEstimate(notice, ordinary.limit, sign_extension_preview(estimate))
+
+
+def _extension_notice(estimate: WeatherEstimate) -> str:
+    parts = []
+    if estimate.additional:
+        parts.append(
+            _(
+                "Earlier weather history needs %(calls)s additional calls "
+                "(%(admissible)s within limits)."
+            )
+            % {"calls": estimate.additional, "admissible": estimate.admissible}
+        )
+    if estimate.unverified:
+        parts.append(_("Earlier history is waiting for archive verification."))
+    if estimate.held:
+        parts.append(_("Some earlier days are on hold."))
+    return " ".join(parts)
+
+
+def move_estimate(
+    shown: Declarations, change: RegionLocationChangeRequest, now: datetime
+) -> ApprovalEstimate:
+    estimate = initial_requests(shown, now, move=change)
+    if isinstance(estimate, InternalWeatherEstimate):
+        return _initial_notice(estimate, now)
+    if estimate and not estimate.available:
+        return ApprovalEstimate(_("Estimate unavailable"))
+    notice = ""
+    if estimate:
+        notice = _extension_notice(estimate)
+        if not estimate.active:
+            notice = (
+                _(
+                    "Approval after the move opens weather collection here with "
+                    "about %(calls)s initial calls."
+                )
+                % {"calls": estimate.calls}
+                + " "
+                + notice
+            ).strip()
+        elif not notice:
+            notice = _(
+                "Weather collection is already active at the requested location (0 "
+                "additional calls)."
+            )
+    return ApprovalEstimate(notice, token=sign_extension_preview(estimate))
+
+
+def _initial_notice(
+    estimate: WeatherEstimate | InternalWeatherEstimate, now: datetime
+) -> ApprovalEstimate:
     if estimate.active:
         return ApprovalEstimate(
             _(
                 "Weather collection is already active for this location "
                 "(0 additional initial calls)."
-            )
+            ),
+            "" if isinstance(estimate, InternalWeatherEstimate) else _("0 calls (0 weight)"),
+        )
+    if isinstance(estimate, InternalWeatherEstimate):
+        return ApprovalEstimate(
+            _("Internal workspace: approving does not open shared weather collection (0 calls).")
         )
     calls = estimate.calls
     if not calls:
@@ -94,7 +172,8 @@ def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | 
             _(
                 "Approving opens ongoing weather collection for this location: "
                 "0 initial weather requests, then daily published runs."
-            )
+            ),
+            _("0 calls (0 weight)"),
         )
     budget = history_budget(now)
     date = date_format(budget.resets_at, "j M Y")
@@ -102,6 +181,16 @@ def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | 
         "Approving opens ongoing weather collection for this location: "
         "about %(calls)s initial weather requests, then daily published runs."
     ) % {"calls": number_format(calls, force_grouping=True)}
+    notice += " " + _("%(calls)s calls (%(weight)s weight)") % {
+        "calls": number_format(calls, force_grouping=True),
+        "weight": number_format(estimate.weight.normalize(), force_grouping=True),
+    }
+    if estimate.rolling:
+        notice += " " + _("Rolling usage limit applies.")
+    if estimate.protected:
+        notice += " " + _("Some requests must wait to protect capacity for operations.")
+    if estimate.notice:
+        return ApprovalEstimate(notice, stopped_reason(estimate.notice))
     if not budget.remaining:
         return ApprovalEstimate(
             notice,
@@ -155,6 +244,7 @@ def preparation_context(plant: Plant | None, now: datetime) -> dict[str, object]
     )
     return {
         "weather_progress": progress,
+        "earlier_weather": earlier_progress(plant, now),
         "weather_progress_label": preparation_label(progress),
         "weather_progress_tone": PREPARATION_TONES.get(progress.state, ""),
         "weather_progress_details": tuple(detail for detail in details if detail),

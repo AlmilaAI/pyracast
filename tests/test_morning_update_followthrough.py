@@ -12,6 +12,7 @@ from pyracast.accounts.models import UserLanguagePreference
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase
+from pyracast.hosted_weather.models import WeatherGridChange
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current
 from pyracast.metering.models import EpiasCollectionJob
@@ -19,6 +20,7 @@ from pyracast.metering.scheduler import enqueue_connection
 from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.fetching import RunCheck, RunOutcome
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.grid_cells import get_grid_change_detail
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.operator import store_facts
 from pyracast.method_forecasts.retrospective import Slot, computable_period, requested_slots
@@ -34,8 +36,9 @@ from tests.support.domain import System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
-from tests.support.retrospective import held_issue, held_run
+from tests.support.retrospective import held_issue
 from tests.support.trash_operations import sibling, sibling_plant
+from tests.support.weather_acquisitions import grid_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -434,7 +437,7 @@ def test_repeated_late_weather_is_listed_for_review_in_turkish(
     client, admin = verified_admin()
     answering_broker(monkeypatch)
     overview = client.get("/admin/").content.decode()
-    assert "Recent outcomes need review" in overview
+    assert "Outcomes need review" in overview
     assert "Morning weather data late" in overview
     assert "Scheduled in the last 24 hours" not in overview
     assert "For review" not in overview
@@ -701,7 +704,7 @@ def test_the_past_day_console_starts_a_calculation_without_a_time_input(
 @pytest.mark.parametrize(
     "kind", ["same-cell", "changed", "height", "expired", "other-cycle", "evening-move", "aifs"]
 )
-def test_grid_cell_changes_use_each_plant_point_and_expire(
+def test_grid_changes_stay_visible_within_their_model_and_cycle(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
@@ -710,24 +713,24 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
     if kind == "expired":
         run_at -= timedelta(days=15)
     previous = run_at - timedelta(days=1)
-    held_run(previous, fetched_at=previous + timedelta(hours=1))
+    grid_run(previous, fetched_at=previous + timedelta(hours=1))
     evening = run_at - timedelta(hours=6)
     if kind in ("other-cycle", "evening-move"):
-        held_run(evening, fetched_at=evening + timedelta(hours=1), cell_latitude=39.05)
+        grid_run(evening, fetched_at=evening + timedelta(hours=1), cell_latitude=39.05)
     if kind == "evening-move":
         older = evening - timedelta(days=1)
-        held_run(older, fetched_at=older + timedelta(hours=1))
+        grid_run(older, fetched_at=older + timedelta(hours=1))
     if kind == "aifs":
         for cycle, latitude in ((0, 39), (18, 39.05)):
             for day in (1, 2):
                 start = datetime(2026, 12, day, cycle, tzinfo=UTC)
-                held_run(
+                grid_run(
                     start,
                     fetched_at=start + timedelta(hours=1),
                     member=Member.AIFS025,
                     cell_latitude=latitude,
                 )
-    held_run(
+    grid_run(
         run_at,
         fetched_at=run_at + timedelta(hours=1),
         cell_latitude=39.05 if kind in ("changed", "expired") else 39,
@@ -735,37 +738,32 @@ def test_grid_cell_changes_use_each_plant_point_and_expire(
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
-    url = "/admin/plants/"
-    issue = {"issue": "weather_grid_cell_changed"}
-    assert client.get(url, issue).status_code == 200
-
+    url = "/admin/weather-grid/"
+    assert client.get(url).status_code == 200
     with CaptureQueriesContext(connection) as initial:
         report = delivery_health(REFERENCE)
-        page = client.get(url, issue)
+        page = client.get(url)
     for days in range(2, 6):
         earlier = run_at - timedelta(days=days)
-        held_run(earlier, fetched_at=earlier + timedelta(hours=1))
+        grid_run(earlier, fetched_at=earlier + timedelta(hours=1))
     with CaptureQueriesContext(connection) as scaled:
         assert delivery_health(REFERENCE).counts == report.counts
-        response = client.get(url, issue)
+        response = client.get(url)
 
-    changed = kind in ("changed", "height", "evening-move")
+    changed = kind in ("changed", "height", "evening-move", "expired")
     assert report.counts["weather_grid_cell_changed"] == int(changed)
     assert "weather_grid_cell_changed" not in report.alarms
     assert len(scaled) == len(initial)
-    assert [row.id for row in response.context["plants"]] == ([plant.region_id] if changed else [])
-    assert page.context["plants"] == response.context["plants"]
+    assert page.context["page"] == response.context["page"]
+    assert response.context["page"].count == int(changed)
     if changed:
-        change = "height" if kind == "height" else "grid cell"
-        occurred = "2 Dec 2026, 18:00 UTC" if kind == "evening-move" else "3 Dec 2026, 00:00 UTC"
-        assert f"icon_global: {change} changed on the run of {occurred}" in (
-            response.content.decode()
-        )
-        if kind == "evening-move":
-            assert (
-                "icon_global: grid cell changed on the run of 3 Dec"
-                not in response.content.decode()
-            )
+        (item,) = response.context["page"].items
+        assert item.model == "icon_global"
+        assert item.change_kind == ("height" if kind == "height" else "cell")
+        assert item.after.first_hour == (evening if kind == "evening-move" else run_at)
+        detail = get_grid_change_detail(item.id)
+        assert detail
+        assert [row.region_id for row in detail.plants.items] == [plant.region_id]
 
 
 @pytest.fixture
@@ -774,75 +772,54 @@ def grid_reversal(monkeypatch: pytest.MonkeyPatch) -> System:
     first = datetime(2026, 11, 30, tzinfo=UTC)
     for day, latitude in enumerate((39, 39.05, 39)):
         run = first + timedelta(days=day)
-        held_run(run, fetched_at=run + timedelta(hours=1), cell_latitude=latitude)
+        grid_run(run, fetched_at=run + timedelta(hours=1), cell_latitude=latitude)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     return system
 
 
 @pytest.mark.parametrize(
-    ("language", "reasons"),
-    [
-        (
-            "en",
-            (
-                "icon_global: grid cell changed on the run of 2 Dec 2026, 00:00 UTC",
-                "icon_global: grid cell changed on the run of 1 Dec 2026, 00:00 UTC",
-            ),
-        ),
-        (
-            "tr",
-            (
-                "icon_global: 2 Ara 2026, 00:00 UTC yay\u0131n\u0131nda "
-                "\u0131zgara hücresi değişti",
-                "icon_global: 1 Ara 2026, 00:00 UTC yay\u0131n\u0131nda "
-                "\u0131zgara hücresi değişti",
-            ),
-        ),
-    ],
+    ("language", "label", "month"), [("en", "Grid cell", "Dec"), ("tr", "Izgara hücresi", "Ara")]
 )
 def test_a_grid_cell_reversal_lists_each_change_as_a_past_event(
-    grid_reversal: System, language: str, reasons: tuple[str, str]
+    grid_reversal: System, language: str, label: str, month: str
 ) -> None:
     client, admin = verified_admin()
     UserLanguagePreference.objects.create(user=admin, language=language)
+    page = client.get("/admin/weather-grid/")
+    assert [item.after.first_hour.day for item in page.context["page"].items] == [2, 1]
+    assert page.context["summary"].open_series == 1
+    cards = re.findall(r'<article class="panel">(.*?)</article>', page.content.decode(), re.S)
+    assert len(cards) == 2
+    for day, card in zip((2, 1), cards, strict=True):
+        assert label in card
+        assert "icon_global" in card
+        assert f"{day} {month} 2026, 00:00 UTC" in card
+        assert "<br" not in card
 
-    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
 
-    assert [(row.id, row.issue_reasons) for row in page.context["plants"]] == [
-        (grid_reversal.region.pk, reasons)
-    ]
-    assert all(reason in page.content.decode() for reason in reasons)
-
-
-def test_grid_reasons_share_one_cell_with_a_span_for_each_event(grid_reversal: System) -> None:
+def test_grid_reversals_have_independent_evidence_links(grid_reversal: System) -> None:
     client, _ = verified_admin()
-
-    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
-
-    cell = re.search(r'<td data-label="Why listed">(.*?)</td>', page.content.decode(), re.S)
-    assert cell is not None
-    assert "<br" not in cell[1]
-    assert re.fullmatch(
-        r'\s*<span class="cell">\s*<span>[^<]+</span>\s*<span>[^<]+</span>\s*</span>\s*',
-        cell[1],
-    )
+    page = client.get("/admin/weather-grid/")
+    links = re.findall(r'href="(/admin/weather-grid/\d+/)"', page.content.decode())
+    assert len(set(links)) == 2
+    for link in links:
+        detail = client.get(link).context["detail"]
+        assert [p.region_id for p in detail.plants.items] == [grid_reversal.region.pk]
 
 
 def test_a_height_only_change_names_the_event_in_turkish(monkeypatch: pytest.MonkeyPatch) -> None:
     neutral_plant(monkeypatch)
     first = datetime(2026, 11, 30, tzinfo=UTC)
     run = first + timedelta(days=1)
-    held_run(first, fetched_at=first + timedelta(hours=1))
-    held_run(run, fetched_at=run + timedelta(hours=1), elevation_m=1050)
+    grid_run(first, fetched_at=first + timedelta(hours=1))
+    grid_run(run, fetched_at=run + timedelta(hours=1), elevation_m=1050)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, admin = verified_admin()
     UserLanguagePreference.objects.create(user=admin, language="tr")
 
-    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
-
-    assert "icon_global: 1 Ara 2026, 00:00 UTC yay\u0131n\u0131nda rak\u0131m değişti" in (
-        page.content.decode()
-    )
+    page = client.get("/admin/weather-grid/")
+    assert "Bildirilen rak\u0131m" in page.content.decode()
+    assert "1 Ara 2026, 00:00 UTC" in page.content.decode()
 
 
 @pytest.mark.parametrize(
@@ -851,21 +828,21 @@ def test_a_height_only_change_names_the_event_in_turkish(monkeypatch: pytest.Mon
         (
             "en",
             "Weather grid cell or height changed",
-            "The weather service changed the grid cell or height it uses for these plants' "
-            "locations. Stored data stays as it is and forecasts continue.",
+            "The weather service changed the grid cell or reported height for a weather series. "
+            "Open occurrences stay visible until reviewed.",
             "Scheduled in the last 24 hours",
         ),
         (
             "tr",
             "Hava \u0131zgara hücresi veya rak\u0131m\u0131 değişti",
-            "Hava servisi bu santrallerin konumlar\u0131 için kulland\u0131ğ\u0131 "
-            "\u0131zgara hücresini veya rak\u0131m\u0131 değiştirdi. "
-            "Kay\u0131tl\u0131 veri olduğu gibi kal\u0131r, tahminler sürer.",
+            "Hava servisi bir hava serisinin \u0131zgara hücresini "
+            "veya bildirdiği rak\u0131m\u0131 değiştirdi. "
+            "Aç\u0131k kay\u0131tlar incelenene kadar görünür kal\u0131r.",
             "Son 24 saat için planlanan",
         ),
     ],
 )
-def test_the_grid_advisory_uses_its_own_lookback_on_overview(
+def test_the_grid_advisory_has_no_lookback_on_overview(
     grid_reversal: System, language: str, heading: str, help_text: str, recent: str
 ) -> None:
     healthy_at(grid_reversal, REFERENCE)
@@ -884,7 +861,7 @@ def test_the_grid_advisory_uses_its_own_lookback_on_overview(
     assert escape(help_text) in overview
 
 
-def test_grid_health_checks_only_active_approved_regions_with_plants(
+def test_grid_details_link_only_active_approved_regions_with_plants(
     grid_reversal: System,
 ) -> None:
     trashed = sibling_plant(grid_reversal)
@@ -903,9 +880,13 @@ def test_grid_health_checks_only_active_approved_regions_with_plants(
     with CaptureQueriesContext(connection) as queries:
         ids = list(listed(grid_check, window).values_list("pk", flat=True))
 
-    assert ids == [grid_reversal.region.pk]
-    assert delivery_health(REFERENCE).counts[grid_check.key] == 1
-    assert queries[0]["sql"].count('FROM "regions_region"') == 1
+    assert set(ids) == set(WeatherGridChange.objects.values_list("pk", flat=True))
+    assert delivery_health(REFERENCE).counts[grid_check.key] == 2
+    assert "regions_region" not in queries[0]["sql"]
+    for change_id in ids:
+        detail = get_grid_change_detail(change_id)
+        assert detail
+        assert [p.region_id for p in detail.plants.items] == [grid_reversal.region.pk]
 
 
 def test_grid_checks_match_weather_stored_at_the_rounded_plant_point(
@@ -917,28 +898,28 @@ def test_grid_checks_match_weather_stored_at_the_rounded_plant_point(
     point = (coordinate_decimal(latitude), coordinate_decimal(longitude))
     previous = datetime(2026, 11, 30, tzinfo=UTC)
     run = previous + timedelta(days=1)
-    held_run(previous, fetched_at=previous + timedelta(hours=1), point=point)
-    held_run(run, fetched_at=run + timedelta(hours=1), point=point, cell_latitude=39.05)
+    grid_run(previous, fetched_at=previous + timedelta(hours=1), point=point)
+    grid_run(run, fetched_at=run + timedelta(hours=1), point=point, cell_latitude=39.05)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
 
     assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == 1
-    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
-    assert [row.id for row in page.context["plants"]] == [plant.region_id]
+    page = client.get(f"/admin/weather-grid/{WeatherGridChange.objects.get().pk}/")
+    assert [p.region_id for p in page.context["detail"].plants.items] == [plant.region_id]
 
 
 @pytest.mark.parametrize("latest_changed", [True, False])
-def test_only_the_latest_version_of_a_weather_run_decides_a_grid_change(
+def test_every_version_of_a_weather_run_can_record_a_grid_change(
     monkeypatch: pytest.MonkeyPatch, latest_changed: bool
 ) -> None:
     _, plant = neutral_plant(monkeypatch)
     previous = datetime(2026, 11, 30, tzinfo=UTC)
     run = previous + timedelta(days=1)
-    held_run(previous, fetched_at=previous + timedelta(hours=1))
-    held_run(
+    grid_run(previous, fetched_at=previous + timedelta(hours=1))
+    grid_run(
         run, fetched_at=run + timedelta(hours=1), cell_latitude=39 if latest_changed else 39.05
     )
-    held_run(
+    grid_run(
         run,
         fetched_at=run + timedelta(hours=2),
         cell_latitude=39.05 if latest_changed else 39,
@@ -947,11 +928,16 @@ def test_only_the_latest_version_of_a_weather_run_decides_a_grid_change(
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
 
-    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == int(latest_changed)
-    page = client.get("/admin/plants/", {"issue": "weather_grid_cell_changed"})
-    assert [(row.id, len(row.issue_reasons)) for row in page.context["plants"]] == (
-        [(plant.region_id, 1)] if latest_changed else []
+    expected = 1 if latest_changed else 2
+    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == expected
+    page = client.get("/admin/weather-grid/")
+    assert [item.after.version for item in page.context["page"].items] == (
+        [2] if latest_changed else [2, 1]
     )
+    for item in page.context["page"].items:
+        detail = get_grid_change_detail(item.id)
+        assert detail
+        assert [p.region_id for p in detail.plants.items] == [plant.region_id]
 
 
 @pytest.mark.parametrize(
@@ -1079,7 +1065,10 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
 
     # (1b) Load finished; live rows are still short_meter_history / short_analog_history.
     load.entry_complete_at = load.recent_entry_complete_at = DUE
-    load.save(update_fields=("entry_complete_at", "recent_entry_complete_at"))
+    load.entry_remaining_items = 0
+    load.save(
+        update_fields=("entry_complete_at", "recent_entry_complete_at", "entry_remaining_items")
+    )
     create_issue(
         facts,
         version=series,
@@ -1217,7 +1206,8 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
             if name == "method":
                 assert not operation().error
         queue = broker.queues[actors[METHOD_ISSUE.actor].queue_name]
-        assert queue.qsize() == 0
+        assert queue.qsize() == 1
+        assert Message.decode(queue.get_nowait()).actor_name == "collect_morning_weather"
     finally:
         broker.close()
 
@@ -1238,6 +1228,7 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
             if name == "method":
                 assert not operation().error
         queue = broker.queues[actors[METHOD_ISSUE.actor].queue_name]
+        assert Message.decode(queue.get_nowait()).actor_name == "collect_morning_weather"
         messages = [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]
         assert len(messages) == 1
     finally:

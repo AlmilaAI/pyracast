@@ -3,7 +3,7 @@ from typing import Literal
 
 from django.contrib.auth.models import User
 
-from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+from pyracast.hosted_weather.models import WeatherHistorySettings
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.plants.approval import Approval, ApprovalHook, ReviewedMarketCode, ReviewSnapshot
 from pyracast.plants.approval import approve_region as approve
@@ -20,9 +20,8 @@ def approve_region(
     verified_market_code: ReviewedMarketCode | Literal[False] | None,
     on_approved: ApprovalHook = open_feeds_for_approval,
 ) -> Approval:
-    # Transactional tests flush the two singletons seeded by the weather migration.
+    # Transactional tests flush the limits seeded by the weather migration.
     WeatherHistorySettings.objects.get_or_create(pk=1)
-    WeatherHistoryHold.objects.get_or_create(pk=1)
     return approve(
         actor,
         region_id,

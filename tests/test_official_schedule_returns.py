@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from threading import Barrier
 from uuid import uuid4
@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
 from pyracast.accounts.models import OutboundMail
+from pyracast.background.clock import Clock
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
@@ -18,6 +19,8 @@ from pyracast.epias import (
     EpiasCredentialsError,
     EpiasError,
 )
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import PLAN, PUBLICATION
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -28,6 +31,7 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_runtime import run_official_publication
 from pyracast.metering.official_schedule_runtime import (
     _finish,
     claim_official_schedule,
@@ -54,9 +58,15 @@ from tests.support.official_schedule_jobs import setup as setup
 pytestmark = pytest.mark.django_db(transaction=True)
 
 HOUR = timedelta(hours=1)
-JITTER = timedelta(seconds=31)
+JITTER = timedelta(seconds=30)
 REFUSAL = EpiasError("epias_request_failed", retryable=False, http_status=400)
 UNAVAILABLE = EpiasError("epias_request_failed", http_status=503)
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
 
 
 def _job(mapping: OfficialScheduleMapping, day: date, *, attempts: int = 0) -> OfficialScheduleJob:
@@ -75,7 +85,7 @@ def _returns_at(job: OfficialScheduleJob, count: int, earliest: datetime) -> Non
     assert job.status == EpiasJobStatus.PENDING
     assert job.automatic_returns == count
     assert job.attempts == 2
-    assert earliest <= job.available_at <= earliest + JITTER
+    assert job.available_at == earliest + JITTER
     assert job.dispatched_at is None
     assert job.lease_token is None
     assert job.lease_expires_at is None
@@ -93,7 +103,10 @@ def _returns_at(job: OfficialScheduleJob, count: int, earliest: datetime) -> Non
     ],
 )
 def test_plan_collection_handles_each_ending(
-    setup: tuple[System, Plant, JobProvider], ending: str, reason: EpiasJobError
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    ending: str,
+    reason: EpiasJobError,
 ) -> None:
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
@@ -103,6 +116,14 @@ def test_plan_collection_handles_each_ending(
         day = TODAY
         deadline = datetime.combine(day + DAY, time(9), TIMEZONE)
         provider.error = REFUSAL
+        elapsed = 0.0
+
+        def respond_after_two_seconds() -> None:
+            nonlocal elapsed
+            elapsed = 2.0
+
+        monkeypatch.setattr(Clock, "elapsed", lambda _clock: elapsed)
+        provider.before_reply = respond_after_two_seconds
         job = _job(mapping, day)
         job.retry_until = deadline
         job.save(update_fields=("retry_until",))
@@ -128,6 +149,9 @@ def test_plan_collection_handles_each_ending(
     if ending == "old_unpublished":
         assert job.status == EpiasJobStatus.AWAITING_PUBLICATION
         assert job.automatic_returns == 0
+    elif ending == "refusal":
+        _returns_at(job, 1, last_attempt + timedelta(seconds=2) + HOUR)
+        assert job.available_at == datetime(2026, 11, 9, 14, 0, 32, tzinfo=UTC)
     else:
         _returns_at(job, 1, last_attempt + HOUR)
 
@@ -412,8 +436,12 @@ def _spend_returns(job: OfficialScheduleJob) -> None:
     "identity_matches", [True, False], ids=["identity_matches", "identity_changed"]
 )
 def test_rechecking_a_saved_day_verifies_its_identity_under_a_mapping_hold(
-    setup: tuple[System, Plant, JobProvider], returned: bool, identity_matches: bool
+    setup: tuple[System, Plant, JobProvider],
+    returned: bool,
+    identity_matches: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
     system, plant, provider = setup
     day = TODAY - DAY
     mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
@@ -448,7 +476,7 @@ def test_rechecking_a_saved_day_verifies_its_identity_under_a_mapping_hold(
         int(returned),
         "" if identity_matches else EpiasJobError.PROVIDER_FAILURE,
     )
-    assert provider.discovery_days == [day] * (2 + int(returned))
+    assert provider.discovery_days == [day, day]
     snapshots = OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day)
     assert snapshots.filter(retrieved_at=now).exists() is identity_matches
 
@@ -828,12 +856,19 @@ def test_restored_rows_drain_due_returns_without_reopening_final_days(
     original = list(final_rows.values())
     provider.error = REFUSAL
     current = NOW + 10 * DAY
+    deliveries: set[tuple[str, int, datetime]] = set()
     while current < NOW + 40 * DAY:
         enqueue_official_schedule_jobs(current)
-        reserved = reserve_official_schedule_jobs(current)
-        assert len(reserved) <= 1
+        reserved = reserve(current)
         if reserved:
-            assert not run_official_schedule_job(reserved[0], now=current)
+            kind, work_id = reserved
+            assert (kind, work_id, current) not in deliveries
+            deliveries.add((kind, work_id, current))
+            if kind == PUBLICATION:
+                assert not run_official_publication(work_id, now=current, client=provider)
+            else:
+                assert kind == PLAN
+                assert not run_official_schedule_job(work_id, now=current)
         else:
             future = (
                 OfficialScheduleJob.objects.filter(

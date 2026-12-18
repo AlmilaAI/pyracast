@@ -12,6 +12,7 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.db import connection, models
 from django.db.models import QuerySet
 from django.test import Client
@@ -32,12 +33,24 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    MorningOpportunity,
     WeatherAcquisitionConflict,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionDay,
+    WeatherExtensionSpan,
     WeatherFeed,
-    WeatherLiveFeedback,
+    WeatherGridChange,
+    WeatherGridDisposition,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
@@ -63,17 +76,27 @@ from pyracast.metering.models import (
     MeterSend,
     MeterTransmission,
     MeterWithdrawal,
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialIncident,
+    OfficialReceipt,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleHour,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
     PlantCodeProposal,
 )
+from pyracast.metering.official_schedules import collect_official_schedule
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
+from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
+from pyracast.orchestration.dispatcher import dispatch_epias
 from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import (
     MethodIssue,
@@ -94,6 +117,7 @@ from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
+from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant, snapshot_for
 from tests.support.production_files import import_file
 from tests.support.provisional_measurements import DAY, acquisition
@@ -172,6 +196,10 @@ FOREIGN_KEYS = {
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
     ("metering.EpiasSnapshot", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "job"): ORDERED,
+    ("metering.OfficialInput", "receipt"): ORDERED,
+    ("metering.OfficialSubscription", "mapping"): ORDERED,
+    ("metering.OfficialScheduleJob", "capacity_refused_configuration"): ORDERED,
+    ("metering.OfficialScheduleJob", "capacity_refused_capacity"): ORDERED,
     ("metering.ScheduleKnowledge", "plant"): ORDERED,
     ("metering.ScheduleKnowledge", "configuration"): ORDERED,
     ("metering.ScheduleKnowledge", "enabled_connection_revision"): ORDERED,
@@ -238,6 +266,10 @@ FOREIGN_KEYS = {
     ("plants.PlantConsumptionSite", "regime_row"): ORDERED,
     ("plants.PlantEvent", "plant"): ORDERED,
     ("plants.PlantMethodFacts", "plant"): ORDERED,
+    ("plants.PlantMethodFacts", "site_location_change"): ORDERED,
+    ("plants.PlantFactsValidity", "plant"): ORDERED,
+    ("plants.PlantFactsValidity", "facts"): ORDERED,
+    ("plants.WithdrawalIssueImpact", "plant"): ORDERED,
     ("plants.PlantProductionPlan", "plant"): ORDERED,
     ("plants.PlantProductionPlanHour", "plan"): ORDERED,
     ("plants.PlantRegime", "plant"): ORDERED,
@@ -556,6 +588,14 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
     assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
+OFFICIAL_OBSERVATIONS = (
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialReceipt,
+    OfficialRequest,
+    OfficialIncident,
+)
+
 DIRECTORIES = (
     DirectoryEntry,
     DirectoryContent,
@@ -594,9 +634,21 @@ OBSERVATIONS = (
     HostedRunRecheck,
     HostedRunEvidence,
     HostedRunAvailability,
+    MorningOpportunity,
     WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
-    WeatherLiveFeedback,
+    WeatherReceipt,
+    WeatherIncident,
+    WeatherService,
+    WeatherTerms,
+    WeatherPeriod,
+    WeatherUsage,
+    WeatherGridChange,
+    WeatherGridDisposition,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionSpan,
+    WeatherExtensionDay,
     WeatherFeed,
     WeatherPointSpend,
     WeatherPointRepairAllowance,
@@ -605,8 +657,38 @@ OBSERVATIONS = (
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     private = _dependants() | PURGED | DETACHED
-    from django.contrib.auth.models import User
 
+    for public_model in (*OFFICIAL_OBSERVATIONS, OfficialResource):
+        assert public_model._meta.label not in private
+        for field in public_model._meta.concrete_fields:
+            if public_model is OfficialResource and field.name in {"stopped_by", "reopened_by"}:
+                assert field.related_model is apps.get_model("auth.User")
+                assert field.null
+            elif field.is_relation:
+                assert field.related_model in (*OFFICIAL_OBSERVATIONS, OfficialResource)
+            else:
+                assert not set(field.name.split("_")) & {
+                    "tenant",
+                    "workspace",
+                    "plant",
+                    "region",
+                    "proposal",
+                    "member",
+                    "user",
+                    "owner",
+                    "email",
+                    "recipient",
+                    "account",
+                    "customer",
+                    "actor",
+                }
+                if field.name.endswith(("_id", "_eic")):
+                    allowed = (
+                        {"uevcb_eic", "last_uevcb_id", "last_org_id"}
+                        if public_model is OfficialResource
+                        else {"uevcb_eic", "organization_id", "uevcb_id"}
+                    )
+                    assert field.name in allowed
     assert MeterWithdrawal._meta.label not in private
     assert {
         field.name: field.related_model
@@ -637,12 +719,38 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
                 assert field.related_model in METER_OBSERVATIONS
             elif model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
+            elif model is WeatherGridChange and field.name in {"before", "after"}:
+                assert field.related_model is HostedRunEvidence
+            elif model is WeatherGridDisposition and field.name == "change":
+                assert field.related_model is WeatherGridChange
+            elif model is WeatherGridDisposition and field.name == "actor":
+                assert field.related_model is User
+                continue
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
                     HostedRunRecheck if field.name == "item" else HostedRun
                 )
+            elif model is WeatherExtensionDay and field.name in {"last_attempt", "resolved_run"}:
+                assert field.related_model is (
+                    WeatherPurchaseAttempt if field.name == "last_attempt" else HostedRun
+                )
             elif model is WeatherAcquisitionConflict and field.name == "attempt":
                 assert field.related_model is WeatherPurchaseAttempt
+            elif field.is_relation and model in (
+                WeatherReceipt,
+                WeatherIncident,
+                WeatherService,
+                WeatherTerms,
+                WeatherPeriod,
+                WeatherUsage,
+            ):
+                assert field.related_model in (
+                    WeatherService,
+                    WeatherPeriod,
+                    WeatherTerms,
+                    WeatherPurchaseAttempt,
+                    WeatherReceipt,
+                )
             else:
                 assert not field.is_relation
             if (model, field.name) in PUBLIC_KEYS:
@@ -976,6 +1084,29 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     from tests.support.weather_loads import weather_feed
 
     point_feed = weather_feed(plant, calls=3)
+    from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+    from pyracast.update_clock import morning_of
+
+    schedule_morning_opportunities(morning_of(point_feed.opened_at) + timedelta(days=1))
+    assert MorningOpportunity.objects.filter(
+        latitude=point_feed.latitude, longitude=point_feed.longitude
+    ).exists()
+    point = point_fields(point_feed)
+    first = point_feed.entry_first_day - timedelta(days=1)
+    WeatherArchiveFloor.objects.get_or_create(
+        mode=point_feed.mode, model=Model.ICON_GLOBAL, kind="fixed_24h"
+    )
+    WeatherDiscoveryCursor.objects.get_or_create(pk=1)
+    assert admit_extension_spans(point, [(first, point_feed.entry_first_day)], NOW)
+    WeatherExtensionDay.objects.create(
+        **point,
+        model=Model.ICON_GLOBAL,
+        kind="fixed_24h",
+        first_hour=midnight(first),
+        day=first,
+        status="permanent_gap",
+        recorded_at=NOW,
+    )
     WeatherPointRepairAllowance.objects.create(
         latitude=point_feed.latitude,
         longitude=point_feed.longitude,
@@ -1160,6 +1291,65 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     assert purged == {"regions": 1, "plants": 1}
     assert not RetrospectiveUnit.objects.exists()
     assert not RetrospectiveRequest.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_single_plant_purge_erases_private_official_rows_and_public_collection_continues_until_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    assert collect_official_schedule(mapping.pk, TODAY) is not None
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert trash.purge_expired(NOW + RETENTION)["plants"] == 1
+    assert not OfficialScheduleSnapshot.objects.exists()
+    assert dispatch_epias(register_actors(StubBroker()), now=NOW + RETENTION) == 1
+    assert apps.get_model("metering", "OfficialEdition").objects.filter(product="plan").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_purge_and_future_days_cannot_resolve_a_broken_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.epias import EpiasError
+    from pyracast.metering.market_controls import recheck_official_incident, stop_official_resource
+    from pyracast.metering.models import OfficialIncident, OfficialRequest, OfficialResource
+    from pyracast.metering.official_publication_runtime import run_official_publication
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    provider.error = EpiasError("invalid_epias_schema", received=True)
+    with pytest.raises(EpiasError, match="invalid_epias_schema"):
+        collect_official_schedule(mapping.pk, TODAY)
+    incident = OfficialIncident.objects.get()
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert trash.purge_expired(NOW + RETENTION)["plants"] == 1
+    at = NOW + RETENTION + timedelta(days=2)
+    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    provider.error = None
+    actors = register_actors(StubBroker())
+    assert dispatch_epias(actors, now=at) == 1
+    request = OfficialRequest.objects.get(product="plan", status="pending")
+    assert run_official_publication(request.pk, now=at, client=provider)
+    assert provider.requests == [TODAY, request.target_date]
+    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    resource = OfficialResource.objects.get()
+    stop_official_resource(
+        resource.pk, actor=system.admin, expected_revision=resource.revision, reason="End"
+    )
+    assert dispatch_epias(actors, now=at + timedelta(days=1)) == 0
+    assert delivery_health(at).counts["stopped_official_schedule_incidents"] == 1
+    assert recheck_official_incident(incident.pk, actor=system.admin, now=at)
+    check = OfficialRequest.objects.get(product="plan", status="pending")
+    assert run_official_publication(check.pk, now=at, client=provider)
+    assert provider.requests == [TODAY, request.target_date, TODAY]
+    assert OfficialIncident.objects.get().status == "resolved"
+    assert OfficialResource.objects.get().state == "stopped"
 
 
 @pytest.mark.django_db(transaction=True)

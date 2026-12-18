@@ -1,5 +1,5 @@
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
 from uuid import UUID
@@ -35,20 +35,28 @@ from pyracast.epias import (
     EpiasError,
     EpiasScheduleUnit,
     OfficialKgupDay,
+    kgup_day_bounds,
 )
 from pyracast.metering.client import get_epias_client
-from pyracast.metering.market_admission import manual_request, owns_permit, provider_cooldown
+from pyracast.metering.market_admission import manual_request, owns_permit
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
+    OfficialEdition,
+    OfficialInput,
     OfficialScheduleBasis,
     OfficialScheduleHour,
+    OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
     OfficialScheduleUnit,
+    OfficialSubscription,
     ScheduleReceipt,
 )
+from pyracast.metering.official_acquisition import Acquisition
+from pyracast.metering.official_evidence import UnitIdentity, as_day
+from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_schedule_knowledge import (
     available_knowledge,
     decision_receipts,
@@ -67,10 +75,8 @@ from pyracast.metering.official_schedule_publication import (
     UnpublishedPlan,
     WithheldPlan,
     evidence,
-    regressed,
     series_digest,
     unit_series,
-    validate_unit,
     validated_plan_publication,
 )
 from pyracast.metering.official_schedule_publication import (
@@ -82,12 +88,19 @@ from pyracast.metering.official_schedule_scheduler import (
     resume_shadowed_schedule_jobs,
     schedule_plants,
 )
+from pyracast.metering.official_subscriptions import reconcile_subscriptions, subscribe
 from pyracast.metering.plan_identity import (
     continues_plan_link,
     mapping_plan_identity,
     plan_identity,
     vetoed,
 )
+from pyracast.metering.plant_code_models import (
+    EicVerification,
+    PlantCodeProposal,
+    VerificationAction,
+)
+from pyracast.plants.capacity import current_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -104,15 +117,19 @@ DISCOVERY_SECONDS = 120
 HOUR = timedelta(hours=1)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class SchedulePublication:
     token: UUID
     clock: Clock
     lock_lease: Callable[[datetime], bool]
     recheck_requested_at: datetime | None = None
+    refresh: bool = False
+    repair: bool = False
+    purpose: str = "daily"
+    retry_at: datetime | None = None
 
     def lock_permit(self) -> bool:
-        return owns_permit(self.token, self.clock.now(), lock=True)
+        return owns_permit(self.token, self.clock.now())
 
     def lock_current_job(self) -> bool:
         return self.lock_lease(self.clock.now()) and owns_permit(self.token, self.clock.now())
@@ -145,7 +162,7 @@ class CatalogueContradictionError(EpiasError):
 
 
 def _verify_manual_plant_catalogue(
-    provider: EpiasClient,
+    provider: EpiasClient | OfficialPublications,
     plant_code: str | None,
     units: Sequence[OfficialScheduleUnitInput],
     target_date: date,
@@ -190,7 +207,7 @@ def _verify_manual_plant_catalogue(
 
 
 def _verify_units(
-    provider: EpiasClient,
+    provider: EpiasClient | OfficialPublications,
     units: Sequence[OfficialScheduleUnitInput],
     target_date: date,
     deadline: float | None,
@@ -280,8 +297,10 @@ def configure_official_schedule(
             .exists()
         )
 
-    with manual_request(actor.pk, current=still_current):
-        provider = client or get_epias_client()
+    with manual_request(actor.pk, current=still_current) as (token, clock):
+        provider = OfficialPublications(
+            client or get_epias_client(), Acquisition(clock, token, repair=True), "console"
+        )
         confirmed = _verify_units(provider, units, starts_on, deadline)
         _verify_manual_plant_catalogue(provider, checked_code, units, starts_on, deadline)
     ordered = tuple(sorted(units))
@@ -312,6 +331,7 @@ def configure_official_schedule(
             and exact.plant_eic == checked_code
             and mapping_units(exact) == ordered
         ):
+            subscribe(exact)
             return exact
         overlapping = matching.filter(Q(ends_before__isnull=True) | Q(ends_before__gt=starts_on))
         if ends_before is not None:
@@ -335,6 +355,7 @@ def configure_official_schedule(
             plant_eic=checked_code,
         )
         _save_units(mapping, confirmed)
+        subscribe(mapping)
         knowledge = record_knowledge(plant.pk)
         for changed in [*conflicts, mapping]:
             record_mapping_state(knowledge, changed)
@@ -376,6 +397,9 @@ def _close_mapping(
     else:
         mapping.revoked_at = timezone.now()
         mapping.save(update_fields=("revoked_at",))
+        OfficialSubscription.objects.filter(mapping=mapping, active=True).update(
+            active=False, deactivated_at=mapping.revoked_at
+        )
     record_plan_link_event(PlantEventAction.PLAN_LINK_ENDED, mapping, actor)
 
 
@@ -390,7 +414,10 @@ def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
 
 
 def _pms_identity(
-    provider: EpiasClient, plant_eic: str, target_date: date, deadline: float | None
+    provider: EpiasClient | OfficialPublications,
+    plant_eic: str,
+    target_date: date,
+    deadline: float | None,
 ) -> tuple[int, set[tuple[int, str]]]:
     pms_id = provider.pms_plant_id(plant_eic, target_date, deadline=deadline)
     units = provider.pms_schedule_units(pms_id, target_date, deadline=deadline)
@@ -410,7 +437,7 @@ def _pms_identity(
 
 
 def _discover_units(
-    provider: EpiasClient,
+    provider: EpiasClient | OfficialPublications,
     identities: set[tuple[int, str]],
     target_date: date,
     deadline: float | None,
@@ -448,6 +475,7 @@ def discover_official_schedule_mapping(
     client: EpiasClient | None = None,
     deadline: float | None = None,
     publication: SchedulePublication | None = None,
+    refresh: bool = False,
 ) -> OfficialScheduleMapping | None:
     day = timezone.localdate(now, TIMEZONE)
     source = (
@@ -468,7 +496,22 @@ def discover_official_schedule_mapping(
         return None
     if deadline is None:
         deadline = monotonic() + DISCOVERY_SECONDS
-    provider = client or get_epias_client()
+    acquisition = (
+        Acquisition(publication.clock, publication.token, repair=publication.repair)
+        if publication
+        else Acquisition(Clock(now), refresh=refresh, repair=True)
+    )
+    # Restoring a plant without a plan can also advance its meter revision.
+    if revision > 1 and (
+        current is not None
+        or PlantCodeProposal.objects.filter(
+            plant=plant, connected_revision=revision, manual_only=True
+        ).exists()
+    ):
+        if publication:
+            acquisition.refresh = not publication.repair
+        acquisition.catalogue_since = source.connected_at
+    provider = OfficialPublications(client or get_epias_client(), acquisition)
     pms_id, identities = _pms_identity(provider, source.eic, day, deadline)
     units = _discover_units(provider, identities, day, deadline)
     return _publish_discovery(source, plant, day, pms_id, units, publication)
@@ -516,7 +559,13 @@ def _publish_discovery(
     if publication is not None and not publication.lock_current_job():
         return None
     if (
-        not _trusted_meter_revisions().filter(pk=source.pk, eic=source.eic).exists()
+        not _trusted_meter_revisions()
+        .filter(
+            pk=source.pk,
+            eic=source.eic,
+            connection__plant__current_configuration_id=plant.current_configuration_id,
+        )
+        .exists()
         or OfficialScheduleMapping.objects.filter(removed_under(source.pk), plant=plant).exists()
     ):
         return None
@@ -552,6 +601,7 @@ def _publish_discovery(
         pms_plant_id=pms_id,
     )
     _save_units(mapping, units)
+    subscribe(mapping)
     knowledge = record_knowledge(plant.pk)
     if current is not None:
         record_mapping_state(knowledge, current)
@@ -571,6 +621,7 @@ def _reverify(
     _reject_shared_units(plant, tuple(units), current.starts_on, current.ends_before)
     current.verified_revision = source
     current.save(update_fields=("verified_revision",))
+    subscribe(current)
     record_mapping_state(record_knowledge(plant.pk), current, units=units, pms_id=pms_id)
     record_plan_link_event(
         PlantEventAction.PLAN_LINK_REVERIFIED,
@@ -667,6 +718,9 @@ def revoke_official_schedule(mapping_id: int, *, actor: User) -> bool:
             .order_by("pk")
             if mapping_plan_identity(candidate) == removal
         ]
+    OfficialSubscription.objects.filter(mapping__in=removed, active=True).update(
+        active=False, deactivated_at=now
+    )
     knowledge = record_knowledge(plant_id)
     for row in removed:
         row.revoked_at = now
@@ -697,7 +751,7 @@ def _mapping_source_current(mapping: OfficialScheduleMapping) -> bool:
 def read_official_schedule(
     mapping: OfficialScheduleMapping,
     target_date: date,
-    provider: EpiasClient,
+    provider: EpiasClient | OfficialPublications,
     deadline: float | None,
 ) -> ScheduleRead:
     units = mapping_units(mapping)
@@ -722,21 +776,38 @@ def read_official_schedule(
         dated_by_eic = {unit.uevcb_eic: unit for unit in verified}
         dated_units = tuple(dated_by_eic[unit.uevcb_eic] for unit in units)
     _validate_units(dated_units)
-    days: list[OfficialKgupDay] = []
-    failure = None
-    for unit in dated_units:
-        try:
-            days.append(
-                provider.first_kgup(
-                    unit.organization_id, unit.uevcb_id, target_date, deadline=deadline
-                )
+    if isinstance(provider, OfficialPublications):
+        editions = provider.plans(
+            tuple(
+                UnitIdentity(unit.organization_id, unit.uevcb_id, unit.uevcb_eic)
+                for unit in dated_units
+            ),
+            target_date,
+            deadline,
+        )
+        now = provider.acquisition.clock.now()
+        read_days = (
+            tuple(as_day(ed) for ed in editions)
+            if editions
+            else tuple(
+                OfficialKgupDay(unit.organization_id, unit.uevcb_id, target_date, now, (), 0, ())
+                for unit in dated_units
             )
-        except EpiasError as error:
-            if not days:
-                raise
-            failure = error
-            break
-    return ScheduleRead(mapping, target_date, units, dated_units, tuple(days), pms_id, failure)
+        )
+        return ScheduleRead(
+            mapping,
+            target_date,
+            units,
+            dated_units,
+            read_days,
+            pms_id,
+            editions=editions,
+        )
+    days = tuple(
+        provider.first_kgup(unit.organization_id, unit.uevcb_id, target_date, deadline=deadline)
+        for unit in dated_units
+    )
+    return ScheduleRead(mapping, target_date, units, dated_units, days, pms_id)
 
 
 def current_schedule_mapping(plant_id: int, target_date: date) -> OfficialScheduleMapping | None:
@@ -749,6 +820,30 @@ def current_schedule_mapping(plant_id: int, target_date: date) -> OfficialSchedu
     return mapping if mapping is not None and _mapping_source_current(mapping) else None
 
 
+def _manual_catalogue_since(mapping: OfficialScheduleMapping, day: date) -> datetime | None:
+    start, end = kgup_day_bounds(day)
+    # A daily plan can run before the queued reconnect verifies the new meter revision.
+    queued = EicVerification.objects.filter(
+        lookup__plant_id=mapping.plant_id,
+        expected_eic=mapping.plant_eic,
+        action=VerificationAction.RECONNECT,
+        lookup__proposed_at__gte=start,
+        lookup__proposed_at__lt=end,
+    ).values_list("lookup__proposed_at", flat=True)
+    connected = (
+        _trusted_meter_revisions()
+        .filter(
+            connection__plant_id=mapping.plant_id,
+            revision__gt=1,
+            eic=mapping.plant_eic,
+            connected_at__gte=start,
+            connected_at__lt=end,
+        )
+        .values_list("connected_at", flat=True)
+    )
+    return queued.union(connected, all=True).order_by("-lookup__proposed_at").first()
+
+
 def collect_official_schedule(
     mapping_id: int,
     target_date: date,
@@ -756,8 +851,11 @@ def collect_official_schedule(
     client: EpiasClient | None = None,
     deadline: float | None = None,
     publication: SchedulePublication | None = None,
+    refresh: bool = False,
 ) -> ScheduleReceipt | None:
-    if target_date > timezone.localdate(timezone=TIMEZONE):
+    if target_date > timezone.localdate(
+        publication.clock.now() if publication else timezone.now(), timezone=TIMEZONE
+    ):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     mapping = (
         preferred_schedule_mappings(eligible_mappings(), target_date)
@@ -769,15 +867,38 @@ def collect_official_schedule(
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if mapping.catalogue_contradicted_on is not None:
         raise CatalogueContradictionError
+    reconcile_subscriptions(timezone.now(), mapping_id=mapping.pk)
+    acquisition = (
+        Acquisition(
+            publication.clock,
+            publication.token,
+            publication.refresh,
+            publication.repair,
+            observed_since=publication.recheck_requested_at,
+        )
+        if publication
+        else Acquisition(Clock(timezone.now()), refresh=refresh)
+    )
+    if mapping.source == OfficialScheduleSource.MANUAL:
+        acquisition.catalogue_since = _manual_catalogue_since(mapping, target_date)
+    provider = OfficialPublications(
+        client or get_epias_client(),
+        acquisition,
+        publication.purpose if publication else "repair" if refresh else "history",
+    )
     try:
-        read = read_official_schedule(mapping, target_date, client or get_epias_client(), deadline)
+        read = read_official_schedule(mapping, target_date, provider, deadline)
     except CatalogueContradictionError:
         _record_catalogue_contradiction(mapping, target_date, publication)
         raise
-    result = _publish_schedule(read, publication)
-    if isinstance(result, EpiasError):
-        raise result
-    return result
+    except EpiasError as error:
+        if str(error) == "market_request_cancelled":
+            raise EpiasError("epias_schedule_mapping_unavailable", retryable=False) from error
+        raise
+    finally:
+        if publication:
+            publication.retry_at = acquisition.retry_at
+    return _publish_schedule(read, publication)
 
 
 def _lock_preferred_mapping(
@@ -814,37 +935,6 @@ def _record_catalogue_contradiction(
         record_mapping_state(record_knowledge(current.plant_id), current)
 
 
-def _retain_siblings(
-    read: ScheduleRead, configuration: PlantConfiguration | None, error: EpiasError
-) -> None:
-    rows = []
-    valid = False
-    attempted = read.dated_units[: len(read.days) + 1]
-    for i, unit in enumerate(attempted):
-        if i < len(read.days):
-            try:
-                validate_unit(read, i, configuration)
-            except EpiasError as refused:
-                rows.append(asdict(unit) | {"status": str(refused)})
-                continue
-            if read.days[i].hours:
-                rows.append(evidence(read, i))
-                valid = True
-                continue
-        rows.append(asdict(unit) | {"status": str(error)})
-    if valid and any(row["status"] != "validated" for row in rows):
-        ScheduleReceipt.objects.create(
-            knowledge=record_knowledge(read.mapping.plant_id),
-            mapping=read.mapping,
-            target_date=read.target_date,
-            completeness="incomplete",
-            outcome="partial",
-            proof_kind="unproven",
-            retrieved_at=timezone.now(),
-            unit_evidence=rows,
-        )
-
-
 def _snapshot(
     read: ScheduleRead,
     plan: CoherentPlan,
@@ -879,7 +969,7 @@ def _save_publication(
     edition = plan.edition if isinstance(plan, CoherentPlan) else ""
     latest = (
         read.mapping.receipts.filter(target_date=read.target_date, completeness="complete")
-        .order_by("-retrieved_at", "-knowledge__sequence")
+        .order_by("-knowledge__sequence", "-pk")
         .first()
     )
     snapshot = None
@@ -890,12 +980,7 @@ def _save_publication(
             outcome,
             edition,
         )
-        if (
-            retrieved < latest.retrieved_at
-            or regressed(latest, read)
-            or (retrieved == latest.retrieved_at and not unchanged)
-            or (unchanged and (recheck is None or recheck == latest.recheck_requested_at))
-        ):
+        if unchanged and (recheck is None or recheck == latest.recheck_requested_at):
             return latest
     if isinstance(plan, CoherentPlan):
         snapshot = (
@@ -911,7 +996,7 @@ def _save_publication(
             units=read.dated_units,
             pms_id=read.pms_id,
         )
-    return ScheduleReceipt.objects.create(
+    receipt = ScheduleReceipt.objects.create(
         knowledge=knowledge,
         mapping=read.mapping,
         target_date=read.target_date,
@@ -928,34 +1013,70 @@ def _save_publication(
         recheck_requested_at=recheck,
         unit_evidence=[evidence(read, i) for i in range(len(read.days))],
     )
+    OfficialInput.objects.bulk_create(
+        OfficialInput(
+            receipt=receipt,
+            edition=item,
+            uevcb_eic=unit.uevcb_eic,
+            organization_id=unit.organization_id,
+            uevcb_id=unit.uevcb_id,
+        )
+        for unit, item in zip(read.dated_units, read.editions, strict=True)
+    )
+    return receipt
+
+
+class CapacityRefusalError(EpiasError):
+    def __init__(self, configuration: PlantConfiguration) -> None:
+        super().__init__("epias_energy_implausible", retryable=False, call=EpiasCall.PLAN)
+        self.configuration_id = configuration.pk
+        self.capacity_id = current_capacity(configuration.plant_id).pk
 
 
 @transaction.atomic
 def _publish_schedule(
     read: ScheduleRead, publication: SchedulePublication | None
-) -> ScheduleReceipt | EpiasError | None:
-    current = _lock_preferred_mapping(read.mapping, read.target_date, publication)
+) -> ScheduleReceipt | None:
+    mapping = read.mapping
+    current = _lock_preferred_mapping(mapping, read.target_date, publication)
     if (
         current is None
-        or current.verified_revision_id != read.mapping.verified_revision_id
+        or current.measurement_basis != mapping.measurement_basis
         or mapping_units(current) != read.units
+        or current.plant.current_configuration_id != mapping.plant.current_configuration_id
+        or current.verified_revision_id != mapping.verified_revision_id
         or not _mapping_source_current(current)
         or (publication is not None and not publication.lock_current_job())
     ):
-        if read.error is not None and provider_cooldown(timezone.now(), read.error)[0] is not None:
-            raise read.error
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if current.catalogue_contradicted_on is not None:
         raise CatalogueContradictionError
+    if any(
+        OfficialEdition.objects.filter(
+            scope_key=edition.scope_key, edition_number__gt=edition.edition_number
+        ).exists()
+        for edition in read.editions
+    ):
+        raise EpiasError("official_edition_superseded", retryable=True)
     configuration = current.plant.current_configuration
     try:
         plan = validated_plan_publication(read, configuration)
     except EpiasError as error:
-        # Commit valid siblings before the caller raises the failure to the job.
-        _retain_siblings(read, configuration, error)
-        return error
+        if configuration and str(error) == "epias_energy_implausible":
+            raise CapacityRefusalError(configuration) from error
+        raise
     if isinstance(plan, UnpublishedPlan):
         return None
+    if isinstance(plan, CoherentPlan):
+        OfficialScheduleJob.objects.filter(
+            mapping__plant_id=current.plant_id,
+            capacity_refused_at__isnull=False,
+            target_date__lte=read.target_date,
+        ).update(
+            capacity_refused_at=None,
+            capacity_refused_configuration=None,
+            capacity_refused_capacity=None,
+        )
     return _save_publication(
         replace(read, mapping=current),
         plan,

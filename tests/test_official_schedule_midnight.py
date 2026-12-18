@@ -44,6 +44,13 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DELIVERY_DAY = TODAY + DAY
 FIRST_REQUEST = MIDNIGHT + timedelta(minutes=5)
 DAILY_DEADLINE = MIDNIGHT + timedelta(days=1, hours=9)
+JITTER = timedelta(seconds=30)
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
 
 
 def _run_for_day(
@@ -62,8 +69,7 @@ def _run_for_day(
 
 def _assert_return(job: OfficialScheduleJob, count: int, now: datetime, hours: int) -> None:
     assert (job.status, job.automatic_returns) == (EpiasJobStatus.PENDING, count)
-    earliest = now + timedelta(hours=hours)
-    assert earliest <= job.available_at <= earliest + timedelta(seconds=31)
+    assert job.available_at == now + timedelta(hours=hours) + JITTER
 
 
 @pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])
@@ -140,14 +146,17 @@ def test_midnight_creates_each_plants_job_and_reserves_one_per_cycle(
     assert reserve_official_schedule_jobs(FIRST_REQUEST) == []
     reserved_job = OfficialScheduleJob.objects.get(pk=first_reservation[0])
     provider.known_units = (UNIT, MOVED_UNIT)
-    if reserved_job.mapping_id == first.pk:
-        provider.changed_days.add(DELIVERY_DAY)
+    provider.changed_days.add(DELIVERY_DAY)
     assert _run_for_day(monkeypatch, provider, reserved_job, FIRST_REQUEST)
     assert reserved_job.status == EpiasJobStatus.SUCCEEDED
     second_reservation = reserve_official_schedule_jobs(FIRST_REQUEST)
     assert len(second_reservation) == 1
     assert first_reservation[0] != second_reservation[0]
     assert {first_reservation[0], second_reservation[0]} == {jobs[first.pk], jobs[second.pk]}
+    remaining = OfficialScheduleJob.objects.get(pk=second_reservation[0])
+    assert _run_for_day(monkeypatch, provider, remaining, FIRST_REQUEST)
+    assert remaining.status == EpiasJobStatus.SUCCEEDED
+    assert provider.calls == [("units_by_plant", DELIVERY_DAY), ("plan", DELIVERY_DAY)]
 
 
 @pytest.mark.parametrize(
@@ -279,6 +288,7 @@ def test_daily_publication_wait_retries_twice_then_stores_the_plan(
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch, plan_refused: bool
 ) -> None:
     system, plant, provider = setup
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     mapping = automatic_mapping(system, plant, DELIVERY_DAY, NOW, unit=UNIT)
     enqueue_official_schedule_jobs(MIDNIGHT)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=DELIVERY_DAY)

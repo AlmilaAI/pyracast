@@ -132,7 +132,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "weather_history_stopped": Presentation(
         gettext_lazy("Weather collection stopped"),
-        gettext_lazy("Open Settings to inspect the stopped point or access hold and choose Retry."),
+        gettext_lazy(
+            "Open Settings to review the stopped point, credential status or open "
+            "weather incident and record recovery evidence."
+        ),
         gettext_lazy("Review weather collection"),
         "action",
     ),
@@ -153,11 +156,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_grid_cell_changed": Presentation(
         gettext_lazy("Weather grid cell or height changed"),
         gettext_lazy(
-            "The weather service changed the grid cell or height it uses for these plants' "
-            "locations. "
-            "Stored data stays as it is and forecasts continue."
+            "The weather service changed the grid cell or reported height for a weather series. "
+            "Open occurrences stay visible until reviewed."
         ),
-        PLANTS,
+        gettext_lazy("Review grid changes"),
         "review",
         recent=False,
     ),
@@ -197,6 +199,33 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "interrupted_market_acquisitions": Presentation(
         gettext_lazy("Interrupted shared meter collection"), RECOVERS, MARKET, "action"
+    ),
+    "official_schedule_incidents": Presentation(
+        gettext_lazy("Official schedule collection incidents"),
+        gettext_lazy(
+            "Official catalogue or unit schedule collection hit an unresolved "
+            "provider, revision, or schema error. Review affected scopes in Operations."
+        ),
+        gettext_lazy("Review official schedule incidents"),
+        "action",
+    ),
+    "stopped_official_schedule_incidents": Presentation(
+        gettext_lazy("Open incidents on stopped official units"),
+        gettext_lazy(
+            "These units were stopped after all subscribers left. "
+            "Their open incidents remain recorded and alarm again immediately if reopened."
+        ),
+        gettext_lazy("Review stopped official units"),
+        "review",
+    ),
+    "official_schedule_capacity_refused": Presentation(
+        gettext_lazy("Official plans rejected by plant capacity"),
+        gettext_lazy(
+            "The official plan exceeded ten times the plant's registered power ceiling, "
+            "so no plan was saved for this plant. Check the plant's capacity or mapping."
+        ),
+        gettext_lazy("Review affected plants"),
+        "action",
     ),
     "market_response_changed": Presentation(
         gettext_lazy("Market response changed"),
@@ -371,6 +400,8 @@ def action_url(key: str) -> str:
     scope = check(key).scope
     if scope in ("market_acquisitions", "market_incidents"):
         return reverse("admin:workspace_market_collection")
+    if scope == "grid":
+        return reverse("admin:workspace_weather_grid")
     if scope == "weather":
         return f"{reverse('admin:workspace_settings')}?issue={key}#weather-history"
     if scope == "plants":
@@ -490,7 +521,5 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     if "delay" in categories:
         return HealthSummary(_("Provider delay"), "delay", tuple(checks), report.checked_at)
     if "review" in categories:
-        return HealthSummary(
-            _("Recent outcomes need review"), "review", tuple(checks), report.checked_at
-        )
+        return HealthSummary(_("Outcomes need review"), "review", tuple(checks), report.checked_at)
     return HealthSummary(_("Healthy"), "healthy", (), report.checked_at)

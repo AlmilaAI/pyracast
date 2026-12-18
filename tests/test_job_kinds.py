@@ -35,7 +35,9 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 16
+    assert len(actors) == 18
+    assert actors["collect_morning_weather"].queue_name == "method"
+    assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
     for kind in KINDS:
         assert actors[kind.actor].queue_name == kind.queue
@@ -44,6 +46,7 @@ def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() 
     assert set(WORKER_QUEUES) == set(QUEUES) - {kinds.MAIL_QUEUE}
     assert (
         kinds.METERING.queue
+        == kinds.OFFICIAL_PUBLICATION.queue
         == kinds.OFFICIAL_SCHEDULE.queue
         == kinds.OFFICIAL_SCHEDULE_DISCOVERY.queue
         == "epias"
@@ -122,7 +125,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
     assert outcomes["reconcile"] == PhaseOutcome()
     assert outcomes["background"] == PhaseOutcome(published=1)
     assert received == {
-        "dispatch_method_issues": ["issue_method_forecast"],
+        "dispatch_method_issues": ["collect_morning_weather", "issue_method_forecast"],
         "dispatch_notifications": ["send_forecast_reminder", "send_outbound_mail"],
         "dispatch_collections": ["collect_forecast"],
         "dispatch_revalidations": ["revalidate_provider_account"],
@@ -132,6 +135,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
             "acquire_meter_period",
             "refresh_market_directory",
             "collect_first_kgup",
+            "collect_official_publication",
             "discover_first_kgup",
         ],
         "reconcile": [],

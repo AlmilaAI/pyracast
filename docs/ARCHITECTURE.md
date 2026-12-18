@@ -30,8 +30,12 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 - A writer locks the workspace row and rereads the membership under it, so a removal or administrator change
   cannot interleave; reads take no workspace lock.
 - Lock order, against deadlocks: account row, then workspace, location, plant and the row under change
-  (`tests/test_lock_order.py`). Weather purchases lock the feed, point spend and repair allowance, then shared
-  limits or feedback, then the item and attempt. Staff use workspace routes only in a [support visit](flows/support-visit.md).
+  (`tests/test_lock_order.py`). Weather purchases lock feed, point spend and repair allowance (1.5) or
+  morning opportunities (1.75, ascending ID, separately from both), then the weather service, settings,
+  archive floors and accounting rows (2), then the item, attempt and grid series (3). No lock spans a
+  provider request. Span changes lock the feed and point spend first. Floor changes lock affected points
+  in coordinate order. Claims update service cursors last, lane before workspace. Staff use workspace
+  routes only in a [support visit](flows/support-visit.md).
 
 - Private matching and activation then lock both `DirectoryHead` rows `FOR SHARE` in scope order
   (realtime first). Publication locks `MarketAccount`, one head `FOR UPDATE`, then `DirectoryRefresh`.
@@ -74,7 +78,9 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 - No transaction stays open across a provider or mail call, so no row lock waits on the network.
 - Provider calls use the limits of `src/pyracast/outbound.py`, follow no redirect and make one attempt; a
   retry is a later job attempt.
-- Solcast and weather-history calls are booked in their allowance before sending, whatever the outcome.
+- Solcast and every weather exchange reserve capacity before sending. The HTTP adapter carries
+  the exchange shape and reported cost. [Weather accounting](flows/hosted-weather.md) owns the
+  durable receipts, shared operational reserve and evidence for resolving refusals.
 - A runtime secret key needs a prefix `deploy/host_contract.py` allows; the host silently drops other keys.
 - A new data source's names join the leak guard in `tests/test_customer_confidentiality.py`.
 

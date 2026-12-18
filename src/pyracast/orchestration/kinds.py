@@ -10,6 +10,7 @@ from pyracast.forecasts.runtime import deliver
 from pyracast.metering.acquisition import acquire_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
 from pyracast.metering.market_priority import DIRECTORY, ExtraLiveDue
+from pyracast.metering.official_publication_runtime import deliver_official_publication
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
     deliver_official_schedule_discovery,
@@ -21,6 +22,8 @@ from pyracast.method_forecasts.background_admission import (
     admit_production_import,
     mark_background_served,
 )
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
@@ -38,31 +41,59 @@ class JobKind:
     actor: str
     queue: str
     deliver: Callable[[int], None]
+    priority: int = 50
 
     def make_actor(self, broker: Broker) -> Actor[[int], None]:
-        return job_actor(broker, self.actor, self.queue, self.deliver)
+        return job_actor(broker, self.actor, self.queue, self.deliver, self.priority)
 
 
 MAIL_QUEUE = "notifications"
-COLLECTION = JobKind("collect_forecast", "default", partial(deliver, hooks=PUBLICATION))
-CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
-REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
-OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
-METERING = JobKind("collect_epias", "epias", deliver_epias)
+COLLECTION = JobKind(
+    "collect_forecast", "default", partial(deliver, hooks=PUBLICATION), priority=10
+)
+CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration, priority=40)
+REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=50)
+OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=10)
+METERING = JobKind("collect_epias", "epias", deliver_epias, priority=10)
 METER_ACQUISITION = JobKind(
-    "acquire_meter_period", METERING.queue, partial(acquire_meter_period, admit=admit_production)
+    "acquire_meter_period",
+    METERING.queue,
+    partial(acquire_meter_period, admit=admit_production, extra_live_due=morning_opportunity_open),
+    priority=10,
 )
 
 
-MARKET_DIRECTORY = JobKind(DIRECTORY, METERING.queue, deliver_market_directory)
-OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
+MARKET_DIRECTORY = JobKind(
+    DIRECTORY,
+    METERING.queue,
+    partial(deliver_market_directory, extra_live_due=morning_opportunity_open),
+    priority=10,
+)
+OFFICIAL_PUBLICATION = JobKind(
+    "collect_official_publication",
+    METERING.queue,
+    deliver_official_publication,
+    priority=10,
+)
+OFFICIAL_SCHEDULE = JobKind(
+    ACTOR,
+    METERING.queue,
+    partial(deliver_official_schedule, extra_live_due=morning_opportunity_open),
+    priority=10,
+)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
-    DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
+    DISCOVERY_ACTOR,
+    METERING.queue,
+    partial(deliver_official_schedule_discovery, extra_live_due=morning_opportunity_open),
+    priority=10,
 )
-REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation)
-METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue)
+REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation, priority=40)
+MORNING_WEATHER = JobKind(
+    "collect_morning_weather", "method", deliver_morning_opportunity, priority=10
+)
+METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue, priority=10)
 RETROSPECTIVE_UNIT = JobKind(
-    "compute_retrospective_unit", "retrospective", deliver_retrospective_unit
+    "compute_retrospective_unit", "retrospective", deliver_retrospective_unit, priority=80
 )
 PRODUCTION_IMPORT = JobKind(
     "import_production_history",
@@ -72,15 +103,17 @@ PRODUCTION_IMPORT = JobKind(
         admit_background=admit_production_import,
         mark_served=mark_background_served,
     ),
+    priority=80,
 )
-WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed)
-OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection)
-OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
+WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed, priority=80)
+OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection, priority=60)
+OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow, priority=60)
 MARKET_KINDS = (
     METERING,
     METER_ACQUISITION,
     MARKET_DIRECTORY,
     OFFICIAL_SCHEDULE,
+    OFFICIAL_PUBLICATION,
     OFFICIAL_SCHEDULE_DISCOVERY,
 )
 KINDS = (
@@ -90,6 +123,7 @@ KINDS = (
     OUTBOUND_MAIL,
     *MARKET_KINDS,
     REVALIDATION,
+    MORNING_WEATHER,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,
     WEATHER_FEED,
@@ -102,17 +136,26 @@ QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 
+def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[JobKind, Callable[[int], None]]:
+    return {
+        METER_ACQUISITION: partial(
+            acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due
+        ),
+        MARKET_DIRECTORY: partial(deliver_market_directory, extra_live_due=extra_live_due),
+        OFFICIAL_SCHEDULE: partial(deliver_official_schedule, extra_live_due=extra_live_due),
+        OFFICIAL_SCHEDULE_DISCOVERY: partial(
+            deliver_official_schedule_discovery, extra_live_due=extra_live_due
+        ),
+    }
+
+
 def register_actors(
     broker: Broker, *, extra_live_due: ExtraLiveDue | None = None
 ) -> dict[str, Actor[[int], None]]:
+    overrides = _market_deliver(extra_live_due) if extra_live_due is not None else {}
     actors = {}
     for kind in KINDS:
-        if extra_live_due is not None and kind in (METER_ACQUISITION, MARKET_DIRECTORY):
-            deliver_job = (
-                partial(acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due)
-                if kind == METER_ACQUISITION
-                else partial(deliver_market_directory, extra_live_due=extra_live_due)
-            )
-            kind = JobKind(kind.actor, kind.queue, deliver_job)
+        if (deliver_job := overrides.get(kind)) is not None:
+            kind = JobKind(kind.actor, kind.queue, deliver_job, kind.priority)
         actors[kind.actor] = kind.make_actor(broker)
     return actors

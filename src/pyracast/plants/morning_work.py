@@ -36,4 +36,5 @@ def method_work_due(now: datetime, lookahead: datetime) -> bool:
         issuable_plant(),
         Q(methodslotjob__status=SlotStatus.RUNNING, methodslotjob__lease_expires_at__gt=now)
         | available_slots(lookahead, "methodslotjob__"),
+        region__tenant__is_internal=False,
     ).exists()

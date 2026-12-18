@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.db.models import F, Q, QuerySet
 
+from pyracast.accounts.fairness import preferred
 from pyracast.background.lease import claimable
 from pyracast.collection_window import INTRADAY_HISTORY_WINDOW
 from pyracast.forecasts.models import (
@@ -49,7 +50,7 @@ def defer_held_back_jobs(now: datetime, held_back: Q) -> int:
 
 
 def pending_job_ids(now: datetime, limit: int = 100, *, held_back: Q | None = None) -> list[int]:
-    ready = ready_jobs(now)
+    ready = preferred(ready_jobs(now), "binding__region__tenant__is_internal")
     if held_back is not None:
         ready = ready.exclude(held_back)
     return list(ready.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])

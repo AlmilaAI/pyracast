@@ -53,7 +53,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.orchestration.kinds import METHOD_ISSUE, OUTAGE_DETECTION
+from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, OUTAGE_DETECTION
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.method_outlook import method_outlook
@@ -203,10 +203,14 @@ def test_dispatch_closes_a_waiting_morning_job_after_location_approval_changes(
     site_free.region.refresh_from_db()
     assert approve_without_site(site_free).status_code == 302
     broker = StubBroker()
+    point_actor = MORNING_WEATHER.make_actor(broker)
     actor = METHOD_ISSUE.make_actor(broker)
 
-    assert dispatch_method_issues(actor, MORNING_TICK).published == 1
-    message = Message.decode(broker.queues[actor.queue_name].get_nowait())
+    assert dispatch_method_issues(point_actor, actor, MORNING_TICK).published == 2
+    point, message = (
+        Message.decode(broker.queues[actor.queue_name].get_nowait()) for _ in range(2)
+    )
+    assert (point.actor_name, message.actor_name) == (point_actor.actor_name, actor.actor_name)
     assert message.args == (job.pk,)
     actor(job.pk)
     job.refresh_from_db()
@@ -365,6 +369,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
         history_from=HISTORY_FROM,
         recorded_at=MORNING,
         actor=system.admin,
+        site_location_change=move,
         reason="Method facts at the relocated site",
     )
     facts.plant = plant

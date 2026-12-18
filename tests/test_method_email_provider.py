@@ -85,7 +85,8 @@ def cycle(
 def run_next_slot(broker: StubBroker) -> None:
     queue = broker.queues[METHOD_ISSUE.queue]
     for _ in range(queue.qsize()):
-        deliver_method_issue(int(Message.decode(queue.get_nowait()).args[0]))
+        message = Message.decode(queue.get_nowait())
+        broker.get_actor(message.actor_name)(*message.args)
 
 
 def queued_reminder(broker: StubBroker, slot: datetime, now: datetime) -> NotificationDelivery:
@@ -136,6 +137,10 @@ def test_a_reminder_waits_for_the_next_cycle_when_its_update_time_crosses_the_cu
     cycle(actors, monkeypatch, after)
     assert MethodSlotJob.objects.filter(plant=plant, slot_at=update).exists()
     job = MethodSlotJob.objects.get(plant=plant, slot_at=update)
+    assert (
+        Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).actor_name
+        == "collect_morning_weather"
+    )
     assert Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).args == (job.pk,)
     assert published.index(METHOD_ISSUE.actor) < published.index(REMINDER.actor)
     delivery = queued_reminder(broker, send, after)

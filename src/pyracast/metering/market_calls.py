@@ -19,7 +19,18 @@ class MarketCall(models.TextChoices):
     SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
 
 
+class OfficialScheduleCall(models.TextChoices):
+    SIGN_IN = "sign_in", "Sign-in"
+    PLANT_LIST = "plant_list", "Plant list"
+    UNITS_BY_PLANT = "units_by_plant", "Units by plant"
+    UNITS_BY_ORG = "units_by_org", "Units by organization"
+    ORGANIZATION_LIST = "organization_list", "Organization list"
+    UNIT_CHECK = "unit_check", "Unit check"
+    PLAN = "plan", "Plan"
+
+
 class EpiasJobError(models.TextChoices):
+    CAPACITY_REFUSED = "capacity_refused", gettext_lazy("Exceeds plant capacity")
     RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
     ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
     PROVIDER_FAILURE = "epias_provider_failure", gettext_lazy("Epias provider failure")
@@ -30,9 +41,11 @@ class EpiasJobError(models.TextChoices):
     RESPONSE_CHANGED = "epias_response_changed", gettext_lazy("Market response changed")
 
 
-def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
+def refusal_constraints(
+    calls: type[models.TextChoices] = MarketCall,
+) -> tuple[models.CheckConstraint, ...]:
     return (
-        choices_check("last_call", MarketCall, blank=True),
+        choices_check("last_call", calls, blank=True),
         models.CheckConstraint(
             condition=Q(
                 last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
@@ -45,3 +58,12 @@ def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
             name="%(class)s_last_call_pair_chk",
         ),
     )
+
+
+class EpiasJobStatus(models.TextChoices):
+    PENDING = "pending", gettext_lazy("Pending")
+    RUNNING = "running", gettext_lazy("Running")
+    SUCCEEDED = "succeeded", gettext_lazy("Succeeded")
+    FAILED = "failed", gettext_lazy("Failed")
+    SUPERSEDED = "superseded", gettext_lazy("Superseded")
+    AWAITING_PUBLICATION = "awaiting_publication", gettext_lazy("Awaiting publication")

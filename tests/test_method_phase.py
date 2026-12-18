@@ -115,7 +115,7 @@ def test_dispatch_skips_an_enrolled_plant_outside_an_eligible_region(
     if inactive == "trashed":
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    assert method_phase()[1]().published == 0
+    assert method_phase()[1]().published == 1
     assert not MethodSlotJob.objects.exists()
 
 
@@ -162,9 +162,14 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
     monkeypatch.setattr(slots, "update_start", unavailable)
     broker, dispatch = method_phase()
     first = dispatch()
-    assert first == PhaseOutcome(published=1, error="method_plants_failed:1")
+    assert first == PhaseOutcome(published=3, error="method_plants_failed:1")
+    for _ in range(2):
+        assert (
+            Message.decode(broker.queues["method"].get_nowait()).actor_name
+            == "collect_morning_weather"
+        )
     assert Message.decode(broker.queues["method"].get_nowait()).args == (job.pk,)
-    assert dispatch() == PhaseOutcome(published=1)
+    assert dispatch() == PhaseOutcome(published=3)
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

@@ -1,6 +1,24 @@
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
-from pyracast.hosted_weather.models import WeatherHistoryAllowance, WeatherHistoryHold
+from django.db.models import Sum
+from django.utils import timezone
+
+from pyracast.hosted_weather.capacity import Admission, admission, item_spec, lock_service
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import (
+    HISTORY,
+    IncidentKind,
+    Usage,
+    WeatherFeed,
+    WeatherIncident,
+    WeatherService,
+    WeatherUsage,
+)
+from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 
 # Final admission under the allowance lock sets the charge month; the guard allows for clock skew.
 MONTH_END_GUARD = timedelta(seconds=60)
@@ -21,17 +39,68 @@ def in_month_end_guard(now: datetime) -> bool:
 
 
 def allowance_used(now: datetime) -> int:
-    return (
-        WeatherHistoryAllowance.objects.filter(month=month_start(now))
-        .values_list("calls", flat=True)
-        .first()
-        or 0
+    value = WeatherUsage.objects.filter(
+        service__mode="paid",
+        usage_class__in=HISTORY,
+        utc_date__gte=month_start(now),
+        utc_date__lt=next_month_start(now).date(),
+    ).aggregate(total=Sum("calls"))["total"]
+    return int(value or 0)
+
+
+@dataclass(frozen=True)
+class BackgroundAllowance:
+    endpoints: frozenset[Endpoint]
+    refused: frozenset[tuple[Decimal, Decimal, str, str]]
+
+    def unrestricted(self, feed: WeatherFeed) -> bool:
+        return len(self.endpoints) == 2 and not any(
+            (lat, lon) == (feed.latitude, feed.longitude) for lat, lon, _, _ in self.refused
+        )
+
+    def eligible(
+        self, feed: WeatherFeed, items: tuple[HistoryItem, ...]
+    ) -> tuple[HistoryItem, ...]:
+        if self.unrestricted(feed):
+            return items
+        return tuple(
+            item
+            for item in items
+            if item_spec(item.kind).endpoint in self.endpoints
+            and (
+                feed.latitude,
+                feed.longitude,
+                item.model,
+                contract_sha256(feed.mode, item.model, item.kind),
+            )
+            not in self.refused
+        )
+
+
+def background_allowance(now: datetime, *, locked: bool = False) -> BackgroundAllowance:
+    denied = BackgroundAllowance(frozenset(), frozenset())
+    try:
+        access = configured_access()
+    except OpenMeteoError:
+        return denied
+    if locked:
+        service = lock_service("paid")
+        now = timezone.now()
+    else:
+        service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    endpoints = set()
+    for kind in ("single_run", "fixed_24h"):
+        spec = item_spec(kind)
+        decision = admission(service, access, spec, Usage.ENTRY, now)
+        if isinstance(decision, Admission):
+            endpoints.add(spec.endpoint)
+        elif decision not in ("monthly_limit", "insufficient_capacity", "request_refused"):
+            return denied
+    refused = frozenset(
+        (lat, lon, model, digest)
+        for lat, lon, model, digest in WeatherIncident.objects.filter(
+            service=service, status="open", kind=IncidentKind.POINT
+        ).values_list("point_latitude", "point_longitude", "model", "contract_sha256")
+        if lat is not None and lon is not None
     )
-
-
-def history_hold() -> WeatherHistoryHold:
-    return WeatherHistoryHold.objects.get(pk=1)
-
-
-def hold_blocks(hold: WeatherHistoryHold, now: datetime) -> bool:
-    return hold.access_refused or (hold.until is not None and hold.until > now)
+    return BackgroundAllowance(frozenset(endpoints), refused)

@@ -734,6 +734,7 @@ def _apply_connection_write(
             connection = EpiasConnection(plant=plant)
         else:
             connection.supersede_open_jobs()
+            connection.unsubscribe_schedules()
         connection.revision = plan.revision
         connection.provider_plant_id = identity.provider_plant_id
         connection.settlement_plant_id = plan.settlement_plant_id

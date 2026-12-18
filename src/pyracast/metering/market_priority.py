@@ -1,10 +1,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import Any
 
 from django.db.models import Case, F, Q, QuerySet, When
 from django.db.models.functions import JSONObject, TruncDate
 
+from pyracast.accounts.fairness import advance_turn, band, rotation
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
@@ -16,6 +18,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSourceKind,
     MeterRequirement,
+    OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
@@ -28,6 +31,7 @@ from pyracast.update_clock import update_windows
 FIRST_PLAN_TIME = time(0, 5)
 METER = "acquire_meter_period"
 PLAN = "collect_first_kgup"
+PUBLICATION = "collect_official_publication"
 DISCOVERY = "discover_first_kgup"
 DIRECTORY = "refresh_market_directory"
 type ExtraLiveDue = Callable[[datetime, datetime], bool]
@@ -41,11 +45,53 @@ class Candidate:
     priority: int
     due_at: datetime
 
-    def order(self) -> tuple[int, datetime, bool, int, str]:
-        return self.priority, self.due_at, self.kind != PLAN, self.work_id, self.kind
+    internal: bool = False
+    turn: tuple[int, ...] = ()
 
 
-def history_allowed(now: datetime, *, extra_live_due: ExtraLiveDue | None = None) -> bool:
+PATHS = {
+    PLAN: "mapping__plant",
+    DISCOVERY: "connection_revision__connection__plant",
+}
+JOBS: dict[str, QuerySet[Any]] = {
+    METER: MeterRequirement.objects.all(),
+    PLAN: OfficialScheduleJob.objects.all(),
+    PUBLICATION: OfficialRequest.objects.all(),
+    DISCOVERY: ScheduleDiscoveryJob.objects.all(),
+}
+
+
+def market_scope(tier: int, internal: bool) -> str:
+    return band(f"market:t{tier}", internal)
+
+
+def internal_job(kind: str, pk: int) -> bool:
+    return (
+        kind in PATHS
+        and JOBS[kind]
+        .filter(pk=pk, **{PATHS[kind] + "__region__tenant__is_internal": True})
+        .exists()
+    )
+
+
+def mark_market_served(kind: str, pk: int, tier: int, now: datetime) -> None:
+    path = PATHS[kind]
+    workspace = path + "__region__tenant"
+    tenant, plant, internal = (
+        JOBS[kind]
+        .values_list(workspace + "_id", path + "_id", workspace + "__is_internal")
+        .get(pk=pk)
+    )
+    advance_turn(
+        market_scope(tier, internal),
+        workspace_id=tenant,
+        item_id=plant,
+        is_internal=internal,
+        now=now,
+    )
+
+
+def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
     duration = ACTORS[METER].longest_run
     return (
         not update_windows(now, duration)
@@ -73,10 +119,14 @@ def _first_meter(jobs: QuerySet[MeterRequirement], priority: int, field: str) ->
     return Candidate(METER, row[0], priority, row[1]) if row else None
 
 
-def due(now: datetime) -> Q:
+def due(now: datetime, *, reserved_id: int | None = None) -> Q:
     return (
         (Q(status=EpiasJobStatus.PENDING) | claimable(EpiasJobStatus.RUNNING, now))
-        & (Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION))
+        & (
+            Q(dispatched_at__isnull=True)
+            | Q(dispatched_at__lte=now - DISPATCH_RESERVATION)
+            | Q(pk=reserved_id)
+        )
         & provider_pause_ended(now)
         & Q(available_at__lte=now)
     )
@@ -154,49 +204,147 @@ def due_directory_refreshes(now: datetime) -> QuerySet[DirectoryRefresh]:
     )
 
 
-def leading(
-    now: datetime,
-    *,
-    background_meter_id: int | None = None,
-    extra_live_due: ExtraLiveDue | None = None,
+def _candidate(
+    rows: QuerySet[Any], kind: str, tier: int, internal: bool, now: datetime
 ) -> Candidate | None:
-    plans = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
-    meters = due_requirements(now).filter(Q(background=False) | Q(pk=background_meter_id))
-    plan = (
-        plans.filter(retry_until__gt=now)
-        .alias(
-            closing_at=Case(When(retry_until__lte=now + timedelta(minutes=30), then="retry_until"))
+    path = PATHS[kind]
+    tenant = path + "__region__tenant"
+    plant = path + "_id"
+    turns = rotation(market_scope(tier, internal), tenant + "_id", plant)
+    rows = rows.filter(**{tenant + "__is_internal": internal}).annotate(**turns)
+    order = ["workspace_wrap", tenant + "_id", "plant_wrap", plant]
+    field = "available_at"
+    if tier == 0:
+        field = "retry_until"
+        rows = rows.alias(
+            closing=Case(When(retry_until__lte=now + timedelta(minutes=30), then="retry_until"))
         )
+        rows = rows.order_by(
+            F("closing").asc(nulls_last=True),
+            *order,
+            "-retry_until" if kind == PLAN else "retry_until",
+            "available_at",
+            "pk",
+        )
+    else:
+        rows = rows.order_by(*order, field, "pk")
+    row = rows.values_list("pk", field, *order).first()
+    return Candidate(kind, row[0], tier, row[1], internal, tuple(row[2:])) if row else None
+
+
+def _daily_publication(public: QuerySet[OfficialRequest], now: datetime) -> Candidate | None:
+    closing = now + timedelta(minutes=30)
+    row = (
+        public.filter(purpose="daily", retry_until__gt=now)
+        .alias(closing_at=Case(When(retry_until__lte=closing, then="retry_until")))
         .order_by(F("closing_at").asc(nulls_last=True), "-retry_until", "available_at", "pk")
         .values_list("pk", "retry_until")
         .first()
     )
+    return Candidate(PUBLICATION, row[0], 0, row[1]) if row and row[1] else None
+
+
+def _leading_band(
+    now: datetime,
+    plans: QuerySet[OfficialScheduleJob],
+    meters: QuerySet[MeterRequirement],
+    public: QuerySet[OfficialRequest],
+    internal: bool,
+    allowed: bool,
+    skipped: dict[str, list[int]],
+    reserved: tuple[str, int] | None,
+) -> Candidate | None:
     urgent = [
-        candidate
-        for candidate in (
-            Candidate(PLAN, plan[0], 0, plan[1]) if plan and plan[1] else None,
-            _first_meter(meters.filter(_daily_meter()), 0, "retry_until"),
+        job
+        for job in (
+            _candidate(plans.filter(retry_until__gt=now), PLAN, 0, internal, now),
+            None if internal else _daily_publication(public, now),
+            None if internal else _first_meter(meters.filter(_daily_meter()), 0, "retry_until"),
         )
-        if candidate
+        if job
     ]
     if urgent:
-        return min(urgent, key=Candidate.order)
-    if nightly := _first_meter(meters.filter(background=False), 1, "available_at"):
+        horizon = now + timedelta(minutes=30)
+        return min(
+            urgent,
+            key=lambda job: (
+                min(job.due_at, horizon),
+                job.due_at > horizon,
+                not job.turn,
+                job.turn,
+                job.due_at,
+                job.kind != PLAN,
+            ),
+        )
+    if not internal and (
+        nightly := _first_meter(meters.filter(background=False), 1, "available_at")
+    ):
         return nightly
-    discovery = (
-        ScheduleDiscoveryJob.objects.filter(due(now))
-        .order_by("available_at", "pk")
-        .values_list("pk", "available_at")
-        .first()
-    )
-    if discovery:
-        return Candidate(DISCOVERY, discovery[0], 2, discovery[1])
-    allowed = history_allowed(now, extra_live_due=extra_live_due)
-    if allowed:
-        directory = due_directory_refreshes(now).order_by("available_at", "pk").first()
+    discovery_reserved = reserved[1] if reserved and reserved[0] == DISCOVERY else None
+    if discovery := _candidate(
+        ScheduleDiscoveryJob.objects.filter(due(now, reserved_id=discovery_reserved)).exclude(
+            pk__in=skipped.get(DISCOVERY, [])
+        ),
+        DISCOVERY,
+        2,
+        internal,
+        now,
+    ):
+        return discovery
+    if not internal and (
+        catalogue := public.filter(purpose="catalogue").order_by("available_at", "pk").first()
+    ):
+        return Candidate(PUBLICATION, catalogue.pk, 2, catalogue.available_at)
+    if not internal and (
+        recheck := public.filter(purpose="recheck").order_by("available_at", "pk").first()
+    ):
+        return Candidate(PUBLICATION, recheck.pk, 3, recheck.available_at)
+    if plan_recheck := _candidate(
+        plans.filter(recheck_requested_at__isnull=False), PLAN, 3, internal, now
+    ):
+        return plan_recheck
+    if allowed and not internal:
+        directory = (
+            due_directory_refreshes(now)
+            .exclude(pk__in=skipped.get(DIRECTORY, []))
+            .order_by("available_at", "pk")
+            .first()
+        )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
-    history = plans.order_by("available_at", "pk").values_list("pk", "available_at").first()
-    if history:
-        return Candidate(PLAN, history[0], 4, history[1])
-    return _first_meter(meters, 5, "available_at") if allowed else None
+    if history := _candidate(plans, PLAN, 4, internal, now):
+        return history
+    if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
+        return Candidate(PUBLICATION, request.pk, 4, request.available_at)
+    return _first_meter(meters, 5, "available_at") if allowed and not internal else None
+
+
+def leading(
+    now: datetime,
+    *,
+    background_meter_id: int | None = None,
+    reserved: tuple[str, int] | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
+    skipped: dict[str, list[int]] | None = None,
+) -> Candidate | None:
+    skipped = skipped or {}
+
+    def eligible(kind: str) -> Q:
+        return due(now, reserved_id=reserved[1] if reserved and reserved[0] == kind else None)
+
+    plans = OfficialScheduleJob.objects.filter(eligible(PLAN), delivery_days_open(now)).exclude(
+        pk__in=skipped.get(PLAN, [])
+    )
+    meters = (
+        due_requirements(now)
+        .filter(Q(background=False) | Q(pk=background_meter_id))
+        .exclude(pk__in=skipped.get(METER, []))
+    )
+    public = OfficialRequest.objects.filter(eligible(PUBLICATION), status="pending").exclude(
+        pk__in=skipped.get(PUBLICATION, [])
+    )
+    allowed = history_allowed(now, extra_live_due=extra_live_due)
+    ordinary = _leading_band(now, plans, meters, public, False, allowed, skipped, reserved)
+    if ordinary or not allowed:
+        return ordinary
+    return _leading_band(now, plans, meters, public, True, allowed, skipped, reserved)

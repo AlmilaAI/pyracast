@@ -1121,7 +1121,61 @@ class MethodFactsOrigin(models.TextChoices):
     SYSTEM = "system", "System"
 
 
+class ImpactMailStatus(models.TextChoices):
+    SENT = "sent"
+    PENDING = "pending"
+    NONE = "none"
+
+
+class ImpactUsageKind(models.TextChoices):
+    TARGET = "target_weather"
+    HISTORY = "history_weather"
+    FACTS = "facts_source"
+    MULTIPLE = "multiple"
+
+
+class WithdrawalIssueImpact(models.Model):
+    withdrawal = models.ForeignKey(
+        "hosted_weather.HostedRunWithdrawal", on_delete=models.PROTECT, related_name="issue_impacts"
+    )
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="withdrawal_impacts")
+    # An explicit replacement can remove the original issue, never its audit record.
+    recorded_issue_id = models.BigIntegerField()
+    issue_origin = models.CharField(max_length=13, choices=MethodIssueOrigin)
+    target_date = models.DateField()
+    slot_at = models.DateTimeField()
+    mail_status = models.CharField(max_length=8, choices=ImpactMailStatus)
+    usage_kind = models.CharField(max_length=16, choices=ImpactUsageKind)
+
+    class Meta:
+        constraints = (
+            choices_check("issue_origin", MethodIssueOrigin),
+            choices_check("mail_status", ImpactMailStatus),
+            choices_check("usage_kind", ImpactUsageKind),
+            models.CheckConstraint(
+                condition=Q(recorded_issue_id__gt=0), name="withdrawalissueimpact_issue_chk"
+            ),
+            models.UniqueConstraint(
+                fields=("withdrawal", "recorded_issue_id"),
+                name="withdrawalissueimpact_withdrawal_issue_uniq",
+            ),
+        )
+
+
 class PlantMethodFacts(models.Model):
+    site_location_change = models.ForeignKey(
+        "regions.RegionLocationChangeRequest",
+        null=True,
+        on_delete=models.PROTECT,
+        related_name="method_facts",
+    )
+    effective_from = models.DateTimeField(null=True)
+    reassessed_for_withdrawal = models.ForeignKey(
+        "hosted_weather.HostedRunWithdrawal",
+        null=True,
+        on_delete=models.PROTECT,
+        related_name="reassessed_facts",
+    )
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     revision = models.PositiveIntegerField()
     altitude_m = models.FloatField()
@@ -1147,6 +1201,18 @@ class PlantMethodFacts(models.Model):
             models.UniqueConstraint(fields=("id", "plant"), name="plantmethodfacts_id_plant_uniq"),
             choices_check("origin", MethodFactsOrigin),
             models.CheckConstraint(
+                condition=Q(reassessed_for_withdrawal__isnull=True, effective_from__isnull=True)
+                | (
+                    Q(
+                        reassessed_for_withdrawal__isnull=False,
+                        effective_from__isnull=False,
+                        origin=MethodFactsOrigin.SYSTEM,
+                    )
+                    & ~Q(source_run=F("reassessed_for_withdrawal"))
+                ),
+                name="plantmethodfacts_withdrawal_scope_chk",
+            ),
+            models.CheckConstraint(
                 condition=Q(
                     origin=MethodFactsOrigin.SYSTEM,
                     source_run__isnull=False,
@@ -1162,6 +1228,24 @@ class PlantMethodFacts(models.Model):
                     & ~Q(reason__regex=r"^\s*$")
                 ),
                 name="plantmethodfacts_source_chk",
+            ),
+        )
+
+
+class PlantFactsValidity(models.Model):
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
+    facts = models.ForeignKey(PlantMethodFacts, on_delete=models.PROTECT, related_name="validities")
+    source_run = models.ForeignKey("hosted_weather.HostedRun", on_delete=models.PROTECT)
+    withdrawal = models.ForeignKey("hosted_weather.HostedRunWithdrawal", on_delete=models.PROTECT)
+    confirmed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("facts", "withdrawal"), name="plantfactsvalidity_facts_withdrawal_uniq"
+            ),
+            models.CheckConstraint(
+                condition=~Q(source_run=F("withdrawal")), name="plantfactsvalidity_distinct_run_chk"
             ),
         )
 

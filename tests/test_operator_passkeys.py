@@ -44,7 +44,7 @@ from pyracast.accounts.processes import lock_account
 from pyracast.accounts.session_cookie import SessionCookie, SessionStore
 from pyracast.accounts.session_tag import TAG
 from pyracast.api import error_pages
-from pyracast.hosted_weather.models import WeatherHistoryAllowance, WeatherHistorySettings
+from pyracast.hosted_weather.models import WeatherHistorySettings, WeatherUsage
 from pyracast.notifications.models import NotificationSettings
 from pyracast.platform_admin import passkeys as console_passkeys
 from pyracast.platform_admin.site import site
@@ -695,7 +695,7 @@ def test_weather_retry_and_limit_changes_require_fresh_console_confirmation(
     assert WeatherHistorySettings.objects.get().calls_per_month == 11
     load.refresh_from_db()
     assert (load.status, charged(load)) == ("active", 1)
-    assert not WeatherHistoryAllowance.objects.exists()
+    assert not WeatherUsage.objects.exists()
     assert weather.messages() == []
     assert weather.requests == []
 

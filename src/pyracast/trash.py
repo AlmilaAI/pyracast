@@ -50,12 +50,14 @@ from pyracast.metering.models import (
     EpiasMeterEvidence,
     EpiasSnapshot,
     MeterSubscription,
+    OfficialInput,
     OfficialScheduleBasis,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
+    OfficialSubscription,
     PlantCodeProposal,
     ProposalResolution,
     ScheduleDiscoveryJob,
@@ -64,6 +66,7 @@ from pyracast.metering.models import (
     ScheduleState,
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge
+from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.metering.operations import (
     lock_metering_codes,
     locked_connection,
@@ -105,6 +108,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantConsumptionSite,
     PlantEvent,
+    PlantFactsValidity,
     PlantMethodFacts,
     PlantProductionPlan,
     PlantProductionPlanHour,
@@ -116,6 +120,7 @@ from pyracast.plants.models import (
     ProductionImportJob,
     ProductionObservation,
     PublishedSeries,
+    WithdrawalIssueImpact,
 )
 from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
@@ -211,9 +216,13 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         now = timezone.now()
         region.deleted_at = now
         region.save(update_fields=("deleted_at",))
-        interrupted, source = (
-            _disable_plant_meter(plants[0], ActedBy.of(access)) if plants else (None, None)
-        )
+        interrupted: int | None = None
+        source: int | None = None
+        if plants:
+            OfficialSubscription.objects.filter(mapping__plant=plants[0], active=True).update(
+                active=False, deactivated_at=now
+            )
+            interrupted, source = _disable_plant_meter(plants[0], ActedBy.of(access))
         # Without its earlier refusal, a job ended here is never taken for a planned skip.
         CollectionJob.objects.filter(
             binding__region=region,
@@ -270,6 +279,7 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         )
         for plant in plants:
             _restore_plant_code(plant, by)
+        reconcile_subscriptions(now, region_id=region.pk)
         cancel_plant_notices(
             OutboundMail.objects.filter(
                 audit_event__region=region, kind=OutboundMailKind.PURGE_WARNING
@@ -439,13 +449,14 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
     _delete(MeterSubscription.objects.filter(plant=plant), budget)
+    _delete(OfficialInput.objects.filter(receipt__knowledge__plant=plant), budget)
+    _delete(OfficialSubscription.objects.filter(mapping__plant=plant), budget)
     _delete(ScheduleReceipt.objects.filter(knowledge__plant=plant), budget)
     _delete(ScheduleState.objects.filter(knowledge__plant=plant), budget)
     _delete(ScheduleKnowledge.objects.filter(plant=plant), budget)
     _delete(OfficialScheduleHour.objects.filter(snapshot__mapping__plant=plant), budget)
     _delete(OfficialScheduleSnapshot.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleUnit.objects.filter(mapping__plant=plant), budget)
-    _delete(OfficialScheduleJob.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleBasis.objects.filter(mapping__plant=plant), budget)
     _delete(OfficialScheduleMapping.objects.filter(plant=plant), budget)
     _delete(
@@ -473,12 +484,14 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
+    _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
     _delete(RetrospectiveRequest.objects.filter(plant=plant), budget)
     _delete(PublishedSeries.objects.filter(plant=plant), budget)
+    _delete(PlantFactsValidity.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
     _detach(
         CalibrationRun.objects.filter(plant=plant, comparison_activation__isnull=False),
@@ -487,6 +500,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     )
     _delete(CalibrationActivation.objects.filter(plant=plant), budget)
     _delete(CalibrationRun.objects.filter(plant=plant), budget)
+    _delete(OfficialScheduleJob.objects.filter(mapping__plant=plant), budget)
     _delete(PlantCapacityArray.objects.filter(row__capacity__plant=plant), budget)
     _delete(PlantCapacityStation.objects.filter(row__capacity__plant=plant), budget)
     _delete(PlantCapacityRow.objects.filter(capacity__plant=plant), budget)

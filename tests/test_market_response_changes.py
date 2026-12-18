@@ -12,7 +12,14 @@ from django.utils import timezone
 from django.utils.translation import override
 
 from pyracast.accounts.authorization import Member
-from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, OfficialKgupDay, PublicationProof
+from pyracast.epias import (
+    AUTH_URL,
+    TIMEZONE,
+    EpiasCall,
+    EpiasClient,
+    EpiasError,
+    OfficialKgupDay,
+)
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
@@ -530,6 +537,11 @@ def daily_plan_job(
     return job
 
 
+def official_alarm(now: datetime) -> int:
+    assert changed_alarm(now) == 0
+    return delivery_health(now, LAG).counts["official_schedule_incidents"]
+
+
 def test_a_changed_plan_answer_is_recorded_counted_and_keeps_its_returns(
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -545,7 +557,7 @@ def test_a_changed_plan_answer_is_recorded_counted_and_keeps_its_returns(
     )
     assert job.response_changed_at == FIRST_REQUEST
     assert not OfficialScheduleSnapshot.objects.filter(target_date=job.target_date).exists()
-    assert changed_alarm(FIRST_REQUEST) == 1
+    assert official_alarm(FIRST_REQUEST) == 1
 
 
 def week_old_plan(
@@ -576,13 +588,13 @@ def test_an_old_plan_day_failing_on_a_return_is_counted_until_its_own_success(
     assert not run_official_schedule_job(job.pk, now=returned_at)
     job.refresh_from_db()
     assert job.response_changed_at == returned_at
-    assert changed_alarm(returned_at) == 1
+    assert official_alarm(returned_at) == 1
     other = OfficialScheduleJob.objects.get(mapping=job.mapping, target_date=other_day)
     assert run_official_schedule_job(other.pk, now=returned_at)
-    assert changed_alarm(returned_at) == 1
+    assert official_alarm(returned_at) == 1
     answers[job.target_date] = plan_answer
     assert run_official_schedule_job(job.pk, now=job.available_at)
-    assert changed_alarm(job.available_at) == 0
+    assert official_alarm(job.available_at) == 0
 
 
 def failed_after_its_returns(
@@ -666,19 +678,19 @@ def test_a_changed_plan_day_queued_again_stays_counted_until_an_attempt_collects
     queued_at = ended + RECHECK_WAIT
     assert queue_again(system, job, queued_at)
     due = max(queued_at, OfficialScheduleJob.objects.get(pk=job.pk).available_at)
-    assert changed_alarm(due) == 1
+    assert official_alarm(due) == 1
     counted_while_running: list[int] = []
 
     def collected(day: date) -> httpx.Response:
-        counted_while_running.append(changed_alarm(due))
+        counted_while_running.append(official_alarm(due))
         return plan_answer(day)
 
     use_plan_market(monkeypatch, collected)
     assert run_official_schedule_job(job.pk, now=due)
     assert counted_while_running == [1]
-    assert changed_alarm(due) == 0
+    assert official_alarm(due) == 0
     assert recheck(system, job, due + RECHECK_WAIT)
-    assert changed_alarm(due + RECHECK_WAIT) == 0
+    assert official_alarm(due + RECHECK_WAIT) == 0
 
 
 def unpublished_after_a_change_then_retried(
@@ -695,20 +707,20 @@ def unpublished_after_a_change_then_retried(
         "unpublished_data",
         changed_at,
     )
-    assert changed_alarm(returned_at) == 1
+    assert official_alarm(returned_at) == 1
     retried_at = returned_at + RECHECK_WAIT
     assert retry_missed(system, job, retried_at)
-    assert changed_alarm(retried_at) == 1
+    assert official_alarm(retried_at) == 1
     return job, changed_at, retried_at
 
 
-def test_a_changed_plan_day_left_awaiting_publication_is_counted_for_a_day(
+def test_a_changed_plan_day_left_awaiting_publication_stays_counted_beyond_a_day(
     setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant, _ = setup
     _, changed_at, _ = unpublished_after_a_change_then_retried(system, plant, monkeypatch)
-    assert changed_alarm(changed_at + DAY) == 1
-    assert changed_alarm(changed_at + DAY + timedelta(seconds=1)) == 0
+    assert official_alarm(changed_at + DAY) == 1
+    assert official_alarm(changed_at + DAY + timedelta(seconds=1)) == 1
 
 
 def test_a_changed_plan_day_left_awaiting_publication_is_counted_until_stored(
@@ -718,7 +730,7 @@ def test_a_changed_plan_day_left_awaiting_publication_is_counted_until_stored(
     job, _, retried_at = unpublished_after_a_change_then_retried(system, plant, monkeypatch)
     use_plan_market(monkeypatch, plan_answer)
     assert run_official_schedule_job(job.pk, now=retried_at)
-    assert changed_alarm(retried_at) == 0
+    assert official_alarm(retried_at) == 0
 
 
 def test_a_changed_plan_day_set_aside_by_a_mapping_change_stays_counted(
@@ -729,7 +741,7 @@ def test_a_changed_plan_day_set_aside_by_a_mapping_change_stays_counted(
     mapping = automatic_mapping(system, plant, day, NOW, provider_plant_id=22, unit=UNIT)
     job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW)
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
-    provider.result = Decimal(46_000)
+    provider.error = EpiasError("invalid_epias_schema", call=EpiasCall.PLAN, received=True)
     assert not run_official_schedule_job(job.pk, now=NOW)
     job.refresh_from_db()
     assert (job.status, job.last_error, job.automatic_returns) == (
@@ -748,8 +760,8 @@ def test_a_changed_plan_day_set_aside_by_a_mapping_change_stays_counted(
     assert not run_official_schedule_job(job.pk, now=returned_at)
     job.refresh_from_db()
     assert (job.status, job.response_changed_at) == ("superseded", NOW)
-    assert changed_alarm(returned_at) == 1
-    assert changed_alarm(NOW + DAY + timedelta(seconds=1)) == 0
+    assert official_alarm(returned_at) == 1
+    assert official_alarm(NOW + DAY + timedelta(seconds=1)) == 1
 
 
 def test_a_daily_plan_refused_at_0005_then_collected_raises_no_alarm(
@@ -827,7 +839,9 @@ def test_a_plan_hour_above_ten_times_the_power_ceiling_is_refused(
     provider.result = Decimal(46_000)
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
-    assert job.last_error == "epias_response_changed"
+    assert job.last_error == "capacity_refused"
+    assert delivery_health(NOW, LAG).counts["official_schedule_capacity_refused"] == 1
+    assert official_alarm(NOW) == 0
     assert not OfficialScheduleSnapshot.objects.exists()
 
 
@@ -875,7 +889,7 @@ def test_a_true_reading_and_a_day_before_the_first_capacity_row_are_stored(
     assert EpiasSnapshot.objects.get(job=job).readings[12]["total_mwh"] == str(value)
 
 
-def test_a_plan_day_a_manual_link_takes_over_is_no_longer_counted(
+def test_a_private_job_marker_alone_never_creates_a_shared_alarm(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, _ = setup
@@ -888,9 +902,9 @@ def test_a_plan_day_a_manual_link_takes_over_is_no_longer_counted(
         last_error="epias_response_changed",
         response_changed_at=NOW,
     )
-    assert changed_alarm(NOW) == 1
+    assert official_alarm(NOW) == 0
     manual_mapping(system, plant)
-    assert changed_alarm(NOW) == 0
+    assert official_alarm(NOW) == 0
 
 
 @pytest.mark.parametrize(
@@ -997,13 +1011,13 @@ def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
+    provider.revision = "same"
     provider.result = Decimal(600)
-    provider.proof = PublicationProof(
-        "dpp_first_version", day, "confirmed", ((31, 841, 1), (31, 842, 1))
-    )
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
-    assert job.last_error == "epias_response_changed"
+    assert job.last_error == "capacity_refused"
+    assert delivery_health(NOW, LAG).counts["official_schedule_capacity_refused"] == 1
+    assert official_alarm(NOW) == 0
     assert not OfficialScheduleSnapshot.objects.exists()
 
 

@@ -11,19 +11,21 @@ from django.db.migrations.loader import MigrationLoader
 
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
+    AttemptOutcome,
     HostedRunRecheck,
     WeatherFeed,
-    WeatherHistoryAllowance,
-    WeatherHistoryHold,
     WeatherHistorySettings,
+    WeatherIncident,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherUsage,
 )
 from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_feeds
 from pyracast.openmeteo.series import Model
 from pyracast.regions.models import Region
 from tests.support.migrations import forward, migrate_schema
+from tests.support.weather_accounts import history_calls, refused, seed_calls
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -38,19 +40,33 @@ from tests.support.weather_loads import weather as weather
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def monthly_totals() -> list[tuple[object, int]]:
+    return [
+        (day.replace(day=1), calls)
+        for day, calls in WeatherUsage.objects.order_by("utc_date").values_list("utc_date", "calls")
+    ]
+
+
 def test_conversion_keeps_charges_and_the_latest_response_state(weather: WeatherScenario) -> None:
     first = weather.plant()
     weather.connect(first)
     weather.answer = lambda _: httpx.Response(401)
-    weather.slice(weather.feeds(first).get().pk)
+    # The pre-account schema recorded every 401 as access_refused.
+    with pytest.MonkeyPatch.context() as legacy:
+        legacy.setattr(
+            "pyracast.hosted_weather.settlement.classify_fault",
+            lambda _: AttemptOutcome.ACCESS_REFUSED,
+        )
+        weather.slice(weather.feeds(first).get().pk)
     attempt = WeatherPurchaseAttempt.objects.get()
+    assert attempt.outcome == "access_refused"
     peer = weather.plant("Peer", latitude=39.004)
     Region.objects.filter(pk=peer.region_id).update(status="suspended", deleted_at=AS_OF - DAY)
     moved = weather.plant("Moved", longitude=36)
     Region.objects.filter(pk=moved.region_id).update(status="pending", revision=2)
     weather.limits(200, 300)
-    WeatherHistoryAllowance.objects.update(calls=99)
-    month = WeatherHistoryAllowance.objects.values().get()
+    WeatherUsage.objects.update(calls=99, billed_weight=99)
+    month = monthly_totals()
     prior = WeatherPurchaseAttempt.objects.values().get()
     marker = HostedRunRecheck.objects.create(
         latitude=39,
@@ -123,7 +139,7 @@ def test_conversion_keeps_charges_and_the_latest_response_state(weather: Weather
     assert list(
         WeatherPointSpend.objects.order_by("longitude").values_list("entry_calls", flat=True)
     ) == [86, 13]
-    assert WeatherHistoryAllowance.objects.values().get() == month
+    assert monthly_totals() == month
     assert WeatherPurchaseAttempt.objects.values().get() == prior
     marker.refresh_from_db()
     assert marker.due_at == AS_OF
@@ -133,8 +149,8 @@ def test_conversion_keeps_charges_and_the_latest_response_state(weather: Weather
         limits.calls_per_point_repair_month,
         limits.calls_per_month,
     ) == (200, 200, 300)
-    hold = WeatherHistoryHold.objects.get()
-    assert (hold.access_refused, hold.access_refused_at, hold.refusal_generation) == (
+    hold = WeatherIncident.objects.get()
+    assert (refused(), hold.opened_at, hold.generation) == (
         True,
         AS_OF,
         1,
@@ -143,7 +159,7 @@ def test_conversion_keeps_charges_and_the_latest_response_state(weather: Weather
     feed.refresh_from_db()
     assert feed.pending_attempt_token is None
     assert len(weather.requests) == 1
-    assert WeatherHistoryAllowance.objects.values().get() == month
+    assert monthly_totals() == month
     assert WeatherPurchaseAttempt.objects.values().get() == prior
 
 
@@ -152,7 +168,6 @@ def test_cutover_resolves_other_receipts_before_carrying_the_active_claim(
     weather: WeatherScenario,
     trial_owner: str,
 ) -> None:
-    from pyracast.hosted_weather.coordination import expire_weather_claim
     from pyracast.hosted_weather.settlement import settle_acquisition_attempt
     from pyracast.openmeteo.client import OpenMeteoError
     from tests.support.weather_acquisitions import FIXED, NAMED, purchase
@@ -192,7 +207,23 @@ def test_cutover_resolves_other_receipts_before_carrying_the_active_claim(
             )
         with pytest.raises(RuntimeError, match="Reconcile outstanding"):
             forward()
-        assert expire_weather_claim(unsent.pk, clock=lambda: AS_OF)
+        from django.db import transaction
+
+        with transaction.atomic():
+            apps.get_model("hosted_weather", "WeatherPurchaseAttempt")._default_manager.filter(
+                pk=unsent.pk
+            ).update(
+                status="abandoned_unsent",
+                settled_at=AS_OF,
+                expired_at=AS_OF,
+                charge_refunded_at=AS_OF,
+            )
+            apps.get_model("hosted_weather", "HostedRunRecheck")._default_manager.filter(
+                pk=unsent.item_id
+            ).update(active_claim_token=None, active_claim_expires_at=None)
+            apps.get_registered_model(
+                "hosted_weather", "WeatherHistoryAllowance"
+            )._default_manager.update(calls=2)
         attempts = list(WeatherPurchaseAttempt.objects.order_by("pk").values())
     finally:
         forward()
@@ -206,11 +237,7 @@ def test_cutover_resolves_other_receipts_before_carrying_the_active_claim(
     expected_trial = AS_OF - (3 if trial_owner == "latest" else 1) * HOUR
     assert (feed.no_data_count, feed.next_trial_at) == (20, expected_trial)
     assert feed.pending_attempt_token == live.token
-    assert (
-        WeatherPointSpend.objects.get().entry_calls
-        == WeatherHistoryAllowance.objects.get().calls
-        == 2
-    )
+    assert WeatherPointSpend.objects.get().entry_calls == history_calls() == 2
     assert list(WeatherPurchaseAttempt.objects.order_by("pk").values()) == attempts
     weather.clock.now = live.claim_expires_at
     weather.reconcile()
@@ -219,11 +246,7 @@ def test_cutover_resolves_other_receipts_before_carrying_the_active_claim(
     assert feed.pending_attempt_token is None
     assert feed.status == "stopped"
     assert feed.next_trial_at == AS_OF - (1 if trial_owner == "earlier" else 3) * HOUR
-    assert (
-        WeatherPointSpend.objects.get().entry_calls
-        == WeatherHistoryAllowance.objects.get().calls
-        == 1
-    )
+    assert WeatherPointSpend.objects.get().entry_calls == history_calls() == 1
     assert not weather.requests
 
 
@@ -237,7 +260,7 @@ def test_cutover_refund_keeps_the_charge_of_a_purged_load(weather: WeatherScenar
     plant = weather.plant()
     unsent = purchase(FIXED, AS_OF - HOUR, arm=False)
     assert expire_weather_claim(unsent.pk, clock=lambda: AS_OF)
-    months = list(WeatherHistoryAllowance.objects.order_by("month").values())
+    months = monthly_totals()
     try:
         apps = migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
         loads = apps.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
@@ -261,7 +284,7 @@ def test_cutover_refund_keeps_the_charge_of_a_purged_load(weather: WeatherScenar
     weather.reconcile()
     assert WeatherPointSpend.objects.get().entry_calls == 1
     assert WeatherFeed.objects.get().pending_attempt_token is None
-    assert list(WeatherHistoryAllowance.objects.order_by("month").values()) == months
+    assert monthly_totals() == months
     assert not weather.requests
 
 
@@ -274,7 +297,7 @@ def test_capped_cutover_and_rollover_wait_for_the_morning_deadline(
 
     weather.clock.now = AS_OF.replace(hour=3)
     plant = weather.plant()
-    WeatherHistoryAllowance.objects.create(month=TODAY.replace(day=1), calls=2501)
+    seed_calls(month=TODAY.replace(day=1), calls=2501)
     try:
         apps = migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
         loads = apps.get_registered_model("hosted_weather", "WeatherHistoryLoad")._default_manager
@@ -306,7 +329,7 @@ def test_capped_cutover_and_rollover_wait_for_the_morning_deadline(
     assert successor.entry_limit_reached
     assert successor.next_work_at == deadline
     assert WeatherPointSpend.objects.get().entry_calls == 2500
-    assert WeatherHistoryAllowance.objects.get().calls == 2501
+    assert history_calls() == 2501
     assert weather.requests == []
 
 
@@ -317,7 +340,7 @@ def test_inventory_reports_entry_room_and_stops_for_repair_and_month_limits(
     feed = weather.feeds(plant).get()
     WeatherPointSpend.objects.update(entry_calls=2500)
     WeatherHistorySettings.objects.update(calls_per_point_repair_month=1)
-    WeatherHistoryAllowance.objects.create(month=TODAY.replace(day=1), calls=8017)
+    seed_calls(month=TODAY.replace(day=1), calls=8017)
     for offset in (50, 51):
         HostedRunRecheck.objects.create(
             latitude=39,
@@ -365,11 +388,11 @@ def test_inventory_reports_entry_room_and_stops_for_repair_and_month_limits(
     assert point["first_utc"]
     assert point["until_utc"]
     assert point["reach"][0]["potential_training_days"] == 0
-    assert WeatherHistoryAllowance.objects.get().calls == 8017
+    assert history_calls() == 8017
     assert WeatherPointSpend.objects.get().entry_calls == 2500
     WeatherPointSpend.objects.update(entry_calls=86)
     WeatherHistorySettings.objects.update(calls_per_point_repair_month=2)
-    WeatherHistoryAllowance.objects.update(calls=8016)
+    WeatherUsage.objects.update(calls=8016, billed_weight=8016)
     output = StringIO()
     assert report()["stops"] == []
     WeatherPointRepairAllowance.objects.create(

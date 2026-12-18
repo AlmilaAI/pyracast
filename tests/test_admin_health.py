@@ -16,7 +16,7 @@ COUNTERS = [
     ("tomorrow_missing", "action", "plants"),
     ("morning_weather_late", "review", "plants"),
     ("weather_unreadable", "review", "plants"),
-    ("weather_grid_cell_changed", "review", "plants"),
+    ("weather_grid_cell_changed", "review", "grid"),
     ("unvalidated_provider_credentials", "action", "plants"),
     ("blocked_provider_credentials", "action", "plants"),
     ("weather_key_refused", "action", "plants"),
@@ -25,6 +25,9 @@ COUNTERS = [
     ("paused_market_incidents", "review", "market"),
     ("overdue_market_acquisitions", "delay", "market"),
     ("interrupted_market_acquisitions", "action", "market"),
+    ("official_schedule_incidents", "action", "official_schedules"),
+    ("stopped_official_schedule_incidents", "review", "official_schedules"),
+    ("official_schedule_capacity_refused", "action", "plants"),
     ("regions_without_recent_forecasts", "action", "plants"),
     ("overdue_method_jobs", "action", "plants"),
     ("interrupted_method_jobs", "action", "plants"),
@@ -84,6 +87,8 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
         assert check.action_url == f"{reverse('admin:workspace_plants')}?issue={key}"
     elif target == "market":
         assert check.action_url == reverse("admin:workspace_market_collection")
+    elif target == "grid":
+        assert check.action_url == reverse("admin:workspace_weather_grid")
     elif target == "mail":
         assert check.action_url == reverse("admin:notifications_outboundmail_changelist")
     elif target == "uncertain_mail":
@@ -162,7 +167,7 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
 @pytest.mark.parametrize(
     ("raised", "tone", "title"),
     [
-        (("failed_metering", "partial_forecasts"), "review", "Recent outcomes need review"),
+        (("failed_metering", "partial_forecasts"), "review", "Outcomes need review"),
         (("failed_metering", "provider_cooldowns"), "delay", "Provider delay"),
         (
             ("provider_cooldowns", "overdue_notifications", "partial_forecasts"),

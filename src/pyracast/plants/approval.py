@@ -17,13 +17,15 @@ from django.utils.translation import gettext_lazy
 from pyracast.accounts.authorization import (
     WorkspaceAccess,
     authorize_change,
+    lock_platform_operator,
     require_platform_admin,
 )
 from pyracast.accounts.event_mail import enqueue_review_mail
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
+from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -37,7 +39,13 @@ from pyracast.plants.operations import activate_submitted_plants, set_region_met
 from pyracast.plants.parameters import declaration, without_negative_zero
 from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
 from pyracast.regions.audit import OPTIONAL_MARKET_CODE_EVIDENCE, record_audit
-from pyracast.regions.models import AuditAction, Region, RegionStatus
+from pyracast.regions.models import (
+    AuditAction,
+    LocationChangeStatus,
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+)
 from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
 
 DECLARED_FIELDS = frozenset(CONFIGURATION_PARAMETERS)
@@ -235,6 +243,14 @@ def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool)
 type ApprovalHook = Callable[[Region, tuple[Plant, ...], datetime], None]
 
 
+def lock_approval_region(region_id: int) -> Region:
+    tenant_id = Region.objects.active().values_list("tenant_id", flat=True).get(pk=region_id)
+    tenant = Tenant.objects.select_for_update(no_key=True).get(pk=tenant_id)
+    region = Region.objects.active().select_for_update().get(pk=region_id, tenant=tenant)
+    region.tenant = tenant
+    return region
+
+
 def locked_plant_id(region: Region) -> int | None:
     return (
         Plant.objects.select_for_update(no_key=True)
@@ -255,6 +271,7 @@ def approve_region(
     credential_revision: int | None = None,
     verified_market_code: ReviewedMarketCode | Literal[False] | None,
     on_approved: ApprovalHook | None = None,
+    on_before_approve: Callable[[Declarations], None] | None = None,
 ) -> Approval:
     require_platform_admin(actor)
     market_code = None if verified_market_code is False else verified_market_code
@@ -263,7 +280,7 @@ def approve_region(
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     with transaction.atomic():
-        region = Region.objects.active().select_for_update().get(pk=region_id)
+        region = lock_approval_region(region_id)
         if seen is not None and seen.revision != region.revision:
             raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
         binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
@@ -313,12 +330,15 @@ def approve_region(
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
         if records and on_approved is None:
             raise ValueError("Plant approval requires an on_approved hook.")
+        if on_before_approve:
+            on_before_approve(records)
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
+        reconcile_subscriptions(now, region_id=region.pk)
         if on_approved is not None and records:
             activated = tuple(
                 Plant.objects.filter(region=region)
-                .select_related("current_configuration", "region")
+                .select_related("current_configuration", "region__tenant")
                 .order_by("pk")
             )
             on_approved(region, activated, now)
@@ -362,6 +382,51 @@ def review_reason(reason: str) -> str:
     return reason
 
 
+def _review_decision(
+    actor: User,
+    region: Region,
+    target: RegionStatus,
+    action: AuditAction,
+    details: dict[str, object],
+) -> None:
+    plant_id = locked_plant_id(region)
+    set_review_status(region, target)
+    if target == RegionStatus.SUSPENDED:
+        set_region_metering(region.pk, suspended=True)
+    event = record_audit(
+        actor=actor, region=region, action=action, revision=region.revision, details=details
+    )
+    enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now(), plant_id=plant_id)
+
+
+@transaction.atomic
+def mark_location_error(
+    actor: User,
+    region_id: int,
+    *,
+    reason: str,
+    seen: ReviewSnapshot,
+    location_change_id: int | None = None,
+) -> bool:
+    require_platform_admin(actor)
+    locked = lock_platform_operator(actor.pk)
+    if locked is None:
+        raise ConflictError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
+    region = Region.objects.active().select_for_update().get(pk=region_id)
+    _require_seen(region, seen)
+    if region.status != RegionStatus.APPROVED or (
+        location_change_id is not None
+        and not RegionLocationChangeRequest.objects.filter(
+            pk=location_change_id, region=region, status=LocationChangeStatus.PENDING
+        ).exists()
+    ):
+        raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
+    details: dict[str, object] = {"reason": review_reason(reason), "cause": "location_error"}
+    details["request_id"] = location_change_id
+    _review_decision(locked, region, RegionStatus.SUSPENDED, AuditAction.REGION_SUSPENDED, details)
+    return True
+
+
 def decide_review(
     actor: User,
     region_id: int,
@@ -380,18 +445,7 @@ def decide_review(
         if region.status == target:
             return False
         _require_seen(region, seen)
-        plant_id = locked_plant_id(region)
-        set_review_status(region, target)
-        if target == RegionStatus.SUSPENDED:
-            set_region_metering(region.pk, suspended=True)
-        event = record_audit(
-            actor=actor,
-            region=region,
-            action=action,
-            revision=region.revision,
-            details={"reason": reason},
-        )
-        enqueue_review_mail(region.tenant_id, event.pk, target, timezone.now(), plant_id=plant_id)
+        _review_decision(actor, region, target, action, {"reason": reason})
     return True
 
 

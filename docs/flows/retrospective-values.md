@@ -8,6 +8,12 @@ A plant can have one open request.
 
 - Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
   estimates whose capacity or plant facts revision changed, even if the figures would stay the same.
+  A corrected site counts even within one weather cell. A weather withdrawal or its automatic
+  altitude reassessment alone queues nothing. From the withdrawal record, a platform administrator
+  can start replacement of listed estimates using current details and surviving weather.
+  Until then, a capacity or outage edit keeps each estimate's historical altitude and uses
+  surviving weather. An ordinary manual request adopts a reassessed altitude only for the
+  days it calculates.
   An outage edit matters only if it changes the active revisions overlapping the estimate's training
   history or target day. A live day-ahead issue protects its whole target day. Other live issues
   protect their own slots. Live forecasts never change.

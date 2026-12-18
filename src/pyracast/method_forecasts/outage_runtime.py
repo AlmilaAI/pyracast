@@ -15,6 +15,7 @@ from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.accounts.authorization import Platform, require_platform_admin
+from pyracast.accounts.fairness import preferred
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
 from pyracast.incidents.candidate_retirement import (
@@ -68,7 +69,6 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import (
     SATELLITE_SOURCE,
     SatelliteSeries,
-    fetch_satellite,
 )
 from pyracast.plants.capacity import (
     Row,
@@ -99,6 +99,8 @@ from pyracast.plants.outage_signals import (
 )
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import update_windows
+
+from .weather_requests import fetch_outage_satellite as fetch_satellite
 
 logger = logging.getLogger(__name__)
 DAY = timedelta(days=1)
@@ -181,6 +183,15 @@ def awaiting_reference() -> QuerySet[Plant]:
     )
 
 
+def _due_scans(now: datetime) -> QuerySet[OutageDetectionScan]:
+    return OutageDetectionScan.objects.filter(
+        active_plant("plant__"),
+        approved_at_current_revision("plant__region__"),
+        plant__current_configuration__region_revision=F("plant__region__approved_revision"),
+        next_scan_at__lte=now,
+    ).filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
+
+
 def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> int:
     if update_windows(now, LEASE) or queue_full(actor, logger):
         return 0
@@ -202,12 +213,7 @@ def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> in
         ],
         ignore_conflicts=True,
     )
-    due = OutageDetectionScan.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        plant__current_configuration__region_revision=F("plant__region__approved_revision"),
-        next_scan_at__lte=now,
-    ).filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
+    due = preferred(_due_scans(now), "plant__region__tenant__is_internal")
     with transaction.atomic():
         reserved = list(
             due.select_for_update(of=("self",), skip_locked=True)
@@ -615,6 +621,13 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
         scan.claimed_until is not None and scan.claimed_until > now
     ) or scan.next_scan_at > now + DISPATCH_RESERVATION:
         return None
+    if (
+        plant.region.tenant.is_internal
+        and _due_scans(now).filter(plant__region__tenant__is_internal=False).exists()
+    ):
+        scan.next_scan_at = now
+        scan.save(update_fields=("next_scan_at",))
+        return None
     zone = ZoneInfo(configuration.timezone)
     today = now.astimezone(zone).date()
     meter = _meter_identity(configuration)
@@ -712,7 +725,6 @@ def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSer
             logger,
             "outage_satellite_source_unavailable",
             error,
-            plant=claim.configuration.plant_id,
             code=error.code,
         )
         if error.retryable:

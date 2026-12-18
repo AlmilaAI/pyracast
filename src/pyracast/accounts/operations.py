@@ -1,17 +1,23 @@
+from dataclasses import dataclass
 from datetime import datetime
 
 from allauth.account.models import EmailAddress
+from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.db.models.functions import Lower
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import (
+    Platform,
     WorkspaceAccess,
     authorize,
     authorize_under_lock,
+    lock_platform_operator,
     record_support_change,
     require_platform_admin,
 )
@@ -28,7 +34,8 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.accounts.processes import lock_account
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.accounts.support import has_live_support_visit
+from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 
 
 def register_account(user: User, *, language: str, workspace_name: str | None) -> None:
@@ -154,3 +161,54 @@ def reassign_workspace_admin(
         target_id=user_id,
     )
     return True
+
+
+def log_workspace(actor: User, tenant: Tenant, flag: int, message: str) -> None:
+    LogEntry.objects.create(
+        user=actor,
+        content_type=ContentType.objects.get_for_model(Tenant),
+        object_id=str(tenant.pk),
+        object_repr=tenant.name,
+        action_flag=flag,
+        change_message=message,
+    )
+
+
+@dataclass(frozen=True)
+class DesignationChange:
+    changed: bool
+    tenant: Tenant
+
+
+@transaction.atomic
+def set_workspace_designation(
+    access: Platform, tenant_id: int, *, is_internal: bool, expected_revision: int
+) -> DesignationChange:
+    if (
+        not isinstance(access, Platform)
+        or (actor := lock_platform_operator(access.user.pk)) is None
+    ):
+        raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
+    if has_live_support_visit(actor.pk):
+        raise DomainError(
+            ErrorCode.SUPPORT_READ_ONLY,
+            _("End the active support visit before changing workspace type."),
+        )
+    tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+    if tenant.designation_revision != expected_revision:
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("This workspace changed after you opened this page. Reload and try again."),
+        )
+    if tenant.is_internal == is_internal:
+        return DesignationChange(False, tenant)
+    tenant.is_internal = is_internal
+    tenant.designation_revision += 1
+    tenant.save(update_fields=("is_internal", "designation_revision"))
+    log_workspace(
+        actor,
+        tenant,
+        CHANGE,
+        "Marked workspace internal." if is_internal else "Marked workspace ordinary.",
+    )
+    return DesignationChange(True, tenant)

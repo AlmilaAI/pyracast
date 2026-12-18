@@ -36,7 +36,7 @@ def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchem
 
 class Migration(migrations.Migration):
     dependencies = (
-        ("metering", "0023_shared_market_directory"),
+        ("metering", "0024_official_publications"),
         ("plants", "0034_production_import_job"),
     )
 
@@ -992,5 +992,5 @@ class Migration(migrations.Migration):
                 name="epiascollectionjob_slot_uniq",
             ),
         ),
-        *schema_objects.operations("metering", "0024_meter_collection"),
+        *schema_objects.operations("metering", "0025_meter_collection"),
     )

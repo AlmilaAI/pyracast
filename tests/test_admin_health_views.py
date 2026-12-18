@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRunRecheck
+from pyracast.hosted_weather.models import HostedRunRecheck, WeatherIncident, WeatherService
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterRequirement
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.method_forecasts.models import MethodSlotJob
@@ -31,7 +31,10 @@ from tests.support.domain import make_system
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
+from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.plant_operations import make_plant
 from tests.support.restore_hold import hold
+from tests.support.weather_accounts import deny_access, seed_calls
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -101,7 +104,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     }
     assert overview.context["health"].healthy is False
     text = overview.content.decode()
-    assert "Recent outcomes need review" in text
+    assert "Outcomes need review" in text
     assert "Failed production collection" in text
     assert "Forecast emails prepared with partial forecasts" in text
     assert "Scheduled in the last 24 hours" in text
@@ -352,8 +355,8 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     overview = weather.client.get("/admin/")
     assert "Weather collection stopped" in overview.content.decode()
     assert (
-        "Open Settings to inspect the stopped point or access hold and choose Retry."
-        in overview.content.decode()
+        "Open Settings to review the stopped point, credential status or open "
+        "weather incident and record recovery evidence." in overview.content.decode()
     )
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()
@@ -365,14 +368,12 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     assert "Stopped: The weather service is not responding" in filtered.content.decode()
     assert 'value="retry_weather_feed"' in filtered.content.decode()
 
-    from pyracast.hosted_weather.settlement import refuse_history_access
-
-    refuse_history_access(history_rows("WeatherHistoryHold").get(), AS_OF)
+    deny_access(AS_OF)
     held = weather.client.get(issue, headers={"Accept-Language": "tr"})
     assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 2
     assert {plant.id for plant in held.context["weather_points"]} == {stopped.pk}
-    assert held.content.decode().count("Hava servisi erişimi reddetti") == 1
-    assert "Hava servisi erişimini yeniden dene" in held.content.decode()
+    assert held.content.decode().count("Hava verisi erişimi reddedildi") == 1
+    assert "Olay\u0131 kapat" in held.content.decode()
     assert weather.feeds(idle).get() not in held.context["weather_points"]
     assert "retry_weather_feed" not in held.content.decode()
     assert 'id="weather-history"' in weather.page(new, "tr")
@@ -397,9 +398,7 @@ def test_limit_count_and_filtered_points_include_suspended_locations(
     seed_held(complete, keys, fetched_at=AS_OF - HOUR)
     decide_review(weather.admin, inactive.region_id, ReviewDecision.SUSPEND, reason="Paused")
     weather.limits(2, 3)
-    history_rows("WeatherHistoryAllowance").update_or_create(
-        month=TODAY.replace(day=1), defaults={"calls": 3}
-    )
+    seed_calls(TODAY.replace(day=1), 3)
     weather.reconcile()
     key = "weather_history_load_limit"
     url = f"/admin/settings/?issue={key}#weather-history"
@@ -438,8 +437,7 @@ def test_preparation_without_a_load_does_not_require_a_weather_hold(
     weather: WeatherScenario,
 ) -> None:
     plant = weather.plant(mounting="fixed")
-    holds = history_rows("WeatherHistoryHold")
-    holds.all().delete()
+    holds = WeatherIncident.objects.filter(status="open")
 
     assert "Not needed" in weather.page(plant)
     assert not holds.exists()
@@ -675,10 +673,10 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
         assert count in panel
         assert 'value="retry_weather_feed"' not in panel
 
-    holds = history_rows("WeatherHistoryHold")
-    assert holds.update(until=AS_OF + timedelta(days=30, hours=1)) == 1
+    holds = WeatherService.objects.filter(mode="paid")
+    assert holds.update(rate_limited_until=AS_OF + timedelta(days=30, hours=1)) == 1
     assert "Next attempt: 9 Jan 2027, 11:00 UTC" in weather.page(plant)
-    assert holds.update(until=None) == 1
+    assert holds.update(rate_limited_until=None) == 1
 
     neighbor = weather.plant("Nearby plant", first=first)
     weather.connect(neighbor)
@@ -804,6 +802,147 @@ def test_a_standing_restore_hold_is_the_first_health_item(
     assert first.action_url.endswith("#dispatch-title")
     page = overview.content.decode()
     assert escape(label) in page
+
+
+def test_operations_and_plant_console_roles_mfa_stop_hiding_and_bilingual_rendering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    manual_mapping(system, plant)
+    client, _ = verified_admin()
+    for lang, indicator in (
+        ("en", "In use by 1 plant"),
+        ("tr", "1 santralde kullan\u0131l\u0131yor"),
+    ):
+        page = client.get("/admin/operations/", headers={"Accept-Language": lang})
+        assert page.status_code == 200
+        assert b'id="official_schedules-title"' in page.content
+        assert indicator in page.content.decode()
+        assert "Stop unit collection" not in page.content.decode()
+        assert "Birim toplamay\u0131 durdur" not in page.content.decode()
+
+
+def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.admin.models import LogEntry
+    from django.contrib.contenttypes.models import ContentType
+    from django.test import Client
+
+    from pyracast.epias import EpiasError
+    from pyracast.metering.models import (
+        OfficialIncident,
+        OfficialRequest,
+        OfficialResource,
+        OfficialScheduleJob,
+    )
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import revoke_official_schedule
+    from tests.support.domain import NOW as AT
+    from tests.support.official_schedule_jobs import TODAY as DAY_OF_PLAN
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=DAY_OF_PLAN, available_at=AT
+    )
+    provider.error = EpiasError("invalid_epias_schema", received=True)
+    assert not run_official_schedule_job(job.pk, now=AT)
+    incident = OfficialIncident.objects.get()
+    unit = OfficialResource.objects.get()
+    stop = reverse("admin:workspace_stop_official_unit", args=(unit.pk,))
+    reopen = reverse("admin:workspace_reopen_official_unit", args=(unit.pk,))
+    check = reverse("admin:workspace_check_official_incident", args=(incident.pk,))
+    data = {"expected_revision": 1, "reason": "End of service"}
+    client, actor = verified_admin()
+    unknown = reverse("admin:workspace_stop_official_unit", args=(unit.pk + 1,))
+    assert client.post(unknown, data).status_code == 404
+    missing = reverse("admin:workspace_check_official_incident", args=(incident.pk + 1,))
+    assert client.post(missing).status_code == 404
+    assert client.get(stop).status_code == 405
+    assert client.post(stop, data).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert revoke_official_schedule(mapping.pk, actor=system.admin)
+    member = Client()
+    member.force_login(system.member)
+    stale, _ = verified_admin(confirmed=False)
+    for unauthorized in (member, stale):
+        assert unauthorized.post(stop, data).status_code in (302, 403)
+        assert OfficialResource.objects.get().state == "active"
+    assert client.post(stop, data | {"reason": " "}).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert client.post(stop, data).status_code == 302
+    unit.refresh_from_db()
+    assert (unit.state, unit.stopped_by_id, unit.revision) == ("stopped", actor.pk, 2)
+    assert LogEntry.objects.filter(user=actor, change_message__contains="End of service").exists()
+    page = client.get("/admin/operations/").content.decode()
+    assert "End of service" in page
+    assert check in page
+    assert reopen in page
+    assert stop not in page
+    assert member.post(check).status_code in (302, 403)
+    refused = stale.post(check)
+    assert refused.status_code == 403
+    assert "X-Console-Confirmation" in refused.headers
+    assert OfficialIncident.objects.get(pk=incident.pk).last_recheck_requested_at is None
+    audit = LogEntry.objects.filter(
+        content_type=ContentType.objects.get_for_model(incident), object_id=str(incident.pk)
+    )
+    assert not audit.exists()
+    assert not OfficialRequest.objects.filter(purpose="recheck").exists()
+    assert client.post(check).status_code == 302
+    assert client.post(check).status_code == 302
+    assert OfficialRequest.objects.filter(purpose="recheck").count() == 1
+    assert OfficialIncident.objects.get(pk=incident.pk).last_recheck_requested_at is not None
+    assert audit.get().user_id == actor.pk
+    assert client.post(reopen, data).status_code == 302
+    assert OfficialResource.objects.get().state == "stopped"
+    assert client.post(reopen, data | {"expected_revision": 2}).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert OfficialIncident.objects.get().status == "open"
+
+
+def test_operations_identifies_catalogue_scopes_and_explains_empty_lists() -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasError
+    from pyracast.metering.official_acquisition import Acquisition
+    from pyracast.metering.official_publications import OfficialPublications
+    from tests.support.official_schedule_jobs import refused
+
+    client, _ = verified_admin()
+    url = "/admin/operations/"
+    empty = client.get(url, headers={"Accept-Language": "en"}).content.decode()
+    assert "No open plan incidents." in empty
+    assert "No units enrolled." in empty
+    provider = JobProvider()
+    provider.refusals["units_by_org"] = refused("units_by_org", 404)
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError):
+        publications.schedule_units(12345, TODAY)
+    for language, label in (("en", "Units by organization"), ("tr", "Kuruluşa göre birimler")):
+        page = client.get(url, headers={"Accept-Language": language}).content.decode()
+        assert f"{label} · 12345" in page
+        assert "units_by_org" not in page
+
+
+def test_incident_check_with_expired_proof_offers_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from pyracast.accounts.security import CONSOLE_PROOF
+
+    client, _ = verified_admin(confirmed=False)
+    expired = time.time() + CONSOLE_PROOF.seconds() + 1
+    monkeypatch.setattr(time, "time", lambda: expired)
+    response = client.post(reverse("admin:workspace_check_official_incident", args=(1,)))
+    assert response.status_code == 403
+    assert "X-Console-Confirmation" in response.headers
+    assert b"Confirm with your authenticator" in response.content
 
 
 @pytest.mark.parametrize(

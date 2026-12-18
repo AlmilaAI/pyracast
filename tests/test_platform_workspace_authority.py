@@ -27,6 +27,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.security import CONFIRMATION
+from pyracast.hosted_weather.models import WeatherService
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantCapacityRow, PlantSubmission
@@ -43,6 +44,7 @@ from tests.support.outbox import deliver_mail
 from tests.support.sites import submit_site
 from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, open_path, support_headers
+from tests.support.weather_accounts import deny_access, history_usage, proof, refused, seed_calls
 from tests.support.weather_loads import (
     AS_OF,
     HOUR,
@@ -372,12 +374,10 @@ def test_the_console_retries_a_stopped_load_once_and_preserves_both_counters(
     assert 'id="weather-history"' in weather.page(plant)
     original = weather_feed(plant, "stopped", calls=2, failures=6, stop_reason="provider_run_empty")
     month = AS_OF.date().replace(day=1)
-    calls = history_rows("WeatherHistoryAllowance").filter(month=month)
-    calls.update_or_create(defaults={"calls": 2}, month=month)
+    seed_calls(month, 2)
+    calls = history_usage().filter(utc_date=month)
     if access_refused:
-        from pyracast.hosted_weather.settlement import refuse_history_access
-
-        refuse_history_access(history_rows("WeatherHistoryHold").get(), AS_OF)
+        deny_access(AS_OF)
     url = "/admin/settings/"
     stopped_tr = (
         "Durdu: Hava servisi erişimi reddetti"
@@ -392,8 +392,10 @@ def test_the_console_retries_a_stopped_load_once_and_preserves_both_counters(
         else b"Stopped: The weather service returned no data"
     )
     assert stopped_en.decode() in weather.page(plant)
-    action = "retry_weather_access" if access_refused else "retry_weather_feed"
+    action = "resolve_weather_incident" if access_refused else "retry_weather_feed"
     form = form_fields(page.content, action) | {"action": action}
+    if access_refused:
+        form.update(proof())
     csrf = Client(enforce_csrf_checks=True)
     csrf.cookies = weather.client.cookies
     assert csrf.post(url, form).status_code == 403
@@ -403,7 +405,7 @@ def test_the_console_retries_a_stopped_load_once_and_preserves_both_counters(
     assert confirmed.redirect_chain == [(f"{url}#weather-history", 302)]
     preparation = confirmed.content.split(b'id="weather-history"', 1)[1].split(b"</section>", 1)[0]
     feedback = (
-        b"The weather service can be tried again."
+        b"Weather incident #1 resolved."
         if access_refused
         else b"Weather collection for this point will try again."
     )
@@ -413,18 +415,22 @@ def test_the_console_retries_a_stopped_load_once_and_preserves_both_counters(
     assert (queued["status"], queued["failures"], queued["stop_reason"]) == (
         ("stopped", 6, "provider_run_empty") if access_refused else ("active", 0, "")
     )
-    assert not history_rows("WeatherHistoryHold").get(pk=1).access_refused
+    assert not refused()
     repeated = weather.client.post(url, form, follow=True)
     assert repeated.redirect_chain == [(f"{url}#weather-history", 302)]
     preparation = repeated.content.split(b'id="weather-history"', 1)[1].split(b"</section>", 1)[0]
-    assert b"Nothing to retry." in preparation
+    assert (
+        b"This incident has already changed." if access_refused else b"Nothing to retry."
+    ) in preparation
     audit = LogEntry.objects.get(
         user=weather.admin,
-        content_type__model="weatherhistoryhold" if access_refused else "weatherfeed",
+        content_type__model="weatherservice" if access_refused else "weatherfeed",
     )
-    assert audit.object_id == str(1 if access_refused else original.pk)
+    assert audit.object_id == str(
+        WeatherService.objects.get(mode="paid").pk if access_refused else original.pk
+    )
     assert str(original.stop_generation) in audit.get_change_message()
-    reason = "refusal" if access_refused else "provider_run_empty"
+    reason = "incident" if access_refused else "provider_run_empty"
     assert reason in audit.get_change_message()
     assert weather.feeds(plant).values().get() == queued
     assert calls.get().calls == 2
@@ -439,8 +445,8 @@ def test_weather_history_writes_require_recent_authenticator_confirmation(
     assert 'id="weather-history"' in weather.page(plant)
     load = weather_feed(plant, "stopped", calls=2, failures=6, stop_reason="provider_unavailable")
     month = AS_OF.date().replace(day=1)
-    allowance = history_rows("WeatherHistoryAllowance")
-    allowance.create(month=month, calls=2)
+    allowance = history_usage()
+    seed_calls(month, 2)
     limits = history_rows("WeatherHistorySettings").values_list(
         "calls_per_point_entry", "calls_per_month"
     )
@@ -476,7 +482,7 @@ def test_weather_history_writes_require_recent_authenticator_confirmation(
 
     load.refresh_from_db()
     assert (load.status, charged(load), load.failures) == ("stopped", 2, 6)
-    assert allowance.get(month=month).calls == 2
+    assert allowance.get(utc_date=month).calls == 2
     assert limits.get() == (2500, 10000)
     assert not LogEntry.objects.exists()
 

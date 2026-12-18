@@ -30,6 +30,7 @@ from tests.support.morning import (
     TOMORROW,
     WINDOW,
     Morning,
+    collect_point,
     is_gate,
     is_previous,
     morning_version,
@@ -104,6 +105,16 @@ def test_a_failure_retry_waiting_past_the_final_check_pays_it_once(release: Morn
     assert release.checks().get(check_at=FINAL).started_at == FINAL + MINUTE
 
 
+def collect_missing_gate(
+    release: Morning, provider: Provider, at: datetime, check: datetime
+) -> None:
+    release.now = at
+    before = len(provider.requests)
+    collect_point(at, check)
+    (request,) = provider.requests[before:]
+    assert is_gate(request, ICON)
+
+
 def test_a_failure_retry_of_a_started_check_is_not_paid_again(release: Morning) -> None:
     provider = window_until(release, WINDOW[-1])
     written_by_the_previous_release(
@@ -115,6 +126,7 @@ def test_a_failure_retry_of_a_started_check_is_not_paid_again(release: Morning) 
         available_at=CATCH_UP[0] + 2 * MINUTE,
     )
     migrated_at(release, CATCH_UP[0] + MINUTE)
+    collect_missing_gate(release, provider, CATCH_UP[0] + 2 * MINUTE, CATCH_UP[0])
     before = len(provider.requests)
 
     release.cycle(CATCH_UP[0] + 2 * MINUTE)
@@ -142,6 +154,7 @@ def test_an_interrupted_final_check_is_not_paid_again_after_the_release(
         release, phase="catch_up", available_at=FINAL, **interrupted(FINAL + TICK)
     )
     migrated_at(release, claimed)
+    collect_missing_gate(release, provider, claimed, FINAL)
     before = len(provider.requests)
 
     for at in (claimed, claimed + 30 * SECOND, LATE + 30 * MINUTE):
@@ -183,10 +196,12 @@ def test_an_old_window_job_pays_its_final_check_as_the_window_end(release: Morni
     added = provider.requests[before:]
     assert 0 < len(added) <= len(Member)
     assert not any(is_previous(request) for request in added)
-    assert release.checks().get(check_at=FINAL).started_at == LATE + 30 * SECOND
+    check = release.checks().get(check_at=FINAL)
+    assert (check.started_at, check.finished_at) == (LATE, LATE + 30 * SECOND)
     rows = release.rows()
     assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
-    assert_labelled_by_their_weather(rows.filter(status="issued"), LATE + 31 * SECOND)
+    assert set(rows.values_list("slot_at", flat=True)) == {LATE + SECOND}
+    assert_labelled_by_their_weather(rows.filter(status="issued"), LATE + SECOND)
     assert_labels_never_decrease(release)
 
 
@@ -212,10 +227,14 @@ def test_saved_observations_of_the_previous_release_are_recomputed_late(
     migrated_at(release, LATE)
     assert MethodSlotJob.objects.get(plant=release.plant).check_retry is None
 
+    collect_point(LATE, FINAL)
+    assert len(provider.requests) == len(Member)
+    assert all(any(is_gate(request, model) for request in provider.requests) for model in Member)
+    before = len(provider.requests)
     release.cycle(LATE)
 
-    assert not provider.requests
+    assert len(provider.requests) == before
     rows = MethodIssue.objects.filter(plant=release.plant)
-    assert list(rows.values_list("target_date", flat=True)) == [TOMORROW]
+    assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
     assert_labelled_by_their_weather(rows.filter(status="issued"), LATE)
     assert release.checks().get().check_at == FINAL

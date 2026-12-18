@@ -1,16 +1,18 @@
 from datetime import datetime
 from enum import StrEnum
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
-from pyracast.background.lease import holding
+from pyracast.background.lease import claimable, holding
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
+from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.plants.models import (
     Plant,
     ProductionImportJob,
+    active_plant,
 )
 from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
@@ -18,7 +20,10 @@ from pyracast.plants.models import (
 from pyracast.update_clock import in_update_window, update_windows
 
 from .models import RetrospectiveUnit, UnitStatus
+from .retrospective import due_units
 from .retrospective_throttle import live_priority
+from .weather_feeds import active_feeds
+from .weather_history_spending import background_allowance
 
 
 class BackgroundKind(StrEnum):
@@ -64,8 +69,66 @@ def quiet_for_planning(now: datetime) -> bool:
     return not update_windows(now, LEASE) and not live_priority(now)
 
 
-def may_claim_background(now: datetime, kind: BackgroundKind, job_id: int) -> bool:
-    return not live_priority(now) and not unit_in_flight(now, exclude=(kind, job_id))
+def ready_weather(now: datetime) -> QuerySet[WeatherFeed]:
+    return active_feeds().filter(
+        Q(status=WeatherFeedStatus.ACTIVE) | claimable(WeatherFeedStatus.COLLECTING, now),
+        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
+        Q(next_trial_at__isnull=True) | Q(next_trial_at__lte=now),
+        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+        next_work_at__lte=now,
+        next_work_tier__in=(0, 1),
+    )
+
+
+def ready_production_imports(now: datetime) -> QuerySet[ProductionImportJob]:
+    return ProductionImportJob.objects.defer("file_bytes", "refused_csv_gz").filter(
+        active_plant("plant__"),
+        Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED))
+        | claimable(ImportStatus.ANALYSING, now)
+        | claimable(ImportStatus.WRITING, now),
+        Q(fenced_until__isnull=True) | Q(fenced_until__lte=now),
+        available_at__lte=now,
+        expires_at__gt=now,
+    )
+
+
+def weather_allowed(now: datetime) -> bool:
+    return bool(background_allowance(now).endpoints)
+
+
+def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
+    return due_requirements(now).filter(background=True)
+
+
+def ordinary_background_due(now: datetime) -> bool:
+    return (
+        ready_production_imports(now).filter(plant__region__tenant__is_internal=False).exists()
+        or due_background_epias_jobs(now).exists()
+        or due_units(now).filter(request__plant__region__tenant__is_internal=False).exists()
+        or (ready_weather(now).exists() and weather_allowed(now))
+    )
+
+
+def may_claim_background(
+    now: datetime, kind: BackgroundKind, job_id: int, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
+    if (
+        live_priority(now)
+        or unit_in_flight(now, exclude=(kind, job_id))
+        or (extra_live_due and extra_live_due(now, now + LEASE))
+    ):
+        return False
+    if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):
+        return True
+    if kind == BackgroundKind.PAST_DAY:
+        internal = RetrospectiveUnit.objects.filter(
+            pk=job_id, request__plant__region__tenant__is_internal=True
+        ).exists()
+    else:
+        internal = ProductionImportJob.objects.filter(
+            pk=job_id, plant__region__tenant__is_internal=True
+        ).exists()
+    return not internal or not ordinary_background_due(now)
 
 
 def admit_production_import(job_id: int, now: datetime) -> bool:

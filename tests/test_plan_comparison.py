@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from io import BytesIO
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,9 +15,11 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.background.clock import Clock
 from pyracast.epias import (
     EpiasClient,
     EpiasPlant,
+    EpiasPmsPlant,
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
@@ -28,6 +31,11 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedules import (
+    collect_official_schedule,
+    discover_official_schedule_mapping,
+    official_schedule_hours,
 )
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.dispatcher import phases
@@ -46,6 +54,7 @@ from pyracast.plants.plan_comparison import PlanMode, PlanSource
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.metering import connect
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.official_schedule import single_page_kgup_day
 from tests.support.series_reads import (
     HOUR,
@@ -78,11 +87,11 @@ class _SolarScheduleProvider(EpiasClient):
         assert eic == self.plant.eic
         return EpiasPlant(819, eic, self.plant.name, self.plant.short_name)
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
-        assert plant_eic == self.plant.eic
-        return 831
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
+        assert self.plant.eic is not None
+        return (EpiasPmsPlant(831, self.plant.eic),)
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -135,6 +144,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     read = series_reads
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     provider = _SolarScheduleProvider()
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
     assert provider.plant.eic is not None
@@ -1068,3 +1078,68 @@ def test_parts_whose_actual_sum_overflows_leave_the_other_hours_scoreable(
     assert missing["actual_energy_mwh"] is None
     assert intact["actual_energy_mwh"] == 0
     assert intact["plan_cost"] == intact["pyracast_cost"] == "0"
+
+
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
+def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
+    series_reads: SeriesReads, stable_workbook: None
+) -> None:
+    read = series_reads
+    provider = _SolarScheduleProvider()
+    meter = connect(read.plant, read.system.admin, provider, identity=provider.plant)
+    earlier = discover_official_schedule_mapping(meter.pk, meter.revision, now=NOW, client=provider)
+    assert earlier is not None
+    earlier.ends_before = local_day(-2)
+    earlier.save(update_fields=["ends_before"])
+    current = discover_official_schedule_mapping(meter.pk, meter.revision, now=NOW, client=provider)
+    assert current is not None
+    assert current.pk != earlier.pk
+    assert current.starts_on == earlier.ends_before
+    receipt = collect_official_schedule(current.pk, local_day(-1), client=provider)
+    assert receipt is not None
+    snapshot = receipt.snapshot
+    assert snapshot is not None
+    start = plan_day_start(read, -1)
+    hours = official_schedule_hours(read.plant, start, start + 24 * HOUR, known_by=NOW)
+    assert [
+        (
+            h.interval_start,
+            h.interval_end,
+            h.planned_mwh,
+            h.retrieved_at,
+            h.measurement_basis,
+            h.snapshot_id,
+            h.mapping_id,
+            h.matches_meter,
+        )
+        for h in hours
+    ] == [
+        (
+            start + i * HOUR,
+            start + (i + 1) * HOUR,
+            Decimal(12 if i == 12 else 0),
+            NOW,
+            None,
+            snapshot.pk,
+            current.pk,
+            True,
+        )
+        for i in range(24)
+    ]
+    read.issue(-1, issued_at=datetime.combine(local_day(-2), time(10), MARKET_ZONE), power_mw=9)
+    query = {"plan_source": "first_kgup"}
+    api, workbook = [
+        read.client.get(read.path(path), query, headers={"Accept-Language": "en"})
+        for path in ("performance", "performance/export")
+    ]
+    assert api.status_code == workbook.status_code == 200
+    assert api.json()["days"][0]["plan_comparison"]["hours"][12]["planned_energy_mwh"] == 12
+    assert load_workbook(BytesIO(workbook.content))["First KGÜP"]["B14"].value == 12
+    assert (
+        sha256(api.content).hexdigest()
+        == "d63c8b0dcf35f3423fac94d26a05e244deff3f3e14c29abed81f8dc3eb90f30c"
+    )
+    assert (
+        sha256(workbook.content).hexdigest()
+        == "56eeca671feb2b38b9f7c1be157675a463e1d02a926c2c5f67f4600fbfac5aae"
+    )

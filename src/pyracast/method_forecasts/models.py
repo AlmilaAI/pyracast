@@ -138,6 +138,12 @@ class UnitOutcome(models.TextChoices):
 
 
 class RetrospectiveRequest(models.Model):
+    withdrawal = models.ForeignKey(
+        "hosted_weather.HostedRunWithdrawal",
+        null=True,
+        on_delete=models.PROTECT,
+        related_name="retrospective_requests",
+    )
     capacity = models.ForeignKey("plants.PlantCapacity", on_delete=models.PROTECT)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     facts = models.ForeignKey("plants.PlantMethodFacts", on_delete=models.PROTECT)
@@ -167,6 +173,10 @@ class RetrospectiveRequest(models.Model):
             ),
             choices_check("status", RequestStatus),
             choices_check("origin", RequestOrigin),
+            models.CheckConstraint(
+                condition=Q(withdrawal__isnull=True) | Q(origin=RequestOrigin.MANUAL),
+                name="retrospectiverequest_withdrawal_origin_chk",
+            ),
             models.CheckConstraint(
                 condition=~Q(origin=RequestOrigin.MANUAL, actor__isnull=True)
                 & ~Q(origin=RequestOrigin.AUTOMATIC, actor__isnull=False),

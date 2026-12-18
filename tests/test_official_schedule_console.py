@@ -26,6 +26,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_scheduler import DAY
 from pyracast.metering.official_schedules import official_schedule_hours, revoke_official_schedule
+from pyracast.plants.capacity import current_capacity
 from pyracast.plants.models import MeasurementBasis
 from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
@@ -499,7 +500,10 @@ def test_advanced_plan_details_show_only_the_latest_saved_plan(
     facts = html.split(f">{heading}</h2>", 1)[1].split("</section>", 1)[0]
     assert f"<dt>{plan_date}</dt>" in facts
     assert f"<dt>{saved_at}</dt>" in facts
-    assert f'<time datetime="{retrieved.isoformat()}">' in facts
+    saved_stamp = mapping.receipts.get(target_date=TODAY).knowledge.available_at
+    assert saved_stamp == NOW
+    assert f'<time datetime="{saved_stamp.isoformat()}">' in facts
+    assert retrieved.isoformat() not in facts
     assert f"<dd>{TODAY.day} " in facts
     for removed in (former_heading, tomorrow, former_time):
         assert removed not in html
@@ -659,3 +663,106 @@ def test_unrelated_advanced_post_does_not_render_range_progress(
     )
     assert response.status_code == 400
     assert b"Collection progress" not in response.content
+
+
+@pytest.mark.parametrize(
+    ("reason", "english", "turkish"),
+    [
+        ("capacity_refused", "Official plan rejected", "Resmî plan bu santralin"),
+        (
+            "withheld",
+            "1 saved day has no usable total because a single publication could not be verified.",
+            "1 kay\u0131tl\u0131 g\u00fcn\u00fcn kullan\u0131labilir toplam\u0131 yok "
+            "\u00e7\u00fcnk\u00fc tek bir yay\u0131na ait oldu\u011fu do\u011frulanamad\u0131.",
+        ),
+    ],
+)
+def test_only_the_plant_console_explains_a_withheld_total(
+    monkeypatch: pytest.MonkeyPatch, reason: str, english: str, turkish: str
+) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.models import ScheduleReceipt
+    from pyracast.metering.official_schedule_knowledge import record_knowledge
+    from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    if reason == "capacity_refused":
+        OfficialScheduleJob.objects.create(
+            mapping=mapping,
+            target_date=TODAY,
+            status="failed",
+            last_error=reason,
+            available_at=NOW,
+            capacity_refused_at=NOW,
+            capacity_refused_configuration=plant.current_configuration,
+            capacity_refused_capacity=current_capacity(plant.pk),
+        )
+    else:
+        with transaction.atomic():
+            ScheduleReceipt.objects.create(
+                knowledge=record_knowledge(plant.pk),
+                mapping=mapping,
+                target_date=TODAY,
+                completeness="complete",
+                outcome="withheld",
+                proof_kind="unproven",
+                retrieved_at=NOW,
+                content_sha256="a" * 64,
+            )
+    client, _ = verified_admin()
+    path = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    for language, text in (("en", english), ("tr", turkish)):
+        assert text in client.get(path, headers={"Accept-Language": language}).content.decode()
+    member = Client()
+    member.force_login(system.member)
+    assert member.get(path).status_code in (302, 403)
+
+
+def test_only_active_refusals_are_shown_with_capacity_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.models import ScheduleReceipt
+    from pyracast.metering.official_schedule_knowledge import record_knowledge
+    from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    older = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - DAY,
+        status="failed",
+        last_error="capacity_refused",
+        available_at=NOW,
+        capacity_refused_at=NOW,
+        capacity_refused_configuration=plant.current_configuration,
+        capacity_refused_capacity=current_capacity(plant.pk),
+    )
+    with transaction.atomic():
+        ScheduleReceipt.objects.create(
+            knowledge=record_knowledge(plant.pk),
+            mapping=mapping,
+            target_date=TODAY,
+            completeness="complete",
+            outcome="withheld",
+            proof_kind="unproven",
+            retrieved_at=NOW,
+            content_sha256="b" * 64,
+        )
+
+    def refusal() -> str:
+        return official_schedule_status.schedule_collection(plant, TODAY, None).refusal
+
+    assert refusal() == "capacity_refused"
+    OfficialScheduleJob.objects.filter(pk=older.pk).update(
+        capacity_refused_at=None,
+        capacity_refused_configuration=None,
+        capacity_refused_capacity=None,
+    )
+    assert refusal() == ""

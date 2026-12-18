@@ -15,8 +15,17 @@
       <li><a class="stat" href="{% url 'admin:workspace_plants' %}?status=suspended">
         <span class="stat-value">{{ counts.suspended }}</span><span class="stat-label">{% translate "Suspended" %}</span></a></li>
       <li><span class="stat"><span class="stat-value">{{ counts.needs_attention }}</span><span class="stat-label">{% translate "Connections needing attention" %}</span></span></li>
+      <li><span class="stat"><span class="stat-value">{{ counts.distinct_observed_plants }}</span><span class="stat-label">{% translate "Distinct observed plants" %}</span></span></li>
     </ul>
   </section>
+  {% if internal_counts.workspaces %}
+    <section aria-labelledby="internal-title">
+      <h2 id="internal-title">{% translate "Internal workspaces" %} · {{ internal_counts.workspaces }}</h2>
+      <ul class="stats">
+        {% for label, value in internal_totals %}<li><span class="stat"><span class="stat-value">{{ value }}</span><span class="stat-label">{{ label }}</span></span></li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
 
   <div class="columns">
     <div class="stack">

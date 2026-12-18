@@ -24,16 +24,21 @@ from pyracast.epias import (
     response_changed,
 )
 from pyracast.metering.market_admission import (
+    claim_schedule,
     finish_permit,
-    grant,
     job_retry_at,
-    may_claim,
     provider_cooldown,
     refused_call,
     request_scope,
     reserve_ids,
 )
-from pyracast.metering.market_priority import delivery_days_open, due, provider_pause_ended
+from pyracast.metering.market_priority import (
+    ExtraLiveDue,
+    delivery_days_open,
+    due,
+    mark_market_served,
+    provider_pause_ended,
+)
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -51,7 +56,11 @@ from pyracast.metering.official_schedule_scheduler import (
     enqueue_official_schedule_jobs,
     jobs_blocked_by_mapping_change,
 )
-from pyracast.metering.official_schedules import SchedulePublication, collect_official_schedule
+from pyracast.metering.official_schedules import (
+    CapacityRefusalError,
+    SchedulePublication,
+    collect_official_schedule,
+)
 
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
@@ -59,10 +68,11 @@ FINAL_RETRY_MARGIN = timedelta(minutes=1)
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class JobLease:
     job: OfficialScheduleJob
     token: UUID
+    retry_at: datetime | None = None
 
 
 def _is_returning(job: OfficialScheduleJob) -> bool:
@@ -81,10 +91,7 @@ def _available(job: OfficialScheduleJob) -> bool:
 def _stored(job: OfficialScheduleJob) -> bool:
     snapshots = complete_receipts().filter(mapping_id=job.mapping_id, target_date=job.target_date)
     if job.recheck_requested_at is not None:
-        snapshots = snapshots.filter(
-            Q(retrieved_at__gte=job.recheck_requested_at)
-            | Q(recheck_requested_at=job.recheck_requested_at)
-        )
+        snapshots = snapshots.filter(recheck_requested_at=job.recheck_requested_at)
     return snapshots.exists()
 
 
@@ -126,12 +133,23 @@ def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
     return None if _is_returning(job) else job.retry_until
 
 
+def claim_official_schedule(
+    job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> JobLease | None:
+    return claim_schedule(
+        ACTOR,
+        job_id,
+        now,
+        ACTORS[ACTOR].lease,
+        _claim_private,
+        extra_live_due=extra_live_due,
+    )
+
+
 @transaction.atomic
-def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
-    if not may_claim(ACTOR, job_id, now):
-        return None
+def _claim_private(job_id: int, now: datetime, token: UUID) -> JobLease | None:
     job = (
-        OfficialScheduleJob.objects.select_for_update(of=("self",))
+        OfficialScheduleJob.objects.select_for_update(of=("self",), skip_locked=True)
         .select_related("mapping")
         .filter(delivery_days_open(now), provider_pause_ended(now), pk=job_id)
         .first()
@@ -164,9 +182,12 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         reason = job.last_error if _is_returning(job) else ""
         _settle_or_return(job, now, reason or EpiasJobError.ATTEMPTS_EXHAUSTED)
         return None
-    token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
+    take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
+    job.lease_token = token
     job.save()
-    grant(ACTOR, job_id, token, now + ACTORS[ACTOR].lease)
+    mark_market_served(
+        ACTOR, job_id, 0 if job.retry_until else 3 if job.recheck_requested_at else 4, now
+    )
     return JobLease(job, token)
 
 
@@ -217,13 +238,19 @@ def _daily_plan_not_ready(job: OfficialScheduleJob, now: datetime, error: EpiasE
     )
 
 
-@transaction.atomic
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
     awaiting_publication = isinstance(error, EpiasError) and _daily_plan_not_ready(
         lease.job, now, error
     )
     if not finish_permit(lease.token, now, None if awaiting_publication else error):
         return False
+    return _finish_private(lease, now, error=error, collected=collected)
+
+
+@transaction.atomic
+def _finish_private(
+    lease: JobLease, now: datetime, error: Exception | None, *, collected: bool
+) -> bool:
     job = _lease_row(lease, now)
     if job is None:
         return False
@@ -245,11 +272,21 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
             job.last_error if _is_returning(job) else superseded_reason,
         )
         return False
+    if isinstance(error, CapacityRefusalError):
+        job.capacity_refused_at = now
+        job.capacity_refused_configuration_id = error.configuration_id
+        job.capacity_refused_capacity_id = error.capacity_id
+        _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.CAPACITY_REFUSED)
+        return False
     if collected or _stored(job):
         job.last_call = job.last_call_status = ""
         _succeed(job)
         return True
-    retryable = not isinstance(error, EpiasError) or error.retryable or awaiting_publication
+    retryable = (
+        not isinstance(error, EpiasError)
+        or error.retryable
+        or _daily_plan_not_ready(job, now, error)
+    )
     if isinstance(error, EpiasCredentialsError):
         reason = (
             EpiasJobError.CREDENTIALS_MISSING
@@ -289,6 +326,7 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
         next_at = job_retry_at(
             now, job.attempts, job.provider_pause_until, minimum=PUBLICATION_RETRY
         )
+    next_at = max(next_at, lease.retry_at or now)
     retry_at = (
         _collection_retry_at(job, now, next_at, rate_limited=rate_limited) if retryable else None
     )
@@ -301,13 +339,35 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     return False
 
 
-def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bool:
+def run_official_schedule_job(
+    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     clock = Clock(now or timezone.now())
     lease = claim_unless_contended(
-        ACTOR, job_id, lambda: claim_official_schedule(job_id, clock.now())
+        ACTOR,
+        job_id,
+        lambda: claim_official_schedule(job_id, clock.now(), extra_live_due=extra_live_due),
     )
     if lease is None:
         return False
+    publication = SchedulePublication(
+        lease.token,
+        clock,
+        lambda checked_at: _lease_row(lease, checked_at) is not None,
+        recheck_requested_at=lease.job.recheck_requested_at,
+        refresh=lease.job.recheck_requested_at is not None and lease.job.attempts == 1,
+        repair=bool(
+            lease.job.repair_requested
+            or lease.job.automatic_returns
+            or lease.job.attempts > 1
+            or lease.job.response_changed_at
+        ),
+        purpose="repair"
+        if lease.job.recheck_requested_at
+        else "daily"
+        if lease.job.retry_until
+        else "history",
+    )
     error = None
     collected = False
     try:
@@ -323,12 +383,7 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
                     lease.job.mapping_id,
                     lease.job.target_date,
                     deadline=clock.started + LAST_REQUEST_START.total_seconds(),
-                    publication=SchedulePublication(
-                        lease.token,
-                        clock,
-                        lambda checked_at: _lease_row(lease, checked_at) is not None,
-                        lease.job.recheck_requested_at,
-                    ),
+                    publication=publication,
                 )
                 is not None
             )
@@ -343,16 +398,19 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
             call=call or "-",
             status=status or "-",
         )
+    lease.retry_at = publication.retry_at
     return _finish(lease, clock.now(), error, collected=collected)
 
 
-def deliver_official_schedule(job_id: int) -> None:
-    run_official_schedule_job(job_id)
+def deliver_official_schedule(job_id: int, *, extra_live_due: ExtraLiveDue | None = None) -> None:
+    run_official_schedule_job(job_id, extra_live_due=extra_live_due)
 
 
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
     candidates = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
-    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
+    if ScheduleDiscoveryJob.objects.filter(
+        due(now), connection_revision__connection__plant__region__tenant__is_internal=False
+    ).exists():
         candidates = candidates.filter(retry_until__gt=now)
     return candidates
 
@@ -364,18 +422,14 @@ def actionable_official_collection(now: datetime) -> bool:
     )
     due_jobs = (
         due_official_collections(now)
+        .filter(mapping__plant__region__tenant__is_internal=False)
         .filter(Exists(mappings.filter(pk=OuterRef("mapping_id"))))
         .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
     )
     return due_jobs.exclude(
         Q(recheck_requested_at__isnull=True) & Exists(archived)
         | Q(recheck_requested_at__isnull=False)
-        & Exists(
-            archived.filter(
-                Q(retrieved_at__gte=OuterRef("recheck_requested_at"))
-                | Q(recheck_requested_at=OuterRef("recheck_requested_at"))
-            )
-        )
+        & Exists(archived.filter(recheck_requested_at=OuterRef("recheck_requested_at")))
     ).exists()
 
 

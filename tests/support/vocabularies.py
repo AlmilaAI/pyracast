@@ -68,6 +68,11 @@ from pyracast.metering.models import (
     MeterSend,
     MeterSubscription,
     MeterTransmission,
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialIncident,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     PlantCodeProposal,
     ProposalResolution,
@@ -117,6 +122,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     ProductionPlanSource,
     PublishedSeries,
+    WithdrawalIssueImpact,
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -551,6 +557,55 @@ def _plant_configuration(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantConfiguration.objects.get(plant=make_plant(monkeypatch)[1])
 
 
+def _stream(_patch: pytest.MonkeyPatch) -> OfficialResource:
+    return OfficialResource.objects.create(uevcb_eic="40W000000000841Z", opened_at=NOW)
+
+
+def _request(_patch: pytest.MonkeyPatch) -> OfficialRequest:
+    return OfficialRequest.objects.create(
+        product="plant_list",
+        purpose="catalogue",
+        scope_key="plants",
+        target_date=NOW.date(),
+        available_at=NOW,
+    )
+
+
+def _attempt(patch: pytest.MonkeyPatch) -> OfficialAttempt:
+    return OfficialAttempt.objects.create(request=_request(patch), started_at=NOW)
+
+
+def _edition(patch: pytest.MonkeyPatch) -> OfficialEdition:
+    return OfficialEdition.objects.create(
+        product="plant_list",
+        target_date=NOW.date(),
+        scope_key="plants",
+        edition_number=1,
+        attempt=_attempt(patch),
+        content_sha256="a" * 64,
+        page_count=1,
+        page_digests=["b" * 64],
+        coherence_proof="single_page",
+        payload=[],
+        retrieved_at=NOW,
+    )
+
+
+def _incident_row(patch: pytest.MonkeyPatch) -> OfficialIncident:
+    attempt = _attempt(patch)
+    return OfficialIncident.objects.create(
+        product="plant_list",
+        target_date=NOW.date(),
+        scope_key="plants",
+        kind="response_changed",
+        first_attempt=attempt,
+        last_attempt=attempt,
+        opened_at=NOW,
+        last_seen_at=NOW,
+        last_error="invalid_epias_schema",
+    )
+
+
 def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialScheduleMapping:
     system, plant = make_plant(monkeypatch)
     return OfficialScheduleMapping.objects.create(
@@ -754,6 +809,32 @@ def _plant_method_facts(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return enroll(system, plant, monkeypatch)
 
 
+def _withdrawal_impact(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    from pyracast.hosted_weather.models import HostedRunWithdrawal
+    from tests.support.retrospective import held_issue, held_run
+
+    system, plant = make_plant(monkeypatch)
+    issue = held_issue(enroll(system, plant, monkeypatch))
+    run = held_run(SLOT.replace(hour=0, minute=0), fetched_at=SLOT)
+    withdrawal = HostedRunWithdrawal.objects.create(
+        run=run,
+        actor=system.admin,
+        withdrawn_at=SLOT,
+        reason="Unusable",
+        replacement_state="explicit_gap_no_feed",
+    )
+    return WithdrawalIssueImpact.objects.create(
+        plant=plant,
+        withdrawal=withdrawal,
+        recorded_issue_id=issue.pk,
+        issue_origin=issue.origin,
+        slot_at=issue.slot_at,
+        target_date=issue.target_date,
+        usage_kind="target_weather",
+        mail_status="none",
+    )
+
+
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
@@ -884,6 +965,20 @@ STORED_VOCABULARIES = (
     StoredVocabulary(MeterTransmission, "outcome_code", _transmission, published=False),
     StoredVocabulary(MeterIncident, "fault_kind", _incident, published=False),
     StoredVocabulary(MeterSubscription, "source_kind", _subscription, published=False),
+    StoredVocabulary(OfficialResource, "state", _stream, published=False),
+    StoredVocabulary(OfficialResource, "reopen_origin", _stream, published=False),
+    StoredVocabulary(OfficialRequest, "product", _request, published=False),
+    StoredVocabulary(OfficialRequest, "purpose", _request, published=False),
+    StoredVocabulary(OfficialRequest, "status", _request, published=False),
+    StoredVocabulary(OfficialRequest, "last_call", _request, published=False),
+    StoredVocabulary(OfficialEdition, "product", _edition, published=False),
+    StoredVocabulary(OfficialEdition, "coherence_proof", _edition, published=False),
+    StoredVocabulary(OfficialAttempt, "status", _attempt, published=False),
+    StoredVocabulary(OfficialAttempt, "last_call", _attempt, published=False),
+    StoredVocabulary(OfficialIncident, "product", _incident_row, published=False),
+    StoredVocabulary(OfficialIncident, "status", _incident_row, published=False),
+    StoredVocabulary(OfficialIncident, "kind", _incident_row, published=False),
+    StoredVocabulary(OfficialIncident, "last_call", _incident_row, published=False),
     StoredVocabulary(SupportVisit, "closing", _support_visit, published=False),
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
@@ -1022,6 +1117,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantConsumptionSite, "voltage_level", _plant_consumption_site),
     StoredVocabulary(PlantConsumptionSite, "tariff_time_structure", _plant_consumption_site),
     StoredVocabulary(PlantRegimeEvidence, "kind", _plant_regime_evidence, published=False),
+    StoredVocabulary(WithdrawalIssueImpact, "mail_status", _withdrawal_impact, published=False),
+    StoredVocabulary(WithdrawalIssueImpact, "usage_kind", _withdrawal_impact, published=False),
+    StoredVocabulary(WithdrawalIssueImpact, "issue_origin", _withdrawal_impact, published=False),
     StoredVocabulary(PlantMethodFacts, "origin", _plant_method_facts, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
@@ -1401,6 +1499,7 @@ INPUT_VOCABULARIES = (
 FREE_TEXT = frozenset(
     {
         ("accounts.Tenant", "name"),
+        ("accounts.ServiceCursor", "scope"),
         ("accounts.WorkspaceInvitation", "email"),
         ("accounts.WorkspaceInvitation", "token_hash"),
         ("accounts.SupportVisit", "workspace"),
@@ -1486,6 +1585,29 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "endpoint"),
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
+        ("metering.OfficialResource", "provider"),
+        ("metering.OfficialResource", "market_zone"),
+        ("metering.OfficialResource", "contract_version"),
+        ("metering.OfficialResource", "uevcb_eic"),
+        ("metering.OfficialResource", "stop_reason"),
+        ("metering.OfficialResource", "reopen_reason"),
+        ("metering.OfficialRequest", "provider"),
+        ("metering.OfficialRequest", "market_zone"),
+        ("metering.OfficialRequest", "contract_version"),
+        ("metering.OfficialRequest", "scope_key"),
+        ("metering.OfficialRequest", "last_call_status"),
+        ("metering.OfficialEdition", "provider"),
+        ("metering.OfficialEdition", "market_zone"),
+        ("metering.OfficialEdition", "contract_version"),
+        ("metering.OfficialEdition", "scope_key"),
+        ("metering.OfficialEdition", "uevcb_eic"),
+        ("metering.OfficialEdition", "content_sha256"),
+        ("metering.OfficialEdition", "provider_revision_token"),
+        ("metering.OfficialAttempt", "last_call_status"),
+        ("metering.OfficialAttempt", "provider_revision_token"),
+        ("metering.OfficialIncident", "scope_key"),
+        ("metering.OfficialIncident", "last_call_status"),
+        ("metering.OfficialInput", "uevcb_eic"),
         ("metering.OfficialScheduleJob", "last_call_status"),
         ("metering.ScheduleKnowledge", "comparison_eic"),
         ("metering.ScheduleReceipt", "proof_edition"),
@@ -1537,5 +1659,11 @@ FREE_TEXT = frozenset(
 )
 # Exception class names and counted region failures written by the dispatcher: an open set.
 FAILURE_CODES = frozenset(
-    {("forecasts.DispatcherStatus", "last_error"), ("metering.PlantCodeProposal", "manual_error")}
+    {
+        ("metering.OfficialRequest", "last_error"),
+        ("metering.OfficialIncident", "last_error"),
+        ("metering.OfficialAttempt", "error_code"),
+        ("forecasts.DispatcherStatus", "last_error"),
+        ("metering.PlantCodeProposal", "manual_error"),
+    }
 )

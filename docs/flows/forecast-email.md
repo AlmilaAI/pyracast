@@ -16,24 +16,24 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   deletes no one: a plant over it skips its emails, never sent later, until its list fits.
 
 ## Sending
+- Internal workspace recipients must also be active platform administrators with a unique verified
+  primary address; both checks narrow the list before sending without redirection.
 - Each slot gets one delivery, retried and sent at most once
   ([ARCHITECTURE](../ARCHITECTURE.md#background-work)): an attempt that may have gone is never repeated, and
   reaching an inbox is not promised. It is sent only within the slot's plant-local day
   (`src/pyracast/notifications/send_window.py`): after midnight a waiting one is skipped and no attempt is
   retried. Permission, settings and recipients are rechecked at claim and just before transmission.
-- A delivery a restored database held open short of transmission, and a slot at or before the cutoff of a
-  lifted restore hold, may have gone out from the older database: each is recorded as skipped, "Delivery
-  could not be confirmed after recovery", and never sent; such a slot has recipients not known. One already in
-  transmission ends uncertain, as any interrupted send ([backups](host-supervision-and-alerting.md#backups)).
-- An email first handled more than the dispatcher's heartbeat lag after its preparation deadline, for example
-  after downtime, is late: it gets one fixed wait from that moment, never renewed, and says when it was due.
-  A retry first handled on time becomes late the same way when it is claimed again that long after its
-  deadline. The history's late flag means sent after its time.
-- The email waits for the morning forecast, and after the check grid for a final check still in flight, until
-  its preparation deadline ([forecast-issuance](forecast-issuance.md)). A late email waits only while the
-  morning's job can still publish in time and that forecast is not yet published. No email waits for a
-  morning whose local day is over, no wait reaches into the last heartbeat lag of the slot's day, and no wait
-  starts a weather request.
+- Deliveries held open short of transmission by a restored database, and slots at or before a lifted
+  restore hold's cutoff, may have already left: each is skipped as "Delivery could not be confirmed
+  after recovery" with unknown recipients. Already-transmitting sends end uncertain
+  ([backups](host-supervision-and-alerting.md#backups)).
+- An email first handled over one heartbeat lag past its preparation deadline (e.g. after downtime)
+  is late: it gets one fixed, non-renewed wait and notes when it was due. Retries handled late behave
+  identically. History's late flag marks sends after their scheduled time.
+- Email waits for the morning forecast, and after the check grid for an in-flight final check, until
+  its preparation deadline ([forecast-issuance](forecast-issuance.md)). Late emails wait only while
+  that morning job can publish in time and has not yet published. Waits never cross the morning's
+  local day, enter the day's last heartbeat lag, or start weather requests.
 - Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
   one current and the full outages and outages of unknown effect known; a partial outage is in the issue's
   figures. Totals, hourly rows, Excel headers and number formats follow the plant's `display_units`
@@ -48,8 +48,8 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   limit, meter point and history. Spreadsheets combine identical notes but separate different
   history dates. Each open partial loss type known at composition gets one return reminder,
   even without a forecast. External recipients see no record details. One Outages link requires
-  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Context freezes in
-  `prepared_message["report_context"]`.
+  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Context freezes
+  in `prepared_message["report_context"]`.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker

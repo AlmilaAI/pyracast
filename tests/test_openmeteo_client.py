@@ -238,7 +238,7 @@ def test_recorded_refusal_keeps_the_providers_reason() -> None:
 @pytest.mark.parametrize(
     ("status", "expected_code", "expected_status", "expected_delay"),
     [
-        (401, "provider_access_denied", 401, None),
+        (401, "provider_authentication_failed", 401, None),
         (429, "provider_request_failed", 429, 3600),
         (200, "provider_request_failed", None, None),
     ],
