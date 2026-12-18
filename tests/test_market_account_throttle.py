@@ -652,3 +652,154 @@ def test_reservation_cleanup_is_conditional_on_original_stamp_and_drops_deleted_
         assert not may_claim(PUBLICATION, catalogue.pk, NOW, require_reservation=True)
     with transaction.atomic():
         assert may_claim(DISCOVERY, discovery.pk, NOW)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reserve_dispatches_sixth_urgent_publication_while_first_five_are_locked() -> None:
+    resources = [
+        OfficialResource.objects.create(
+            uevcb_eic=f"40W00000000070{i}A",
+            opened_at=NOW - timedelta(days=1),
+            last_org_id=UNIT.organization_id,
+            last_uevcb_id=9100 + i,
+            last_identity_date=TODAY,
+        )
+        for i in range(6)
+    ]
+    urgent = [
+        demand(Scope.plan(resource, TODAY), NOW - timedelta(minutes=6 - i), "daily")
+        for i, resource in enumerate(resources)
+    ]
+    for row in urgent:
+        OfficialRequest.objects.filter(pk=row.pk).update(retry_until=NOW + timedelta(minutes=15))
+    locked_ids = [row.pk for row in urgent[:5]]
+
+    _, chosen = behind_open_transaction(
+        lambda: list(OfficialRequest.objects.filter(pk__in=locked_ids).select_for_update()),
+        lambda: reserve(NOW),
+        expect_waiter="returns",
+    )
+    assert chosen == (PUBLICATION, urgent[5].pk)
+    urgent[5].refresh_from_db()
+    assert urgent[5].dispatched_at == NOW
+
+
+@pytest.mark.django_db(transaction=True)
+def test_standalone_acquisition_priority_refusal_commits_reservation_cleanup() -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasError
+    from pyracast.metering.official_acquisition import Acquisition
+
+    target = demand(Scope("plant_list", TODAY, {}), NOW, "catalogue")
+    assert reserve(NOW, PUBLICATION) == (PUBLICATION, target.pk)
+    target.refresh_from_db()
+    assert target.dispatched_at == NOW
+
+    resource = OfficialResource.objects.create(
+        uevcb_eic=UNIT.uevcb_eic,
+        opened_at=NOW - timedelta(days=1),
+        last_org_id=UNIT.organization_id,
+        last_uevcb_id=UNIT.uevcb_id,
+        last_identity_date=TODAY,
+    )
+    urgent = demand(Scope.plan(resource, TODAY), NOW, "daily")
+    OfficialRequest.objects.filter(pk=urgent.pk).update(retry_until=NOW + timedelta(minutes=15))
+
+    called = False
+
+    def fail_if_called() -> None:
+        nonlocal called
+        called = True
+        return None
+
+    with pytest.raises(EpiasError, match="market_account_unavailable"):
+        Acquisition(Clock(NOW)).acquire(Scope("plant_list", TODAY, {}), "catalogue", fail_if_called)
+
+    assert not called
+    account = MarketAccount.objects.get(pk=1)
+    assert (account.kind, account.work_id, account.reserved_until) == ("", None, None)
+    target.refresh_from_db()
+    assert target.dispatched_at is None
+    assert not MarketDispatchCleanup.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dispatcher_serves_pending_discovery_after_foreground_meter_work_finishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramatiq import Message
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.metering import acquisition, period_store
+    from pyracast.metering.collection_models import MeterPeriod, MeterRequirement
+    from pyracast.metering.directory_models import DirectoryRefresh
+    from pyracast.metering.models import OfficialScheduleMapping
+    from pyracast.metering.requirements import schedule_night
+    from pyracast.orchestration.dispatcher import dispatch_epias
+    from pyracast.orchestration.kinds import MARKET_KINDS, register_actors
+    from tests.support.meter_acquisition import FixtureMeter
+    from tests.support.metering import NEXT_NIGHT, day_data
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    system, plant = make_plant(monkeypatch)
+    meter = connect(plant, system.admin)
+    provider = JobProvider()
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
+
+    at = NEXT_NIGHT
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    # Mark all older periods complete so only yesterday's single foreground requirement is open.
+    feed_id = meter.metersubscription_set.get(source_kind="realtime_generation").collection_id
+    night_ids = schedule_night(feed_id, at)
+    assert len(night_ids) >= 7
+    fg_req = MeterRequirement.objects.get(pk=night_ids[0])
+    MeterPeriod.objects.filter(collection_id=feed_id).exclude(pk=fg_req.period_id).update(
+        coverage_state="complete"
+    )
+    MeterRequirement.objects.filter(period__collection_id=feed_id).exclude(pk=fg_req.pk).update(
+        status="completed", lease_token=None, lease_expires_at=None
+    )
+    enqueue_discovery(at)
+    discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    DirectoryRefresh.objects.all().delete()
+
+    broker = StubBroker()
+    actors = register_actors(broker, extra_live_due=lambda *_: False)
+    market_actors = {kind.actor: actors[kind.actor] for kind in MARKET_KINDS}
+
+    # Cycle 1: foreground meter work wins dispatch; direct discovery delivery refuses cleanly.
+    dispatch_epias(market_actors, now=at, extra_live_due=lambda *_: False)
+    first_messages = []
+    while not broker.queues["epias"].empty():
+        msg = Message.decode(broker.queues["epias"].get_nowait())
+        broker.queues["epias"].task_done()
+        first_messages.append((msg.actor_name, msg.args[0]))
+    assert ("acquire_meter_period", fg_req.pk) in first_messages
+    assert (DISCOVERY, discovery.pk) not in first_messages
+
+    # A refused discovery attempt spends zero attempts and stays pending for a later cycle.
+    actors[DISCOVERY](discovery.pk)
+    discovery.refresh_from_db()
+    assert (discovery.status, discovery.attempts, discovery.dispatched_at) == ("pending", 0, None)
+
+    # Complete the foreground meter work, then run a later dispatcher cycle.
+    actors["acquire_meter_period"](fg_req.pk)
+    fg_req.refresh_from_db()
+    assert fg_req.status == "completed"
+    DirectoryRefresh.objects.all().delete()
+
+    later = at + timedelta(minutes=2)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    dispatch_epias(market_actors, now=later, extra_live_due=lambda *_: False)
+    second_messages = []
+    while not broker.queues["epias"].empty():
+        msg = Message.decode(broker.queues["epias"].get_nowait())
+        broker.queues["epias"].task_done()
+        second_messages.append((msg.actor_name, msg.args[0]))
+    assert (DISCOVERY, discovery.pk) in second_messages
+
+    actors[DISCOVERY](discovery.pk)
+    discovery.refresh_from_db()
+    assert discovery.status == "succeeded"
+    assert OfficialScheduleMapping.objects.filter(plant=plant, revoked_at__isnull=True).exists()

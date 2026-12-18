@@ -8,7 +8,6 @@ from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import (
-    ANSWERED,
     OPEN,
     CallKind,
     CheckReason,
@@ -360,8 +359,8 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
     rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
     jobs = MeterRequirement.objects.filter(period__in=periods)
-    # A cold urgent check already has the nightly deadline, and an initial or reopen
-    # check that already answered during this nightly window satisfies the same night.
+    # A cold urgent check already has the nightly deadline, and a compatible acquisition
+    # made during this nightly window that answered completely satisfies the same night.
     tonight = jobs.filter(
         Q(reason__in=(CheckReason.NIGHTLY, CheckReason.REPAIR))
         | Q(reason__in=(CheckReason.INITIAL, CheckReason.REOPEN), retry_until=end),
@@ -370,11 +369,19 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     ).exclude(status=RequirementState.SUPERSEDED)
     answered_tonight = set(
         jobs.filter(
-            reason__in=(CheckReason.INITIAL, CheckReason.REOPEN),
-            status__in=ANSWERED,
-            attempt_ended_at__gte=start,
-            attempt_ended_at__lt=end,
-        ).values_list("period_id", flat=True)
+            status=RequirementState.COMPLETE,
+            period__coverage_state=Coverage.COMPLETE,
+            receipt__outcome=MeterReceiptOutcome.ADMITTED,
+            receipt__request__requested_at__gte=start,
+            receipt__request__requested_at__lt=end,
+            receipt__recorded_at__gte=start,
+            receipt__request__product=feed.source_kind,
+            receipt__request__provider_identifier=feed.provider_plant_id,
+            receipt__request__wire_start_day=F("period__period_start"),
+            receipt__request__wire_end_day=F("period__period_end"),
+        )
+        .filter(Q(receipt__request__eic="") | Q(receipt__request__eic=feed.eic))
+        .values_list("period_id", flat=True)
     )
     scheduled = set(tonight.values_list("period_id", flat=True)) | answered_tonight
     active = {

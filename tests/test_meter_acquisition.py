@@ -914,10 +914,13 @@ def test_schedule_night_does_not_requeue_rolling_periods_already_answered_during
     schedule_night(feed.pk, NEXT_NIGHT)
 
     assert not MeterRequirement.objects.filter(
-        period__in=[r.period for r in rolling[1:]], reason="nightly"
+        period__in=[r.period for r in rolling[1:6]], reason="nightly"
+    ).exists()
+    assert MeterRequirement.objects.filter(
+        period=rolling[6].period, reason="nightly", status="pending", background=False
     ).exists()
     recheck.refresh_from_db()
-    assert recheck.status == "pending"
+    assert recheck.status == "superseded"
 
 
 def test_held_receipt_projection_pins_receipt_skips_equal_snapshot_and_projects_corrections(
@@ -1768,3 +1771,79 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     ambig_incident.refresh_from_db()
     assert (feed.status, feed.block_reason) == ("active", "")
     assert ambig_incident.resolved_at == t6
+
+
+def test_same_night_deduplication_requires_complete_acquisition_made_that_night(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import time
+
+    from django.db import transaction
+
+    from pyracast.metering import period_store
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    feed = feed_of()
+    before_midnight = datetime.combine(NEXT_NIGHT.astimezone(TIMEZONE).date() - DAY, time(23, 59), TIMEZONE)
+    seed_collection(feed, before_midnight)
+    today_night = NEXT_NIGHT.astimezone(TIMEZONE).date()
+    recovered_day = today_night - 2 * DAY
+    partial_day = today_night - 3 * DAY
+    complete_tonight_day = today_night - 4 * DAY
+
+    # 1. Acquired at 23:59 (prior night), crashed after store_answer, recovered at 00:05 new night.
+    recovered_req = MeterRequirement.objects.get(
+        period__collection=feed, period__period_start=recovered_day
+    )
+    respond(monkeypatch, httpx.Response(200, json={"items": items(recovered_day, 24)}))
+    with monkeypatch.context() as crash:
+        crash.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
+        crash.setattr(acquisition, "_settle_stored", lambda *args: False)
+        acquisition.acquire_meter_period(
+            recovered_req.pk, admit=lambda *_: True, now=before_midnight
+        )
+    after_midnight = datetime.combine(today_night, time(0, 5), TIMEZONE)
+    assert acquisition.recover_requirement(recovered_req.pk, after_midnight)
+    recovered_req.refresh_from_db()
+    assert recovered_req.status == "completed"
+    assert recovered_req.attempt_ended_at == after_midnight
+
+    # 2. Rolling initial answered PARTIALLY at 08:10 (creates a background publication_recheck).
+    at_0810 = datetime.combine(today_night, time(8, 10), TIMEZONE)
+    partial_req = MeterRequirement.objects.get(
+        period__collection=feed, period__period_start=partial_day
+    )
+    respond(monkeypatch, httpx.Response(200, json={"items": items(partial_day, 12)}))
+    acquisition.acquire_meter_period(partial_req.pk, admit=lambda *_: True, now=at_0810)
+    partial_req.refresh_from_db()
+    assert partial_req.status == "completed_partial"
+    bg_recheck = MeterRequirement.objects.get(
+        period=partial_req.period, reason="publication_recheck", status="pending"
+    )
+    assert bg_recheck.background is True
+
+    # 3. Rolling initial answered COMPLETELY at 00:10 (made AND completed tonight).
+    at_0010 = datetime.combine(today_night, time(0, 10), TIMEZONE)
+    complete_req = MeterRequirement.objects.get(
+        period__collection=feed, period__period_start=complete_tonight_day
+    )
+    respond(monkeypatch, httpx.Response(200, json={"items": items(complete_tonight_day, 24)}))
+    acquisition.acquire_meter_period(complete_req.pk, admit=lambda *_: True, now=at_0010)
+    complete_req.refresh_from_db()
+    assert complete_req.status == "completed"
+
+    # Scheduling at 08:15 must queue foreground nightly for (1) and (2), superseding the
+    # background recheck on (2), while deduplicating only (3).
+    schedule_night(feed.pk, datetime.combine(today_night, time(8, 15), TIMEZONE))
+
+    assert MeterRequirement.objects.filter(
+        period=recovered_req.period, reason="nightly", status="pending", background=False
+    ).exists()
+    assert MeterRequirement.objects.filter(
+        period=partial_req.period, reason="nightly", status="pending", background=False
+    ).exists()
+    bg_recheck.refresh_from_db()
+    assert bg_recheck.status == "superseded"
+    assert not MeterRequirement.objects.filter(
+        period=complete_req.period, reason="nightly"
+    ).exists()

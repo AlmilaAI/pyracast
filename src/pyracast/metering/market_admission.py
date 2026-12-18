@@ -242,7 +242,7 @@ def reserve(
 ) -> tuple[str, int] | None:
     flush_reservation_cleanups()
     skipped: dict[str, list[int]] = {}
-    for _ in range(5):
+    for _ in range(6):
         chosen = _reserve_account(
             now,
             kind,

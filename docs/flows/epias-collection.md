@@ -29,8 +29,8 @@ which reading counts.
   settlement months; feeds outlive the last plant. Projection pins receipts, skips equal complete
   snapshots and serves reconnects or edits from held answers.
 - Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
-  Nightly work refreshes seven days and two completed months (three on Mondays) unless answered
-  that night, repairing 31 older gaps newest first. Sent pages count unless refused for credentials
+  Nightly work refreshes seven days and two completed months (three on Mondays) unless completely
+  acquired that night, repairing 31 older gaps newest first. Sent pages count unless refused for credentials
   or rate limits; three charged nights without valid answers open an incident; incomplete valid
   answers leave gaps. Ordinary checks allow three attempts; yesterday retries half-hourly through
   08:55, in-flight calls finish after 09:00, older rolling days get three publication checks and
