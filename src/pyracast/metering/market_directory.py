@@ -111,6 +111,7 @@ def request_directory_refresh(
         if (
             not created
             and refresh.status == DirectoryRefreshStatus.PENDING
+            and refresh.attempts == 0
             and ready_at < refresh.available_at
         ):
             refresh.available_at = ready_at
