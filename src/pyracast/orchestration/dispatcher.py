@@ -134,12 +134,12 @@ def _schedule_market(now: datetime) -> None:
     for schedule in (
         partial(reconcile_pending_meter_publications, now),
         partial(reconcile_completed_meter_jobs, now),
-        partial(reconcile_market_directory, now),
-        reconcile_production,
         partial(enqueue_due_epias_jobs, now=now),
         partial(enqueue_official_schedule_jobs, now),
         partial(enqueue_discovery, now),
         partial(expire_meter_jobs, now),
+        partial(reconcile_market_directory, now),
+        reconcile_production,
     ):
         try:
             schedule()

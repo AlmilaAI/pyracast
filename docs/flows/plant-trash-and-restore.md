@@ -20,7 +20,7 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   ([backups](host-supervision-and-alerting.md#backups)). Restore revives no stale work.
   Email restarts from the restore, the Solcast site is validated again,
   and the interrupted proposal takes precedence over a reserved code, even before the first connection.
-  Only an uninterrupted first match can carry confirmation ([epias-collection](epias-collection.md)).
+  Only an uninterrupted first match can carry confirmation.
   A reserved meter needs the connected proposal for that plant and revision. An interrupted replacement
   needs its own recorded confirmation. The code, real-time ID, registered name and known settlement IDs
   must agree. Earlier connected rows supply their recorded identity directly. Newer rows must also agree
