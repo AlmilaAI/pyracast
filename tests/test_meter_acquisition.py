@@ -1284,8 +1284,13 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     attested = admit(attested_later_day, "3.0", NOW - DAY, req_eic=eic)
     assert attested.edition_id == unattested.edition_id
 
-    # Withdrawing the latest edition leaves the slot unheld rather than reverting to obsolete A.
-    admit(withdrawn_latest_day, "4.0", NOW - 3 * DAY)
+    # Excluding fully withdrawn B before selecting the winner lets eligible A win (including
+    # outside the horizon); a slot with only a fully withdrawn edition stays unheld, while an
+    # interval withdrawal on B keeps B's unaffected hours.
+    only_withdrawn_day = TARGET - 7 * DAY
+    interval_withdrawn_day = TARGET - 8 * DAY
+    outside_withdrawn_day = TARGET - 100 * DAY
+    eligible_a = admit(withdrawn_latest_day, "4.0", NOW - 3 * DAY)
     latest_b = admit(withdrawn_latest_day, "5.0", NOW - 2 * DAY)
     assert latest_b.edition is not None
     MeterWithdrawal.objects.create(
@@ -1294,6 +1299,44 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         ends_at=latest_b.edition.period_end,
         notice_reference="latest-withdrawn",
         notice_sha256="8" * 64,
+        reason="Cancelled",
+        effective_at=NOW - timedelta(hours=1),
+        recorded_by=system.admin,
+    )
+    only_b = admit(only_withdrawn_day, "6.0", NOW - 2 * DAY)
+    assert only_b.edition is not None
+    MeterWithdrawal.objects.create(
+        edition=only_b.edition,
+        starts_at=only_b.edition.period_start,
+        ends_at=only_b.edition.period_end,
+        notice_reference="only-withdrawn",
+        notice_sha256="7" * 64,
+        reason="Cancelled",
+        effective_at=NOW - timedelta(hours=1),
+        recorded_by=system.admin,
+    )
+    admit(interval_withdrawn_day, "7.0", NOW - 3 * DAY)
+    interval_b = admit(interval_withdrawn_day, "8.0", NOW - 2 * DAY)
+    assert interval_b.edition is not None
+    MeterWithdrawal.objects.create(
+        edition=interval_b.edition,
+        starts_at=interval_b.edition.period_start + timedelta(hours=12),
+        ends_at=interval_b.edition.period_start + timedelta(hours=13),
+        notice_reference="one-hour-withdrawn",
+        notice_sha256="6" * 64,
+        reason="One hour corrected",
+        effective_at=NOW - timedelta(hours=1),
+        recorded_by=system.admin,
+    )
+    outside_a = admit(outside_withdrawn_day, "9.0", NOW - 3 * DAY)
+    outside_b = admit(outside_withdrawn_day, "9.5", NOW - 2 * DAY)
+    assert outside_b.edition is not None
+    MeterWithdrawal.objects.create(
+        edition=outside_b.edition,
+        starts_at=outside_b.edition.period_start,
+        ends_at=outside_b.edition.period_end,
+        notice_reference="outside-withdrawn",
+        notice_sha256="5" * 64,
         reason="Cancelled",
         effective_at=NOW - timedelta(hours=1),
         recorded_by=system.admin,
@@ -1314,12 +1357,25 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         MeterPeriod.objects.get(collection=feed, period_start=attested_later_day).latest_receipt_id
         == attested.pk
     )
-    withdrawn_period = MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day)
-    assert (withdrawn_period.latest_receipt_id, withdrawn_period.coverage_state) == (
-        None,
-        "unknown",
+    assert (
+        MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day).latest_receipt_id
+        == eligible_a.pk
     )
-    assert MeterRequirement.objects.filter(period=withdrawn_period, reason="initial").exists()
+    assert (
+        MeterPeriod.objects.get(
+            collection=feed, period_start=outside_withdrawn_day
+        ).latest_receipt_id
+        == outside_a.pk
+    )
+    assert (
+        MeterPeriod.objects.get(
+            collection=feed, period_start=interval_withdrawn_day
+        ).latest_receipt_id
+        == interval_b.pk
+    )
+    only_period = MeterPeriod.objects.get(collection=feed, period_start=only_withdrawn_day)
+    assert (only_period.latest_receipt_id, only_period.coverage_state) == (None, "unknown")
+    assert MeterRequirement.objects.filter(period=only_period, reason="initial").exists()
 
 
 def test_projection_equality_guard_compares_against_readers_effective_winner(
@@ -2177,3 +2233,210 @@ def test_directory_block_preserves_undated_d90_initial_past_next_day_horizon(
     assert d90_req.attempt_ended_at is not None
     assert run_epias_job(d90_job.pk, now=d90_req.attempt_ended_at)
     assert EpiasSnapshot.objects.filter(job=d90_job, target_date=d90, complete=True).exists()
+
+
+def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_replaced_or_withdrawn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, time
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.metering import period_store
+    from pyracast.metering.jobs import expire_meter_jobs, pending_epias_ids
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        EpiasSnapshot,
+        MeterPeriod,
+        MeterRequest,
+        MeterSubscription,
+        MeterWithdrawal,
+    )
+    from pyracast.metering.periods import publish_meter_edition, store_answer
+    from pyracast.metering.subscriptions import ensure_subscriptions
+    from tests.support.metering import connected
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    system, _plant, link = connected(monkeypatch)
+    MarketAccount.objects.get_or_create(pk=1)
+    sub = MeterSubscription.objects.get(connection=link, source_kind="realtime_generation")
+    feed = sub.collection
+    night_day = NEXT_NIGHT.astimezone(TIMEZONE).date()
+    yesterday = night_day - DAY
+    day_start = datetime.combine(yesterday, time.min, TIMEZONE)
+    day_end = datetime.combine(yesterday + DAY, time.min, TIMEZONE)
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+    t_held = datetime.combine(night_day, time(0, 5), TIMEZONE)
+    req_row = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        product="realtime_generation",
+        market_zone=TIMEZONE.key,
+        endpoint=endpoint,
+        provider_identifier=feed.provider_plant_id,
+        wire_start_day=yesterday,
+        wire_end_day=yesterday,
+        period_start=day_start.astimezone(UTC),
+        period_end=day_end.astimezone(UTC),
+        normalization_contract="hour-start-istanbul-v1",
+        eic=feed.eic,
+        directory_matched_at=t_held,
+        directory_edition_ref="edition:1",
+        requested_at=t_held,
+    )
+    readings = tuple(
+        EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal("3.25"), None)
+        for h in range(24)
+    )
+    held_receipt = store_answer(
+        req_row.pk,
+        uuid4(),
+        t_held,
+        EpiasDay(
+            EpiasPlant(feed.provider_plant_id, feed.eic, "", ""),
+            yesterday,
+            readings,
+            t_held,
+            '{"items": []}',
+            endpoint,
+            "realtime_generation",
+        ),
+    )
+    assert held_receipt.edition_id is not None
+    publish_meter_edition(held_receipt.edition_id, held_receipt.pk, t_held)
+
+    # Yesterday's complete receipt is held without a private snapshot yet.
+    period, _ = MeterPeriod.objects.update_or_create(
+        collection=feed,
+        period_start=yesterday,
+        period_end=yesterday,
+        defaults={
+            "coverage_state": "complete",
+            "missing_hours": 0,
+            "latest_receipt": held_receipt,
+            "latest_complete_at": t_held,
+            "latest_checked_at": t_held,
+        },
+    )
+    MeterRequirement.objects.filter(period=period).delete()
+    EpiasCollectionJob.objects.filter(connection=link, target_date=yesterday).delete()
+    ensure_subscriptions([link], t_held + timedelta(minutes=1))
+    held_job = EpiasCollectionJob.objects.get(
+        connection=link, target_date=yesterday, requirement__isnull=True, receipt=held_receipt
+    )
+
+    # Nightly acquisition runs BEFORE the held projection and receives a quarantined empty reread.
+    t_reread = t_held + timedelta(minutes=10)
+    schedule_night(feed.pk, t_reread)
+    nightly_req = MeterRequirement.objects.get(period=period, reason="nightly", status="pending")
+    ensure_subscriptions([link], t_reread)
+    nightly_job = EpiasCollectionJob.objects.get(connection=link, requirement=nightly_req)
+    respond(monkeypatch, httpx.Response(200, json={"items": []}))
+    acquire(nightly_req, t_reread)
+    nightly_req.refresh_from_db()
+    period.refresh_from_db()
+    assert nightly_req.status == "completed_empty"
+    assert nightly_req.receipt is not None
+    assert nightly_req.receipt.outcome == "quarantined_destructive"
+    assert period.coverage_state == "unresolved_conflict"
+    assert period.latest_receipt_id == held_receipt.pk
+
+    # The quarantined reread must NOT supersede the held projection of the valid admitted receipt,
+    # while the quarantined reread's own projection job is superseded without writing a snapshot.
+    t_proj = t_reread + timedelta(seconds=30)
+    assert held_job.pk in pending_epias_ids(t_proj)
+    assert nightly_job.pk not in pending_epias_ids(t_proj)
+    expire_meter_jobs(t_proj)
+    nightly_job.refresh_from_db()
+    assert nightly_job.status == "superseded"
+    assert run_epias_job(held_job.pk, now=t_proj)
+    held_job.refresh_from_db()
+    assert held_job.status == "succeeded"
+    snap = EpiasSnapshot.objects.get(job=held_job, target_date=yesterday)
+    assert snap.complete
+    assert snap.readings[0]["total_mwh"] == "3.25"
+
+    # A full withdrawal of the held receipt's edition DOES supersede a pending held projection.
+    t_withdraw = t_proj + timedelta(minutes=5)
+    EpiasCollectionJob.objects.filter(pk=held_job.pk).update(status="pending")
+    assert held_receipt.edition is not None
+    MeterWithdrawal.objects.create(
+        edition=held_receipt.edition,
+        starts_at=held_receipt.edition.period_start,
+        ends_at=held_receipt.edition.period_end,
+        notice_reference="full-withdrawal",
+        notice_sha256="9" * 64,
+        reason="Cancelled edition",
+        effective_at=t_withdraw,
+        recorded_by=system.admin,
+    )
+    assert not run_epias_job(held_job.pk, now=t_withdraw)
+    held_job.refresh_from_db()
+    assert held_job.status == "superseded"
+
+    # An eligible admitted replacement also supersedes a pending earlier projection, while a
+    # later quarantined reread does NOT supersede a requirement-backed admitted projection.
+    MeterRequirement.objects.filter(period__collection=feed, status="pending").update(
+        status="superseded"
+    )
+    day_two = yesterday - DAY
+    period_two, _ = MeterPeriod.objects.get_or_create(
+        collection=feed, period_start=day_two, period_end=day_two
+    )
+    EpiasCollectionJob.objects.filter(connection=link, target_date=day_two).delete()
+    MeterRequirement.objects.filter(period=period_two).delete()
+    t_two = t_withdraw + timedelta(minutes=5)
+    req_one = MeterRequirement.objects.create(
+        period=period_two,
+        reason="nightly",
+        generation=1,
+        check_key=f"nightly:{day_two.isoformat()}:v1",
+        scheduled_for=t_two,
+        available_at=t_two,
+    )
+    ensure_subscriptions([link], t_two)
+    job_one = EpiasCollectionJob.objects.get(connection=link, requirement=req_one)
+    respond(monkeypatch, httpx.Response(200, json={"items": items(day_two, 24)}))
+    acquire(req_one, t_two)
+    req_one.refresh_from_db()
+    assert req_one.status == "completed"
+
+    t_two_q = t_two + timedelta(minutes=5)
+    req_quarantined = MeterRequirement.objects.create(
+        period=period_two,
+        reason="nightly",
+        generation=2,
+        check_key=f"nightly:{day_two.isoformat()}:v2",
+        scheduled_for=t_two_q,
+        available_at=t_two_q,
+    )
+    ensure_subscriptions([link], t_two_q)
+    respond(monkeypatch, httpx.Response(200, json={"items": []}))
+    acquire(req_quarantined, t_two_q)
+    req_quarantined.refresh_from_db()
+    assert req_quarantined.receipt is not None
+    assert req_quarantined.receipt.outcome == "quarantined_destructive"
+    assert job_one.pk in pending_epias_ids(t_two_q + timedelta(seconds=30))
+
+    req_replacement = MeterRequirement.objects.get(period=period_two, status="pending")
+    t_two_ok = req_replacement.available_at
+    ensure_subscriptions([link], t_two_ok)
+    job_replacement = EpiasCollectionJob.objects.get(connection=link, requirement=req_replacement)
+    replacement_items = items(day_two, 24)
+    replacement_items[0]["total"] = 9.5
+    respond(monkeypatch, httpx.Response(200, json={"items": replacement_items}))
+    acquire(req_replacement, t_two_ok)
+    req_replacement.refresh_from_db()
+    assert req_replacement.status == "completed"
+    t_two_proj = t_two_ok + timedelta(seconds=30)
+    assert job_one.pk not in pending_epias_ids(t_two_proj)
+    assert job_replacement.pk in pending_epias_ids(t_two_proj)
+    assert not run_epias_job(job_one.pk, now=t_two_proj)
+    job_one.refresh_from_db()
+    assert job_one.status == "superseded"
+    assert run_epias_job(job_replacement.pk, now=t_two_proj)
+    assert EpiasSnapshot.objects.get(job=job_replacement, target_date=day_two).readings[0][
+        "total_mwh"
+    ] == "9.5"

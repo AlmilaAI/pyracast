@@ -25,23 +25,23 @@ which reading counts.
 
 ## Meter readings
 - Each provider, EIC, product, numeric ID, public scope, zone and hour contract shares one feed.
-  Opening seeds promoted non-withdrawn editions and requests remaining 90 real-time days or 12
-  settlement months; feeds outlive the last plant. Projection pins receipts, skips equal complete
-  snapshots and serves reconnects or edits from held answers.
+  Opening excludes fully withdrawn editions before selecting promoted winners, requesting remaining
+  90 real-time days or 12 settlement months; feeds outlive the last plant. Projection pins receipts,
+  skips equal complete snapshots and serves reconnects or edits from held answers.
 - Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
-  Nightly work refreshes seven days and two completed months (three Mondays) unless completely
+  Nightly refreshes cover seven days and two completed months (three Mondays) unless completely
   acquired that night, repairing 31 older gaps newest first. Sent pages count unless refused for
-  credentials or rate limits; three charged nights without valid answers open an incident;
-  incomplete valid answers leave gaps. Ordinary checks allow three attempts; yesterday retries
+  credentials or rate limits; three charged nights without valid answers open an incident; valid
+  incomplete answers leave gaps. Ordinary checks allow three attempts; yesterday retries
   half-hourly until 08:55, in-flight calls finish past 09:00, older rolling days get three
   publication checks and settlement waits for scheduled runs. Reopening restores unfinished checks.
 - Acquisition logs sends, commits whole periods with permit settlement, stamps publications
   separately and recovers missing stamps or settlements without resending. Identical answers share
-  an edition; conflicting revisions and lost hours stay quarantined; only confirmed
-  `withdraw_meter_edition` notices withdraw hours. Current directory editions attest request codes;
-  verified omissions, ambiguities or contradictions pause feeds without cancelling checks until
-  newer verified evidence arrives; omissions schedule bounded rechecks independently of nightly
-  freshness. Pre-directory requests keep EIC and match date empty even after confirmation.
+  an edition; conflicting revisions and lost hours quarantine while the last admitted receipt stays
+  projectable until replaced or withdrawn; only `withdraw_meter_edition` withdraws hours. Current
+  directories attest request codes; omissions, ambiguities or contradictions pause feeds without
+  cancelling checks until newer verified evidence arrives, with bounded omission rechecks regardless
+  of nightly freshness. Pre-directory requests keep EIC and match date empty.
 - **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive revisions until gaps,
   intervening holders or changed EIC, real-time ID or established settlement ID. Subscriptions freeze
   entry floors (90 real-time days; later of 12 completed months and 366 settlement days) and project

@@ -1,13 +1,16 @@
+from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet
+from django.db.models import F, Max, Q, QuerySet
 
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import (
+    ANSWERED,
     OPEN,
     CallKind,
     CheckReason,
@@ -40,6 +43,85 @@ from pyracast.metering.models import (
 
 def open_meter_incidents() -> QuerySet[MeterIncident]:
     return MeterIncident.objects.filter(resolved_at__isnull=True)
+
+
+def admitted_requirement(prefix: str = "") -> Q:
+    return (
+        Q(**{f"{prefix}status__in": ANSWERED})
+        & (
+            Q(**{f"{prefix}receipt__isnull": True})
+            | Q(**{f"{prefix}receipt__outcome": MeterReceiptOutcome.ADMITTED})
+        )
+        & ~(
+            Q(**{f"{prefix}receipt__isnull": True})
+            & Q(**{f"{prefix}period__coverage_state": Coverage.CONFLICT})
+            & ~Q(**{f"{prefix}status": RequirementState.COMPLETE})
+        )
+    )
+
+
+def _covers_full_period(
+    period_start: datetime,
+    period_end: datetime,
+    spans: Iterable[tuple[datetime, datetime]],
+) -> bool:
+    covered_until = period_start
+    for start, end in sorted(spans):
+        if start > covered_until:
+            return False
+        if end > covered_until:
+            covered_until = end
+        if covered_until >= period_end:
+            return True
+    return False
+
+
+def _fully_withdrawn_from_rows(
+    rows: Iterable[tuple[int, datetime, datetime, datetime, datetime]],
+) -> set[int]:
+    bounds: dict[int, tuple[datetime, datetime]] = {}
+    spans: dict[int, list[tuple[datetime, datetime]]] = defaultdict(list)
+    for edition_id, period_start, period_end, starts_at, ends_at in rows:
+        bounds[edition_id] = (period_start, period_end)
+        spans[edition_id].append((starts_at, ends_at))
+    return {
+        edition_id
+        for edition_id, (period_start, period_end) in bounds.items()
+        if _covers_full_period(period_start, period_end, spans[edition_id])
+    }
+
+
+def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> set[int]:
+    rows = MeterWithdrawal.objects.filter(
+        effective_at__lte=now,
+        edition__provider=feed.provider,
+        edition__product=feed.source_kind,
+        edition__market_zone=feed.timezone_name,
+        edition__provider_identifier=feed.provider_plant_id,
+        edition__normalization_contract=feed.contract_version,
+    ).values_list(
+        "edition_id",
+        "edition__period_start",
+        "edition__period_end",
+        "starts_at",
+        "ends_at",
+    )
+    return _fully_withdrawn_from_rows(rows)
+
+
+def edition_is_fully_withdrawn(edition_id: int | None, now: datetime) -> bool:
+    if edition_id is None:
+        return False
+    rows = MeterWithdrawal.objects.filter(
+        edition_id=edition_id, effective_at__lte=now
+    ).values_list(
+        "edition_id",
+        "edition__period_start",
+        "edition__period_end",
+        "starts_at",
+        "ends_at",
+    )
+    return edition_id in _fully_withdrawn_from_rows(rows)
 
 
 def record_fault(
@@ -139,37 +221,30 @@ def _periods(feed: MeterCollection, today: date) -> list[MeterPeriod]:
 
 def _hydrate_held_publications(feed: MeterCollection, now: datetime) -> None:
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
-    withdrawn = Exists(
-        MeterWithdrawal.objects.filter(
-            edition_id=OuterRef("edition_id"),
-            effective_at__lte=now,
-        )
+    excluded = fully_withdrawn_editions_for_feed(feed, now)
+    query = MeterReceipt.objects.filter(
+        outcome=MeterReceiptOutcome.ADMITTED,
+        edition_id__isnull=False,
+        edition__provider=feed.provider,
+        edition__product=feed.source_kind,
+        edition__market_zone=feed.timezone_name,
+        edition__provider_identifier=feed.provider_plant_id,
+        edition__normalization_contract=feed.contract_version,
+        edition__publication__available_at__lte=now,
+        recorded_at__lte=now,
+        request__eic=feed.eic,
     )
-    query = (
-        MeterReceipt.objects.filter(
-            outcome=MeterReceiptOutcome.ADMITTED,
-            edition_id__isnull=False,
-            edition__provider=feed.provider,
-            edition__product=feed.source_kind,
-            edition__market_zone=feed.timezone_name,
-            edition__provider_identifier=feed.provider_plant_id,
-            edition__normalization_contract=feed.contract_version,
-            edition__publication__available_at__lte=now,
-            recorded_at__lte=now,
-            request__eic=feed.eic,
-        )
-        .annotate(_withdrawn=withdrawn)
-        .order_by(
-            "edition__wire_start_day",
-            "edition__wire_end_day",
-            "-acquired_at",
-            "-recorded_at",
-            "-pk",
-        )
-        .distinct("edition__wire_start_day", "edition__wire_end_day")
-    )
+    if excluded:
+        query = query.exclude(edition_id__in=excluded)
     if not settlement:
         query = query.filter(edition__wire_end_day=F("edition__wire_start_day"))
+    query = query.order_by(
+        "edition__wire_start_day",
+        "edition__wire_end_day",
+        "-acquired_at",
+        "-recorded_at",
+        "-pk",
+    ).distinct("edition__wire_start_day", "edition__wire_end_day")
     held: dict[tuple[date, date], tuple[int, bool, int, int, datetime]] = {}
     for (
         receipt_id,
@@ -180,7 +255,6 @@ def _hydrate_held_publications(feed: MeterCollection, now: datetime) -> None:
         reported_hours,
         recorded_at,
         published_at,
-        is_withdrawn,
     ) in query.values_list(
         "pk",
         "edition__wire_start_day",
@@ -190,10 +264,7 @@ def _hydrate_held_publications(feed: MeterCollection, now: datetime) -> None:
         "edition__reported_hours",
         "recorded_at",
         "edition__publication__available_at",
-        "_withdrawn",
     ).iterator(chunk_size=500):
-        if is_withdrawn:
-            continue
         checked_at = max(recorded_at, published_at)
         held[(start_day, end_day)] = (
             receipt_id,

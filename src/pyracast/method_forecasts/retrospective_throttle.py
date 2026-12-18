@@ -6,7 +6,7 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
-from pyracast.metering.collection_models import ANSWERED
+from pyracast.metering.jobs import current_projection_filter
 from pyracast.metering.market_admission import shared_provider_pause_until
 from pyracast.metering.market_priority import (
     delivery_days_open,
@@ -65,7 +65,7 @@ def _official_schedule_work(now: datetime) -> bool:
 def _foreground_projection_open(now: datetime, lookahead: datetime) -> bool:
     candidates = list(
         EpiasCollectionJob.objects.filter(
-            Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+            current_projection_filter(),
             subscription__active=True,
             connection__enabled=True,
             connection_revision=F("connection__revision"),
