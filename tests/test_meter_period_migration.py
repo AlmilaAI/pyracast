@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.apps.registry import Apps
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
@@ -46,10 +47,10 @@ from tests.support.meter_periods import (
 )
 from tests.support.metering import day_data, run_admitted_epias_job, unconnected
 from tests.support.metering_settlement import month_data
-from tests.support.migrations import forward, migrate_schema
+from tests.support.migrations import forward, historical_rows, migrate_schema
 from tests.support.outage_scan import decision_evidence, reference_series
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
 BEFORE = ("metering", "0014_plan_link_continuity")
 PERIODS = ("metering", "0015_meter_periods")
@@ -70,10 +71,13 @@ def stored_starts(plant: Plant) -> list[tuple[int, int]]:
         return [tuple(row) for row in cursor.fetchall()]
 
 
-def record_periods(capsys: pytest.CaptureFixture[str]) -> str:
+def record_periods(capsys: pytest.CaptureFixture[str], apps: Apps | None = None) -> str:
     """Take the schema back before the meter periods and forward through them; what the
     migration printed. The caller restores the leaf schema."""
-    PlantCodeProposal.objects.all().delete()
+    proposals = (
+        PlantCodeProposal.objects if apps is None else historical_rows(apps, PlantCodeProposal)
+    )
+    proposals.all().delete()
     capsys.readouterr()
     migrate_schema(BEFORE)
     call_command("migrate", *PERIODS, interactive=False, verbosity=0)
@@ -421,26 +425,25 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     rowless.delete()
     candidate(plants["Listed evidence"], admin, [latest["Listed evidence"].pk])
 
-    try:
-        # Only the historical guard permits reinserting an earlier revision behind the tail.
-        migrate_schema(("metering", "0023_shared_market_directory"))
-        first.delete()
-        first.save(force_insert=True)
-        printed = record_periods(capsys)
-        starts = {name: stored_starts(plant) for name, plant in plants.items()}
-    finally:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE metering_epiasconnection SET revision = 2 WHERE plant_id = %s",
-                [plants["Rowless"].pk],
-            )
-            cursor.execute(
-                "UPDATE plants_plantconfiguration SET eic = '' WHERE plant_id = %s",
-                [plants["Out of order"].pk],
-            )
-        forward()
+    # Only the historical guard permits reinserting an earlier revision behind the tail.
+    apps = migrate_schema(("metering", "0023_shared_market_directory"))
+    reinserted = historical_rows(apps, EpiasConnectionRevision).get(pk=first.pk)
+    reinserted.delete()
+    reinserted.save(force_insert=True)
+    printed = record_periods(capsys, apps)
+    starts = {name: stored_starts(plant) for name, plant in plants.items()}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE metering_epiasconnection SET revision = 2 WHERE plant_id = %s",
+            [plants["Rowless"].pk],
+        )
+        cursor.execute(
+            "UPDATE plants_plantconfiguration SET eic = '' WHERE plant_id = %s",
+            [plants["Out of order"].pk],
+        )
+    forward()
 
-    assert first.pk > latest["Out of order"].pk
+    assert reinserted.pk > latest["Out of order"].pk
     assert starts == {name: [(1, 1), (2, 2)] for name in outcomes} | {
         "Listed evidence": [(1, 1), (2, 1)]
     }
@@ -519,22 +522,20 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     held = second_plant(system, monkeypatch, name="Held")
     earlier_decision, earlier_stop, held_scan = held_with_earlier_facts(monkeypatch, system, held)
 
-    try:
-        printed = record_periods(capsys)
-        assert stored_starts(replaced) == [(1, 1), (2, 1), (3, 3), (4, 3)]
-        assert stored_starts(handed) == [(1, 1), (2, 2)]
-        assert stored_starts(holder) == [(1, 1)]
-        for kept in (unproven, vetoed, legacy, decided, rejected):
-            assert stored_starts(kept) == [(1, 1), (2, 2)]
-        assert stored_starts(live) == [(1, 1), (2, 1)]
-        assert stored_starts(held) == [(1, 1), (2, 1)]
-    finally:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE plants_plantconfiguration SET eic = '' WHERE plant_id IN (%s, %s)",
-                [handed.pk, holder.pk],
-            )
-        forward()
+    printed = record_periods(capsys)
+    assert stored_starts(replaced) == [(1, 1), (2, 1), (3, 3), (4, 3)]
+    assert stored_starts(handed) == [(1, 1), (2, 2)]
+    assert stored_starts(holder) == [(1, 1)]
+    for kept in (unproven, vetoed, legacy, decided, rejected):
+        assert stored_starts(kept) == [(1, 1), (2, 2)]
+    assert stored_starts(live) == [(1, 1), (2, 1)]
+    assert stored_starts(held) == [(1, 1), (2, 1)]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE plants_plantconfiguration SET eic = '' WHERE plant_id IN (%s, %s)",
+            [handed.pk, holder.pk],
+        )
+    forward()
 
     for plant, revision, outcome in (
         (replaced, 2, "joined revision 1"),
