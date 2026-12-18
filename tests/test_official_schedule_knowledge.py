@@ -149,6 +149,8 @@ def test_delayed_commit_rollback_and_interrupted_availability_preserve_cutoff_mo
 ) -> None:
     from pyracast.metering import official_schedule_knowledge as knowledge
     from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import METER
     from pyracast.metering.models import EpiasCollectionJob, ScheduleKnowledge, ScheduleState
 
     world = plan_link_world
@@ -158,6 +160,8 @@ def test_delayed_commit_rollback_and_interrupted_availability_preserve_cutoff_mo
     assert history.earliest("sequence").comparison_eic == ""
     initial = history.count()
     t1 = world.clock.now
+    while (work := reserve(t1, METER)) is not None:
+        world.actors[METER](work[1])
     for meter_job_id in list(EpiasCollectionJob.objects.values_list("pk", flat=True)):
         run_epias_job(meter_job_id, now=t1)
     t2 = t1 + HOUR
