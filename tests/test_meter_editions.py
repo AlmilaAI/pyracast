@@ -494,7 +494,9 @@ def test_one_broken_meter_receipt_does_not_block_other_reconciliation(
     monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     _, _, link = connected(monkeypatch)
-    first, second = EpiasCollectionJob.objects.filter(connection=link).order_by("pk")[:2]
+    first, second = EpiasCollectionJob.objects.filter(connection=link).order_by("requirement_id")[
+        :2
+    ]
     with monkeypatch.context() as crash:
         crash.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
         crash.setattr("pyracast.metering.acquisition._settle_stored", lambda *args: False)
