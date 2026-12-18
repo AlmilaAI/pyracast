@@ -741,13 +741,49 @@ jobs:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, &python-part-count 20]
     env: *test-database
     steps:
-      - *checkout
+      - &checkout-first
+        name: Check out the source
+        id: checkout_first
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &checkout-wait
+        name: Wait before retrying checkout
+        id: checkout_wait
+        if: ${{ !cancelled() && steps.checkout_first.outcome != 'success' }}
+        run: sleep 30
+      - &checkout-retry
+        name: Check out the source (retry)
+        id: checkout_retry
+        if: ${{ !cancelled() && steps.checkout_first.outcome != 'success' && steps.checkout_wait.outcome == 'success' }}
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm source checkout
+        id: checkout
+        if: ${{ !cancelled() && (steps.checkout_first.outcome == 'success' || steps.checkout_retry.outcome == 'success') }}
+        run: ':'
       - *cached-uv
       - *sync-project
       - name: Fetch the released recovery helper the mixed-version control runs
         id: released_helper
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: git fetch --no-tags --depth=1 origin c6d7f69b8148880c71afe63e0102724ceca50ca6
+        run: |
+          attempt=0
+          for wait in 10 20 40 60 0; do
+            attempt=$((attempt + 1))
+            if timeout --kill-after=10 60 git fetch --no-tags --depth=1 origin c6d7f69b8148880c71afe63e0102724ceca50ca6; then
+              exit 0
+            fi
+            if [ "$wait" -gt 0 ]; then
+              echo "Helper fetch attempt $attempt failed; retrying in ${wait}s." >&2
+              sleep "$wait"
+            fi
+          done
+          exit 1
       - *start-postgres
       - name: Start RabbitMQ
         id: rabbitmq
@@ -796,6 +832,9 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_checkout_first: ${{ steps.checkout_first.outcome }}
+          OUTCOME_checkout_wait: ${{ steps.checkout_wait.outcome }}
+          OUTCOME_checkout_retry: ${{ steps.checkout_retry.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
@@ -1149,9 +1188,11 @@ jobs:
     # A skipped required check reports success, so a cancelled run must still report a failure.
     if: ${{ always() }}
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
-      - *checkout
+      - *checkout-first
+      - *checkout-wait
+      - *checkout-retry
       - name: Require every CI job
         env:
           NEEDS: ${{ toJSON(needs) }}

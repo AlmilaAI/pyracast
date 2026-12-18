@@ -103,13 +103,15 @@ def assert_step_dependencies(job: dict[str, Any], expected: dict[str, tuple[str,
 def test_one_ci_result_job_judges_the_thirteen_jobs_of_its_own_run() -> None:
     jobs = ci_jobs()
     result = jobs["ci_result"]
-    checkout, check = result["steps"]
+    checkout, wait, retry, check = result["steps"]
 
     assert result["name"] == release_authorization.REQUIRED_CI_JOB
     assert len(result["needs"]) == 13
     assert set(result["needs"]) == RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"}
     assert result["if"] == RESULT_CONDITION
     assert str(checkout["uses"]).startswith("actions/checkout@")
+    assert wait["run"] == "sleep 30"
+    assert retry["uses"] == checkout["uses"]
     assert check["name"] == "Require every CI job"
     assert check["run"] == "python3 scripts/ci_result.py"
     assert check["env"] == {
@@ -137,6 +139,242 @@ def test_the_result_requires_every_job_named_by_the_workflow() -> None:
     assert required == ci_result.REQUIRED_JOBS
     watched = [jobs[identifier]["needs"] for identifier in stops]
     assert sorted(watched) == sorted(STOP_JOBS.values())
+
+
+CHECKOUT_RETRY_WAIT_CONDITION = "${{ !cancelled() && steps.checkout_first.outcome != 'success' }}"
+CHECKOUT_RETRY_CONDITION = (
+    "${{ !cancelled() && steps.checkout_first.outcome != 'success' && "
+    "steps.checkout_wait.outcome == 'success' }}"
+)
+CHECKOUT_CONFIRM_CONDITION = (
+    "${{ !cancelled() && (steps.checkout_first.outcome == 'success' || "
+    "steps.checkout_retry.outcome == 'success') }}"
+)
+RELEASED_HELPER_SHA = "c6d7f69b8148880c71afe63e0102724ceca50ca6"
+
+
+def ci_result_rule_problems(job: dict[str, Any]) -> list[str]:
+    problems = []
+    if "continue-on-error" in job:
+        problems.append("result job allows failure")
+    if job.get("if") != RESULT_CONDITION:
+        problems.append("result job skipped on some outcomes")
+    steps: list[dict[str, Any]] = job.get("steps", [])
+    if len(steps) != 4:
+        problems.append("result job has unexpected checkout or verdict steps")
+        return problems
+    first, wait, retry, check = steps
+    if not str(first.get("uses", "")).startswith("actions/checkout@") or first.get("with") != {
+        "persist-credentials": False
+    }:
+        problems.append("first checkout is not a plain actions/checkout")
+    if first.get("id") != "checkout_first" or "if" in first:
+        problems.append("first checkout does not run unconditionally")
+    if first.get("continue-on-error") is not True:
+        problems.append("first checkout does not allow retry")
+    first_limit = first.get("timeout-minutes")
+    if not isinstance(first_limit, int) or isinstance(first_limit, bool) or first_limit < 1:
+        problems.append("first checkout has no time limit")
+    if wait.get("id") != "checkout_wait" or wait.get("if") != CHECKOUT_RETRY_WAIT_CONDITION:
+        problems.append("wait does not run only after failed first checkout")
+    if "continue-on-error" in wait:
+        problems.append("wait allows failure")
+    if not re.fullmatch(r"sleep [1-9][0-9]*", str(wait.get("run", "")).strip()):
+        problems.append("wait is not a bounded sleep")
+    if retry.get("uses") != first.get("uses") or retry.get("with") != {
+        "persist-credentials": False
+    }:
+        problems.append("retry checkout does not match first checkout")
+    if retry.get("id") != "checkout_retry" or retry.get("if") != CHECKOUT_RETRY_CONDITION:
+        problems.append("retry checkout does not run only after wait on failed first checkout")
+    if "continue-on-error" in retry:
+        problems.append("retry checkout allows failure")
+    retry_limit = retry.get("timeout-minutes")
+    if not isinstance(retry_limit, int) or isinstance(retry_limit, bool) or retry_limit < 1:
+        problems.append("retry checkout has no time limit")
+    if (
+        check.get("name") != "Require every CI job"
+        or check.get("run") != "python3 scripts/ci_result.py"
+    ):
+        problems.append("verdict step does not run ci_result.py")
+    if "if" in check:
+        problems.append("verdict step can be skipped while the job passes")
+    if "continue-on-error" in check:
+        problems.append("verdict step allows failure")
+    if check.get("env") != {
+        "NEEDS": "${{ toJSON(needs) }}",
+        "PULL_REQUEST_DRAFT": DRAFT_FLAG,
+        "SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}",
+    }:
+        problems.append("verdict step misses required inputs")
+    job_limit = job.get("timeout-minutes")
+    if (
+        isinstance(first_limit, int)
+        and isinstance(retry_limit, int)
+        and isinstance(job_limit, int)
+        and first_limit + retry_limit + 1 > job_limit
+    ):
+        problems.append("result job time limit does not fit both checkout tries and the wait")
+    return problems
+
+
+def test_the_result_job_retries_checkout_and_passes_only_after_ci_result_accepts_needs() -> None:
+    assert ci_result_rule_problems(ci_jobs()["ci_result"]) == []
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected_problem"),
+    [
+        pytest.param(
+            lambda job: job.update({"continue-on-error": True}),
+            "result job allows failure",
+            id="job absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update({"continue-on-error": True}),
+            "verdict step allows failure",
+            id="verdict absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update(
+                {"if": "${{ steps.checkout_retry.outcome == 'success' }}"}
+            ),
+            "verdict step can be skipped while the job passes",
+            id="verdict conditional on retry",
+        ),
+        pytest.param(
+            lambda job: job["steps"][2].update({"continue-on-error": True}),
+            "retry checkout allows failure",
+            id="retry checkout absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][1].update({"continue-on-error": True}),
+            "wait allows failure",
+            id="wait absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][2].update({"if": "${{ failure() }}"}),
+            "retry checkout does not run only after wait on failed first checkout",
+            id="retry checkout on wrong condition",
+        ),
+        pytest.param(
+            lambda job: job["steps"].pop(2),
+            "result job has unexpected checkout or verdict steps",
+            id="retry checkout removed",
+        ),
+        pytest.param(
+            lambda job: job.update({"timeout-minutes": 4}),
+            "result job time limit does not fit both checkout tries and the wait",
+            id="job timeout too small",
+        ),
+    ],
+)
+def test_each_broken_shape_of_the_result_job_rule_is_named(
+    mutate: Callable[[dict[str, Any]], object], expected_problem: str
+) -> None:
+    job = ci_jobs()["ci_result"]
+    mutate(job)
+
+    assert expected_problem in ci_result_rule_problems(job)
+
+
+def _write_fake_tool(directory: Path, name: str, body: str) -> None:
+    tool = directory / name
+    tool.write_text(f"#!/usr/bin/env bash\nset -euo pipefail\n{body}\n", encoding="utf-8")
+    tool.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("failures_before_success", "expected_status", "expected_tries", "expected_waits"),
+    [
+        pytest.param(0, 0, 1, [], id="first try passes"),
+        pytest.param(2, 0, 3, ["10", "20"], id="recovers after short fault"),
+        pytest.param(5, 1, 5, ["10", "20", "40", "60"], id="fails after exhausting retries"),
+    ],
+)
+def test_python_part_reuses_checkout_retry_and_retries_the_released_helper_fetch(
+    tmp_path: Path,
+    failures_before_success: int,
+    expected_status: int,
+    expected_tries: int,
+    expected_waits: list[str],
+) -> None:
+    jobs = ci_jobs()
+    python = jobs["python_part"]
+    result_job = jobs["ci_result"]
+    raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+
+    assert python["steps"][:3] == result_job["steps"][:3]
+    for anchor in ("checkout-first", "checkout-wait", "checkout-retry"):
+        assert raw.count(f"&{anchor}") == 1
+        assert raw.count(f"*{anchor}") == 1
+    confirm = job_step(python, "checkout")
+    assert confirm["if"] == CHECKOUT_CONFIRM_CONDITION
+    assert "continue-on-error" not in confirm
+
+    helper = job_step(python, "released_helper")
+    assert helper["if"] == after_steps("checkout")
+    assert "continue-on-error" not in helper
+
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    log = tmp_path / "calls.log"
+    count_file = tmp_path / "count"
+    count_file.write_text("0", encoding="utf-8")
+    _write_fake_tool(
+        fakes,
+        "timeout",
+        'printf "timeout %s\\n" "$*" >> "$LOG_FILE"\n'
+        'if [[ "${1:-}" == --kill-after=* ]]; then shift; fi\n'
+        "shift\n"
+        'exec "$@"\n',
+    )
+    _write_fake_tool(
+        fakes,
+        "git",
+        'n=$(cat "$COUNT_FILE")\n'
+        "n=$((n + 1))\n"
+        'printf "%s" "$n" > "$COUNT_FILE"\n'
+        'printf "git %s\\n" "$*" >> "$LOG_FILE"\n'
+        'if [ "$n" -le "$FAILURES" ]; then exit 128; fi\n',
+    )
+    _write_fake_tool(
+        fakes,
+        "sleep",
+        'printf "sleep %s\\n" "$*" >> "$LOG_FILE"\n',
+    )
+    script = tmp_path / "helper.sh"
+    script.write_text(helper["run"], encoding="utf-8", newline="\n")
+    bash = shutil.which("bash")
+    assert bash is not None
+    environment = {
+        "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+        "LOG_FILE": str(log),
+        "COUNT_FILE": str(count_file),
+        "FAILURES": str(failures_before_success),
+    }
+
+    outcome = run_command(
+        [bash, "-eo", "pipefail", str(script)], tmp_path, environment, capture=True
+    )
+
+    assert outcome.returncode == expected_status
+    lines = log.read_text(encoding="utf-8").splitlines()
+    timeouts = [line for line in lines if line.startswith("timeout ")]
+    fetches = [line for line in lines if line.startswith("git ")]
+    waits = [line.removeprefix("sleep ") for line in lines if line.startswith("sleep ")]
+    assert len(timeouts) == expected_tries
+    assert all(
+        line
+        == (
+            f"timeout --kill-after=10 60 git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"
+        )
+        for line in timeouts
+    )
+    assert (
+        fetches == [f"git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"] * expected_tries
+    )
+    assert waits == expected_waits
 
 
 def display_name_problems(document: dict[str, Any]) -> list[str]:
@@ -2261,6 +2499,9 @@ SUMMARY_JOBS = ("static", "deployment", "web_production", "browser_scenarios")
 STEP_PREREQUISITE = re.compile(r"\bsteps\.([\w-]+)\.outcome == 'success'")
 MATRIX_SUMMARY_STEPS = {
     "python_part": (
+        "checkout_first",
+        "checkout_wait",
+        "checkout_retry",
         "checkout",
         "uv",
         "sync",
@@ -2305,7 +2546,7 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
 @pytest.mark.parametrize(
     ("job", "failed", "skipped"),
     [
-        ("python_part", "checkout", MATRIX_SUMMARY_STEPS["python_part"][1:]),
+        ("python_part", "checkout_retry", MATRIX_SUMMARY_STEPS["python_part"][3:]),
         ("web_part", "web_dependencies", ("chromium", "build_and_test", "evidence")),
         ("web_part", "build_and_test", ("evidence",)),
         (
@@ -3177,7 +3418,7 @@ def test_the_longest_chain_of_job_limits_on_a_merge_group_ends_inside_the_merge_
     chain = longest_chain_of_job_limits(jobs, "ci_result")
 
     assert chain <= MERGE_QUEUE_CHECK_TIMEOUT_MINUTES - RUNNER_PICKUP_MINUTES
-    assert chain == 74
+    assert chain == 75
 
 
 def test_nothing_dispatches_the_release_and_an_operator_dispatch_names_no_run() -> None:
@@ -3338,7 +3579,8 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
         "stop_after_same_tree": {"actions": "write"},
     }
     assert {identifier: job["timeout-minutes"] for identifier, job in jobs.items()} == {
-        **dict.fromkeys(("merge_proof", "same_tree", "ci_result", "stop_after_same_tree"), 5),
+        **dict.fromkeys(("merge_proof", "same_tree", "stop_after_same_tree"), 5),
+        "ci_result": 6,
         **dict.fromkeys(("audit", "python_coverage", "web_coverage"), 10),
         **dict.fromkeys(("static", "browser_scenarios"), 15),
         **dict.fromkeys(("deployment", "web_part"), 35),
