@@ -124,6 +124,7 @@ class SchedulePublication:
     lock_lease: Callable[[datetime], bool]
     recheck_requested_at: datetime | None = None
     refresh: bool = False
+    refresh_plan: bool = False
     repair: bool = False
     purpose: str = "daily"
     retry_at: datetime | None = None
@@ -869,7 +870,14 @@ def collect_official_schedule(
         raise CatalogueContradictionError
     reconcile_subscriptions(timezone.now(), mapping_id=mapping.pk)
     acquisition = (
-        Acquisition(publication.clock, publication.token, publication.refresh, publication.repair)
+        Acquisition(
+            publication.clock,
+            publication.token,
+            publication.refresh,
+            publication.repair,
+            observed_since=publication.recheck_requested_at,
+            refresh_plan=publication.refresh_plan,
+        )
         if publication
         else Acquisition(Clock(timezone.now()), refresh=refresh)
     )
@@ -963,7 +971,7 @@ def _save_publication(
     edition = plan.edition if isinstance(plan, CoherentPlan) else ""
     latest = (
         read.mapping.receipts.filter(target_date=read.target_date, completeness="complete")
-        .order_by("-retrieved_at", "-knowledge__sequence")
+        .order_by("-knowledge__sequence", "-pk")
         .first()
     )
     snapshot = None
@@ -974,11 +982,7 @@ def _save_publication(
             outcome,
             edition,
         )
-        if (
-            retrieved < latest.retrieved_at
-            or (retrieved == latest.retrieved_at and not unchanged)
-            or (unchanged and (recheck is None or recheck == latest.recheck_requested_at))
-        ):
+        if unchanged and (recheck is None or recheck == latest.recheck_requested_at):
             return latest
     if isinstance(plan, CoherentPlan):
         snapshot = (

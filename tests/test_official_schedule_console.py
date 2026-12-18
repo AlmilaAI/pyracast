@@ -500,7 +500,10 @@ def test_advanced_plan_details_show_only_the_latest_saved_plan(
     facts = html.split(f">{heading}</h2>", 1)[1].split("</section>", 1)[0]
     assert f"<dt>{plan_date}</dt>" in facts
     assert f"<dt>{saved_at}</dt>" in facts
-    assert f'<time datetime="{retrieved.isoformat()}">' in facts
+    saved_stamp = mapping.receipts.get(target_date=TODAY).knowledge.available_at
+    assert saved_stamp == NOW
+    assert f'<time datetime="{saved_stamp.isoformat()}">' in facts
+    assert retrieved.isoformat() not in facts
     assert f"<dd>{TODAY.day} " in facts
     for removed in (former_heading, tomorrow, former_time):
         assert removed not in html

@@ -254,21 +254,31 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
     }
     assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
 
+    # A newer committed edition with a rolled-back / equal provider timestamp still wins by
+    # knowledge sequence and does not collide with an earlier snapshot's retrieved_at.
     provider.retrieved_at = NOW
     provider.values[FIRST.uevcb_id] = Decimal("9")
-    provider.revision = "stale"
-    stale = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
-    assert stale is not None
-    assert stale.pk == corrected.pk
+    provider.revision = "clock-rollback"
+    rollback_now = corrected.knowledge.available_at or (NOW + timedelta(minutes=2))
+    monkeypatch.setattr(timezone, "now", lambda: rollback_now + timedelta(minutes=1))
+    rolled_back = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
+    assert rolled_back is not None
+    assert rolled_back.pk != corrected.pk
+    assert rolled_back.retrieved_at == NOW
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("11.75")
+    }
+    assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
     provider.retrieved_at = corrected.retrieved_at + timedelta(minutes=2)
     provider.values[FIRST.uevcb_id] = Decimal("1.375")
     provider.revision = "reverted"
     reverted = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert reverted is not None
     assert reverted.content_sha256 == first.content_sha256
-    assert reverted.pk not in {first.pk, corrected.pk}
-    assert OfficialScheduleSnapshot.objects.count() == 3
-    assert OfficialScheduleHour.objects.count() == 72
+    assert reverted.pk not in {first.pk, corrected.pk, rolled_back.pk}
+    assert OfficialScheduleSnapshot.objects.count() == 4
+    assert OfficialScheduleHour.objects.count() == 96
     assert [
         hour.interval_start
         for hour in official_schedule_hours(
@@ -285,7 +295,7 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
         assert withheld.inputs.count() == 2
         assert official_schedule_hours(plant, START, END, known_by=provider.retrieved_at) == []
         assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
-    assert OfficialScheduleSnapshot.objects.count() == 3
+    assert OfficialScheduleSnapshot.objects.count() == 4
 
     outside = Tenant.objects.create(name="Other")
     outside_region = Region.objects.create(

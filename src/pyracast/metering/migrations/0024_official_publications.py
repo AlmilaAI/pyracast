@@ -437,6 +437,10 @@ class Migration(migrations.Migration):
             model_name="officialschedulejob",
             name="officialschedulejob_last_error_chk",
         ),
+        migrations.RemoveConstraint(
+            model_name="officialschedulesnapshot",
+            name="officialschedulesnapshot_retrieval_uniq",
+        ),
         migrations.AddField(
             model_name="officialschedulejob",
             name="repair_requested",

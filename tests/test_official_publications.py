@@ -1498,3 +1498,46 @@ def test_plausibility_refusal_on_withheld_multi_unit_read_is_capacity_refusal(
     counts = delivery_health(NOW).counts
     assert counts["official_schedule_capacity_refused"] == 1
     assert counts["market_response_changed"] == 0
+
+
+def test_recheck_demands_fresh_observation_after_catalogue_failure_and_ignores_timestamp_shortcut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.official_schedule_runtime import actionable_official_collection
+
+    system, plant, provider, job = _job(monkeypatch, 0)
+    # Give the initial edition a retrieved_at ahead of the later recheck request.
+    provider.retrieved_at = NOW + 5 * HOUR
+    assert run_official_schedule_job(job.pk, now=NOW)
+    assert provider.sent == [841]
+
+    later = NOW + 2 * HOUR
+    monkeypatch.setattr("django.utils.timezone.now", lambda: later)
+    assert request_official_schedule_recheck(system.admin, plant.pk, TODAY, now=later)
+    assert actionable_official_collection(later)
+
+    provider.catalog_error = EpiasError(
+        "epias_request_failed", http_status=503, call=EpiasCall.UNITS_BY_ORG
+    )
+    assert not run_official_schedule_job(job.pk, now=later)
+    job.refresh_from_db()
+    assert job.status == "pending"
+    assert job.attempts == 1
+    assert job.last_call == EpiasCall.UNITS_BY_ORG
+    assert provider.sent == [841]
+
+    provider.catalog_error = None
+    provider.values[841] = 7
+    provider.retrieved_at = NOW
+    retry = job.available_at
+    monkeypatch.setattr("django.utils.timezone.now", lambda: retry)
+    catalogue = OfficialRequest.objects.get(product="units_by_org", status="pending")
+    assert run_official_publication(catalogue.pk, now=retry, client=provider)
+    assert actionable_official_collection(retry)
+    assert run_official_schedule_job(job.pk, now=retry)
+    assert provider.sent == [841, 841]
+    receipt = job.mapping.receipts.get(recheck_requested_at=later)
+    assert receipt.retrieved_at == NOW
+    hours = official_schedule_hours(plant, *kgup_day_bounds(TODAY))
+    assert len(hours) == 24
+    assert {row.planned_mwh for row in hours} == {Decimal("7")}

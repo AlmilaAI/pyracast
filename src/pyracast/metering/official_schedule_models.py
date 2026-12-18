@@ -153,9 +153,6 @@ class OfficialScheduleSnapshot(models.Model):
 
     class Meta:
         constraints = (
-            models.UniqueConstraint(
-                fields=("mapping", "target_date", "retrieved_at"), name="%(class)s_retrieval_uniq"
-            ),
             models.CheckConstraint(
                 condition=Q(content_sha256__regex=r"^[0-9a-f]{64}$"),
                 name="%(class)s_content_sha256_chk",

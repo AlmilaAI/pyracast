@@ -207,8 +207,6 @@ def latest_receipts(
     winners = complete.order_by(
         "mapping_id",
         "target_date",
-        "-retrieved_at",
-        "-knowledge__available_at",
         "-knowledge__sequence",
         "-pk",
     ).distinct("mapping_id", "target_date")

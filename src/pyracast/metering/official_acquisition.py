@@ -471,6 +471,8 @@ class Acquisition:
     repair: bool = False
     retry_at: datetime | None = None
     catalogue_since: datetime | None = None
+    observed_since: datetime | None = None
+    refresh_plan: bool = False
 
     @overload
     def acquire(
@@ -498,13 +500,16 @@ class Acquisition:
         unit: UnitIdentity | None = None,
     ) -> OfficialEdition | None:
         now = self.clock.now()
+        since = self.observed_since
+        if purpose == "catalogue" and self.catalogue_since is not None:
+            since = max(since, self.catalogue_since) if since is not None else self.catalogue_since
         request = demand(
             scope,
             now,
             purpose,
-            refresh=self.refresh,
+            refresh=self.refresh or (self.refresh_plan and scope.product == "plan"),
             repair=self.repair,
-            observed_since=self.catalogue_since if purpose == "catalogue" else None,
+            observed_since=since,
         )
         if request.status == "succeeded":
             return request.result_edition

@@ -2885,27 +2885,39 @@ def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
 def test_two_workspaces_share_catalogues_unit_editions_and_isolate_failures_and_purges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.epias import kgup_day_bounds
+    from pyracast.metering.official_schedule_status import latest_schedule_archive
+    from pyracast.metering.official_schedules import official_schedule_hours
+
     first, left = make_plant(monkeypatch, label="first")
     second, right = make_plant(monkeypatch, label="second")
     provider = JobProvider()
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    current_now = NOW
+    monkeypatch.setattr("django.utils.timezone.now", lambda: current_now)
     a, b = manual_mapping(first, left), manual_mapping(second, right)
     enqueue_official_schedule_jobs(NOW)
     for index, mapping in enumerate((a, b)):
         job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
-        at = NOW + timedelta(minutes=index)
-        assert run_official_schedule_job(job.pk, now=at)
+        current_now = NOW + timedelta(minutes=index)
+        assert run_official_schedule_job(job.pk, now=current_now)
     assert provider.requests == [TODAY]
     assert len(provider.calls) == 3
     saved = OfficialScheduleSnapshot.objects.get(mapping=a)
-    assert OfficialScheduleSnapshot.objects.get(mapping=b).retrieved_at >= NOW + timedelta(
-        minutes=1
-    )
+    copied = OfficialScheduleSnapshot.objects.get(mapping=b)
+    assert copied.retrieved_at == NOW
+    assert b.receipts.get().knowledge.available_at == NOW + timedelta(minutes=1)
+    bounds = kgup_day_bounds(TODAY)
+    assert official_schedule_hours(right, *bounds, known_by=NOW) == []
+    assert len(official_schedule_hours(right, *bounds, known_by=NOW + timedelta(minutes=1))) == 24
+    archive = latest_schedule_archive(right)
+    assert archive is not None
+    assert archive.saved_at == NOW + timedelta(minutes=1)
     trash_region(Member(second.member), second.tenant.pk, second.region.pk)
-    assert purge_expired(NOW + RETENTION)["plants"] == 1
+    assert purge_expired(current_now + RETENTION)["plants"] == 1
     assert OfficialScheduleSnapshot.objects.get().pk == saved.pk
     trash_region(Member(first.member), first.tenant.pk, first.region.pk)
-    assert purge_expired(NOW + RETENTION)["plants"] == 1
+    assert purge_expired(current_now + RETENTION)["plants"] == 1
     assert not OfficialScheduleSnapshot.objects.exists()
 
 

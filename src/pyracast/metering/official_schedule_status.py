@@ -13,7 +13,6 @@ from pyracast.metering.models import (
     OfficialScheduleBasis,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
     ScheduleReceipt,
@@ -353,14 +352,21 @@ def has_saved_schedule_evidence(plant: Plant) -> bool:
     return _saved(plant).exists()
 
 
-def latest_schedule_archive(plant: Plant) -> OfficialScheduleSnapshot | None:
-    ids = _saved(plant).filter(outcome="coherent").values("snapshot_id")
-    return (
-        OfficialScheduleSnapshot.objects.filter(pk__in=ids)
-        .defer("unit_series")
-        .order_by("-target_date", "-retrieved_at")
+@dataclass(frozen=True)
+class LatestScheduleArchive:
+    target_date: date
+    saved_at: datetime
+
+
+def latest_schedule_archive(plant: Plant) -> LatestScheduleArchive | None:
+    row = (
+        _saved(plant)
+        .filter(outcome="coherent")
+        .order_by("-target_date", "-knowledge__sequence")
+        .values_list("target_date", "knowledge__available_at")
         .first()
     )
+    return LatestScheduleArchive(row[0], row[1]) if row and row[1] is not None else None
 
 
 def schedule_recheck(plant: Plant, day: date) -> OfficialScheduleJob | None:
