@@ -342,11 +342,12 @@ def test_weather_history_needs_current_approved_tracking_and_production(
         if evidence == "old-jobs":
             EpiasCollectionJob.objects.filter(connection=link).update(connection_revision=2)
         elif evidence in {"wrong-source", "open-wrong-source"}:
+            wrong_source = plant.pk + 1
             MeterCollection.objects.filter(metersubscription__connection=link).update(
-                provider_plant_id=1
+                provider_plant_id=wrong_source
             )
             EpiasCollectionJob.objects.filter(connection=link).update(
-                provider_plant={"id": 1, "eic": "replaced"}
+                provider_plant={"id": wrong_source, "eic": "replaced"}
             )
         elif evidence == "configuration-zone":
             assert plant.current_configuration_id is not None

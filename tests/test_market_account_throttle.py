@@ -159,6 +159,7 @@ def test_repeated_throttling_bounds_all_market_requests(
     )
     monkeypatch.setattr(timezone, "now", lambda: current)
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
     requests: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
