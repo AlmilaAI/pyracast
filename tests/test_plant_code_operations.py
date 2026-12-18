@@ -4840,3 +4840,99 @@ def test_an_uninterrupted_replacement_can_return_without_a_known_settlement_iden
     _run_lookup(second.pk, MarketStub())
     assert _decision(a.plant)[:3] == decision
     assert reconcile_production() == [second.pk]
+
+
+@pytest.mark.parametrize("change", ["revision", "name", "operator_hold"])
+@pytest.mark.parametrize("stage", ["activate", "bin"])
+def test_confirmed_replacement_survives_live_connection_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    stage: str,
+) -> None:
+    a = _live_applicant(monkeypatch)
+    found = _match_code(a, CODE_B, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    later = NOW + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    if change == "revision":
+        EpiasConnection.objects.filter(pk=meter.pk).update(revision=2, settlement_plant_id=912)
+        meter.refresh_from_db()
+        seed_revision(
+            connection=meter,
+            revision=2,
+            meter_period_start=2,
+            code_run_start=1,
+            provider_plant_id=meter.provider_plant_id,
+            eic=meter.eic,
+            connected_at=later,
+        )
+    elif change == "name":
+        EpiasConnection.objects.filter(pk=meter.pk).update(name="Alpha Solar Renamed")
+    else:
+        EpiasConnection.objects.filter(pk=meter.pk).update(
+            enabled=False, reconnect_required=True, disconnect_cause="operator"
+        )
+    if stage == "activate":
+        assert reconcile_production() == [found["proposal"]["id"]]
+    else:
+        restored = _restore_again(a)
+        assert restored.restored_from_id == found["proposal"]["id"]
+        _run_lookup(restored.pk, MarketStub())
+        assert a.state()["proposal"]["state"] == "accepted"
+        assert reconcile_production() == [restored.pk]
+    meter.refresh_from_db()
+    assert (meter.enabled, meter.eic) == (True, CODE_B)
+
+
+@pytest.mark.parametrize("invalid", ["id", "code", "registered_name", "origin_live"])
+@pytest.mark.parametrize("stage", ["activate", "bin"])
+def test_receipt_with_different_displayed_proposal_or_origin_is_cleared(
+    monkeypatch: pytest.MonkeyPatch,
+    invalid: str,
+    stage: str,
+) -> None:
+    if invalid == "origin_live":
+        a = _live_applicant(monkeypatch)
+        found = _match_code(a, CODE_B, MarketStub())
+        assert a.post("connect", found).status_code == 200
+        PlantCodeProposal.objects.filter(pk=found["proposal"]["id"]).update(
+            accepted_origin="system"
+        )
+    else:
+        monkeypatch.setattr(timezone, "now", lambda: NOW)
+        a = _applicant("north")
+        found = _match_code(a, CODE_A, MarketStub())
+        assert a.post("connect", found).status_code == 200
+        altered = {
+            "connection": found["connection"],
+            "proposal": {
+                **found["proposal"],
+                invalid: {
+                    "id": found["proposal"]["id"] + 1,
+                    "code": CODE_B,
+                    "registered_name": "Different Solar GES",
+                }[invalid],
+            },
+        }
+        PlantCodeProposal.objects.filter(pk=found["proposal"]["id"]).update(
+            accepted_version=_visible_version(altered)
+        )
+    if stage == "activate":
+        assert reconcile_production() == []
+        proposal = PlantCodeProposal.objects.open().get(plant=a.plant)
+        assert proposal.pk == found["proposal"]["id"]
+        assert proposal.accepted_at is None
+        assert a.state()["proposal"]["state"] == "found"
+        if invalid == "origin_live":
+            assert EpiasConnection.objects.get(plant=a.plant).eic == CODE_A
+        else:
+            assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+    else:
+        restored = _restore_again(a)
+        assert restored.restored_from_id is None
+        _run_lookup(restored.pk, MarketStub())
+        restored.refresh_from_db()
+        assert restored.accepted_at is None
+        assert a.state()["proposal"]["state"] == "found"
+        assert reconcile_production() == []

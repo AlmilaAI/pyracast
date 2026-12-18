@@ -656,16 +656,19 @@ def acceptance_matches(
         return False
     if not proposal.accepted_version:
         return True
-    live = _connection_state(connection)
-    # The confirmation migration validated receipts issued before the workspace payload
-    # stopped including private identifiers. Rebuild those with the ID known at consent.
-    return proposal.accepted_origin in (
+    if proposal.accepted_origin not in (
         ProposalOrigin.WORKSPACE,
         ProposalOrigin.SUPPORT_VISIT,
-    ) and (
-        proposal.accepted_version == _workspace_version(live, state)
-        or proposal.accepted_version
-        == _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id))
+    ):
+        return False
+    live = _connection_state(connection)
+    if isinstance(live, LiveConnection):
+        return True
+    # Without a live connection the workspace receipt hashes only the displayed offer;
+    # migrated receipts included private identifiers known at consent.
+    return proposal.accepted_version in (
+        _workspace_version(live, state),
+        _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id)),
     )
 
 
