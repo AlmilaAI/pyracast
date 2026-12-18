@@ -215,13 +215,11 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         region.save(update_fields=("deleted_at",))
         interrupted: int | None = None
         source: int | None = None
-        for index, plant in enumerate(plants):
-            OfficialSubscription.objects.filter(mapping__plant=plant, active=True).update(
+        if plants:
+            OfficialSubscription.objects.filter(mapping__plant=plants[0], active=True).update(
                 active=False, deactivated_at=now
             )
-            result = _disable_plant_meter(plant, ActedBy.of(access))
-            if index == 0:
-                interrupted, source = result
+            interrupted, source = _disable_plant_meter(plants[0], ActedBy.of(access))
         # Without its earlier refusal, a job ended here is never taken for a planned skip.
         CollectionJob.objects.filter(
             binding__region=region,
