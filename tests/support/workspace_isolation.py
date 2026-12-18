@@ -2691,8 +2691,7 @@ class Market:
             "periods": [
                 call
                 for call in relevant
-                if call.kind in ("collect_epias", "acquire_meter_period")
-                and call.period is not None
+                if call.kind == "acquire_meter_period" and call.period is not None
             ],
             "schedules": schedules,
             "retries": [call for call in relevant if call.retry],

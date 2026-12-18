@@ -3345,8 +3345,11 @@ def test_code_wait_skips_a_whole_batch_without_backoff_or_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    from pyracast.metering.jobs import claim_epias_job
+    from pyracast.background.clock import Clock
+    from pyracast.metering.acquisition import claim_requirement
     from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import METER
+    from pyracast.metering.models import MeterRequirement
     from pyracast.metering.scheduler import enqueue_due_epias_jobs
 
     system, plant = _make_other_workspace("eligible")
@@ -3401,11 +3404,13 @@ def test_code_wait_skips_a_whole_batch_without_backoff_or_failure(
     enqueue_due_epias_jobs(now=NEXT_NIGHT)
     chosen = reserve(NEXT_NIGHT)
     assert chosen is not None
-    assert chosen[0] == "collect_epias"
-    urgent = EpiasCollectionJob.objects.get(pk=chosen[1])
-    assert urgent.retry_until
-    assert urgent.target_date == NEXT_NIGHT.astimezone(TIMEZONE).date() - timedelta(days=1)
-    assert claim_epias_job(urgent.pk, NEXT_NIGHT) is not None
+    assert chosen[0] == METER
+    urgent = MeterRequirement.objects.select_related("period__collection").get(pk=chosen[1])
+    assert urgent.retry_until is not None
+    assert urgent.retry_until > NEXT_NIGHT
+    assert urgent.period.collection.source_kind == EpiasSourceKind.REALTIME_GENERATION
+    assert urgent.period.period_start == NEXT_NIGHT.astimezone(TIMEZONE).date() - timedelta(days=1)
+    assert claim_requirement(urgent.pk, Clock(NEXT_NIGHT)) is not None
 
 
 @pytest.mark.parametrize("change", ["disconnect", "settlement", "candidates"])
@@ -3962,9 +3967,7 @@ def test_a_removed_connection_cannot_overrule_a_new_settlement_match_on_retry(
 
     later = NOW + timedelta(hours=7)
     monkeypatch.setattr(timezone, "now", lambda: later)
-    for scope in DirectoryScope:
-        assert publish(scope, MarketStub(settlement=()).client(), later).status == "succeeded"
-    reconcile_market_directory(later)
+    _publish_directory_pair(MarketStub(settlement=()).client(), later)
     meter.refresh_from_db()
     assert not settlement_collection_eligible(meter)
     assert not settlement_jobs.exists()
@@ -4198,6 +4201,31 @@ def _request_for_current_meter(meter: EpiasConnection, kind: EpiasSourceKind) ->
     return bind_request(job, NOW)
 
 
+def _publish_directory_pair(client: EpiasClient, now: datetime) -> None:
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_directory import (
+        request_directory_refresh,
+        run_market_directory_refresh,
+    )
+    from pyracast.metering.market_priority import DIRECTORY
+
+    request_directory_refresh(DirectoryScope, now)
+    scopes: list[DirectoryScope] = []
+    for _ in DirectoryScope:
+        work = reserve(now, DIRECTORY)
+        assert work is not None
+        assert work[0] == DIRECTORY
+        refresh = DirectoryRefresh.objects.get(pk=work[1])
+        assert run_market_directory_refresh(
+            refresh.pk, client=client, now=now, require_reservation=True
+        )
+        refresh.refresh_from_db()
+        assert refresh.status == "succeeded"
+        scopes.append(DirectoryScope(refresh.scope))
+    assert set(scopes) == {DirectoryScope.REALTIME, DirectoryScope.SETTLEMENT}
+    reconcile_market_directory(now)
+
+
 def _confirm_settlement_directory(
     monkeypatch: pytest.MonkeyPatch, meter: EpiasConnection, settlement: EpiasPlant
 ) -> None:
@@ -4205,9 +4233,7 @@ def _confirm_settlement_directory(
     client = MarketStub(settlement=(settlement,)).client()
     with monkeypatch.context() as patch:
         patch.setattr(timezone, "now", lambda: night)
-        for scope in DirectoryScope:
-            assert publish(scope, client, night).status == "succeeded"
-        reconcile_market_directory(night)
+        _publish_directory_pair(client, night)
 
 
 def test_restore_keeps_the_reviewed_settlement_id_without_claiming_a_directory_match(
