@@ -8,7 +8,11 @@ from typing import Any, Literal
 
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.metering.meter_periods import unresolved_contradictions
-from pyracast.metering.models import EpiasConnection, EpiasMeterEvidence
+from pyracast.metering.models import (
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasMeterEvidence,
+)
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -165,6 +169,7 @@ class SettlementContradiction:
     known_at: datetime
     connection_released: bool
     pending_reactivation: bool
+    resolution_available: bool
 
 
 @dataclass(frozen=True)
@@ -206,6 +211,17 @@ def is_hidden_operator_check(
 
 def is_released_connection(connection: EpiasConnection) -> bool:
     return not connection.enabled and not connection.reconnect_required
+
+
+def hold_resolution_available(connection: EpiasConnection) -> bool:
+    return (
+        not is_released_connection(connection)
+        or EpiasConnectionRevision.objects.filter(connection=connection)
+        .order_by("-revision")
+        .values_list("revision", flat=True)
+        .first()
+        == connection.revision
+    )
 
 
 def is_bin_reservation(connection: EpiasConnection | None) -> bool:
@@ -625,6 +641,7 @@ def code_review(plant: Plant, *, lock: bool = False) -> CodeReview:
                     and proposal.eic == row.connection_revision.eic
                     and not proposal.manual_only
                 ),
+                resolution_available=hold_resolution_available(connection),
             )
         if isinstance(live, LiveConnection):
             outcome = (

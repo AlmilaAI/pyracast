@@ -592,7 +592,10 @@ def _two_revisions(plant: Plant, *, inverted: bool = False) -> EpiasConnection:
 def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from django.urls import reverse
+
     from pyracast.accounts.authorization import Platform
+    from pyracast.accounts.models import UserLanguagePreference
     from pyracast.errors import DomainError, ErrorCode
     from pyracast.metering.code_state import plant_code_state
     from pyracast.metering.models import MeterEvidenceSource
@@ -604,6 +607,7 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
     )
     from pyracast.metering.plant_codes import connect_proposal, propose_code
     from pyracast.orchestration.onboarding import reconcile_production
+    from tests.support.api import verified_admin
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch)
@@ -666,6 +670,42 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
     assert not EicVerification.objects.filter(lookup__plant=plant).exists()
     prior = evidence_head(meter)
     assert prior.hold_id == hold.pk
+    client, operator = verified_admin()
+    preference = UserLanguagePreference.objects.create(user=operator, language="en")
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    for language, expected_text in (
+        ("en", "The workspace must reconnect the plant to close this hold."),
+        (
+            "tr",
+            "Bu bekletmeyi kapatmak için çal\u0131şma alan\u0131 santrali yeniden bağlamal\u0131.",
+        ),
+    ):
+        preference.language = language
+        preference.save(update_fields=("language",))
+        page = client.get(url)
+        assert page.status_code == 200
+        rendered = page.content.decode()
+        assert expected_text in rendered
+        assert "Verify both identities to resolve." not in rendered
+        assert "Çözmek için her iki kimliği doğrulay\u0131n." not in rendered
+        assert 'value="epias_resolve_contradiction"' not in rendered
+        assert "Verify and close hold" not in rendered
+        assert "Doğrula ve bekletmeyi kapat" not in rendered
+        posted = client.post(
+            url,
+            {
+                "action": "epias_resolve_contradiction",
+                "epias-expected_version": plant_code_state(plant).version,
+                "epias-contradiction_id": hold.pk,
+                "epias-provider_plant_id": 7,
+                "epias-settlement_plant_id": 22,
+            },
+        )
+        assert posted.status_code == 400
+        body = posted.content.decode()
+        assert expected_text in body
+        assert "This plant has no current technical details." not in body
+        assert "Bu santralin geçerli teknik bilgileri yok." not in body
     with pytest.raises(DomainError) as refused:
         plan_connection_write(
             meter,
@@ -674,7 +714,8 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
             source=MeterEvidenceSource.CONTRADICTION_RESOLUTION,
             resolves=hold.pk,
         )
-    assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    assert refused.value.code == ErrorCode.CONFLICT
+    assert refused.value.messages == ["The workspace must reconnect the plant to close this hold."]
     with pytest.raises(DomainError) as blocked:
         resolve_settlement_contradiction(
             plant.pk,
@@ -684,7 +725,12 @@ def test_hold_resolution_cannot_restart_a_released_meter_missing_its_revision(
             provider_plant_id=7,
             settlement_plant_id=22,
         )
-    assert blocked.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
+    assert blocked.value.code == ErrorCode.CONFLICT
+    assert blocked.value.messages == ["The workspace must reconnect the plant to close this hold."]
+    hold_state = plant_code_state(plant).contradiction
+    assert hold_state is not None
+    assert hold_state.connection_released
+    assert not hold_state.resolution_available
     member = Member(system.member)
     propose_code(
         member,

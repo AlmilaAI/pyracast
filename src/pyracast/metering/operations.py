@@ -23,6 +23,7 @@ from pyracast.metering.code_state import (
     FoundProposal,
     StalePlantCodeError,
     allows_manual_selection,
+    hold_resolution_available,
     is_operator_hold,
     is_released_connection,
     plant_code_state,
@@ -54,6 +55,7 @@ from pyracast.plants.operations import configuration_is_current
 from pyracast.regions.models import Region
 
 __all__ = [
+    "HOLD_REQUIRES_RECONNECTION",
     "RECHECK_BLOCKED_BY_PROPOSAL",
     "ConnectionWrite",
     "EvidenceUpdateWrite",
@@ -76,6 +78,7 @@ __all__ = [
     "verification_is_current",
 ]
 
+HOLD_REQUIRES_RECONNECTION = _("The workspace must reconnect the plant to close this hold.")
 RECHECK_BLOCKED_BY_PROPOSAL = _(
     "Withdraw the open proposal for another code in a support visit "
     "before checking this connection again."
@@ -362,15 +365,6 @@ def connect_epias(
         )
 
 
-def _hold_resolution_available(connection: EpiasConnection) -> bool:
-    return (
-        not is_released_connection(connection)
-        or EpiasConnectionRevision.objects.filter(
-            connection=connection, revision=connection.revision
-        ).exists()
-    )
-
-
 def resolve_settlement_contradiction(
     plant_id: int,
     *,
@@ -404,8 +398,8 @@ def resolve_settlement_contradiction(
             raise DomainError(ErrorCode.CONFLICT)
         if proposal is not None and proposal.eic != hold.eic:
             raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
-        if not _hold_resolution_available(connection):
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        if not hold.resolution_available:
+            raise DomainError(ErrorCode.CONFLICT, HOLD_REQUIRES_RECONNECTION)
         now = timezone.now()
         if proposal is not None and (not proposal.manual_only or proposal.proposed_by_id is None):
             _retire_proposal(proposal, ProposalResolution.REPLACED, now)
@@ -562,7 +556,7 @@ def verification_is_current(
             return (
                 intent.contradiction_id is not None
                 and holds.filter(pk=intent.contradiction_id).exists()
-                and _hold_resolution_available(connection)
+                and hold_resolution_available(connection)
             )
         if holds.exists():
             return False
@@ -634,7 +628,7 @@ def plan_connection_write(
         if source == MeterEvidenceSource.CONTRADICTION_RESOLUTION and resolves == prior.hold_id:
             if released:
                 if not current:
-                    raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+                    raise DomainError(ErrorCode.CONFLICT, HOLD_REQUIRES_RECONNECTION)
                 confirmed = same_meter and settlement == retained
                 return EvidenceUpdateWrite(
                     connection.revision,
