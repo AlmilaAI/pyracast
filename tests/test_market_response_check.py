@@ -1417,7 +1417,11 @@ def test_read_plan_reports_withheld_and_ignores_withheld_or_superseded_stored_sn
         assert "rows 24" in line
         assert "gunes: number 24" in line
         assert "hours compared" not in line
+    from pyracast.metering.models import OfficialEdition, OfficialRequest
+
     assert not site.mapping.receipts.filter(outcome="withheld").exists()
+    assert not OfficialEdition.objects.exists()
+    assert not OfficialRequest.objects.exists()
     with httpx.Client(transport=httpx.MockTransport(site.market.handle)) as http:
         client = EpiasClient(http, username=USERNAME, password=PASSWORD, page_size=12)
         receipt = official_schedules.collect_official_schedule(

@@ -52,6 +52,7 @@ COLLECTIONS = gettext_lazy("Review collections")
 EMAILS = gettext_lazy("Review forecast emails")
 OUTBOUND = gettext_lazy("Review outbound emails")
 METERING = gettext_lazy("Review production collection")
+MARKET = gettext_lazy("Review market collection")
 CALIBRATIONS = gettext_lazy("Review calibrations")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
@@ -172,6 +173,58 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Provider keys needing attention"),
         gettext_lazy("Review the provider key and validate the connection after correcting it."),
         CONNECTIONS,
+        "action",
+    ),
+    "open_market_incidents": Presentation(
+        gettext_lazy("Open market collection incidents"),
+        gettext_lazy("One or more shared meter feeds have an unresolved provider failure."),
+        MARKET,
+        "action",
+        recent=False,
+    ),
+    "paused_market_incidents": Presentation(
+        gettext_lazy("Incidents on stopped feeds"),
+        gettext_lazy("Checks resume when collection reopens."),
+        MARKET,
+        "review",
+        recent=False,
+    ),
+    "overdue_market_acquisitions": Presentation(
+        gettext_lazy("Delayed shared meter collection"),
+        gettext_lazy(
+            "Shared meter checks have not started on time. Check the dispatcher and worker."
+        ),
+        MARKET,
+        "delay",
+    ),
+    "interrupted_market_acquisitions": Presentation(
+        gettext_lazy("Interrupted shared meter collection"), RECOVERS, MARKET, "action"
+    ),
+    "official_schedule_incidents": Presentation(
+        gettext_lazy("Official schedule collection incidents"),
+        gettext_lazy(
+            "Official catalogue or unit schedule collection hit an unresolved "
+            "provider, revision, or schema error. Review affected scopes in Operations."
+        ),
+        gettext_lazy("Review official schedule incidents"),
+        "action",
+    ),
+    "stopped_official_schedule_incidents": Presentation(
+        gettext_lazy("Open incidents on stopped official units"),
+        gettext_lazy(
+            "These units were stopped after all subscribers left. "
+            "Their open incidents remain recorded and alarm again immediately if reopened."
+        ),
+        gettext_lazy("Review stopped official units"),
+        "review",
+    ),
+    "official_schedule_capacity_refused": Presentation(
+        gettext_lazy("Official plans rejected by plant capacity"),
+        gettext_lazy(
+            "The official plan exceeded ten times the plant's registered power ceiling, "
+            "so no plan was saved for this plant. Check the plant's capacity or mapping."
+        ),
+        gettext_lazy("Review affected plants"),
         "action",
     ),
     "market_response_changed": Presentation(
@@ -345,6 +398,8 @@ PRESENTATION: Mapping[str, Presentation] = {
 
 def action_url(key: str) -> str:
     scope = check(key).scope
+    if scope in ("market_acquisitions", "market_incidents"):
+        return reverse("admin:workspace_market_collection")
     if scope == "grid":
         return reverse("admin:workspace_weather_grid")
     if scope == "weather":

@@ -12,9 +12,8 @@ from pyracast.background.clock import Clock
 from pyracast.epias import (
     OfficialKgupDay,
     OfficialKgupHour,
-    OfficialKgupPage,
-    PublicationProof,
-    kgup_page_digest,
+    kgup_items,
+    publication_digest,
 )
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.market_admission import manual_request
@@ -97,10 +96,10 @@ def single_page_kgup_day(
     stamp: datetime,
     hours: tuple[OfficialKgupHour, ...],
     *,
-    proof: PublicationProof | None = None,
+    revision: str | None = None,
 ) -> OfficialKgupDay:
-    page = OfficialKgupPage(1, 100, len(hours), stamp, hours, kgup_page_digest(hours))
-    return OfficialKgupDay(org, unit, day, stamp, hours, (page,), proof)
+    digests = (publication_digest(kgup_items(hours)),) if hours else ()
+    return OfficialKgupDay(org, unit, day, stamp, hours, len(digests), digests, revision)
 
 
 @transaction.atomic

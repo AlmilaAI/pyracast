@@ -25,6 +25,7 @@ from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
+from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
@@ -34,7 +35,7 @@ from pyracast.plants.models import (
     PlantRegimeEvidence,
     PlantSubmission,
 )
-from pyracast.plants.operations import activate_submitted_plants
+from pyracast.plants.operations import activate_submitted_plants, set_region_metering
 from pyracast.plants.parameters import declaration, without_negative_zero
 from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
 from pyracast.regions.audit import OPTIONAL_MARKET_CODE_EVIDENCE, record_audit
@@ -309,7 +310,10 @@ def approve_region(
             return Approval(job, False)
         if seen is not None:
             require_seen_status(region, seen.status)
-        plant_id = locked_plant_id(region)
+        locked_plants = list(
+            Plant.objects.select_for_update(no_key=True).filter(region=region).order_by("pk")
+        )
+        plant_id = locked_plants[0].pk if locked_plants else None
         records = declarations(region.pk)
         if seen is not None and seen.declaration != fingerprint_of(
             records, market_code=market_code
@@ -330,6 +334,7 @@ def approve_region(
             on_before_approve(records)
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
+        reconcile_subscriptions(now, region_id=region.pk)
         if on_approved is not None and records:
             activated = tuple(
                 Plant.objects.filter(region=region)
@@ -386,6 +391,8 @@ def _review_decision(
 ) -> None:
     plant_id = locked_plant_id(region)
     set_review_status(region, target)
+    if target == RegionStatus.SUSPENDED:
+        set_region_metering(region.pk, suspended=True)
     event = record_audit(
         actor=actor, region=region, action=action, revision=region.revision, details=details
     )

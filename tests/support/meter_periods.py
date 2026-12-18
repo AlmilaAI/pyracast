@@ -277,6 +277,16 @@ def snapshot_of(
 def collected(jobs: Iterable[EpiasCollectionJob], at: datetime) -> None:
     """Store each job as the worker ends a complete reply: succeeded with a complete snapshot of
     every day it covers."""
+    from pyracast.metering.models import MeterPeriod, MeterRequirement
+
+    jobs = list(jobs)
+    checks = MeterRequirement.objects.filter(
+        pk__in=[j.requirement_id for j in jobs if j.requirement_id]
+    )
+    MeterPeriod.objects.filter(pk__in=checks.values("period_id")).update(
+        coverage_state="complete", latest_checked_at=at, latest_complete_at=at
+    )
+    checks.update(status="completed", lease_token=None, lease_expires_at=None, generation=1)
     for job in jobs:
         last = job.period_end_day or job.target_date
         day = job.target_date
@@ -308,7 +318,7 @@ def job_for(
         if status == EpiasJobStatus.RUNNING
         else {}
     )
-    return EpiasCollectionJob.objects.create(
+    job = EpiasCollectionJob.objects.create(
         **lease,
         connection=connection,
         plant_id=connection.plant_id,
@@ -331,3 +341,55 @@ def job_for(
         retry_until=retry_until,
         attempts=attempts,
     )
+    if status == EpiasJobStatus.PENDING and retry_until is not None:
+        from pyracast.epias import TIMEZONE
+        from pyracast.metering.collection_models import OPEN
+        from pyracast.metering.market_calendar import entry_floor
+        from pyracast.metering.meter_periods import meter_period_start
+        from pyracast.metering.models import (
+            MeterCollection,
+            MeterPeriod,
+            MeterRequirement,
+            MeterSubscription,
+        )
+
+        market_day = at.astimezone(TIMEZONE).date()
+        feed, _ = MeterCollection.objects.get_or_create(
+            eic=connection.eic,
+            provider_plant_id=job.provider_plant["id"],
+            source_kind=kind,
+            defaults={"opened_at": at},
+        )
+        sub, _ = MeterSubscription.objects.get_or_create(
+            connection=connection,
+            source_kind=kind,
+            meter_period_start=meter_period_start(connection),
+            defaults={
+                "plant_id": connection.plant_id,
+                "collection": feed,
+                "entered_at": at,
+                "entry_market_day": market_day,
+                "entry_floor_day": entry_floor(market_day, settlement=settlement),
+            },
+        )
+        period, _ = MeterPeriod.objects.get_or_create(
+            collection=feed,
+            period_start=day,
+            period_end=period_end_day or day,
+        )
+        MeterRequirement.objects.filter(period=period, status__in=OPEN).update(
+            status="superseded", lease_token=None, lease_expires_at=None, active_meter_request=None
+        )
+        req = MeterRequirement.objects.create(
+            period=period,
+            scheduled_for=at,
+            available_at=at,
+            retry_until=retry_until,
+            reason="nightly",
+            check_key=f"manual:{period.meterrequirement_set.count()}:{at.isoformat()}",
+            background=False,
+        )
+        job.subscription = sub
+        job.requirement = req
+        job.save(update_fields=("subscription", "requirement"))
+    return job

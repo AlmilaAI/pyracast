@@ -9,7 +9,7 @@ from django.utils import timezone
 from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck, WeatherIncident, WeatherService
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterRequirement
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
@@ -31,6 +31,8 @@ from tests.support.domain import make_system
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
+from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.plant_operations import make_plant
 from tests.support.restore_hold import hold
 from tests.support.weather_accounts import deny_access, seed_calls
 from tests.support.weather_loads import (
@@ -465,6 +467,9 @@ def test_plant_preparation_distinguishes_weather_history_states(
     if state != "not-needed":
         link = weather.connect(plant, measured=state != "waiting")
         if state == "waiting":
+            MeterRequirement.objects.filter(epiascollectionjob__connection=link).update(
+                status="failed"
+            )
             EpiasCollectionJob.objects.filter(connection=link).delete()
         elif state == "ready":
             seed_held(plant, complete_horizon(ANNUAL_FLOOR), fetched_at=AS_OF - HOUR)
@@ -797,6 +802,193 @@ def test_a_standing_restore_hold_is_the_first_health_item(
     assert first.action_url.endswith("#dispatch-title")
     page = overview.content.decode()
     assert escape(label) in page
+
+
+def test_operations_and_plant_console_roles_mfa_stop_hiding_and_bilingual_rendering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    manual_mapping(system, plant)
+    client, _ = verified_admin()
+    for lang, indicator in (
+        ("en", "In use by 1 plant"),
+        ("tr", "1 santralde kullan\u0131l\u0131yor"),
+    ):
+        page = client.get("/admin/operations/", headers={"Accept-Language": lang})
+        assert page.status_code == 200
+        assert b'id="official_schedules-title"' in page.content
+        assert indicator in page.content.decode()
+        assert "Stop unit collection" not in page.content.decode()
+        assert "Birim toplamay\u0131 durdur" not in page.content.decode()
+
+
+def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.admin.models import LogEntry
+    from django.contrib.contenttypes.models import ContentType
+    from django.test import Client
+
+    from pyracast.epias import EpiasError
+    from pyracast.metering.models import (
+        OfficialIncident,
+        OfficialRequest,
+        OfficialResource,
+        OfficialScheduleJob,
+    )
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import revoke_official_schedule
+    from tests.support.domain import NOW as AT
+    from tests.support.official_schedule_jobs import TODAY as DAY_OF_PLAN
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=DAY_OF_PLAN, available_at=AT
+    )
+    provider.error = EpiasError("invalid_epias_schema", received=True)
+    assert not run_official_schedule_job(job.pk, now=AT)
+    incident = OfficialIncident.objects.get()
+    unit = OfficialResource.objects.get()
+    stop = reverse("admin:workspace_stop_official_unit", args=(unit.pk,))
+    reopen = reverse("admin:workspace_reopen_official_unit", args=(unit.pk,))
+    check = reverse("admin:workspace_check_official_incident", args=(incident.pk,))
+    data = {"expected_revision": 1, "reason": "End of service"}
+    client, actor = verified_admin()
+    unknown = reverse("admin:workspace_stop_official_unit", args=(unit.pk + 1,))
+    assert client.post(unknown, data).status_code == 404
+    missing = reverse("admin:workspace_check_official_incident", args=(incident.pk + 1,))
+    assert client.post(missing).status_code == 404
+    assert client.get(stop).status_code == 405
+    assert client.post(stop, data).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert revoke_official_schedule(mapping.pk, actor=system.admin)
+    member = Client()
+    member.force_login(system.member)
+    stale, _ = verified_admin(confirmed=False)
+    for unauthorized in (member, stale):
+        assert unauthorized.post(stop, data).status_code in (302, 403)
+        assert OfficialResource.objects.get().state == "active"
+    assert client.post(stop, data | {"reason": " "}).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert client.post(stop, data).status_code == 302
+    unit.refresh_from_db()
+    assert (unit.state, unit.stopped_by_id, unit.revision) == ("stopped", actor.pk, 2)
+    assert LogEntry.objects.filter(user=actor, change_message__contains="End of service").exists()
+    page = client.get("/admin/operations/").content.decode()
+    assert "End of service" in page
+    assert check in page
+    assert reopen in page
+    assert stop not in page
+    assert member.post(check).status_code in (302, 403)
+    refused = stale.post(check)
+    assert refused.status_code == 403
+    assert "X-Console-Confirmation" in refused.headers
+    assert OfficialIncident.objects.get(pk=incident.pk).last_recheck_requested_at is None
+    audit = LogEntry.objects.filter(
+        content_type=ContentType.objects.get_for_model(incident), object_id=str(incident.pk)
+    )
+    assert not audit.exists()
+    assert not OfficialRequest.objects.filter(purpose="recheck").exists()
+    assert client.post(check).status_code == 302
+    assert client.post(check).status_code == 302
+    assert OfficialRequest.objects.filter(purpose="recheck").count() == 1
+    assert OfficialIncident.objects.get(pk=incident.pk).last_recheck_requested_at is not None
+    assert audit.get().user_id == actor.pk
+    assert client.post(reopen, data).status_code == 302
+    assert OfficialResource.objects.get().state == "stopped"
+    assert client.post(reopen, data | {"expected_revision": 2}).status_code == 302
+    assert OfficialResource.objects.get().state == "active"
+    assert OfficialIncident.objects.get().status == "open"
+
+
+@pytest.mark.parametrize(
+    ("language", "empty_error", "long_error"),
+    [
+        ("en", "Enter a reason before continuing.", "Reason must be 500 characters or fewer."),
+        ("tr", "Devam etmeden önce bir gerekçe girin.", "Gerekçe en fazla 500 karakter olabilir."),
+    ],
+)
+def test_official_unit_controls_require_bounded_reason_in_both_languages(
+    language: str, empty_error: str, long_error: str
+) -> None:
+    from django.contrib.admin.models import LogEntry
+
+    from pyracast.metering.models import OfficialResource
+
+    unit = OfficialResource.objects.create(uevcb_eic="40W000000000841Z", opened_at=NOW)
+    stop = reverse("admin:workspace_stop_official_unit", args=(unit.pk,))
+    reopen = reverse("admin:workspace_reopen_official_unit", args=(unit.pk,))
+    client, _ = verified_admin()
+    headers = {"Accept-Language": language}
+    for reason, expected in ((" ", empty_error), ("x" * 501, long_error)):
+        response = client.post(
+            stop, {"expected_revision": 1, "reason": reason}, headers=headers, follow=True
+        )
+        assert response.status_code == 200
+        assert expected in response.content.decode()
+    unit.refresh_from_db()
+    assert (unit.state, unit.revision) == ("active", 1)
+    assert not LogEntry.objects.exists()
+
+    assert (
+        client.post(
+            stop, {"expected_revision": 1, "reason": "End of service"}, headers=headers
+        ).status_code
+        == 302
+    )
+    for reason, expected in ((" ", empty_error), ("x" * 501, long_error)):
+        response = client.post(
+            reopen, {"expected_revision": 2, "reason": reason}, headers=headers, follow=True
+        )
+        assert response.status_code == 200
+        assert expected in response.content.decode()
+    unit.refresh_from_db()
+    assert (unit.state, unit.revision) == ("stopped", 2)
+    assert LogEntry.objects.count() == 1
+
+
+def test_operations_identifies_catalogue_scopes_and_explains_empty_lists() -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasError
+    from pyracast.metering.official_acquisition import Acquisition
+    from pyracast.metering.official_publications import OfficialPublications
+    from tests.support.official_schedule_jobs import refused
+
+    client, _ = verified_admin()
+    url = "/admin/operations/"
+    empty = client.get(url, headers={"Accept-Language": "en"}).content.decode()
+    assert "No open plan incidents." in empty
+    assert "No units enrolled." in empty
+    provider = JobProvider()
+    provider.refusals["units_by_org"] = refused("units_by_org", 404)
+    publications = OfficialPublications(provider, Acquisition(Clock(NOW)))
+    with pytest.raises(EpiasError):
+        publications.schedule_units(12345, TODAY)
+    for language, label in (("en", "Units by organization"), ("tr", "Kuruluşa göre birimler")):
+        page = client.get(url, headers={"Accept-Language": language}).content.decode()
+        assert f"{label} · 12345" in page
+        assert "units_by_org" not in page
+
+
+def test_incident_check_with_expired_proof_offers_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from pyracast.accounts.security import CONSOLE_PROOF
+
+    client, _ = verified_admin(confirmed=False)
+    expired = time.time() + CONSOLE_PROOF.seconds() + 1
+    monkeypatch.setattr(time, "time", lambda: expired)
+    response = client.post(reverse("admin:workspace_check_official_incident", args=(1,)))
+    assert response.status_code == 403
+    assert "X-Console-Confirmation" in response.headers
+    assert b"Confirm with your authenticator" in response.content
 
 
 @pytest.mark.parametrize(

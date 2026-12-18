@@ -6,10 +6,12 @@ from django.conf import LazySettings
 
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
 from pyracast.metering import client
-from pyracast.metering.jobs import claim_epias_job, pending_epias_ids
-from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.acquisition import expire_requirements
+from pyracast.metering.jobs import pending_epias_ids
+from pyracast.metering.models import EpiasCollectionJob, MeterRequirement
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, PLANT, TICKET, USERNAME
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import allow_background_production, connected, run_admitted_epias_job
 
 CREDENTIAL = "fixture-value"
@@ -73,22 +75,23 @@ def test_missing_credentials_keep_the_attempt_and_name_their_cause(
 
     assert not run_admitted_epias_job(job.pk, now=NOW)
 
-    job.refresh_from_db()
-    assert (job.status, job.attempts, job.last_error) == (
+    assert job.requirement_id
+    req = MeterRequirement.objects.get(pk=job.requirement_id)
+    assert (req.status, req.attempts, req.last_error) == (
         "pending",
         0,
-        "epias_credentials_missing",
+        "credentials_missing",
     )
-    assert job.available_at > NOW
-    assert job.lease_token is None
+    assert req.available_at > NOW
+    assert req.lease_token is None
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("status", "outcome"),
     [
-        (401, ("pending", 0, "epias_credentials_rejected")),
-        (503, ("pending", 1, "epias_provider_failure")),
+        (401, ("pending", 0, "credentials_rejected")),
+        (503, ("pending", 1, "http_5xx")),
     ],
 )
 def test_a_job_tells_rejected_credentials_from_a_provider_outage(
@@ -97,43 +100,51 @@ def test_a_job_tells_rejected_credentials_from_a_provider_outage(
     connected(monkeypatch)
     requests: list[str] = []
     answer = provider(lambda _: httpx.Response(status), requests)
-    monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: answer)
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: answer)
     job = EpiasCollectionJob.objects.order_by("pk").first()
     assert job is not None
 
     assert not run_admitted_epias_job(job.pk, now=NOW)
 
-    job.refresh_from_db()
-    assert (job.status, job.attempts, job.last_error) == outcome
-    assert job.available_at > NOW
+    assert job.requirement_id
+    req = MeterRequirement.objects.get(pk=job.requirement_id)
+    assert (req.status, req.attempts, req.last_error) == outcome
+    assert req.available_at > NOW
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("expire", ["publication", "claim"])
-@pytest.mark.parametrize("error", ["epias_credentials_missing", "epias_credentials_rejected"])
+@pytest.mark.parametrize("error", ["credentials_missing", "credentials_rejected"])
 def test_a_night_that_ends_without_usable_credentials_keeps_their_cause(
     monkeypatch: pytest.MonkeyPatch, expire: str, error: str
 ) -> None:
     connected(monkeypatch)
     job = EpiasCollectionJob.objects.order_by("pk").first()
     assert job is not None
-    EpiasCollectionJob.objects.filter(pk=job.pk).update(
+    assert job.requirement_id is not None
+    MeterRequirement.objects.filter(pk=job.requirement_id).update(
         retry_until=NOW, available_at=NOW, last_error=error
     )
     other = EpiasCollectionJob.objects.exclude(pk=job.pk).order_by("pk").first()
     assert other is not None
-    EpiasCollectionJob.objects.filter(pk=other.pk).update(retry_until=NOW, available_at=NOW)
+    assert other.requirement_id is not None
+    MeterRequirement.objects.filter(pk=other.requirement_id).update(
+        retry_until=NOW, available_at=NOW
+    )
 
+    expire_requirements(NOW)
     if expire == "publication":
         assert job.pk not in pending_epias_ids(NOW)
     else:
         assert claim_epias_job(job.pk, NOW, admit_background=allow_background_production) is None
 
-    job.refresh_from_db()
-    assert (job.status, job.attempts, job.last_error) == ("failed", 0, error)
+    assert job.requirement_id
+    req = MeterRequirement.objects.get(pk=job.requirement_id)
+    assert (req.status, req.attempts, req.last_error) == ("failed", 0, error)
     if expire == "publication":
-        other.refresh_from_db()
-        assert (other.status, other.last_error) == ("failed", "retry_window_expired")
+        assert other.requirement_id
+        other_req = MeterRequirement.objects.get(pk=other.requirement_id)
+        assert (other_req.status, other_req.last_error) == ("failed", "retry_window_expired")
 
 
 @pytest.mark.usefixtures("no_cached_client")

@@ -7,8 +7,10 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
+from pyracast.metering.acquisition import acquire_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
 from pyracast.metering.market_priority import DIRECTORY, ExtraLiveDue
+from pyracast.metering.official_publication_runtime import deliver_official_publication
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
     deliver_official_schedule_discovery,
@@ -16,6 +18,7 @@ from pyracast.metering.official_schedule_discovery import (
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
 from pyracast.method_forecasts.background_admission import (
+    admit_background_projection,
     admit_production,
     admit_production_import,
     mark_background_served,
@@ -56,8 +59,17 @@ METERING = JobKind(
     "collect_epias",
     "epias",
     partial(
-        deliver_epias, admit_background=admit_production, extra_live_due=morning_opportunity_open
+        deliver_epias,
+        admit_background=partial(
+            admit_background_projection, extra_live_due=morning_opportunity_open
+        ),
     ),
+    priority=10,
+)
+METER_ACQUISITION = JobKind(
+    "acquire_meter_period",
+    METERING.queue,
+    partial(acquire_meter_period, admit=admit_production, extra_live_due=morning_opportunity_open),
     priority=10,
 )
 
@@ -66,6 +78,12 @@ MARKET_DIRECTORY = JobKind(
     DIRECTORY,
     METERING.queue,
     partial(deliver_market_directory, extra_live_due=morning_opportunity_open),
+    priority=10,
+)
+OFFICIAL_PUBLICATION = JobKind(
+    "collect_official_publication",
+    METERING.queue,
+    partial(deliver_official_publication, extra_live_due=morning_opportunity_open),
     priority=10,
 )
 OFFICIAL_SCHEDULE = JobKind(
@@ -103,8 +121,10 @@ OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow, priority=60)
 MARKET_KINDS = (
     METERING,
+    METER_ACQUISITION,
     MARKET_DIRECTORY,
     OFFICIAL_SCHEDULE,
+    OFFICIAL_PUBLICATION,
     OFFICIAL_SCHEDULE_DISCOVERY,
 )
 KINDS = (
@@ -130,9 +150,16 @@ WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[str, Callable[[int], None]]:
     return {
         METERING.actor: partial(
-            deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
+            deliver_epias,
+            admit_background=partial(admit_background_projection, extra_live_due=extra_live_due),
+        ),
+        METER_ACQUISITION.actor: partial(
+            acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due
         ),
         MARKET_DIRECTORY.actor: partial(deliver_market_directory, extra_live_due=extra_live_due),
+        OFFICIAL_PUBLICATION.actor: partial(
+            deliver_official_publication, extra_live_due=extra_live_due
+        ),
         OFFICIAL_SCHEDULE.actor: partial(deliver_official_schedule, extra_live_due=extra_live_due),
         OFFICIAL_SCHEDULE_DISCOVERY.actor: partial(
             deliver_official_schedule_discovery, extra_live_due=extra_live_due

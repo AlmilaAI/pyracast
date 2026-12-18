@@ -1,55 +1,31 @@
 import hashlib
 import json
-import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import TypedDict, cast
-from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Case, Exists, F, OuterRef, QuerySet, Value, When
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
-from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
-from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, isolate, log_failure
-from pyracast.background.lease import RELEASED, held, owns, release, take
-from pyracast.background.retry_policy import PROVIDER_JOB
-from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
-from pyracast.epias import (
-    TIMEZONE,
-    EpiasCall,
-    EpiasCredentialsError,
-    EpiasDay,
-    EpiasError,
-    EpiasPlant,
-    SendEvent,
-    response_changed,
+from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
+from pyracast.background.failures import BACK_OFF
+from pyracast.background.lease import RELEASED, held, holding, owns, release, take
+from pyracast.epias import TIMEZONE, EpiasCall, EpiasDay, EpiasError, canonical_decimal
+from pyracast.metering import period_store
+from pyracast.metering.acquisition import expire_requirements, reconcile_completed_requirements
+from pyracast.metering.collection_models import (
+    ANSWERED,
+    Coverage,
+    MeterPeriod,
+    MeterSubscription,
 )
-from pyracast.metering.client import get_epias_client
-from pyracast.metering.market_admission import (
-    grant,
-    may_claim,
-    provider_cooldown,
-    refused_call,
-    request_scope,
-    reserve_ids,
-)
-from pyracast.metering.market_priority import (
-    METER,
-    ExtraLiveDue,
-    due_epias_jobs,
-    eligible_meter_jobs,
-    mark_market_served,
-    matching_meter_identity,
-    meter_priority,
-    open_meter_jobs,
-    pending_completion,
-)
+from pyracast.metering.market_priority import eligible_meter_jobs, open_meter_jobs
 from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -58,42 +34,25 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
-    MeterPublication,
-    MeterReceipt,
-    MeterRequest,
+    MeterWithdrawal,
 )
-from pyracast.metering.models import (
-    MeterReceiptOutcome as Outcome,
-)
-from pyracast.metering.periods import (
-    bind_request,
-    period_data,
-    publish_meter_edition,
-    record_send,
-    store_answer,
-)
+from pyracast.metering.period_store import Receipt
 from pyracast.metering.plausibility import refuse_implausible_energy
-from pyracast.plants.models import Plant
-from pyracast.provider_retry import next_retry_at
+from pyracast.metering.subscriptions import matches, private_start
+from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
+from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
 
-ProductionAdmission = Callable[[int, datetime], bool]
-Fetcher = Callable[[EpiasPlant, date], EpiasDay]
 LEASE_DURATION = ACTORS["collect_epias"].lease
-DISPATCH_BATCH = 100
-CLEARED_ATTEMPT = {**RELEASED, "active_meter_request": None}
 # A job awaiting publication waits for EPIAS, not for a worker.
 WAITING = (EpiasJobStatus.PENDING,)
-CREDENTIAL_ERRORS = (EpiasJobError.CREDENTIALS_MISSING, EpiasJobError.CREDENTIALS_REJECTED)
-
-logger = logging.getLogger(__name__)
+type ProjectionAdmission = Callable[[int, datetime], bool]
 
 
 @dataclass(frozen=True)
 class EpiasLease:
     job: EpiasCollectionJob
     token: uuid.UUID
-    request: MeterRequest
 
 
 @dataclass(frozen=True)
@@ -127,6 +86,9 @@ def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     )
     if not EpiasConnection.objects.select_for_update().filter(pk=hint["connection_id"]).exists():
         return None
+    MeterSubscription.objects.select_for_update(of=("self",)).filter(
+        epiascollectionjob__pk=job_id
+    ).values_list("pk", flat=True).first()
     return EpiasCollectionJob.objects.select_for_update().filter(pk=job_id).first()
 
 
@@ -160,14 +122,39 @@ def job_collects_current_meter(
 
 
 def _current(job: EpiasCollectionJob) -> bool:
-    return eligible_meter_jobs().filter(pk=job.pk).exists()
-
-
-def _nightly_retry(job: EpiasCollectionJob) -> bool:
+    sub = job.subscription
+    if (
+        sub is None
+        or job.source_kind != sub.source_kind
+        or job.configuration.measurement_basis != MeasurementBasis.NET_EXPORT
+        or job.plant_id != sub.plant_id
+        or not matches(sub, job.connection)
+        or not eligible_meter_jobs().filter(pk=job.pk).exists()
+    ):
+        return False
+    req = job.requirement
+    if req is not None:
+        return (
+            req.status in ANSWERED
+            and sub.collection_id == req.period.collection_id
+            and req.period.coverage_state != Coverage.CONFLICT
+            and not req.period.meterrequirement_set.filter(
+                status__in=ANSWERED, generation__gt=req.generation
+            ).exists()
+            and job.target_date == req.period.period_start
+            and (job.period_end_day or job.target_date) == req.period.period_end
+        )
     return (
-        job.retry_until is not None
-        and job.source_kind == EpiasSourceKind.REALTIME_GENERATION
-        and job.target_date == job.scheduled_for.astimezone(TIMEZONE).date() - timedelta(days=1)
+        job.receipt_id is not None
+        and MeterPeriod.objects.filter(
+            collection_id=sub.collection_id,
+            period_start=job.target_date,
+            period_end=job.period_end_day or job.target_date,
+            latest_receipt_id=job.receipt_id,
+        )
+        .exclude(coverage_state=Coverage.CONFLICT)
+        .exclude(meterrequirement__status__in=ANSWERED)
+        .exists()
     )
 
 
@@ -175,139 +162,42 @@ def claim_epias_job(
     job_id: int,
     now: datetime,
     *,
-    admit_background: ProductionAdmission | None = None,
-    extra_live_due: ExtraLiveDue | None = None,
+    admit_background: ProjectionAdmission | None = None,
 ) -> EpiasLease | None:
     clock = Clock(now)
     with transaction.atomic():
-        if EpiasCollectionJob.objects.filter(pk=job_id, background=True).exists():
-            lock_admission()
-        if not may_claim(METER, job_id, now, extra_live_due=extra_live_due):
-            return None
         job = _locked_job(job_id)
         now = clock.now()
         if (
             job is None
-            or job.status not in {EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING}
+            or job.status not in (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
             or job.available_at > now
+            or held(job, EpiasJobStatus.RUNNING, now)
         ):
             return None
-        if held(job, EpiasJobStatus.RUNNING, now):
+        if (
+            job.requirement
+            and job.requirement.status in ("pending", "running")
+            and job_collects_current_meter(job, job.connection)
+            and eligible_meter_jobs().filter(pk=job.pk).exists()
+        ):
             return None
-        if job.active_meter_request_id is not None:
-            MeterRequest.objects.select_for_update().get(pk=job.active_meter_request_id)
-            if EpiasCollectionJob.objects.filter(pending_completion(now), pk=job.pk).exists():
-                if job.background:
-                    EpiasCollectionJob.objects.filter(pk=job.pk).update(dispatched_at=None)
-                return None
-        if job.background:
-            if admit_background is None or not admit_background(job.pk, now):
-                EpiasCollectionJob.objects.filter(pk=job.pk).update(dispatched_at=None)
-                return None
-            job.dispatched_at = None
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
-        elif job.retry_until is not None and now >= job.retry_until:
-            job.status = EpiasJobStatus.FAILED
-            if job.last_error not in CREDENTIAL_ERRORS:
-                job.last_error = EpiasJobError.RETRY_WINDOW_EXPIRED
-        elif not _nightly_retry(job) and PROVIDER_JOB.exhausted(job.attempts):
-            job.status = EpiasJobStatus.FAILED
-            job.last_error = EpiasJobError.ATTEMPTS_EXHAUSTED
-        else:
-            if job.background:
-                Plant.objects.filter(pk=job.plant_id).update(last_background_served_at=now)
-            token = take(job, EpiasJobStatus.RUNNING, now, LEASE_DURATION)
-            if job.retry_until is not None:
-                job.available_at = next_attempt_start(
-                    now, now + NIGHT_RETRY_DELAY, job.retry_until, LEASE_DURATION
-                )
-            request = bind_request(job, now)
-            job.active_meter_request = request
+            job.active_meter_request = None
+            job.dispatched_at = None
+            release(job)
             job.save()
-            grant(METER, job.pk, token, now + LEASE_DURATION)
-            mark_market_served(METER, job.pk, meter_priority(job), now)
-            return EpiasLease(job, token, request)
-        release(job)
-        job.active_meter_request = None
+            return None
+        if job.background and admit_background is not None and not admit_background(job.pk, now):
+            if job.dispatched_at is not None:
+                job.dispatched_at = None
+                job.save(update_fields=("dispatched_at",))
+            return None
+        job.dispatched_at = None
+        token = take(job, EpiasJobStatus.RUNNING, now, LEASE_DURATION)
         job.save()
-        return None
-
-
-def _owns(job: EpiasCollectionJob, lease: EpiasLease, now: datetime) -> bool:
-    return owns(job, lease.token, EpiasJobStatus.RUNNING, now)
-
-
-def _fail_private_job(
-    job: EpiasCollectionJob, receipt: MeterReceipt, completed_at: datetime
-) -> None:
-    now = receipt.recorded_at
-    job.last_call, job.last_call_status = receipt.call_name, receipt.call_status
-    if receipt.error_code == "market_request_cancelled":
-        # Claim already reserved the next start, including the last turn before cutoff.
-        _schedule_retry(job, completed_at, max(job.available_at, completed_at))
-        if job.status == EpiasJobStatus.FAILED:
-            job.last_error = (
-                EpiasJobError.RETRY_WINDOW_EXPIRED
-                if job.retry_until is not None and job.available_at >= job.retry_until
-                else EpiasJobError.ATTEMPTS_EXHAUSTED
-            )
-        return
-    job.last_error = EpiasJobError.PROVIDER_FAILURE
-    cause = EpiasError(
-        receipt.error_code,
-        http_status=receipt.http_status,
-        retry_after_seconds=receipt.retry_after_seconds,
-        received=receipt.outcome == Outcome.INVALID,
-    )
-    pause, rate_limited = provider_cooldown(now, cause)
-    if receipt.outcome == Outcome.CREDENTIALS:
-        job.last_error = EpiasJobError(receipt.error_code)
-        job.attempts -= 1
-        _schedule_retry(job, now, now + BACK_OFF, pause_until=now + BACK_OFF)
-    elif rate_limited:
-        job.attempts -= 1
-        _schedule_retry(job, now, pause or now, pause_until=pause)
-    elif response_changed(cause) or receipt.outcome == Outcome.CONFLICT:
-        job.last_error = EpiasJobError.RESPONSE_CHANGED
-        job.status = EpiasJobStatus.FAILED
-    elif receipt.error_code == EpiasJobError.RETRY_WINDOW_EXPIRED:
-        job.last_error = EpiasJobError.RETRY_WINDOW_EXPIRED
-        job.status = EpiasJobStatus.FAILED
-    elif not receipt.retryable:
-        job.status = EpiasJobStatus.FAILED
-    else:
-        _schedule_retry(
-            job, now, _failure_retry_at(job, now, receipt.retry_after_seconds), pause_until=pause
-        )
-
-
-def _failure_retry_at(job: EpiasCollectionJob, now: datetime, retry_after: int | None) -> datetime:
-    minimum = NIGHT_RETRY_DELAY if job.retry_until is not None else timedelta()
-    return next_retry_at(
-        now, job.attempts, retry_after, minimum_seconds=int(minimum.total_seconds())
-    )
-
-
-def _partial_data_retry_at(job: EpiasCollectionJob, now: datetime) -> datetime:
-    if job.retry_until is not None:
-        return now + NIGHT_RETRY_DELAY
-    return now + timedelta(minutes=30 * 2 ** (job.attempts - 1))
-
-
-def _schedule_retry(
-    job: EpiasCollectionJob, now: datetime, at: datetime, *, pause_until: datetime | None = None
-) -> None:
-    job.available_at = (
-        at
-        if job.retry_until is None
-        else next_attempt_start(now, at, job.retry_until, LEASE_DURATION, pause_until=pause_until)
-    )
-    job.status = EpiasJobStatus.PENDING
-    if (job.retry_until is not None and job.available_at >= job.retry_until) or (
-        not _nightly_retry(job) and PROVIDER_JOB.exhausted(job.attempts)
-    ):
-        job.status = EpiasJobStatus.FAILED
+        return EpiasLease(job, token)
 
 
 def _daily_production(
@@ -368,269 +258,268 @@ def _daily_production(
     return daily
 
 
-def _publish(lease: EpiasLease, data: EpiasDay | Exception, now: datetime) -> bool:
-    clock = Clock(now)
-    receipt = store_answer(lease.request.pk, lease.token, now, data)
-    return _complete(lease, receipt, clock.now())
+def _canonical_value(value: object) -> str | None:
+    if value is None:
+        return None
+    return canonical_decimal(Decimal(str(value)))
 
 
-def _complete(lease: EpiasLease, receipt: MeterReceipt, now: datetime) -> bool:
-    clock = Clock(now)
-    publication = None
-    if receipt.edition_id is not None:
-        publication = publish_meter_edition(receipt.edition_id, receipt.pk)
-    with transaction.atomic(durable=True):
-        job = _locked_job(lease.job.pk)
-        now = clock.now()
-        if (
-            job is None
-            or not _owns(job, lease, now)
-            or job.active_meter_request_id != lease.request.pk
-        ):
-            return False
-        job.attempt_ended_at = receipt.recorded_at
-        request = receipt.request
-        if (
-            not _current(job)
-            or job.source_kind != request.product
-            or job.provider_plant["id"] != request.provider_identifier
-            or job.target_date != request.wire_start_day
-            or (job.period_end_day or job.target_date) != request.wire_end_day
-        ):
-            job.status = EpiasJobStatus.SUPERSEDED
-        elif receipt.outcome in (Outcome.ADMITTED, Outcome.DESTRUCTIVE):
-            data = period_data(receipt, EpiasPlant(**job.provider_plant))
-            try:
-                _apply_private_projection(job, data, publication, now)
-            except EpiasError as exc:
-                job.status = EpiasJobStatus.FAILED
-                job.last_error = EpiasJobError.RESPONSE_CHANGED
-                job.last_call, job.last_call_status = refused_call(exc)
-            else:
-                if job.status != EpiasJobStatus.SUPERSEDED:
-                    from pyracast.plants.preparation import request_preparation
-
-                    request_preparation([job.plant_id], now)
-        else:
-            _fail_private_job(job, receipt, now)
-        job.active_meter_request = None
-        release(job)
-        job.save()
-        return job.status == EpiasJobStatus.SUCCEEDED
+def _normalized_readings(
+    readings: list[dict[str, object]],
+) -> list[tuple[datetime, datetime, str, str | None, str | None, bool]]:
+    normalized = []
+    for row in readings:
+        start = datetime.fromisoformat(str(row["period_start"])).astimezone(UTC)
+        end = datetime.fromisoformat(str(row["period_end"])).astimezone(UTC)
+        hour = row.get("hour")
+        normalized.append(
+            (
+                start,
+                end,
+                str(hour) if hour is not None else start.astimezone(TIMEZONE).strftime("%H:%M"),
+                _canonical_value(row.get("total_mwh")),
+                _canonical_value(row.get("sun_mwh")),
+                bool(row.get("reported", True)),
+            )
+        )
+    return normalized
 
 
-def _claim_private_recovery(job_id: int, now: datetime) -> tuple[EpiasLease, MeterReceipt] | None:
-    with transaction.atomic(durable=True):
-        job = _locked_job(job_id)
-        if (
-            job is None
-            or job.active_meter_request_id is None
-            or not EpiasCollectionJob.objects.filter(pending_completion(now), pk=job_id).exists()
-        ):
-            return None
-        request = MeterRequest.objects.select_for_update().get(pk=job.active_meter_request_id)
-        job.lease_token = uuid.uuid4()
-        job.lease_expires_at = now + LEASE_DURATION
-        job.save(update_fields=("lease_token", "lease_expires_at"))
-        return EpiasLease(job, job.lease_token, request), request.receipt
+def _readings_equal(existing: list[dict[str, object]], incoming: list[dict[str, object]]) -> bool:
+    return existing == incoming or _normalized_readings(existing) == _normalized_readings(incoming)
 
 
-def reconcile_completed_meter_jobs(now: datetime) -> None:
-    pending = EpiasCollectionJob.objects.filter(pending_completion(now)).order_by("pk")
-
-    def recover(job_id: int) -> None:
-        if recovery := _claim_private_recovery(job_id, now):
-            _complete(*recovery, now)
-
-    isolate(
-        pending.values_list("pk", flat=True),
-        recover,
-        logger=logger,
-        event="meter_job_recovery_failed",
-        name=str,
-        back_off=lambda _: None,
+def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> None:
+    data = receipt.data
+    sub = cast(MeterSubscription, job.subscription)
+    start = private_start(sub, job.configuration)
+    daily = _daily_production(data, json.loads(data.raw_payload), start)
+    try:
+        refuse_implausible_energy(
+            job.configuration,
+            ((r.period_start, r.total) for r in data.readings if r.period_start >= start),
+            EpiasCall(job.source_kind),
+        )
+    except EpiasError:
+        job.status = EpiasJobStatus.FAILED
+        job.last_error = EpiasJobError.RESPONSE_CHANGED
+        job.last_call = job.last_call_status = ""
+        return
+    prior = winning_meter_snapshots(
+        published_meter_snapshots(now).filter(
+            connection_id=job.connection_id,
+            configuration_id=job.configuration_id,
+            source_kind=job.source_kind,
+            provider_plant__id=data.plant.id,
+            provider_plant__eic=data.plant.eic,
+            job__provider_plant__id=data.plant.id,
+            job__provider_plant__eic=data.plant.eic,
+            job__connection_revision__gte=sub.meter_period_start,
+            job__connection_revision__lte=job.connection_revision,
+            complete=True,
+        ),
+        data.day,
+        data.end_day or data.day,
     )
-
-
-def _apply_private_projection(
-    job: EpiasCollectionJob, data: EpiasDay, publication: MeterPublication | None, now: datetime
-) -> None:
-    raw = json.loads(data.raw_payload)
-    configuration = job.configuration
-    refuse_implausible_energy(
-        configuration,
-        ((reading.period_start, reading.total) for reading in data.readings),
-        EpiasCall(job.source_kind),
-    )
-    start = datetime.combine(
-        configuration.production_start, time.min, ZoneInfo(configuration.timezone)
-    ).astimezone(UTC)
-    daily = _daily_production(data, raw, start)
+    previous = {row.target_date: row for row in prior}
+    pub_ids = [
+        row.meter_publication_id
+        for row in previous.values()
+        if row.meter_publication_id is not None
+    ]
+    notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
+    incoming_pub_id = receipt.publication.pk if receipt.publication is not None else None
+    snapshots = []
     for day in daily:
         digest = hashlib.sha256(
             json.dumps(day.raw_payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        EpiasSnapshot.objects.get_or_create(
-            job=job,
-            attempt=job.attempts,
-            target_date=day.target_date,
-            defaults={
-                "connection_id": job.connection_id,
-                "configuration_id": job.configuration_id,
-                "source_kind": job.source_kind,
-                "provider_plant": job.provider_plant,
-                "endpoint": data.endpoint,
-                "meter_publication": publication,
-                "collected_at": data.collected_at,
-                "available_at": now,
-                "raw_payload": day.raw_payload,
-                "readings": day.readings,
-                "content_sha256": digest,
-                "complete": day.complete,
-            },
+        known = previous.get(day.target_date)
+        withdrawn_replace = (
+            known is not None
+            and known.meter_publication_id is not None
+            and incoming_pub_id is not None
+            and known.meter_publication_id != incoming_pub_id
+            and any(
+                w.overlaps_day(day.target_date) for w in notices.get(known.meter_publication_id, ())
+            )
         )
+        if (
+            known
+            and not withdrawn_replace
+            and (
+                not day.complete
+                or known.content_sha256 == digest
+                or _readings_equal(known.readings, day.readings)
+            )
+        ):
+            continue
+        snapshots.append(
+            EpiasSnapshot(
+                job=job,
+                attempt=job.attempts,
+                target_date=day.target_date,
+                connection_id=job.connection_id,
+                configuration_id=job.configuration_id,
+                source_kind=job.source_kind,
+                provider_plant=job.provider_plant,
+                endpoint=data.endpoint,
+                meter_publication=receipt.publication,
+                collected_at=data.collected_at,
+                available_at=now,
+                raw_payload=day.raw_payload,
+                readings=day.readings,
+                content_sha256=digest,
+                complete=day.complete,
+            )
+        )
+    EpiasSnapshot.objects.bulk_create(snapshots)
     if not daily:
         job.status = EpiasJobStatus.SUPERSEDED
-        job.last_error = ""
     elif all(day.complete for day in daily):
         job.status = EpiasJobStatus.SUCCEEDED
-        job.last_error = ""
-    elif job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
+    else:
         job.status = EpiasJobStatus.AWAITING_PUBLICATION
         job.last_error = (
-            EpiasJobError.UNPUBLISHED_DATA
-            if not any(day.readings for day in daily)
-            else EpiasJobError.PARTIAL_DATA
+            EpiasJobError.PARTIAL_DATA
+            if any(d.readings for d in daily)
+            else EpiasJobError.UNPUBLISHED_DATA
         )
-    else:
-        job.last_error = EpiasJobError.PARTIAL_DATA
-        _schedule_retry(job, now, _partial_data_retry_at(job, now))
+    if snapshots:
+        from pyracast.plants.preparation import request_preparation
+
+        request_preparation([job.plant_id], now)
 
 
 def run_epias_job(
     job_id: int,
     *,
-    fetch: Fetcher | None = None,
     now: datetime | None = None,
-    admit_background: ProductionAdmission | None = None,
-    extra_live_due: ExtraLiveDue | None = None,
+    admit_background: ProjectionAdmission | None = None,
 ) -> bool:
     clock = Clock(now or timezone.now())
-    deadline = clock.started + LAST_REQUEST_START.total_seconds()
-    if EpiasCollectionJob.objects.filter(pending_completion(clock.entered), pk=job_id).exists():
-        recovery = _claim_private_recovery(job_id, clock.now())
-        return bool(recovery and _complete(*recovery, clock.now()))
     lease = claim_unless_contended(
         "collect_epias",
         job_id,
-        lambda: claim_epias_job(
-            job_id, clock.entered, admit_background=admit_background, extra_live_due=extra_live_due
-        ),
+        lambda: claim_epias_job(job_id, clock.entered, admit_background=admit_background),
     )
     if lease is None:
         return False
-    try:
-        request_at = clock.now()
-        if lease.job.retry_until is not None and request_at >= lease.job.retry_until:
-            raise EpiasError(EpiasJobError.RETRY_WINDOW_EXPIRED, retryable=False)
-        plant = EpiasPlant(**lease.job.provider_plant)
+    return _publish(lease, clock)
 
-        def current() -> bool:
-            current_job = EpiasCollectionJob.objects.filter(
-                pk=job_id,
-                lease_token=lease.token,
-                active_meter_request_id=lease.request.pk,
-                status=EpiasJobStatus.RUNNING,
-                lease_expires_at__gt=clock.now(),
-            ).first()
-            return (
-                current_job is not None
-                and (current_job.retry_until is None or clock.now() < current_job.retry_until)
-                and _current(current_job)
-            )
 
-        sequence = 0
+def _job_period_and_receipt(
+    job: EpiasCollectionJob, store: period_store.MeterPeriodStore
+) -> tuple[MeterPeriod, Receipt] | None:
+    req = job.requirement
+    if req is not None:
+        receipt = store.held(req)
+        return (req.period, receipt) if receipt is not None else None
+    sub = cast(MeterSubscription, job.subscription)
+    receipt_id = cast(int, job.receipt_id)
+    period = MeterPeriod.objects.select_related("collection").get(
+        collection_id=sub.collection_id,
+        period_start=job.target_date,
+        period_end=job.period_end_day or job.target_date,
+        latest_receipt_id=receipt_id,
+    )
+    receipt = period_store.held_receipt(receipt_id, period.collection)
+    return (period, receipt) if receipt is not None else None
 
-        def sent(event: SendEvent) -> None:
-            nonlocal sequence
-            sequence += 1
-            record_send(lease.request.pk, sequence, event, clock.now())
 
-        with request_scope(lease.token, clock, current, on_send=sent):
-            if fetch is not None:
-                sent(SendEvent(EpiasCall(lease.job.source_kind), 1))
-                data = fetch(plant, lease.job.target_date)
-            elif lease.job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
-                data = get_epias_client().fetch_settlement(
-                    plant,
-                    lease.job.target_date,
-                    lease.job.period_end_day or lease.job.target_date,
-                    deadline=deadline,
-                )
-            else:
-                data = get_epias_client().fetch_day(plant, lease.job.target_date, deadline=deadline)
-        if (
-            data.plant.id != plant.id
-            or data.plant.eic != plant.eic
-            or data.day != lease.job.target_date
-            or data.source_kind != lease.job.source_kind
-            or data.end_day != lease.job.period_end_day
-            or data.endpoint != lease.request.endpoint
-            or len(data.supplied_revision) > 150
+def _publish(lease: EpiasLease, clock: Clock) -> bool:
+    with transaction.atomic():
+        job = _locked_job(lease.job.pk)
+        at = clock.now()
+        if job is None or not owns(job, lease.token, EpiasJobStatus.RUNNING, at):
+            return False
+        if not _current(job):
+            job.status = EpiasJobStatus.SUPERSEDED
+        elif (
+            period_store.store is None
+            or (resolved := _job_period_and_receipt(job, period_store.store)) is None
+            or resolved[1].available_at > at
+            or not period_store.matches_period(resolved[1].data, resolved[0])
         ):
-            raise EpiasError("epias_response_identity_mismatch")
-    except EpiasCredentialsError as exc:
-        logger.warning("metering_credentials_unusable job=%s", job_id)
-        return _publish(lease, exc, clock.now())
-    except Exception as exc:
-        log_failure(logger, "metering_job_failed", exc, job=job_id, attempt=lease.job.attempts)
-        return _publish(lease, exc, clock.now())
-    return _publish(lease, data, clock.now())
+            job.status = EpiasJobStatus.PENDING
+            job.available_at = at + BACK_OFF
+        else:
+            _, receipt = resolved
+            if receipt.record is not None:
+                job.receipt = receipt.record
+            job.attempt_ended_at = at
+            _write_days(job, receipt, at)
+        job.active_meter_request = None
+        job.dispatched_at = None
+        release(job)
+        job.save()
+        return job.status == EpiasJobStatus.SUCCEEDED
 
 
-def due_background_epias_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
-    return (
-        (due_epias_jobs(now) & eligible_meter_jobs())
-        .filter(background=True)
-        .order_by("available_at", "pk")
+def reconcile_completed_meter_jobs(now: datetime) -> None:
+    reconcile_completed_requirements(now)
+
+
+def _ready_projections(
+    now: datetime, *, include_background: bool = True
+) -> QuerySet[EpiasCollectionJob]:
+    rows = open_meter_jobs(now).filter(
+        Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+        subscription__active=True,
+        available_at__lte=now,
     )
+    if not include_background:
+        rows = rows.filter(background=False)
+    return rows.order_by("background", F("retry_until").asc(nulls_last=True), "available_at", "pk")
 
 
-@transaction.atomic
-def supersede_stale_background_jobs(now: datetime) -> None:
-    # A restored or reapproved region can resume work with the same identity.
-    matching = EpiasCollectionJob.objects.filter(matching_meter_identity(), pk=OuterRef("pk"))
-    identifiers = list(
-        open_meter_jobs(now)
-        .filter(~Exists(matching), background=True)
-        .select_for_update(of=("self",), skip_locked=True)
-        .order_by("pk")
-        .values_list("pk", flat=True)[:DISPATCH_BATCH]
-    )
-    EpiasCollectionJob.objects.filter(pk__in=identifiers).update(
-        status=EpiasJobStatus.SUPERSEDED, dispatched_at=None, **CLEARED_ATTEMPT
-    )
-
-
-def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
-    if limit < 1:
-        return []
-    expire_meter_jobs(now)
-    return reserve_ids(METER, now)
+def pending_epias_ids(
+    now: datetime,
+    *,
+    limit: int = 100,
+    include_background: bool = True,
+    reserve: bool = False,
+) -> list[int]:
+    ready = _ready_projections(now, include_background=include_background)
+    if not reserve:
+        return list(ready.values_list("pk", flat=True)[:limit])
+    with transaction.atomic():
+        selected = list(
+            ready.filter(background=False)
+            .select_for_update(of=("self",), skip_locked=True)
+            .values_list("pk", flat=True)[:limit]
+        )
+        if include_background and len(selected) < limit:
+            in_flight_bg = EpiasCollectionJob.objects.filter(
+                Q(requirement__status__in=ANSWERED)
+                | Q(requirement__isnull=True, receipt__isnull=False),
+                holding(EpiasJobStatus.RUNNING, now)
+                | Q(status=EpiasJobStatus.PENDING, dispatched_at__gt=now - DISPATCH_RESERVATION),
+                subscription__active=True,
+                background=True,
+            ).count()
+            bg_room = max(0, min(limit - len(selected), limit - in_flight_bg))
+            if bg_room > 0:
+                selected.extend(
+                    ready.filter(background=True)
+                    .select_for_update(of=("self",), skip_locked=True)
+                    .values_list("pk", flat=True)[:bg_room]
+                )
+        if selected:
+            EpiasCollectionJob.objects.filter(pk__in=selected).update(dispatched_at=now)
+        return selected
 
 
 def expire_meter_jobs(now: datetime) -> None:
-    supersede_stale_background_jobs(now)
-    open_jobs = open_meter_jobs(now)
-    eligible = eligible_meter_jobs().filter(pk=OuterRef("pk"))
-    open_jobs.filter(~Exists(eligible), background=False, available_at__lte=now).update(
-        status=EpiasJobStatus.SUPERSEDED, **CLEARED_ATTEMPT
+    expire_requirements(now)
+    open_meter_jobs(now).filter(requirement__status__in=("failed", "superseded")).update(
+        status=EpiasJobStatus.SUPERSEDED,
+        **RELEASED,
+        active_meter_request=None,
+        dispatched_at=None,
     )
-    open_jobs.filter(retry_until__lte=now).update(
-        status=EpiasJobStatus.FAILED,
-        last_error=Case(
-            When(last_error__in=CREDENTIAL_ERRORS, then=F("last_error")),
-            default=Value(EpiasJobError.RETRY_WINDOW_EXPIRED),
-        ),
-        **CLEARED_ATTEMPT,
-    )
+    EpiasCollectionJob.objects.filter(
+        status=EpiasJobStatus.PENDING,
+        dispatched_at__lte=now - DISPATCH_RESERVATION,
+    ).update(dispatched_at=None)

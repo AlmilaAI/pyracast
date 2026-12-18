@@ -19,8 +19,8 @@ from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_
 from tests.support.domain import NOW
 
 
-def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease() -> None:
-    name = "refresh_market_directory"
+@pytest.mark.parametrize("name", ["refresh_market_directory", "acquire_meter_period"])
+def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str) -> None:
     actors = register_actors(StubBroker())
 
     assert name in actors
@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease() -> None:
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 16
+    assert len(actors) == 18
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
@@ -46,6 +46,7 @@ def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() 
     assert set(WORKER_QUEUES) == set(QUEUES) - {kinds.MAIL_QUEUE}
     assert (
         kinds.METERING.queue
+        == kinds.OFFICIAL_PUBLICATION.queue
         == kinds.OFFICIAL_SCHEDULE.queue
         == kinds.OFFICIAL_SCHEDULE_DISCOVERY.queue
         == "epias"
@@ -131,15 +132,17 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "dispatch_calibrations": ["calibrate_plant"],
         "dispatch_epias": [
             "collect_epias",
+            "acquire_meter_period",
             "refresh_market_directory",
             "collect_first_kgup",
+            "collect_official_publication",
             "discover_first_kgup",
         ],
         "reconcile": [],
         "dispatch_background": [
             "import_production_history",
             "deliver_weather_feed",
-            "collect_epias",
+            "acquire_meter_period",
             "compute_retrospective_unit",
         ],
         "dispatch_outage_detection": ["detect_outages"],
@@ -162,7 +165,10 @@ def test_kgup_dispatch_failure_preserves_production_publications(
     )
     discovery = MagicMock()
     monkeypatch.setattr(dispatcher, "enqueue_discovery", discovery)
-    monkeypatch.setattr(dispatcher, "reserve", lambda now, **kwargs: (kinds.METERING.actor, 42))
+    monkeypatch.setattr(dispatcher, "pending_epias_ids", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        dispatcher, "reserve", lambda now, **kwargs: (kinds.METER_ACQUISITION.actor, 42)
+    )
     monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
     metering = dict(dispatcher.phases(actors, NOW))["metering"]
     with pytest.raises(ItemsFailedError) as failed:
@@ -186,7 +192,10 @@ def test_an_unexpected_market_scheduler_failure_allows_busy_phases_to_finish(
     expiry = MagicMock()
     monkeypatch.setattr(dispatcher, "expire_meter_jobs", expiry)
     monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
-    monkeypatch.setattr(dispatcher, "reserve", lambda now, **kwargs: (kinds.METERING.actor, 42))
+    monkeypatch.setattr(dispatcher, "pending_epias_ids", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        dispatcher, "reserve", lambda now, **kwargs: (kinds.METER_ACQUISITION.actor, 42)
+    )
     with pytest.raises(ItemsFailedError) as failed:
         dispatcher.dispatch_epias(actors, now=NOW)
     expiry.assert_called_once_with(NOW)

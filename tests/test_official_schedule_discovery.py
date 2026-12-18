@@ -2,7 +2,8 @@ import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import cast
+from typing import Any, cast
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from django.utils import timezone
 
 from pyracast.epias import AUTH_URL, BASE_URL, PMS_URL, EpiasClient, EpiasError
 from pyracast.errors import ForbiddenError
+from pyracast.metering import official_schedules
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -18,6 +20,11 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialScheduleSource,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_discovery import (
+    enqueue_discovery,
+    run_official_schedule_discovery,
 )
 from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
@@ -184,7 +191,7 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
         server.calls.clear()
         server.pms_units.append({"id": 842, "eic": OTHER_EIC})
         with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-            collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+            collect_official_schedule(mapping.pk, YESTERDAY, client=provider, refresh=True)
         assert [url.rsplit("/", 1)[-1] for url, _ in server.calls] == [
             "power-plant-list-by-organization-id",
             "uevcb-list-by-power-plant-id",
@@ -389,13 +396,20 @@ def test_discovery_rechecks_manual_priority_at_publication(
                 client=provider,
             )
 
-        server.before_market_directory = save_manual_during_discovery
-        assert (
-            discover_official_schedule_mapping(
-                revision.connection_id, revision.revision, now=NOW, client=provider
+        publish = official_schedules._publish_discovery
+
+        def before_publish(*args: Any) -> OfficialScheduleMapping | None:
+            with patch.object(official_schedules, "_publish_discovery", publish):
+                save_manual_during_discovery()
+            return publish(*args)
+
+        with patch.object(official_schedules, "_publish_discovery", before_publish):
+            assert (
+                discover_official_schedule_mapping(
+                    revision.connection_id, revision.revision, now=NOW, client=provider
+                )
+                is None
             )
-            is None
-        )
         mapping = OfficialScheduleMapping.objects.get()
         assert mapping.source == OfficialScheduleSource.MANUAL
         with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
@@ -460,7 +474,7 @@ def test_a_new_verified_meter_revision_keeps_or_ends_the_automatic_scope_by_plan
             server.bulk_rows = [{**changed, "orgId": 502}]
             server.known_units = [changed]
         newer = discover_official_schedule_mapping(
-            new.connection_id, new.revision, now=NOW, client=provider
+            new.connection_id, new.revision, now=NOW, client=provider, refresh=unit_changed
         )
     assert newer is not None
     initial.refresh_from_db()
@@ -476,6 +490,54 @@ def test_a_new_verified_meter_revision_keeps_or_ends_the_automatic_scope_by_plan
         assert initial.revoked_at is not None
     else:
         assert initial.ends_before == TODAY
+
+
+def test_reconnect_retry_reuses_only_catalogues_checked_since_the_reconnect(
+    trusted: tuple[System, Plant, EpiasConnectionRevision], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, revision = trusted
+    server = CatalogServer()
+    with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+        assert discover_official_schedule_mapping(
+            revision.connection_id, revision.revision, now=NOW, client=provider
+        )
+        later = NOW + timedelta(hours=1)
+        EpiasConnection.objects.filter(pk=revision.connection_id).update(revision=2)
+        source = seed_revision(
+            connection_id=revision.connection_id,
+            revision=2,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=revision.provider_plant_id,
+            eic=revision.eic,
+            connected_at=later,
+        )
+        enqueue_discovery(later)
+        job = ScheduleDiscoveryJob.objects.get(connection_revision=source)
+        changed = {"id": 841, "eic": "40W000000000941X"}
+        server.pms_units = [changed]
+        server.bulk_rows = [{**changed, "orgId": 502}]
+
+        def interrupt() -> None:
+            raise httpx.ReadTimeout("Directory unavailable")
+
+        server.before_market_directory = interrupt
+        assert not run_official_schedule_discovery(job.pk, now=later)
+        job.refresh_from_db()
+        assert job.status == "pending"
+        server.before_market_directory = lambda: None
+        server.calls.clear()
+        assert run_official_schedule_discovery(job.pk, now=job.available_at)
+        assert [url.rsplit("/", 1)[-1] for url, _ in server.calls] == [
+            "organization-list",
+            "uevcb-list-bulk",
+            "uevcb-list-bulk",
+            "uevcb-list-bulk",
+        ]
+        mapping = OfficialScheduleMapping.objects.get(verified_revision=source)
+        assert mapping.units.get().uevcb_eic == changed["eic"]
 
 
 def test_duplicate_discovery_delivery_returns_its_existing_automatic_mapping(
@@ -495,10 +557,17 @@ def test_duplicate_discovery_delivery_returns_its_existing_automatic_mapping(
                 revision.connection_id, revision.revision, now=NOW, client=provider
             )
 
-        server.before_market_directory = deliver_competing_job
-        recovered = discover_official_schedule_mapping(
-            revision.connection_id, revision.revision, now=NOW, deadline=float("inf")
-        )
+        publish = official_schedules._publish_discovery
+
+        def before_publish(*args: Any) -> OfficialScheduleMapping | None:
+            with patch.object(official_schedules, "_publish_discovery", publish):
+                deliver_competing_job()
+            return publish(*args)
+
+        with patch.object(official_schedules, "_publish_discovery", before_publish):
+            recovered = discover_official_schedule_mapping(
+                revision.connection_id, revision.revision, now=NOW, deadline=float("inf")
+            )
     assert OfficialScheduleMapping.objects.get() == recovered
 
 

@@ -1356,20 +1356,26 @@ def test_a_previously_absent_code_can_complete_its_first_settlement_check(market
 
 
 def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) -> None:
+    from pyracast.background.clock import Clock
     from pyracast.forecasts.models import CollectionJob
     from pyracast.metering.market_priority import METER
+    from pyracast.metering.models import MeterRequirement
     from pyracast.method_forecasts.background_candidates import (
         ranked_background_candidates,
         reserve_background_candidate,
     )
     from tests.support.metering import FixtureClient
 
+    market.patch.setattr(Clock, "elapsed", lambda _: 0.0)
     system, plant = market.site("history")
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     linked = attach(market.patch, plant, system.admin, NOW)
     candidate = next(ranked_background_candidates(NOW))
-    job = EpiasCollectionJob.objects.get(pk=candidate.job_id, connection=linked, background=True)
-    market.patch.setattr("pyracast.metering.jobs.get_epias_client", FixtureClient)
+    req = MeterRequirement.objects.get(pk=candidate.job_id, background=True)
+    assert EpiasCollectionJob.objects.filter(
+        requirement=req, connection=linked, background=True
+    ).exists()
+    market.patch.setattr("pyracast.metering.acquisition.get_epias_client", FixtureClient)
     morning = True
 
     def opportunity(start: datetime, through: datetime) -> bool:
@@ -1383,28 +1389,30 @@ def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) 
         morning = False
         assert reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
     morning = True
-    actors[METER](job.pk)
-    job.refresh_from_db()
-    assert (job.status, job.attempts, job.dispatched_at) == ("pending", 0, None)
+    actors[METER](req.pk)
+    req.refresh_from_db()
+    assert (req.status, req.attempts, req.dispatched_at) == ("pending", 0, None)
     assert MarketAccount.objects.get().work_id is None
     morning = False
     with transaction.atomic():
         assert reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
-    actors[METER](job.pk)
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 1)
+    actors[METER](req.pk)
+    req.refresh_from_db()
+    assert (req.status, req.attempts) == ("completed", 1)
 
 
 def test_daily_readings_and_plans_win_admission_during_a_directory_backlog(market: Market) -> None:
+    from pyracast.background.clock import Clock
     from pyracast.metering.market_priority import METER, PLAN
     from pyracast.metering.models import DirectoryRefresh, OfficialScheduleJob
     from tests.support.metering import FixtureClient
     from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, JobProvider, manual_mapping
 
+    market.patch.setattr(Clock, "elapsed", lambda _: 0.0)
     system, plant = market.site("live")
     provider = JobProvider()
     market.patch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
-    market.patch.setattr("pyracast.metering.jobs.get_epias_client", FixtureClient)
+    market.patch.setattr("pyracast.metering.acquisition.get_epias_client", FixtureClient)
     mapping = manual_mapping(system, plant)
     linked = attach(market.patch, plant, system.admin, NOW)
     flood((250, 25, 25))
@@ -1412,12 +1420,16 @@ def test_daily_readings_and_plans_win_admission_during_a_directory_backlog(marke
     provider.retrieved_at = market.now
     market.broker = StubBroker()
     market.actors = register_actors(market.broker, extra_live_due=lambda start, end: True)
-    assert market.dispatch() == 1
-    assert DirectoryRefresh.objects.filter(scope="realtime", status="pending").exists()
-    first = market.deliver()
-    assert market.dispatch() == 1
-    second = market.deliver()
-    assert {first, second} == {METER, PLAN}
+    delivered: list[str] = []
+    for _ in range(3):
+        published = market.dispatch()
+        assert published >= 1
+        assert DirectoryRefresh.objects.filter(scope="realtime", status="pending").exists()
+        for _ in range(published):
+            delivered.append(market.deliver())
+        if {METER, PLAN} <= set(delivered) and "collect_epias" in delivered:
+            break
+    assert {METER, PLAN} <= set(delivered)
     assert market.calls == []
     assert EpiasCollectionJob.objects.filter(
         connection=linked, target_date=TODAY, status="succeeded"
@@ -1989,15 +2001,30 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
         .exclude(status="superseded")
         .exists()
     )
+    from pyracast.metering.collection_models import MeterCollection, MeterIncident
+
+    old_realtime_feed = MeterCollection.objects.get(
+        source_kind="realtime_generation", eic=CODE, provider_plant_id=70
+    )
+    assert (old_realtime_feed.status, old_realtime_feed.block_reason) == (
+        "blocked_directory",
+        "directory_contradiction",
+    )
+    assert MeterIncident.objects.filter(
+        collection=old_realtime_feed,
+        period__isnull=True,
+        fault_kind="directory_contradiction",
+        resolved_at__isnull=True,
+    ).exists()
     realtime_job = EpiasCollectionJob.objects.filter(
         connection=linked, source_kind="realtime_generation", status="pending"
     ).earliest("target_date")
-    assert run_admitted_epias_job(
+    assert not run_admitted_epias_job(
         realtime_job.pk,
-        fetch=lambda identity, day: day_data(identity, day),
+        fetch=lambda identity, day: pytest.fail("Contradicted realtime feed must not fetch."),
         now=market.now,
     )
-    assert EpiasSnapshot.objects.filter(job=realtime_job).exists()
+    assert not EpiasSnapshot.objects.filter(job=realtime_job).exists()
 
     access = Platform(system.admin)
     with pytest.raises(DomainError) as refused:
@@ -2036,6 +2063,15 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
     assert unresolved_contradictions().filter(connection=linked).count() == 0
     assert delivery_health(market.now).counts["meter_identity_contradictions"] == 0
     assert settlement_collection_eligible(linked)
+    new_realtime_job = EpiasCollectionJob.objects.filter(
+        connection=linked, source_kind="realtime_generation", status="pending"
+    ).earliest("target_date")
+    assert run_admitted_epias_job(
+        new_realtime_job.pk,
+        fetch=lambda identity, day: day_data(identity, day),
+        now=market.now,
+    )
+    assert EpiasSnapshot.objects.filter(job=new_realtime_job).exists()
 
 
 def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(

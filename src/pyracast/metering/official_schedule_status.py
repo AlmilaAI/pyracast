@@ -13,7 +13,6 @@ from pyracast.metering.models import (
     OfficialScheduleBasis,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
-    OfficialScheduleSnapshot,
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
     ScheduleReceipt,
@@ -34,6 +33,7 @@ from pyracast.metering.official_schedule_scheduler import (
     mapping_change_holds,
     settled_collection_jobs,
 )
+from pyracast.metering.status import regions_with_capacity_refused_official_schedules
 from pyracast.plants.models import MeasurementBasis, Plant
 
 if TYPE_CHECKING:
@@ -71,6 +71,7 @@ type CollectionStatus = Literal[
 class OfficialScheduleCollection:
     status: CollectionStatus
     history_available: bool
+    refusal: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +127,7 @@ def needs_mapping_review(
 def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
     today = now.astimezone(TIMEZONE).date()
     discovery = official_schedule_discovery_status(plant.pk, now=now)
-    collection = schedule_collection(plant, today, discovery)
+    collection = schedule_collection(plant, today, discovery, include_refusal=False)
     facts = schedule_collection_facts(plant, today)
     return ScheduleSteps(
         needs_mapping_review(collection, facts),
@@ -136,7 +137,11 @@ def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
 
 
 def schedule_collection(
-    plant: Plant, today: date, discovery: ScheduleDiscoveryJob | None
+    plant: Plant,
+    today: date,
+    discovery: ScheduleDiscoveryJob | None,
+    *,
+    include_refusal: bool = True,
 ) -> OfficialScheduleCollection:
     mappings = eligible_collection_mappings().filter(plant=plant, starts_on__lte=today)
     held = mapping_change_holds().filter(connection_revision_id=OuterRef("connection_revision_id"))
@@ -180,7 +185,15 @@ def schedule_collection(
         status = "historical"
     else:
         status = "disconnected"
-    return OfficialScheduleCollection(status, history_available)
+    return OfficialScheduleCollection(
+        status, history_available, _refusal(plant) if include_refusal else ""
+    )
+
+
+def _refusal(plant: Plant) -> str:
+    if regions_with_capacity_refused_official_schedules().filter(mapping__plant=plant).exists():
+        return "capacity_refused"
+    return ""
 
 
 class StoredDayScope(TypedDict):
@@ -339,14 +352,21 @@ def has_saved_schedule_evidence(plant: Plant) -> bool:
     return _saved(plant).exists()
 
 
-def latest_schedule_archive(plant: Plant) -> OfficialScheduleSnapshot | None:
-    ids = _saved(plant).filter(outcome="coherent").values("snapshot_id")
-    return (
-        OfficialScheduleSnapshot.objects.filter(pk__in=ids)
-        .defer("unit_series")
-        .order_by("-target_date", "-retrieved_at")
+@dataclass(frozen=True)
+class LatestScheduleArchive:
+    target_date: date
+    saved_at: datetime
+
+
+def latest_schedule_archive(plant: Plant) -> LatestScheduleArchive | None:
+    row = (
+        _saved(plant)
+        .filter(outcome="coherent")
+        .order_by("-target_date", "-knowledge__sequence")
+        .values_list("target_date", "knowledge__available_at")
         .first()
     )
+    return LatestScheduleArchive(row[0], row[1]) if row and row[1] is not None else None
 
 
 def schedule_recheck(plant: Plant, day: date) -> OfficialScheduleJob | None:

@@ -6,6 +6,9 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   retiring open code work. The deletion record identifies any interrupted proposal and any confirmation
   still valid for it. An operator check alone supplies neither. Enabled meters stay marked for local reconnection on restore.
   Operator stops and voluntary removals survive restoration.
+- Trashing deactivates official unit subscriptions. Suspension and renewed review keep them.
+  Purge removes private links, inputs and totals. Shared catalogues, unit editions, incidents and
+  collection continue even after the final purge until a platform administrator stops collection.
 - Deleting cancels pending review notices. Restoring cancels pending deletion warnings. Mail already in
   transmission stays uncertain and keeps its lease for the original sender's result.
 - The bin shows coordinates alongside the deletion time so operators can tell plants with the
@@ -31,6 +34,13 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
 - Pending reconnection stays local and inactive during checks and corrections. Trying another code keeps
   it pending until activation, withdrawal of the open proposal or purge. Other plants using the same code
   keep their own connections and history throughout.
+- Restore rechecks interrupted codes; changed, missing or ambiguous evidence ends consent across retries
+  and restores, and activation needs approval. Restoring a plant marks its code for local reconnection
+  while automatic reconnection awaits operator verification of both IDs: confirmation resumes the meter,
+  and replacement starts a new period. After workspace code removal, verification closes the hold without
+  reconnecting only if current revision evidence matches; otherwise the connection history is incomplete
+  and may need a repair before the plant can be reconnected. A new workspace request for that code stays
+  and its verified activation closes the hold.
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to
   the administrators goes ahead of it (`src/pyracast/purge_warning.py`); the purge never waits for it.
 - The purge deletes children before parents without Django cascades; a forgotten child fails at commit on a

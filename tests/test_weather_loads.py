@@ -38,6 +38,8 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterCollection,
+    MeterRequirement,
 )
 from pyracast.method_forecasts import weather_feed_planning
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
@@ -69,6 +71,7 @@ from pyracast.trash import RETENTION, purge_expired, restore_region, trash_regio
 from tests.support.admin_setup import form_fields
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
+from tests.support.meter_acquisition import install_store
 from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
 from tests.support.openmeteo import body
@@ -339,6 +342,9 @@ def test_weather_history_needs_current_approved_tracking_and_production(
         if evidence == "old-jobs":
             EpiasCollectionJob.objects.filter(connection=link).update(connection_revision=2)
         elif evidence in {"wrong-source", "open-wrong-source"}:
+            MeterCollection.objects.filter(metersubscription__connection=link).update(
+                provider_plant_id=1
+            )
             EpiasCollectionJob.objects.filter(connection=link).update(
                 provider_plant={"id": 1, "eic": "replaced"}
             )
@@ -463,6 +469,7 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
     plant = weather.plant()
     link = weather.connect(plant, measured=False)
     jobs = EpiasCollectionJob.objects.filter(connection=link)
+    MeterRequirement.objects.filter(epiascollectionjob__in=jobs).update(status="failed")
     jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION).update(
         status=EpiasJobStatus.FAILED
     )
@@ -1480,6 +1487,7 @@ def test_history_after_the_morning_buys_only_remaining_weather_keys(
 def test_history_yields_when_live_production_becomes_due_during_http(
     weather: WeatherScenario,
 ) -> None:
+    install_store(weather.monkeypatch)
     plant = _annual_plant(weather)
     load = _new_load(weather, plant)
     production = EpiasCollectionJob.objects.get(
@@ -1494,7 +1502,7 @@ def test_history_yields_when_live_production_becomes_due_during_http(
             "retry_until": weather.clock.now + HOUR,
         }
         committed_elsewhere(
-            lambda: EpiasCollectionJob.objects.filter(pk=production.pk).update(**updates)
+            lambda: MeterRequirement.objects.filter(epiascollectionjob=production).update(**updates)
         )
         return weather_answer(request)
 
@@ -2897,10 +2905,10 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
         result = execute(sql, params, many, context)
         if "hosted_weather_weatherservice" in sql and "FOR UPDATE" in sql:
             committed_elsewhere(
-                lambda: EpiasCollectionJob.objects.filter(
-                    plant=plant,
-                    target_date=TODAY - DAY,
-                    source_kind=EpiasSourceKind.REALTIME_GENERATION,
+                lambda: MeterRequirement.objects.filter(
+                    epiascollectionjob__plant=plant,
+                    period__period_start=TODAY - DAY,
+                    period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
                 ).update(background=False, status="pending", available_at=AS_OF)
             )
         return result
@@ -2908,6 +2916,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     if change == "concurrent-delete":
         _, result = behind_open_transaction(rows.delete, reserve)
     elif change == "live-meter":
+        install_store(weather.monkeypatch)
         with database.execute_wrapper(publish_meter_while_count_is_locked):
             result = reserve()
     else:
@@ -3248,6 +3257,7 @@ def test_a_limited_load_with_no_remaining_production_days_waits_for_new_data(
     plant = _annual_plant(weather, measured=False)
     load = _new_load(weather, plant)
     weather.feeds(plant).update(entry_limit_reached=True)
+    MeterRequirement.objects.filter(epiascollectionjob__plant=plant).update(status="superseded")
     EpiasCollectionJob.objects.filter(plant=plant).update(status="superseded")
     assert "Initial limit reached" in weather.page(plant)
     assert _quote(plant, AS_OF).waiting

@@ -1514,7 +1514,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 _METER_PERIOD_GUARD_BEFORE_CODE_RUN, ("metering", "0018_plant_code_proposal")
             ),
             BodyRevision(
-                _METER_PERIOD_GUARD_BEFORE_INDEPENDENT, ("metering", "0024_independent_connections")
+                _METER_PERIOD_GUARD_BEFORE_INDEPENDENT, ("metering", "0027_independent_connections")
             ),
         ),
     ),
@@ -1549,7 +1549,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         (
             BodyRevision(
                 _METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT,
-                ("metering", "0024_independent_connections"),
+                ("metering", "0027_independent_connections"),
             ),
         ),
     ),
@@ -1559,7 +1559,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "AFTER INSERT",
         "check_epiasconnectionrevision_opening_evidence",
         _OPENING_EVIDENCE_CHECK,
-        ("metering", "0024_independent_connections"),
+        ("metering", "0027_independent_connections"),
     ),
     CompositeForeignKey(
         "directoryentry_content_scope_fk",
@@ -1651,6 +1651,55 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "Archived first KGUP schedule hours",
         ("metering", "0006_official_plant_schedules"),
     ),
+    _immutable(
+        "metering_officialinput",
+        "Official projection inputs",
+        ("metering", "0024_official_publications"),
+    ),
+    *(
+        RowTrigger(
+            f"{table}_immutable",
+            f"metering_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Official evidence is immutable' USING ERRCODE = '23514';
+            END;
+            """,
+            ("metering", "0024_official_publications"),
+        )
+        for table in ("officialedition", "officialreceipt")
+    ),
+    RowTrigger(
+        "officialincident_lifecycle",
+        "metering_officialincident",
+        "BEFORE DELETE OR UPDATE",
+        "guard_officialincident_lifecycle",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR OLD.status = 'resolved' OR
+                (OLD.id, OLD.resource_id, OLD.product, OLD.scope_key, OLD.target_date,
+                 OLD.kind, OLD.opened_at, OLD.first_attempt_id) IS DISTINCT FROM
+                (NEW.id, NEW.resource_id, NEW.product, NEW.scope_key, NEW.target_date,
+                 NEW.kind, NEW.opened_at, NEW.first_attempt_id)
+            THEN
+                RAISE EXCEPTION 'Official incident history is immutable' USING ERRCODE = '23514';
+            END IF;
+            IF NEW.status = 'resolved' AND NOT EXISTS (
+                SELECT 1 FROM metering_officialreceipt r
+                JOIN metering_officialedition e ON e.id = r.edition_id
+                WHERE r.edition_id = NEW.resolved_by_edition_id
+                  AND r.attempt_id = NEW.resolved_by_attempt_id AND e.scope_key = NEW.scope_key
+                  AND r.attempt_id > OLD.last_attempt_id
+            ) THEN
+                RAISE EXCEPTION 'Missing resolving receipt' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("metering", "0024_official_publications"),
+    ),
     RowTrigger(
         "hostedrun_immutable",
         "hosted_weather_hostedrun",
@@ -1690,6 +1739,36 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         END;
         """,
         ("hosted_weather", "0006_weather_acquisition_coordination"),
+    ),
+    RowTrigger(
+        "metertransmission_lifecycle",
+        "metering_metertransmission",
+        "BEFORE DELETE OR UPDATE",
+        "guard_meter_transmission",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR
+                (OLD.status, NEW.status) NOT IN (
+                    ('reserved','armed'), ('reserved','cancelled_unsent'),
+                    ('reserved','abandoned_unsent'), ('armed','settled'),
+                    ('armed','expired_in_flight'), ('expired_in_flight','settled')
+                ) OR
+                (OLD.id, OLD.token, OLD.requirement_id, OLD.generation, OLD.page_number,
+                 OLD.call_kind, OLD.reserved_at)
+                IS DISTINCT FROM
+                (NEW.id, NEW.token, NEW.requirement_id, NEW.generation, NEW.page_number,
+                 NEW.call_kind, NEW.reserved_at)
+                OR (OLD.armed_at IS NOT NULL AND
+                    (OLD.armed_at, OLD.claim_expires_at) IS DISTINCT FROM
+                    (NEW.armed_at, NEW.claim_expires_at))
+                OR (OLD.expired_at IS NOT NULL AND OLD.expired_at IS DISTINCT FROM NEW.expired_at)
+            THEN
+                RAISE EXCEPTION 'Invalid meter transmission transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("metering", "0025_meter_collection"),
     ),
     RowTrigger(
         "weatherpurchaseattempt_lifecycle",

@@ -1216,6 +1216,155 @@ def test_bin_restore_withdrawal_and_purge_lock_only_local_meter_rows(
     assert region < target < parent
 
 
+def test_public_settlement_releases_market_locks_before_writing_a_private_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import EpiasCollectionJob, MeterRequirement
+    from tests.support.metering import day_data
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).latest("target_date")
+    EpiasCollectionJob.objects.filter(pk=job.pk).delete()
+    assert job.requirement_id
+    req = MeterRequirement.objects.get(pk=job.requirement_id)
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasCall
+    from pyracast.metering import acquisition
+    from pyracast.metering.period_store import Receipt
+
+    clock = Clock(NOW)
+    claim = acquisition.claim_requirement(req.pk, clock, admit=lambda *_: True)
+    assert claim
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    receipt = Receipt(day_data(PROVIDER_PLANT, job.target_date), clock.now())
+    held = False
+    writes = []
+
+    def inspect(execute: Callable[..., object], sql: str, *args: object) -> object:
+        nonlocal held
+        if 'FROM "metering_metercollection"' in sql and "FOR UPDATE" in sql:
+            held = True
+        if sql.startswith(("INSERT", "UPDATE", "DELETE")):
+            writes.append(sql.split('"')[1])
+        return execute(sql, *args)
+
+    with transaction.atomic():
+        with connection.execute_wrapper(inspect):
+            acquisition._settle(claim, clock, receipt)
+        assert held
+        assert "metering_meterperiod" in writes
+        assert set(writes) <= {
+            "metering_marketaccount",
+            "metering_metercollection",
+            "metering_meterperiod",
+            "metering_meterrequirement",
+            "metering_metertransmission",
+            "metering_meterincident",
+        }
+        assert not EpiasCollectionJob.objects.filter(requirement=req).exists()
+    assert EpiasCollectionJob.objects.filter(requirement=req, connection=link).count() == 1
+
+
+def test_idle_market_sweep_takes_no_private_locks_and_recovers_an_omitted_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).latest("target_date")
+    with CaptureQueriesContext(connection) as statements:
+        enqueue_due_epias_jobs(now=NOW)
+    assert not [query["sql"] for query in statements if "FOR UPDATE" in query["sql"]]
+    job.delete()
+    enqueue_due_epias_jobs(now=NOW)
+    assert (
+        EpiasCollectionJob.objects.filter(
+            connection=link, requirement_id=job.requirement_id
+        ).count()
+        == 1
+    )
+
+
+def test_nightly_market_locks_end_before_the_first_private_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.scheduler import enqueue_connection
+    from tests.support.metering import NEXT_NIGHT
+
+    _, _, link = connected(monkeypatch)
+    locks: list[tuple[str, int]] = []
+    number = 0
+
+    def inspect(execute: Callable[..., object], sql: str, *args: object) -> object:
+        nonlocal number
+        if connection.connection.info.transaction_status is TransactionStatus.IDLE:
+            number += 1
+        if "FOR UPDATE" in sql:
+            for table in ("metering_metercollection", "regions_region"):
+                if f'FROM "{table}"' in sql:
+                    locks.append((table, number))
+        return execute(sql, *args)
+
+    with connection.execute_wrapper(inspect):
+        assert enqueue_connection(link, NEXT_NIGHT)
+    assert [table for table, _ in locks] == ["metering_metercollection", "regions_region"]
+    assert locks[0][1] < locks[1][1]
+
+
+def test_official_account_locks_never_overlap_private_projection_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from tests.support.domain import NOW as AT
+    from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=AT)
+    held: set[str] = set()
+    seen: set[str] = set()
+
+    def trace(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        if connection.in_atomic_block:
+            transaction.on_commit(held.clear)
+        else:
+            held.clear()
+        if "FOR UPDATE" in sql or sql.startswith(("UPDATE ", "INSERT ")):
+            table = re.search(r'(?:FROM|UPDATE|INTO) "([^"]+)"', sql)
+            if table:
+                held.add(table[1])
+                seen.add(table[1])
+            if "metering_marketaccount" in held:
+                assert not held.intersection(
+                    {
+                        "plants_plant",
+                        "regions_region",
+                        "metering_officialschedulejob",
+                        "metering_officialschedulemapping",
+                        "metering_officialschedulesnapshot",
+                    }
+                )
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(trace):
+        assert run_official_schedule_job(job.pk, now=AT)
+    assert {
+        "metering_marketaccount",
+        "metering_officialschedulejob",
+        "metering_officialedition",
+        "metering_officialinput",
+    } <= seen
+
+
 def test_directory_and_resolution_lock_the_workspace_before_the_meter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1372,3 +1521,360 @@ def test_plant_notice_waits_for_authority_and_observes_a_committed_demotion(
         "recipient_unavailable",
         None,
     )
+
+
+def test_reserved_meter_claim_racing_collection_stop_holds_no_probe_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+    from pyracast.metering import market_admission
+    from pyracast.metering.acquisition import claim_requirement
+    from pyracast.metering.collection_controls import set_collection_active
+    from pyracast.metering.collection_models import (
+        CheckReason,
+        CollectionState,
+        MeterCollection,
+        MeterPeriod,
+        MeterRequirement,
+        RequirementState,
+    )
+    from pyracast.metering.market_priority import METER
+    from pyracast.metering.models import MarketAccount
+    from tests.support.concurrency import paused_in
+    from tests.support.meter_acquisition import install_store
+
+    install_store(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    operator = User.objects.create_superuser("meter-stop-operator", "stop@example.com", "pw")
+    assert PROVIDER_PLANT.eic
+    feed = MeterCollection.objects.create(
+        eic=PROVIDER_PLANT.eic,
+        provider_plant_id=PROVIDER_PLANT.id,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    first_day = NOW.date() - timedelta(days=2)
+    second_day = NOW.date() - timedelta(days=1)
+    first_period = MeterPeriod.objects.create(
+        collection=feed, period_start=first_day, period_end=first_day
+    )
+    second_period = MeterPeriod.objects.create(
+        collection=feed, period_start=second_day, period_end=second_day
+    )
+    reserved = MeterRequirement.objects.create(
+        period=first_period,
+        check_key="initial",
+        reason=CheckReason.INITIAL,
+        background=True,
+        scheduled_for=NOW,
+        available_at=NOW,
+        dispatched_at=NOW,
+    )
+    sibling = MeterRequirement.objects.create(
+        period=second_period,
+        check_key=f"nightly:{NOW.date().isoformat()}",
+        reason=CheckReason.NIGHTLY,
+        background=False,
+        scheduled_for=NOW,
+        available_at=NOW,
+    )
+    MarketAccount.objects.update_or_create(
+        pk=1,
+        defaults={
+            "kind": METER,
+            "work_id": reserved.pk,
+            "reserved_until": NOW + DISPATCH_RESERVATION,
+        },
+    )
+
+    claimed, _ = paused_in(
+        monkeypatch,
+        market_admission,
+        "_probe_unlocked",
+        lambda: claim_requirement(reserved.pk, Clock(NOW), admit=lambda *_: True),
+        lambda: set_collection_active(
+            operator.pk,
+            feed.pk,
+            active=False,
+            expected_version=feed.state_version,
+            reason="No active subscribers",
+        ),
+        after=True,
+    )
+
+    assert claimed is None
+    feed.refresh_from_db()
+    reserved.refresh_from_db()
+    sibling.refresh_from_db()
+    assert feed.status == CollectionState.STOPPED
+    assert (reserved.status, reserved.dispatched_at) == (RequirementState.SUPERSEDED, None)
+    assert sibling.status == RequirementState.SUPERSEDED
+
+
+@contextmanager
+def _assert_account_locks_separate(forbidden: set[str]) -> Iterator[set[str]]:
+    held: set[str] = set()
+    seen: set[str] = set()
+
+    def trace(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        if connection.connection.info.transaction_status is TransactionStatus.IDLE:
+            held.clear()
+        if "FOR UPDATE" in sql or sql.startswith(("UPDATE ", "INSERT ")):
+            table = re.search(r'(?:FROM|UPDATE|INTO) "([^"]+)"', sql)
+            if table:
+                held.add(table[1])
+                seen.add(table[1])
+            if "metering_marketaccount" in held:
+                assert not held.intersection(forbidden)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(trace):
+        yield seen
+
+
+def test_standalone_acquisition_racing_unit_stop_holds_no_probe_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+    from pyracast.epias import EpiasError
+    from pyracast.metering import official_acquisition, official_schedules
+    from pyracast.metering.market_controls import stop_official_resource
+    from pyracast.metering.market_priority import PUBLICATION
+    from pyracast.metering.models import (
+        MarketAccount,
+        OfficialResource,
+        OfficialScheduleJob,
+    )
+    from pyracast.metering.official_acquisition import Acquisition, Scope, demand
+    from tests.support.concurrency import paused_in
+    from tests.support.official_schedule_jobs import (
+        MOVED_UNIT,
+        TODAY,
+        UNIT,
+        JobProvider,
+        manual_mapping,
+    )
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    operator = User.objects.create_superuser("unit-stop-operator", "unit-stop@example.com", "pw")
+    resource = OfficialResource.objects.create(
+        uevcb_eic=UNIT.uevcb_eic,
+        opened_at=NOW - timedelta(days=1),
+        last_org_id=UNIT.organization_id,
+        last_uevcb_id=UNIT.uevcb_id,
+        last_identity_date=TODAY,
+    )
+    scope = Scope.plan(resource, TODAY)
+    request = demand(scope, NOW, "daily")
+    MarketAccount.objects.update_or_create(
+        pk=1,
+        defaults={
+            "kind": PUBLICATION,
+            "work_id": request.pk,
+            "reserved_until": NOW + DISPATCH_RESERVATION,
+        },
+    )
+
+    def acquire_standalone() -> str:
+        try:
+            Acquisition(Clock(NOW)).acquire(
+                scope, "daily", lambda: pytest.fail("Stopped unit must not read provider")
+            )
+        except EpiasError as error:
+            return str(error)
+        return "unexpected"
+
+    with monkeypatch.context() as patch:
+        outcome, stopped = paused_in(
+            patch,
+            official_acquisition,
+            "may_claim",
+            acquire_standalone,
+            lambda: stop_official_resource(
+                resource.pk,
+                actor=operator,
+                expected_revision=resource.revision,
+                reason="No active subscribers",
+            ),
+            after=True,
+        )
+    assert outcome == "market_request_cancelled"
+    assert stopped.state == "stopped"
+    request.refresh_from_db()
+    assert request.status == "superseded"
+
+    # A reserved standalone acquisition must also probe a leading private plan outside the
+    # MarketAccount transaction so account and private locks never overlap.
+    MarketAccount.objects.filter(pk=1).update(kind="", work_id=None, reserved_until=None)
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    provider.known_units = (UNIT, MOVED_UNIT)
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant, MOVED_UNIT)
+    catalogue_scope = Scope("plant_list", TODAY, {})
+    catalogue = demand(catalogue_scope, NOW, "catalogue")
+    MarketAccount.objects.update_or_create(
+        pk=1,
+        defaults={
+            "kind": PUBLICATION,
+            "work_id": catalogue.pk,
+            "reserved_until": NOW + DISPATCH_RESERVATION,
+        },
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=NOW,
+        retry_until=NOW + timedelta(minutes=15),
+    )
+    with (
+        _assert_account_locks_separate(
+            {"plants_plant", "regions_region", "metering_officialschedulejob"}
+        ) as seen,
+        pytest.raises(EpiasError, match="market_account_unavailable"),
+    ):
+        Acquisition(Clock(NOW)).acquire(
+            catalogue_scope,
+            "catalogue",
+            lambda: pytest.fail("Refused catalogue must not read provider"),
+        )
+    assert {"metering_marketaccount", "metering_officialschedulejob"} <= seen
+
+
+def test_reserved_publication_worker_keeps_account_locks_separate_from_leading_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering import official_schedules
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import PUBLICATION
+    from pyracast.metering.models import OfficialScheduleJob
+    from pyracast.metering.official_acquisition import Scope, demand
+    from pyracast.metering.official_publication_runtime import run_official_publication
+    from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    catalogue = demand(Scope("plant_list", TODAY, {}), NOW, "catalogue")
+    assert reserve(NOW, PUBLICATION) == (PUBLICATION, catalogue.pk)
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=NOW,
+        retry_until=NOW + timedelta(hours=1),
+    )
+
+    with _assert_account_locks_separate(
+        {
+            "plants_plant",
+            "regions_region",
+            "metering_officialschedulejob",
+            "metering_officialschedulemapping",
+            "metering_officialschedulesnapshot",
+        }
+    ) as seen:
+        assert not run_official_publication(catalogue.pk, now=NOW, client=provider)
+    assert {"metering_marketaccount", "metering_officialschedulejob"} <= seen
+
+
+def test_locked_ahead_releases_its_probe_lock_inside_an_open_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering import market_admission, official_schedules
+    from pyracast.metering.market_priority import PLAN
+    from pyracast.metering.models import OfficialScheduleJob
+    from tests.support.concurrency import committed_elsewhere
+    from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    leader = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=NOW,
+        retry_until=NOW + timedelta(minutes=10),
+    )
+    target = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - timedelta(days=1),
+        available_at=NOW,
+        retry_until=NOW + timedelta(minutes=25),
+    )
+    with transaction.atomic():
+        assert market_admission._locked_ahead(PLAN, target.pk, NOW, None) == {}
+        # The probed leader must be lockable immediately from another connection before commit.
+        assert committed_elsewhere(
+            lambda: (
+                OfficialScheduleJob.objects.filter(pk=leader.pk)
+                .select_for_update(nowait=True)
+                .exists()
+            )
+        )
+
+
+def test_reserved_meter_claim_racing_disconnect_keeps_locks_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.background.clock import Clock
+    from pyracast.background.deadlines import DISPATCH_RESERVATION
+    from pyracast.metering import official_schedules
+    from pyracast.metering.acquisition import claim_requirement
+    from pyracast.metering.code_state import plant_code_state
+    from pyracast.metering.jobs import claim_epias_job
+    from pyracast.metering.market_priority import METER
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        MarketAccount,
+        MeterRequirement,
+        OfficialScheduleJob,
+    )
+    from pyracast.metering.operations import disconnect_epias
+    from tests.support.concurrency import behind_open_transaction
+    from tests.support.meter_acquisition import install_store
+    from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
+
+    install_store(monkeypatch)
+    system, plant, link = connected(monkeypatch)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    job = EpiasCollectionJob.objects.filter(connection=link).latest("target_date")
+    assert job.requirement_id is not None
+    req = MeterRequirement.objects.get(pk=job.requirement_id)
+    MarketAccount.objects.update_or_create(
+        pk=1,
+        defaults={
+            "kind": METER,
+            "work_id": req.pk,
+            "reserved_until": NOW + DISPATCH_RESERVATION,
+        },
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY,
+        available_at=NOW,
+        retry_until=NOW + timedelta(minutes=15),
+    )
+
+    with _assert_account_locks_separate(
+        {"plants_plant", "regions_region", "metering_officialschedulejob"}
+    ) as seen:
+        assert claim_requirement(req.pk, Clock(NOW), admit=lambda *_: True) is None
+    assert {"metering_marketaccount", "metering_officialschedulejob"} <= seen
+
+    version = plant_code_state(plant).version
+    disconnected, projected = behind_open_transaction(
+        lambda: disconnect_epias(plant.pk, access=Platform(system.admin), expected_version=version),
+        lambda: claim_epias_job(job.pk, NOW),
+        expect_waiter="blocks",
+    )
+    assert disconnected is True
+    assert projected is None
+    job.refresh_from_db()
+    assert job.status == "superseded"

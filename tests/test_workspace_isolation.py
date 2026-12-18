@@ -64,6 +64,8 @@ from pyracast.metering.models import (
     OfficialScheduleUnit,
     PlantCodeProposal,
 )
+from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.official_schedules import production_plant_code
 from pyracast.metering.operations import connect_epias, reconnect_epias
 from pyracast.metering.periods import withdraw_meter_edition
@@ -94,7 +96,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
-from pyracast.trash import purge_expired, trash_region
+from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
@@ -104,6 +106,7 @@ from tests.support.metering_settlement import SettlementClient, month_data
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
+from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.openapi import components, document
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import provider
@@ -152,6 +155,7 @@ from tests.support.workspace_isolation import (
     drain,
     enroll_at_covered_point,
     held_weather,
+    meter_horizon_sampled,
     observation_digests,
     point_evidence,
     reconcile_directory_at,
@@ -1345,6 +1349,18 @@ def _run_history(
                 MORNING.date() - timedelta(days=4),
                 display_name="North" if history == "connected" else None,
             )
+        if index == 1 and history == "warm":
+            from pyracast.metering.models import MeterCollection
+            from pyracast.metering.requirements import seed_collection
+
+            for kind in ("realtime_generation", "settlement_injection"):
+                feed = MeterCollection.objects.create(
+                    eic=CODE,
+                    source_kind=kind,
+                    provider_plant_id=71,
+                    opened_at=clock.now,
+                )
+                seed_collection(feed, clock.now)
         if index == 1 and history == "former":
             b.approve(operator)
             matched = b.code()
@@ -1435,12 +1451,13 @@ def _run_history(
             if index >= 5:
                 assert current["connection"]["state"] == "connected", current
                 if index == 5:
-                    edition_day = (
-                        clock.now.date().replace(day=1) - timedelta(days=1)
-                        if publications is not None
-                        else None
-                    )
-                    a.enter_older_days(first_day, exclude_day=edition_day)
+                    if meter_horizon_sampled():
+                        edition_day = (
+                            clock.now.date().replace(day=1) - timedelta(days=1)
+                            if publications is not None
+                            else None
+                        )
+                        a.enter_older_days(first_day, exclude_day=edition_day)
                     version = a.responses[0][1]["version"]
                     a.code(409, operation="remove", expected_version=version, code=CODE)
                     a.code(
@@ -1458,6 +1475,15 @@ def _run_history(
                 assert neighbor["proposal"]["state"] == "found"
             else:
                 assert neighbor["connection"]["state"] == "connected"
+                if history in ("north-first", "south-first"):
+                    from pyracast.metering.models import MeterCollection, MeterSubscription
+
+                    feed = MeterCollection.objects.get(eic=CODE, source_kind="realtime_generation")
+                    assert set(
+                        MeterSubscription.objects.filter(collection=feed, active=True).values_list(
+                            "plant_id", flat=True
+                        )
+                    ) == {a.plant.pk, b.plant.pk}
     return a, operator, admin, reviews
 
 
@@ -1744,11 +1770,14 @@ def _histories(
         if publications
         else Market(clock)
     )
+    if history in ("warm", "former"):
+        market.opening = clock.now + timedelta(minutes=1)
     with (
         pytest.MonkeyPatch.context() as patch,
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
@@ -1831,11 +1860,20 @@ def _twin(
 
 
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
-    calls = [item for plant, item in market.calls if plant == a.plant.pk]
+    catalogue = "power-plant-list-by-organization-id"
+    shared = [item for _, item in market.calls if item.endpoint == catalogue]
+    assert len(shared) == 1
+    assert shared[0].status == 200
+    calls = [
+        item
+        for plant, item in market.calls
+        if item.endpoint != catalogue
+        and (plant == a.plant.pk or (plant is None and item.identity in (71, 91, 701)))
+    ]
     assert market.sign_ins
     assert calls
     (failure,) = [item for item in calls if item.status == 503]
-    assert failure.at == CONNECTION_TIME
+    assert failure.at == market.opening
     assert not failure.retry
     assert any(
         item.period == failure.period
@@ -1845,17 +1883,31 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         for item in calls
     )
     if history in ("north-first", "south-first"):
-        readers = {
-            plant
-            for plant, item in market.calls
-            if item.period == failure.period and item.status == 200
-        }
-        assert len(readers) == 2
-        assert a.plant.pk in readers
+        from pyracast.metering.models import MeterCollection
+
+        assert (
+            MeterCollection.objects.filter(eic=CODE, source_kind="realtime_generation").count() == 1
+        )
+        purchases = [
+            item
+            for owner, item in market.calls
+            if owner is None
+            and item.kind == "acquire_meter_period"
+            and item.period == failure.period
+            and item.opportunity == failure.opportunity
+            and item.status == 200
+        ]
+        assert len(purchases) == 1
+        acquired = [
+            (item.endpoint, item.identity, item.period, item.opportunity, item.page)
+            for owner, item in market.calls
+            if owner is None and item.kind == "acquire_meter_period" and item.status == 200
+        ]
+        assert len(acquired) == len(set(acquired))
         assert all(
             item.identity == 71
             for _, item in market.calls
-            if item.kind == "collect_epias" and item.period
+            if item.kind == "acquire_meter_period" and item.period
         )
     if history == "connected":
         admissions = [
@@ -1866,13 +1918,35 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         assert admissions[0].identity == 82
         assert admissions[0].status == 200
         assert admissions.index(failure) > 0
-    platform = [item for owner, item in market.calls if owner is None]
+        for identity in (71, 82):
+            dates = [
+                datetime.fromisoformat(item.period[0]).date()
+                for _, item in market.calls
+                if item.endpoint == "realtime-generation"
+                and item.identity == identity
+                and item.at == CONNECTION_TIME
+                and item.period
+            ]
+            assert len(dates) == LIVE_METER_DAYS
+            assert set(dates) == {
+                MORNING.date() - timedelta(days=n) for n in range(1, LIVE_METER_DAYS + 1)
+            }
+        assert any(
+            item.identity == 82 and item.period and item.at > MORNING + timedelta(days=1)
+            for _, item in market.calls
+        )
+    platform = [
+        item
+        for owner, item in market.calls
+        if owner is None and item.kind == "refresh_market_directory"
+    ]
     assert [item.endpoint for item in platform if item.at < CONNECTION_TIME] == [
         "powerplant-list",
         "injection-quantity-powerplant-list",
     ]
     assert not any(item.endpoint.endswith("powerplant-list") for item in calls)
-    assert not any(item.at < CONNECTION_TIME for item in calls)
+    if history not in ("former", "warm"):
+        assert not any(item.at < CONNECTION_TIME for item in calls)
     traffic = market.traffic_for(a.plant.pk)
     assert not traffic["directory"]
     assert traffic["schedules"]
@@ -1891,7 +1965,11 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         "directory": [(item.endpoint, item.kind, item.retry, item.status) for item in platform],
         "market": [call for call in calls if not call.endpoint.endswith("powerplant-list")],
         "periods": traffic["periods"],
-        "schedules": traffic["schedules"],
+        "schedules": [
+            call
+            for call in traffic["schedules"]
+            if call.endpoint != catalogue and call.kind != "collect_official_publication"
+        ],
         "retries": traffic["retries"],
     }
 
@@ -2027,7 +2105,8 @@ def test_private_results_survive_neighboring_plant_histories(
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    baseline = solo_run()
+    # Compare the same public feed age with and without a former subscriber.
+    baseline = _twin("warm") if history == "former" else solo_run()
     reference, together = _histories(history)
     assert reference is None
     if history == "former":
@@ -2114,6 +2193,7 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
@@ -2160,7 +2240,10 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
                     b.approve(operator)
                     attach(patch, b.plant, operator, clock.now, Meter(82, code=OTHER_CODE))
                 attempts = [
-                    attempt for plant, attempt in market.calls if plant == branch_a.plant.pk
+                    attempt
+                    for plant, attempt in market.calls
+                    if plant == branch_a.plant.pk
+                    or (plant is None and attempt.identity in (71, 91, 701))
                 ]
                 current = branch_a.code()
                 assert current == matched
@@ -2229,7 +2312,10 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
                     branch_reviews.append(_review(branch_a, admin, operator))
                     snapshots.append(comparison_for(branch_a, operator).snapshot())
                 assert attempts == [
-                    attempt for plant, attempt in market.calls if plant == branch_a.plant.pk
+                    attempt
+                    for plant, attempt in market.calls
+                    if plant == branch_a.plant.pk
+                    or (plant is None and attempt.identity in (71, 91, 701))
                 ]
                 assert (
                     list(MethodIssue.objects.filter(plant=branch_a.plant).order_by("pk").values())
@@ -2294,7 +2380,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
 ) -> None:
     from pyracast.accounts.models import Membership
     from pyracast.hosted_weather.models import WeatherHistorySettings
-    from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+    from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus, MeterRequirement
     from pyracast.method_forecasts.inputs import visible_weather_snapshot
     from pyracast.method_forecasts.operator import store_facts
     from pyracast.method_forecasts.retrospective_runtime import past_weather_site
@@ -2330,6 +2416,10 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         WeatherHistorySettings.objects.get_or_create()
         a = weather.plant("North", first=first)
         link = weather.connect(a, measured=False)
+        MeterRequirement.objects.filter(
+            period__collection__metersubscription__connection=link,
+            status="pending",
+        ).update(status="failed")
         EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
         facts = store_facts(
             weather.admin,
@@ -2393,6 +2483,77 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
     assert alone[1] == together[1]
 
 
+def test_a_new_workspace_projects_public_hours_without_the_previous_holders_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterSubscription
+    from pyracast.trash import RETENTION, purge_expired, trash_region
+    from tests.support.domain import NOW
+    from tests.support.meter_acquisition import install_store
+    from tests.support.metering import connect, day_data, run_admitted_epias_job
+    from tests.support.plant_operations import make_plant
+    from tests.support.workspace_isolation import retained_market_rows
+
+    store = install_store(monkeypatch)
+    marker = "leaving-workspace-742"
+    outgoing, first = make_plant(monkeypatch, label=marker)
+    source = connect(first, outgoing.admin)
+    job = EpiasCollectionJob.objects.filter(connection=source).latest("target_date")
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
+    previous = EpiasSnapshot.objects.get(job=job)
+    assert len(store.receipts) == 1
+    assert marker not in repr(store.receipts)
+    retained = retained_market_rows()
+    assert marker not in retained
+    trash_region(Member(outgoing.member), outgoing.tenant.pk, first.region_id)
+    assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
+    assert not MeterSubscription.objects.exists()
+    assert not EpiasSnapshot.objects.exists()
+    assert retained_market_rows() == retained
+
+    incoming, second = make_plant(monkeypatch, label="new-customer")
+    at = NOW + RETENTION + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    linked = connect(second, incoming.admin)
+    replacement = EpiasCollectionJob.objects.get(
+        connection=linked, requirement_id=job.requirement_id
+    )
+    assert run_epias_job(replacement.pk, now=at)
+    projected = EpiasSnapshot.objects.get(job=replacement)
+    assert projected.pk != previous.pk
+    assert projected.connection_id != previous.connection_id
+    assert projected.configuration_id == second.current_configuration_id
+    assert projected.readings == previous.readings
+    assert projected.collected_at == previous.collected_at
+    assert projected.available_at >= at > previous.available_at
+    assert marker not in repr(projected.provider_plant)
+    assert retained_market_rows() == retained
+    assert len(store.receipts) == 1
+
+    from pyracast.metering import acquisition
+    from pyracast.metering.models import MeterCollection, MeterRequirement, MeterTransmission
+    from pyracast.metering.requirements import schedule_night
+    from tests.support.meter_acquisition import FixtureMeter
+    from tests.support.metering import NEXT_NIGHT
+
+    trash_region(Member(incoming.member), incoming.tenant.pk, second.region_id)
+    assert purge_expired(at + RETENTION) == {"regions": 1, "plants": 1}
+    assert not MeterSubscription.objects.exists()
+    assert not EpiasCollectionJob.objects.exists()
+    night = NEXT_NIGHT + 2 * RETENTION + timedelta(days=1)
+    due = schedule_night(MeterCollection.objects.get().pk, night)
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
+    acquisition.acquire_meter_period(due[0], now=night, admit=lambda *_: True)
+    assert MeterRequirement.objects.get(pk=due[0]).status == "completed"
+    assert MeterTransmission.objects.filter(requirement_id=due[0], status="settled").count() == 1
+    assert len(store.receipts) == 2
+    assert not EpiasCollectionJob.objects.exists()
+    assert not EpiasSnapshot.objects.exists()
+    assert marker not in retained_market_rows()
+
+
 def test_site_recheck_and_weather_withdrawal_preserve_workspace_isolation_and_inverse_purge(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
 ) -> None:
@@ -2407,14 +2568,13 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     stable_workbook: None,
-    solo_run: Callable[[], dict[str, Any]],
 ) -> None:
     from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
     from tests.support.workspace_isolation import rows_as_json
 
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    expected = _with_existing_feed(solo_run())
+    expected = _with_existing_feed(_twin("warm"))
     actual = _twin("former", finish_review=True)
     for key in expected.keys() - {"observations"}:
         assert actual[key] == expected[key], key
@@ -2484,6 +2644,7 @@ def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
     market = Market(clock)
     with httpx.Client(transport=httpx.MockTransport(market.respond)) as http:
         control_run(monkeypatch, clock)
+        sample_meter_horizon(monkeypatch)
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
@@ -2491,7 +2652,11 @@ def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
         before = comparison_for(a, operator).snapshot()
         workbook = _comparison_workbook(a, comparison_for(a, operator))
         message = _forecast_message(a, comparison_for(a, operator))
-        attempts = [item for plant, item in market.calls if plant == a.plant.pk]
+        attempts = [
+            item
+            for plant, item in market.calls
+            if plant == a.plant.pk or (plant is None and item.identity in (71, 91, 701))
+        ]
         _creation_step(100)
         b = applicant("South", OTHER_CODE, FIRST_DAY)
         Membership.objects.create(tenant=b.tenant, user=a.member, role=WorkspaceRole.VIEWER)
@@ -2519,7 +2684,11 @@ def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
         assert not PlantCodeProposal.objects.filter(plant_id=b.plant.pk).exists()
         assert not OutboundMail.objects.filter(recipient=b.member.email).exists()
         assert comparison_for(a, operator).snapshot() == before
-        assert attempts == [item for plant, item in market.calls if plant == a.plant.pk]
+        assert attempts == [
+            item
+            for plant, item in market.calls
+            if plant == a.plant.pk or (plant is None and item.identity in (71, 91, 701))
+        ]
         assert _forecast_message(a, comparison_for(a, operator)) == message
         exported = _comparison_workbook(a, comparison_for(a, operator))
         assert exported == workbook
@@ -2829,9 +2998,9 @@ def test_meter_archive_survives_both_purge_orders_without_granting_a_new_plant_a
     assert not EpiasSnapshot.objects.exists()
     assert not EpiasCollectionJob.objects.exists()
     _, later = enter(7, "returning", days=32)
-    assert MeterSend.objects.count() == 3
+    assert MeterSend.objects.count() == 2
     assert MeterEdition.objects.count() == 2
-    assert edition.receipts.count() == 2
+    assert edition.receipts.count() == 1
     assert meter_hours_by_source(later, start, stop, cutoff + timedelta(days=32)).settlement == cold
     assert before.items() <= observation_digests().items()
 
@@ -2846,6 +3015,7 @@ def _directory_twins(moments: tuple[str, ...]) -> dict[str, dict[str, Any]]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         seed_services()
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
@@ -3149,6 +3319,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
     ):
         control_run(patch, clock)
+        sample_meter_horizon(patch)
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather(FIRST_DAY, MORNING.date() + timedelta(days=6))
@@ -3187,6 +3358,22 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         attach(patch, a.plant, operator, clock.now, Meter(72, 31))
         link = attach(patch, a.plant, operator, clock.now, Meter(72))
         archived_realtime(a.plant, clock.now, 72)
+        from pyracast.epias import EpiasPlant
+        from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
+        from pyracast.metering.market_directory import _publish, _validated
+
+        rt_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.REALTIME)
+        _publish(
+            rt_head,
+            _validated(
+                DirectoryScope.REALTIME,
+                (
+                    EpiasPlant(72, CODE, "Solar 72", "72"),
+                    EpiasPlant(83, OTHER_CODE, "Solar 83", "83"),
+                ),
+                clock.now,
+            ),
+        )
         drain(clock)
         clock.advance(timedelta(days=1, hours=17))
         reconcile_directory_at(clock.now)
@@ -3204,7 +3391,9 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         assert batch[1].status == 200
         link.refresh_from_db()
         assert link.settlement_plant_id == 31
-        assert any(item.identity == 31 for pk, item in market.calls if pk == a.plant.pk)
+        assert any(
+            item.identity == 31 for pk, item in market.calls if pk == a.plant.pk or pk is None
+        )
         key = "meter_identity_contradictions"
         alarms = listed(check(key), Window(clock.now, DISPATCH_LAG))
         assert not alarms.filter(pk=a.plant.region_id).exists()
@@ -3492,3 +3681,137 @@ def test_reconnecting_during_another_plants_service_keeps_the_detector(
     assert claim
     assert claim.start_day == stop + day
     assert claim.state == kept.detector
+
+
+def test_two_workspaces_share_catalogues_unit_editions_and_isolate_failures_and_purges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.epias import kgup_day_bounds
+    from pyracast.metering.official_schedule_status import latest_schedule_archive
+    from pyracast.metering.official_schedules import official_schedule_hours
+
+    first, left = make_plant(monkeypatch, label="first")
+    second, right = make_plant(monkeypatch, label="second")
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    current_now = NOW
+    monkeypatch.setattr("django.utils.timezone.now", lambda: current_now)
+    a, b = manual_mapping(first, left), manual_mapping(second, right)
+    enqueue_official_schedule_jobs(NOW)
+    for index, mapping in enumerate((a, b)):
+        job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+        current_now = NOW + timedelta(minutes=index)
+        assert run_official_schedule_job(job.pk, now=current_now)
+    assert provider.requests == [TODAY]
+    assert len(provider.calls) == 3
+    saved = OfficialScheduleSnapshot.objects.get(mapping=a)
+    copied = OfficialScheduleSnapshot.objects.get(mapping=b)
+    assert copied.retrieved_at == NOW
+    assert b.receipts.get().knowledge.available_at == NOW + timedelta(minutes=1)
+    bounds = kgup_day_bounds(TODAY)
+    assert official_schedule_hours(right, *bounds, known_by=NOW) == []
+    assert len(official_schedule_hours(right, *bounds, known_by=NOW + timedelta(minutes=1))) == 24
+    archive = latest_schedule_archive(right)
+    assert archive is not None
+    assert archive.saved_at == NOW + timedelta(minutes=1)
+    trash_region(Member(second.member), second.tenant.pk, second.region.pk)
+    assert purge_expired(current_now + RETENTION)["plants"] == 1
+    assert OfficialScheduleSnapshot.objects.get().pk == saved.pk
+    trash_region(Member(first.member), first.tenant.pk, first.region.pk)
+    assert purge_expired(current_now + RETENTION)["plants"] == 1
+    assert not OfficialScheduleSnapshot.objects.exists()
+
+
+@pytest.mark.parametrize("missing", [841, 999])
+def test_an_unpublished_unit_does_not_discard_a_neighbors_complete_plan(
+    monkeypatch: pytest.MonkeyPatch, missing: int
+) -> None:
+    from pyracast.metering.models import OfficialEdition, OfficialResource, OfficialSubscription
+    from pyracast.metering.official_schedules import (
+        configure_official_schedule,
+        revoke_official_schedule,
+    )
+    from tests.support.official_schedule_jobs import MOVED_UNIT, UNIT
+
+    first, left = make_plant(monkeypatch, label="West", eic=CODE)
+    second, right = make_plant(monkeypatch, label="East", eic=OTHER_CODE)
+    market = Market(Clock(NOW), missing_unit=missing)
+    other = MOVED_UNIT if missing == 841 else UNIT
+    with httpx.Client(transport=httpx.MockTransport(market.schedule_response)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(
+            "pyracast.metering.official_schedules.get_epias_client", lambda: provider
+        )
+        a = configure_official_schedule(
+            left.pk, actor=first.admin, starts_on=TODAY, ends_before=None, units=(UNIT, MOVED_UNIT)
+        )
+        b = configure_official_schedule(
+            right.pk, actor=second.admin, starts_on=TODAY, ends_before=None, units=(other,)
+        )
+        enqueue_official_schedule_jobs(NOW)
+        job = OfficialScheduleJob.objects.get(mapping=a)
+        assert not run_official_schedule_job(job.pk, now=NOW)
+        shared = OfficialEdition.objects.get(product="plan")
+        assert shared.uevcb_eic == other.uevcb_eic
+        assert run_official_schedule_job(OfficialScheduleJob.objects.get(mapping=b).pk, now=NOW)
+        saved = OfficialScheduleSnapshot.objects.get(mapping=b)
+        assert saved.receipts.get().inputs.get().edition_id == shared.pk
+        market.missing_unit = None
+        job.refresh_from_db()
+        assert run_official_schedule_job(job.pk, now=job.available_at)
+        job.refresh_from_db()
+        assert (job.status, job.last_error) == ("succeeded", "")
+        withheld = a.receipts.get()
+        assert (withheld.completeness, withheld.outcome, withheld.proof_kind) == (
+            "complete",
+            "withheld",
+            "unproven",
+        )
+        assert withheld.inputs.count() == 2
+        assert not OfficialScheduleSnapshot.objects.filter(mapping=a).exists()
+        assert [u for _, _, _, u, _ in market.schedule_calls if u] == [841, 999, missing]
+        assert len([c for c in market.schedule_calls if c[0] == "uevcb-list"]) == 1
+        assert OfficialEdition.objects.filter(product="plan").count() == 2
+        assert revoke_official_schedule(a.pk, actor=first.admin)
+        assert OfficialScheduleSnapshot.objects.get().pk == saved.pk
+        assert OfficialSubscription.objects.filter(active=True).get().mapping_id == b.pk
+    before = list(OfficialEdition.objects.order_by("pk").values())
+    for site in (second, first):
+        trash_region(Member(site.member), site.tenant.pk, site.region.pk)
+        assert purge_expired(NOW + RETENTION)["plants"] == 1
+        assert list(OfficialEdition.objects.order_by("pk").values()) == before
+    assert not OfficialSubscription.objects.exists()
+    assert OfficialResource.objects.filter(state="active").count() == 2
+
+
+def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.metering.models import OfficialEdition
+    from pyracast.orchestration.delivery_health import delivery_health
+    from tests.support.plant_operations import add_capacity_row
+
+    first, left = make_plant(monkeypatch, label="Smaller")
+    second, right = make_plant(monkeypatch, label="Larger")
+
+    def expand() -> dict[str, object]:
+        return {"first_day": TODAY.isoformat(), "export_limit_mw": 200, "dc_capacity_mw": 260}
+
+    assert add_capacity_row(second, right, **expand()).status_code == 200
+    provider = JobProvider()
+    provider.result = Decimal(1500)
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    a, b = manual_mapping(first, left), manual_mapping(second, right)
+    enqueue_official_schedule_jobs(NOW)
+    for mapping, expected in ((a, False), (b, True)):
+        job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+        assert run_official_schedule_job(job.pk, now=NOW) is expected
+    assert provider.requests == [TODAY]
+    assert OfficialScheduleSnapshot.objects.get().mapping_id == b.pk
+    edition = OfficialEdition.objects.get(product="plan")
+    assert delivery_health(NOW).counts["official_schedule_capacity_refused"] == 1
+    assert add_capacity_row(first, left, **expand()).status_code == 200
+    assert delivery_health(NOW).counts["official_schedule_capacity_refused"] == 0
+    assert OfficialEdition.objects.get(product="plan").pk == edition.pk

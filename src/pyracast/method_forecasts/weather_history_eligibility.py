@@ -15,16 +15,12 @@ from pyracast.errors import DomainError
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.jobs import job_collects_current_meter
-from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
-    EpiasJobStatus,
-    EpiasSourceKind,
     MeterWithdrawal,
 )
+from pyracast.metering.subscriptions import DeliveryWindow, batched_expected_meter_delivery_days
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
 from pyracast.plants.layout import method_serves_plant, method_serves_rows
@@ -183,13 +179,12 @@ def _job_days(
     now: datetime,
 ) -> dict[int, set[date]]:
     measured = Q()
-    collecting = Q()
-    days: dict[int, set[date]] = {}
+    requested: dict[int, DeliveryWindow] = {}
     for plant_id, (link, period_start) in links.items():
         site = windows[plant_id]
         if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
             continue
-        days[link.pk] = set()
+        requested[plant_id] = DeliveryWindow(site.configuration_id, site.first, site.today)
         measured |= Q(
             connection=link,
             job__plant_id=link.plant_id,
@@ -197,39 +192,9 @@ def _job_days(
             job__connection_revision__range=(period_start, link.revision),
             target_date__range=(site.first, site.today),
         )
-        eligible = Q(
-            Q(target_date__gte=site.first) | Q(period_end_day__gte=site.first),
-            connection=link,
-            connection_revision=link.revision,
-            configuration_id=site.configuration_id,
-            target_date__lte=site.today,
-        )
-        if link.settlement_plant_id is None:
-            eligible &= Q(source_kind=EpiasSourceKind.REALTIME_GENERATION)
-        collecting |= eligible
+    days = batched_expected_meter_delivery_days(requested, links, now)
     if not days:
         return days
-    # Publication closes the job atomically. Read open jobs first so a commit between
-    # these two statements cannot hide both the delivery and its complete publication.
-    jobs = EpiasCollectionJob.objects.filter(
-        collecting, status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
-    )
-    by_connection = {link.pk: link for link, _ in links.values()}
-    eligible_settlements = set(
-        settlement_connections().filter(pk__in=by_connection).values_list("pk", flat=True)
-    )
-    for job in jobs:
-        link = by_connection[job.connection_id]
-        site = windows[link.plant_id]
-        if job_collects_current_meter(job, link, eligible_settlements=eligible_settlements):
-            first = max(site.first, job.target_date)
-            end = (
-                job.period_end_day
-                if job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
-                else None
-            )
-            last = min(site.today, end or job.target_date)
-            days[link.pk].update(first + offset * DAY for offset in range((last - first).days + 1))
     complete = list(
         current_meter_publications(now)
         .filter(measured, complete=True)

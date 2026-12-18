@@ -7,10 +7,10 @@ from pyracast import schema_objects
 
 
 class Migration(migrations.Migration):
-    dependencies: ClassVar = [("metering", "0023_shared_market_directory")]
+    dependencies: ClassVar = [("metering", "0026_market_dispatch_cleanup")]
 
     operations: ClassVar[list[Operation]] = [
-        *schema_objects.operations("metering", "0024_independent_connections"),
+        *schema_objects.operations("metering", "0027_independent_connections"),
         migrations.AddField(
             model_name="plantcodeproposal",
             name="accepted_receipt_digest",

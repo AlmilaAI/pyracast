@@ -121,6 +121,7 @@ PAGES = (
     ("index", (), 200),
     ("workspace_plants", (), 200),
     ("workspace_operations", (), 200),
+    ("workspace_market_collection", (), 200),
     ("workspace_weather_grid", (), 200),
     ("workspace_weather_grid_change", ("change_id",), 200),
     ("workspace_settings", (), 200),
@@ -154,7 +155,13 @@ PAGES = (
     ("password_change", (), 302),
 )
 POST_ONLY = {
+    "workspace_market_collection_stop",
+    "workspace_market_collection_reopen",
+    "workspace_market_collection_incident_recheck",
     "workspace_language",
+    "workspace_check_official_incident",
+    "workspace_stop_official_unit",
+    "workspace_reopen_official_unit",
     "logout",
     "workspace_decision",
     "workspace_support_open",

@@ -11,17 +11,17 @@ The plants application owns entered values and file imports.
   where the active run lacks one. Replacements starting a code run exclude earlier pre-meter
   intervals; first connection and same-code renumbering keep them. Corrections never supersede across
   runs or bases.
-- Only `net_export` with EPİAŞ enabled uses provider readings. The meter period and evidence known at
-  cutoff apply; snapshot and job must match. Issues and replays use the last known code run at cutoff,
-  pinning equal-timestamp evidence. Other plants sharing the code cannot alter readings, entries or
-  training. Settlement (UEVM) outranks real-time; renumbering hides prior periods until backfill and
-  keeps entries.
-- Per configuration, period, product and day, use the latest complete publication by cutoff, else the
+- Only `net_export` with EPİAŞ enabled uses provider readings. Cutoff-known period and evidence apply;
+  snapshot and job must match. Delivery starts at the later of production start, subscription floor
+  and code-run replacement. Issues and replays use the last cutoff-known run, pinning equal-timestamp
+  evidence. Shared-code peers cannot alter readings, entries or training. Settlement (UEVM) outranks
+  real-time; renumbering hides prior periods until backfill and keeps entries.
+- Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Keep all attempts; outages mark overlapping valid
   readings.
-- Never combine editions except withdrawn hours. From withdrawal time, affected hours use earlier
-  eligible same-kind answers, then real-time or a gap. Identical rereads cannot restore withdrawn
-  hours; repair checks each withdrawal once per connection.
+- Never combine editions except withdrawn hours. From withdrawal, affected hours use earlier eligible
+  same-kind answers, then real-time or a gap. Identical rereads cannot restore withdrawn hours;
+  repair checks each withdrawal once per period.
 - Corrections show originals' intervals, values, sources and provisional status; the API includes
   quality. Snapshot IDs, acquisition/availability times, payloads and digests stay private.
 - Production, calibration, outage detection and new forecasts share v4 policy; replay keeps pinned
@@ -40,10 +40,10 @@ The plants application owns entered values and file imports.
 
 ## File imports
 
-- A workspace administrator uploads one CSV or Excel (.xlsx) file per plant at a time. The worker
-  reads it all before writing. Times must match plant-local time. Explicit matching offsets can
+- A workspace administrator uploads one CSV or Excel (.xlsx) file per plant at a time; the worker
+  reads it completely before writing. Times must match plant-local time; explicit matching offsets
   distinguish repeated hours. Semicolon CSV and Excel text accept decimal commas and unambiguous
-  decimal points such as `0.250`. They refuse `12.345` because the point could group thousands.
+  decimal points like `0.250`, refusing `12.345` because the point could group thousands.
   Numeric Excel cells keep their value. Interval energy or mean power converts to MWh at
   entered-value precision.
   Only a unique capacity match is preselected. A low-output column can keep its named unit

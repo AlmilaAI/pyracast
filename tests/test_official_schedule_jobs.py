@@ -24,7 +24,7 @@ from pyracast.epias import (
     EpiasPlant,
 )
 from pyracast.metering import official_schedule_scheduler, official_schedules
-from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
+from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import SOURCE_LOCK, finish_permit, grant, may_claim, reserve
 from pyracast.metering.market_priority import CONSOLE, METER
 from pyracast.metering.models import (
@@ -68,6 +68,8 @@ from pyracast.platform_admin import official_schedules as schedules_console
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.meter_periods import record_settlement_identity, seed_activation
 from tests.support.metering import (
     allow_background_production,
@@ -222,9 +224,10 @@ def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
     assert provider.requests == [yesterday]
 
     measured = EpiasCollectionJob.objects.get(connection=feed, target_date=yesterday)
+    assert measured.requirement_id
     during_pause = NOW + timedelta(seconds=(retry_after or 900) - 1)
     assert measured.background
-    assert reserve(during_pause, METER, background_meter_id=measured.pk) is None
+    assert reserve(during_pause, METER, background_meter_id=measured.requirement_id) is None
     assert (
         claim_epias_job(measured.pk, during_pause, admit_background=allow_background_production)
         is None
@@ -234,9 +237,9 @@ def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
     provider.error = None
     plan.refresh_from_db()
     assert run_official_schedule_job(plan.pk, now=plan.available_at)
-    assert reserve(plan.available_at, METER, background_meter_id=measured.pk) == (
+    assert reserve(plan.available_at, METER, background_meter_id=measured.requirement_id) == (
         METER,
-        measured.pk,
+        measured.requirement_id,
     )
     assert (
         claim_epias_job(
@@ -245,7 +248,8 @@ def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
         is not None
     )
     measured.refresh_from_db()
-    assert measured.attempts == 1
+    assert measured.requirement
+    assert measured.requirement.attempts == 1
 
 
 def test_a_daily_plan_awaiting_publication_leaves_the_nightly_meter_reading_on_time(
@@ -279,7 +283,9 @@ def test_a_daily_plan_awaiting_publication_leaves_the_nightly_meter_reading_on_t
     reading = EpiasCollectionJob.objects.get(
         connection=feed, target_date=TODAY, retry_until__isnull=False
     )
-    assert pending_epias_ids(MIDNIGHT) == [reading.pk]
+    assert pending_epias_ids(MIDNIGHT) == []
+    assert reading.requirement
+    assert reserve(MIDNIGHT, METER) == (METER, reading.requirement_id)
     assert run_epias_job(reading.pk, fetch=day_data, now=MIDNIGHT)
     reading.refresh_from_db()
     assert (reading.status, reading.attempts) == (EpiasJobStatus.SUCCEEDED, 1)
@@ -293,6 +299,7 @@ def test_a_refused_meter_request_returns_its_attempt_and_holds_the_plan_queue(
     feed = connect(plant, system.admin)
     yesterday = TODAY - DAY
     measured = EpiasCollectionJob.objects.get(connection=feed, target_date=yesterday)
+    assert measured.requirement_id
 
     def rate_limited(_plant: EpiasPlant, _day: date) -> EpiasDay:
         raise EpiasError("http_429", http_status=429)
@@ -300,7 +307,8 @@ def test_a_refused_meter_request_returns_its_attempt_and_holds_the_plan_queue(
     assert not run_admitted_epias_job(measured.pk, fetch=rate_limited, now=NOW)
     measured.refresh_from_db()
     assert measured.attempts == 0
-    assert measured.available_at >= NOW + timedelta(minutes=15)
+    assert measured.requirement
+    assert measured.requirement.available_at >= NOW + timedelta(minutes=15)
     assert queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
     assert reserve_official_schedule_jobs(NOW + timedelta(minutes=14)) == []
 
@@ -315,18 +323,24 @@ def test_one_reservation_prevents_competing_history_publication_until_expiry(
     queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
     plan = OfficialScheduleJob.objects.get()
     measured = EpiasCollectionJob.objects.get(connection=feed, target_date=yesterday)
+    assert measured.requirement_id
     reserved, competing = behind_open_transaction(
         lambda: reserve_official_schedule_jobs(NOW),
-        lambda: reserve(NOW, METER, background_meter_id=measured.pk),
+        lambda: reserve(NOW, METER, background_meter_id=measured.requirement_id),
     )
     assert reserved == [plan.pk]
     assert competing is None
-    assert reserve(NOW + DISPATCH_RESERVATION, METER, background_meter_id=measured.pk) is None
+    assert (
+        reserve(NOW + DISPATCH_RESERVATION, METER, background_meter_id=measured.requirement_id)
+        is None
+    )
     assert reserve_official_schedule_jobs(NOW + DISPATCH_RESERVATION) == [plan.pk]
     assert run_official_schedule_job(plan.pk, now=NOW + DISPATCH_RESERVATION)
-    assert reserve(NOW + DISPATCH_RESERVATION, METER, background_meter_id=measured.pk) == (
+    assert reserve(
+        NOW + DISPATCH_RESERVATION, METER, background_meter_id=measured.requirement_id
+    ) == (
         METER,
-        measured.pk,
+        measured.requirement_id,
     )
 
 
@@ -342,23 +356,30 @@ def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
     closing = morning + timedelta(minutes=30)
     delayed = EpiasCollectionJob.objects.get(
         connection=feed, target_date=TODAY - DAY, source_kind="realtime_generation"
-    ).pk
-    assert reserve(opening - timedelta(minutes=6), METER, background_meter_id=delayed) == (
+    )
+    assert delayed.requirement_id
+    assert reserve(
+        opening - timedelta(minutes=6), METER, background_meter_id=delayed.requirement_id
+    ) == (
         METER,
-        delayed,
+        delayed.requirement_id,
     )
     for instant in (opening - timedelta(minutes=4), opening, morning, closing):
-        assert reserve(instant, METER, background_meter_id=delayed) is None
+        assert reserve(instant, METER, background_meter_id=delayed.requirement_id) is None
         assert (
-            claim_epias_job(delayed, instant, admit_background=allow_background_production) is None
+            claim_epias_job(delayed.pk, instant, admit_background=allow_background_production)
+            is None
         )
     catch_up = morning + timedelta(minutes=45)
     slot = MethodSlotJob.objects.create(
         plant=plant, slot_at=morning, available_at=catch_up, phase=SlotPhase.CATCH_UP
     )
-    assert reserve(catch_up, METER, background_meter_id=delayed) is None
+    assert reserve(catch_up, METER, background_meter_id=delayed.requirement_id) is None
     slot.delete()
-    assert reserve(catch_up, METER, background_meter_id=delayed) == (METER, delayed)
+    assert reserve(catch_up, METER, background_meter_id=delayed.requirement_id) == (
+        METER,
+        delayed.requirement_id,
+    )
 
 
 @pytest.mark.parametrize("action", ["catalog", "map"])
@@ -491,9 +512,13 @@ def test_operator_rechecks_one_saved_plan_without_duplicating_unchanged_snapshot
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
     assert run_official_schedule_job(job.pk, now=NOW)
+    history = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=day - DAY, available_at=NOW
+    )
     now = NOW + timedelta(hours=1)
     assert request_official_schedule_recheck(system.admin, plant.pk, day, now=now)
     assert not request_official_schedule_recheck(system.admin, plant.pk, day, now=now)
+    assert reserve_official_schedule_jobs(now) == [job.pk]
     provider.retrieved_at = now
     assert run_official_schedule_job(job.pk, now=now)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day).count() == 1
@@ -505,6 +530,7 @@ def test_operator_rechecks_one_saved_plan_without_duplicating_unchanged_snapshot
     assert run_official_schedule_job(job.pk, now=now)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=day).count() == 2
     assert provider.requests == [day, day, day]
+    assert reserve_official_schedule_jobs(now) == [history.pk]
 
 
 @pytest.mark.parametrize("lease_expires", [False, True], ids=["live_lease", "expired_lease"])
@@ -879,6 +905,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     expected_refusal: tuple[str, str],
 ) -> None:
     system, _plant, provider = setup
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     monkeypatch.setattr(official_schedule_catalog, "get_epias_client", lambda: provider)
     client, actor = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
@@ -918,6 +945,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     assert not OfficialScheduleMapping.objects.exists()
 
     provider.catalog_error = credential_error
+    form["effective_date"] = TODAY.isoformat()
     unavailable = client.post(url, form | {"action": "catalog", "unit": ""})
     assert unavailable.status_code == 400
     assert b"provider credentials" in unavailable.content
@@ -926,7 +954,7 @@ def test_catalog_lets_operator_select_an_exact_unit_and_save_after_revalidation(
     account = MarketAccount.objects.get(pk=1)
     assert account.provider_pause_until is None
     assert (account.last_call, account.last_call_status) == expected_refusal
-    mapping = selected.context["mapping_form"].initial
+    mapping = selected.context["mapping_form"].initial | {"starts_on": TODAY}
     assert client.post(url, mapping | {"action": "map"}).status_code == 400
     assert not OfficialScheduleMapping.objects.exists()
 
@@ -1004,8 +1032,12 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     assert run_official_schedule_job(daily.pk, now=NOW)
     assert run_official_schedule_job(yesterday.pk, now=NOW)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping).count() == 2
-    assert provider.discovery_days == [TODAY, TODAY, TODAY - DAY]
-    assert provider.organization_lookups == 3
+    assert provider.discovery_days == [TODAY, TODAY - DAY]
+    assert provider.organization_lookups == 2
+    assert [day for call, day in provider.calls if call == "organization_list"] == [
+        TODAY,
+        TODAY - DAY,
+    ]
     assert provider.requests == [TODAY, TODAY - DAY]
     assert EpiasCollectionJob.objects.filter(connection=meter).count() == pending_production
 
@@ -1190,6 +1222,7 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     assert run_official_schedule_job(daily.pk, now=NOW)
     assert dispatch_official_schedule_discovery(actor, now=NOW) == 1
 
+    MarketAccount.objects.filter(pk=1).update(reserved_until=NOW)
     # A worker that died after committing the mapping resumes without a second catalog query.
     confirmed = official_schedules.discover_official_schedule_mapping(
         meter.pk, meter.revision, now=NOW, client=provider

@@ -4,84 +4,85 @@
 
 ## Connecting a plant
 - Plants sharing codes retain separate connections, approval, consent, restrictions and history.
-  Workspace administrators confirm one unrestricted realtime name (at most one settlement match).
-  Versions hash visible state. Receipts bind submissions to displayed proposals through live
-  connection changes. Private evidence pins code, name and IDs.
-- Workspaces share one complete directory per source. Matches last six hours from retrieval.
-  Absence requires retrieval since request; earlier misses share a five-minute recheck; new
-  listings check settlement. Incomplete answers decide nothing.
-- Withdrawal ends consent. Changed or lost matches replace offers. Equivalent checks, delayed
-  refreshes, administrator changes and learned settlement IDs preserve consent. Pending retries
-  pause activation. Manual refusal alone keeps matching offers.
-- Activation requires approval and fresh matches. Each cycle (30s) rechecks identity and consent
-  under both edition locks. Unverifiable receipts require fresh confirmation.
-- Restore rechecks the interrupted code. Only an equivalent first match carries consent.
-  Changed evidence, absence or ambiguity ends it across retries and restorations.
-- Platform disconnects hold codes until resolution or replacement. Private live rechecks preserve
-  collection. Only the same meter retains omitted settlement IDs. Manual reviews check both
-  directories. Ambiguous reconnects need operator choice and confirmation, including held codes.
-- PostgreSQL locks connections at read committed. Knowledge advances per connection.
-  Openings check preceding revision evidence. Absent settlement switches require activation by a
-  recorded actor. Updates need matching current revision evidence; incomplete histories may need
-  repair before reconnection. Repair connections forward.
+- One shared directory per source serves workspaces: positives last six hours from retrieval;
+  absence needs retrieval since request; misses share five-minute rechecks; new codes check
+  settlement; incomplete replies decide nothing.
+- Activation needs approval and fresh matches each 30s cycle (Settings polls), rechecking identity
+  and consent under both edition locks; unverifiable receipts need reconfirmation (see
+  [plant-onboarding-and-approval](plant-onboarding-and-approval.md) and
+  [plant-trash-and-restore](plant-trash-and-restore.md)).
+- Platform disconnects hold codes until resolved or replaced; live rechecks stay private. Only that
+  meter retains omitted settlement IDs. Manual reviews check both directories; ambiguous reconnects
+  (including holds) need operator choice and confirmation.
+- PostgreSQL locks connections at read committed; knowledge advances per connection. Openings check
+  prior revision evidence; absent settlement switches need activation by a recorded actor. Updates
+  need matching current revision evidence (incomplete histories may need repair before reconnection).
+  Repair forward.
 
 ## The shared market account
-- One account serializes workspace requests. Missing or invalid credentials, 429 (Retry-After or
-  default, minimum one cycle) and 503 with Retry-After pause it. Revocation preserves pauses.
-- Morning-due work (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
+- One account serializes workspace requests. Missing/invalid credentials, 429 (Retry-After or
+  default, ≥1 cycle) and 503 with Retry-After pause it; revocation keeps pauses.
+- Morning-due work (plans, yesterday's readings) goes first
+  (`src/pyracast/metering/market_priority.py`); plan rechecks beat history.
 
 ## Meter readings
-- Market days and hours use Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)). Nightly windows
-  are region-local. Settlement arrives next month. Empty means unpublished, never zero.
-  Incomplete rereads preserve complete days.
-- Nightly jobs retry half-hourly until 09:00 locally, including lost claims; later retries move to
-  08:55, pause or lease expiry unless a lease ends within a cycle. Dispatch sends one due job per
-  cycle. Pre-send lease loss keeps retries. At 09:00 open jobs fail; in-flight replies store.
-- Collection logs sends before transmission and commits whole days and months with permit
-  settlement; availability commits separately. Reconciliation recovers missing stamps and
-  unfinished updates without another call. Binning, erasure and authority changes keep answers;
-  configuration, revision or identity changes supersede updates.
-- Identical answers share an edition; conflicting revisions and lost hours stay quarantined. Only
-  confirmed `withdraw_meter_edition` notices withdraw hours.
-- Collection, repair, selection and outages follow the **meter period**
-  (`src/pyracast/metering/meter_periods.py`). Local gaps or changed EIC, realtime or settlement ID
-  (established, or a confirmed retry's retained absent ID) start a period, hiding older readings
-  and backfilling up to 90 realtime days and 12 settlement months (skipping complete matching
-  periods). Superseded jobs leave slots open.
-- Configurations, entries and calibration follow the **code run** (`src/pyracast/metering/code_runs.py`):
-  only local gaps or EIC changes break it. First connection updates a compatible run-zero
-  configuration in place (`src/pyracast/metering/plant_codes.py`); later runs append. Renumbering
-  keeps configuration, entries and calibration.
-- Immutable evidence records effective and knowledge times. Migration dates current heads only. New
-  realtime IDs never inherit settlement. Absent or ambiguous settlement pauses reads, keeps history
-  and rechecks daily until confirmed, resuming the period. Changed established settlement IDs hold
-  settlement until [operator verification](platform-console.md) of both IDs; realtime changes need
-  private review while live.
-- Schema failures create no edition; values over 10x ceiling
-  (`src/pyracast/metering/plausibility.py`) block plant updates. Both raise `market_response_changed`
-  until success or a day later; transport, JSON and unpublished errors keep retry rules.
-  Only a verified proposal matching the product attests a request's code. Directory lookups never
-  clear resolved settlement IDs; omitted IDs leave settlement request EIC and match date empty,
-  even after reconfirmation.
+- Each provider, EIC, product, ID, public scope, zone and hour contract shares one feed. Opening
+  seeds promoted non-withdrawn editions and requests remaining 90 real-time days or 12 settlement
+  months; feeds outlive plants. Projection pins receipts, skips equal complete snapshots and serves
+  reconnects/edits from held answers.
+- Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
+  Nightly work refreshes seven days and two completed months (three Mondays) unless acquired complete
+  that night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials
+  or 429; three charged nights without valid replies open an incident; incomplete valid replies leave
+  gaps. Ordinary checks get three attempts; yesterday retries half-hourly until 08:55 (in-flight
+  calls finish past 09:00), older rolling days get three publication checks, settlement waits for
+  scheduled runs, and reopening restores unfinished checks.
+- Acquisition logs sends pre-transmission and commits whole periods with permit settlement;
+  publication stamps commit separately, and reconciliation recovers missing stamps and unfinished
+  settlements without resending. Identical replies share an edition; conflicting revisions and lost
+  hours quarantine; only confirmed `withdraw_meter_edition` notices withdraw hours. Current
+  directories attest request codes; verified omissions, ambiguities or contradictions block new feed
+  reads (keeping history) until newer evidence arrives. Pre-directory requests leave EIC and match
+  date empty even after confirmation.
+- **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive local revisions until
+  local gaps or changed EIC, real-time ID or settlement ID (established, or a confirmed retry's
+  retained absent ID). Subscriptions freeze entry floors (90 real-time days; later of 12 completed
+  months and 366 settlement days) and project from production start. **Code runs**
+  (`src/pyracast/metering/code_runs.py`) break only on local gaps or EIC changes; first connection
+  updates compatible run-zero configurations in place, later runs append, and renumbering keeps
+  configuration, entries and calibration.
+- Immutable evidence records effective/knowledge times; new real-time IDs never inherit settlement.
+  Missing/ambiguous settlement pauses reads, keeps history and rechecks daily; changed established
+  settlement IDs hold settlement pending [operator verification](platform-console.md) of both IDs;
+  real-time changes trigger private review and pause the contradicted feed. Lookups never clear
+  resolved settlement IDs.
+- Schema failures store no edition and open shared incidents; values over 10x ceiling
+  (`src/pyracast/metering/plausibility.py`) fail only that projection. Both raise
+  `market_response_changed` until resolved or one day passes.
 
 ## Production plans
-- Plant and unit EICs identify links across renumbering and reconnection when every intervening
-  local revision holds it, regardless of timestamps. Dated manual links win and check the
-  dated catalogue on save or read: missing passes, ambiguity or failure blocks, contradictions
-  block saving or mask covered days and shadowed automatic links until revoked.
-- First-version plan (KGÜP) totals need one response or proven edition across units and pages.
-  Unproven complete days count as received for rechecks without totals; empty replies stay
-  unpublished. Partial failure keeps validated siblings eligible. Older pages never replace the last
-  complete receipt.
-- Invalid replies raise `market_response_changed` across retries and rechecks until a complete day
-  arrives, the link changes or a day passes.
-- `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant decisions; dispatch
-  publishes missed post-commit availability stamps.
+- Plant and unit EICs keep links across renumbering and reconnection when every intervening local
+  revision holds it, regardless of timestamps. Dated manual links win and check dated catalogues on
+  save/read; misses pass, ambiguity/failure blocks, and contradictions block save or mask covered
+  days (including shadowed automatic links) until revoked.
+- Console and workers share dated catalogues. Reconnects need fresh verification even under manual
+  overrides; automatic discovery rechecks when overrides end. Console lookups spend one attempt early
+  respecting pauses, budgets and incidents; interactive refusals return form errors.
+- Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
+  conflicting revisions quarantine and empty replies stay unpublished.
+- Plants check membership and capacity independently. First-version KGÜP totals need one response or
+  proven common revision across units/pages; unproven complete days store a withheld receipt with
+  edition links and allow rechecks without totals. Sibling failures keep committed editions without
+  partial receipts; retries reuse them. Newer editions retry; legacy snapshots stay private.
+- `retrieved_at` records provider observation; `ScheduleKnowledge.available_at` gates private
+  visibility and screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders
+  per-plant decisions by `sequence`. Dispatch publishes missed availability stamps. Rechecks need
+  fresh observation.
 
 ## Checks
-- Platform admins run read-only checks (one logical call per permit, yielding to due work) with
+- Platform admins run read-only checks (one logical call per permit), yielding to due work with
   counts and fixed outcomes.
-- `check_market_responses` compares daily realtime, plan and monthly settlement data with current
-  period and link records (latest eligible before `--stored-before DAY`). Withheld receipts block
-  older totals. `check_settlement_corrections` bounds changes across reads, rereads three months
-  beyond nightly runs and skips incomplete months.
+- `check_market_responses` compares real-time day, plan day and settlement month with current
+  period/link records (latest before `--stored-before DAY`); withheld receipts block older totals.
+  `check_settlement_corrections` bounds settlement changes across reads, rereading three months past
+  nightly collection and skipping empty months.

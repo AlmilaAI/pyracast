@@ -20,6 +20,12 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasMeterEvidence,
+    MeterCollection,
+    MeterPeriod,
+    MeterRequirement,
+    MeterSubscription,
+    OfficialResource,
+    OfficialSubscription,
     PlantCodeProposal,
 )
 from pyracast.orchestration.dispatcher import _schedule_market
@@ -43,7 +49,7 @@ from tests.support.plant_operations import make_plant
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
-BEFORE = ("metering", "0023_shared_market_directory")
+BEFORE = ("metering", "0026_market_dispatch_cleanup")
 
 
 class _DirectoryStub:
@@ -86,6 +92,12 @@ def _inventory() -> dict[str, list[object]]:
             EpiasMeterEvidence,
             DirectoryHead,
             DirectoryEdition,
+            MeterCollection,
+            MeterPeriod,
+            MeterRequirement,
+            MeterSubscription,
+            OfficialResource,
+            OfficialSubscription,
             historical_state(BEFORE).get_model("metering", "PlantCodeProposal"),
             EicVerification,
         )
@@ -1149,3 +1161,92 @@ def test_inverted_knowledge_across_revisions_preserves_the_current_meter(
     assert evidence.connection_revision.revision == (3 if kind == "opening" else 2)
     assert evidence.connection_revision.meter_period_start == 1
     assert evidence.known_at == NOW
+
+
+def test_cutover_after_meter_collection_conversion_enforces_guards_and_shares_one_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    first, primary = make_plant(monkeypatch, label="primary")
+    second, secondary = make_plant(monkeypatch, label="secondary")
+    meter = attach(monkeypatch, primary, first.admin, NOW, Meter(7, 17, CODE))
+    # Roll back before 0025_meter_collection, then migrate forward to 0026 so the parent
+    # cutover converts the existing connection before 0027_independent_connections runs.
+    migrate(("metering", "0024_official_publications"))
+    migrate(BEFORE)
+
+    feeds = {
+        (row.source_kind, row.eic, row.provider_plant_id): row.pk
+        for row in MeterCollection.objects.all()
+    }
+    assert set(feeds) == {
+        ("realtime_generation", CODE, 7),
+        ("settlement_injection", CODE, 17),
+    }
+    assert set(
+        MeterSubscription.objects.filter(connection=meter, active=True).values_list(
+            "source_kind", "collection_id"
+        )
+    ) == {
+        ("realtime_generation", feeds["realtime_generation", CODE, 7]),
+        ("settlement_injection", feeds["settlement_injection", CODE, 17]),
+    }
+    with pytest.raises(IntegrityError) as held, transaction.atomic():
+        EpiasConnection.objects.create(
+            plant=secondary,
+            provider_plant_id=7,
+            settlement_plant_id=17,
+            eic=CODE,
+            enabled=True,
+        )
+    assert isinstance(held.value.__cause__, psycopg.IntegrityError)
+    assert held.value.__cause__.diag.constraint_name == "epiasconnection_held_code_uniq"
+
+    _cutover()
+
+    second_meter = attach(monkeypatch, secondary, second.admin, NOW, Meter(7, 17, CODE))
+    assert {
+        (row.source_kind, row.eic, row.provider_plant_id): row.pk
+        for row in MeterCollection.objects.all()
+    } == feeds
+    for kind, number in (("realtime_generation", 7), ("settlement_injection", 17)):
+        assert set(
+            MeterSubscription.objects.filter(
+                collection_id=feeds[kind, CODE, number], active=True
+            ).values_list("plant_id", "connection_id")
+        ) == {(primary.pk, meter.pk), (secondary.pk, second_meter.pk)}
+
+    with pytest.raises(IntegrityError) as mismatch, transaction.atomic():
+        EpiasConnectionRevision.objects.create(
+            connection=meter,
+            revision=2,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=7,
+            eic=CODE,
+            connected_at=NOW + timedelta(minutes=5),
+        )
+    assert isinstance(mismatch.value.__cause__, psycopg.IntegrityError)
+    assert mismatch.value.__cause__.sqlstate == "23514"
+    assert (
+        mismatch.value.__cause__.diag.message_primary
+        == "EPIAS connection revision must match the connection revision"
+    )
+
+    def write_missing_opening() -> None:
+        with transaction.atomic():
+            EpiasConnection.objects.filter(pk=second_meter.pk).update(revision=2)
+            EpiasConnectionRevision.objects.create(
+                connection=second_meter,
+                revision=2,
+                meter_period_start=1,
+                code_run_start=1,
+                provider_plant_id=7,
+                eic=CODE,
+                connected_at=NOW + timedelta(minutes=5),
+            )
+
+    with pytest.raises(IntegrityError) as missing_opening:
+        write_missing_opening()
+    assert isinstance(missing_opening.value.__cause__, psycopg.IntegrityError)
+    assert missing_opening.value.__cause__.sqlstate == "23514"

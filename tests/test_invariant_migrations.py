@@ -119,7 +119,7 @@ BEFORE_METER_PERIODS = ("metering", "0014_plan_link_continuity")
 METER_PERIODS = ("metering", "0015_meter_periods")
 METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
 CODE_RUNS = ("metering", "0018_plant_code_proposal")
-INDEPENDENT_CONNECTIONS = ("metering", "0024_independent_connections")
+INDEPENDENT_CONNECTIONS = ("metering", "0027_independent_connections")
 GLOBAL_ORDER = """
           AND previous.id < metering_epiasconnectionrevision.id
           AND NOT EXISTS (

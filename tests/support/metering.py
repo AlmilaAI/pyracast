@@ -20,7 +20,6 @@ from pyracast.accounts.authorization import (
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.jobs import Fetcher, run_epias_job
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -44,6 +43,7 @@ from pyracast.metering.scheduler import enqueue_connection
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.market_directory import UNRELATED, check_proposal
+from tests.support.meter_acquisition import Fetcher, run_meter_job
 from tests.support.plant_operations import make_plant
 
 PROVIDER_PLANT = EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar")
@@ -235,7 +235,7 @@ def allow_background_production(_job_id: int, _now: datetime) -> bool:
 def run_admitted_epias_job(
     job_id: int, *, fetch: Fetcher | None = None, now: datetime | None = None
 ) -> bool:
-    return run_epias_job(job_id, fetch=fetch, now=now, admit_background=allow_background_production)
+    return run_meter_job(job_id, fetch=fetch, now=now, admit_background=allow_background_production)
 
 
 def foreground_jobs_ready_at(
@@ -245,6 +245,11 @@ def foreground_jobs_ready_at(
         pk__in=enqueue_connection(linked, NEXT_NIGHT),
         background=False,
         target_date__lt=now.astimezone(TIMEZONE).date(),
+    )
+    from pyracast.metering.models import MeterRequirement
+
+    MeterRequirement.objects.filter(pk__in=jobs.values("requirement_id")).update(
+        available_at=now, retry_until=None
     )
     jobs.update(available_at=now, retry_until=None)
     return jobs.order_by("pk")

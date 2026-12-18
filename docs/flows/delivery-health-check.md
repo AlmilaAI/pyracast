@@ -9,6 +9,12 @@ command and the console, which only reads it ([platform-console.md](platform-con
   code, the broker answers, every work queue exists and no work queue holds messages without a consumer. A
   missing phase row or failed items make a phase unhealthy; advisory and informational checks never change
   the verdict.
+- `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
+  Only a validated receipt for the same scope resolves one. Stopping moves unresolved incidents
+  to `stopped_official_schedule_incidents` without alarm. Reopening restores the alarm immediately.
+  Missing data and unproven consistency raise neither. `official_schedule_capacity_refused` counts
+  affected plants under their current configuration and capacity until a successful projection
+  for that day or a later one.
 - Each check is one entry in `pyracast.orchestration.delivery_health.CHECKS`, whose one condition serves the
   count and the console list, so they cannot disagree. Make it an alarm only when the operator must act: a
   customer's own empty or over-limit recipient list never pages.
@@ -54,3 +60,10 @@ command and the console, which only reads it ([platform-console.md](platform-con
   the work it leaves shows as lasting overdue or interrupted mail. Inspect a plant listed without a forecast,
   with late weather or a delayed or failed morning update with `pyracast forecast_method_status`
   ([forecast-issuance.md](forecast-issuance.md)).
+
+## Shared meter collection
+- An unresolved market incident stays visible through retries and consumer removal. Resolution
+  requires a valid answer for its scope. Stopped feeds retain their incidents in a separate
+  informational count until reopening. Valid publication gaps alone never trigger an alarm.
+- Delayed and interrupted checks count public work once per requirement. Review the feed and its
+  incident in Market collection before requesting a check.

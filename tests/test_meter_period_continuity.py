@@ -27,7 +27,6 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.jobs import claim_epias_job
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -79,6 +78,7 @@ from tests.support.domain import NOW, System
 from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
 from tests.support.market_directory import check_proposal
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_periods import (
     CODE,
     OTHER_CODE,
@@ -929,12 +929,12 @@ def test_a_verified_reconnect_continues_the_meter_and_queues_only_what_it_missed
         return
     assert starts(linked) == [(1, 1), (2, 1)]
     assert events.count() == before[0] + 1
-    # The two days between the first batch and the verification were never queued either.
-    newest = missed[0].target_date
-    never_queued = {(REALTIME, newest + DAY), (REALTIME, newest + 2 * DAY)}
-    assert pending_initial(linked) == {(REALTIME, job.target_date) for job in missed} | (
-        never_queued
-    )
+    assert pending_initial(linked) == {(REALTIME, job.target_date) for job in missed}
+    from pyracast.metering.models import MeterRequirement
+
+    assert not MeterRequirement.objects.filter(
+        period__period_start__gt=missed[0].target_date
+    ).exists()
 
 
 # M10 · Worker fences stay per activation.
@@ -1011,7 +1011,17 @@ def test_a_reconnect_inside_the_night_retries_yesterday_before_the_morning_deadl
     attach(monkeypatch, plant, system.admin, NEXT_NIGHT + 2 * HOUR)
 
     retried = EpiasCollectionJob.objects.get(
-        connection=linked, connection_revision=2, status="pending"
+        connection=linked,
+        connection_revision=2,
+        status="pending",
+        requirement=yesterday.requirement,
+    )
+    assert retried.requirement == yesterday.requirement
+    assert (
+        EpiasCollectionJob.objects.filter(
+            connection=linked, connection_revision=2, status="pending"
+        ).count()
+        == 7
     )
     assert retried.target_date == yesterday.target_date
     assert (retried.retry_until, retried.background) == (deadline, False)
@@ -1094,11 +1104,13 @@ def test_a_month_the_activation_holds_for_another_id_or_end_is_requested_in_full
         "target_date"
     )
     EpiasCollectionJob.objects.filter(pk=month.pk).update(
+        subscription=None,
+        requirement=None,
         **(
             {"provider_plant": month.provider_plant | {"id": 29}}
             if stored == "another_settlement_id"
             else {"period_end_day": month.target_date + 14 * DAY}
-        )
+        ),
     )
     held = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
 
@@ -1138,6 +1150,16 @@ def test_the_night_after_a_reconnect_rereads_the_week_and_repairs_only_what_the_
     system, plant, linked = connected(monkeypatch)
     batch = list(EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date"))
     hole, spent = batch[20], batch[30]
+    from pyracast.metering.models import MeterPeriod, MeterRequirement
+
+    assert spent.requirement
+    assert hole.requirement
+    MeterRequirement.objects.filter(pk__in=[spent.requirement.pk, hole.requirement.pk]).update(
+        status="failed"
+    )
+    MeterPeriod.objects.filter(pk=spent.requirement.period_id).update(
+        repair_exhausted_at=NOW, repair_nights_used=3
+    )
     collected([job for job in batch if job not in (hole, spent)], NOW)
     EpiasCollectionJob.objects.filter(pk__in=(hole.pk, spent.pk)).update(
         status=EpiasJobStatus.FAILED
@@ -1183,16 +1205,17 @@ def configuration_of_plant(plant: Any) -> Any:
 def test_uncollected_initial_slots_follow_the_limits_of_the_initial_batch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.metering.scheduler import ProductionRange, uncollected_initial_slots
+    from pyracast.metering.scheduler import enqueue_initial_backfill
 
     _, plant, linked = connected(monkeypatch)
     configuration = configuration_of_plant(plant)
     slot = max(linked.updated_at, configuration.created_at)
-    assert uncollected_initial_slots(linked, configuration, slot, slot - HOUR) == ProductionRange()
+    assert enqueue_initial_backfill(linked, slot - HOUR) == []
     EpiasCollectionJob.objects.all().delete()
-    missing = uncollected_initial_slots(linked, configuration, slot, slot)
-    assert len(missing.realtime_days) == 90
-    assert missing.settlement_months == ()
+    missing = enqueue_initial_backfill(linked, slot)
+    jobs = EpiasCollectionJob.objects.filter(pk__in=missing)
+    assert jobs.filter(source_kind="realtime_generation").count() == 90
+    assert not jobs.filter(source_kind="settlement_injection").exists()
 
 
 # M11 · The customer's source status across a same-meter reconnect.
@@ -1305,12 +1328,21 @@ def test_a_replaced_settlement_id_collects_the_whole_range_and_repairs_again(
             attempts=3,
         )
     EpiasSnapshot.objects.filter(job__target_date=spent.target_date).delete()
+    assert spent.requirement
+    from pyracast.metering.models import MeterPeriod
+
+    MeterPeriod.objects.filter(pk=spent.requirement.period_id).update(
+        coverage_state="unknown", latest_checked_at=None, latest_complete_at=None
+    )
     replaced = attach(monkeypatch, plant, system.admin, NOW + 3 * HOUR, Meter(settlement=29))
 
     queued = EpiasCollectionJob.objects.filter(connection=linked, connection_revision=3)
     assert queued.filter(source_kind=REALTIME).count() == 90
     assert queued.filter(source_kind=SETTLEMENT).count() == len(months)
     queued.update(status=EpiasJobStatus.FAILED)
+    from pyracast.metering.models import MeterRequirement
+
+    MeterRequirement.objects.filter(epiascollectionjob__in=queued).update(status="failed")
     monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
     repairs = EpiasCollectionJob.objects.filter(
         pk__in=repair_connection(replaced, configuration_of_plant(plant), NEXT_NIGHT)
@@ -1973,6 +2005,10 @@ def test_weather_history_counts_the_complete_days_of_the_meter_period(
     EpiasCollectionJob.objects.filter(connection=linked).delete()
     linked.refresh_from_db()
     configuration = configuration_of_plant(plant)
+    from pyracast.metering.models import MeterRequirement
+    from tests.support.meter_acquisition import bind_projection
+
+    MeterRequirement.objects.update(status="failed")
     today = market_day(NOW)
     day = {name: today - offset * DAY for offset, name in enumerate("abcdefghijklmn", start=30)}
 
@@ -2008,8 +2044,8 @@ def test_weather_history_counts_the_complete_days_of_the_meter_period(
     made(REALTIME, day["g"], 1, EpiasJobStatus.SUPERSEDED)
     incomplete = made(REALTIME, day["h"], 1, EpiasJobStatus.FAILED)
     snapshot_of(incomplete, day["h"], NOW, complete=False)
-    made(REALTIME, day["i"], 2, EpiasJobStatus.PENDING)
-    made(REALTIME, day["j"], 2, EpiasJobStatus.RUNNING)
+    bind_projection(made(REALTIME, day["i"], 2, EpiasJobStatus.PENDING), answered=True)
+    bind_projection(made(REALTIME, day["j"], 2, EpiasJobStatus.RUNNING), answered=True)
     site = weather_site(plant, today)
 
     expected = meter_evidence(plant, site, NOW).expected
@@ -2023,6 +2059,7 @@ def test_weather_history_counts_the_complete_days_of_the_meter_period(
     }
     attach(monkeypatch, plant, admin, NOW, Meter(realtime=8, settlement=17))
     EpiasCollectionJob.objects.filter(connection=linked, connection_revision=3).delete()
+    MeterRequirement.objects.filter(status="pending").update(status="failed")
     assert meter_evidence(plant, site, NOW).expected == frozenset()
 
 
@@ -2077,6 +2114,9 @@ def measured_whole(
         ).first() or job_for(linked, configuration, REALTIME, day, at)
         snapshot_of(job, day, at, readings=local_readings(day, range(24), stops))
         EpiasCollectionJob.objects.filter(pk=job.pk).update(status=EpiasJobStatus.SUCCEEDED)
+        if job.requirement:
+            job.requirement.status = "completed"
+            job.requirement.save(update_fields=("status",))
 
 
 def measured_plant(
@@ -2088,7 +2128,10 @@ def measured_plant(
     linked = attach(monkeypatch, plant, system.admin, NOW - 20 * DAY)
     collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 19 * DAY)
     configuration = configuration_of_plant(plant)
+    from tests.support.meter_acquisition import bind_projection
+
     reread = job_for(linked, configuration, REALTIME, HELD_DAY, NOW - 5 * DAY, attempts=1)
+    bind_projection(reread, answered=True)
     snapshot_of(
         reread,
         HELD_DAY,
@@ -2284,6 +2327,10 @@ def test_a_day_missed_in_a_reconnect_gap_is_scanned_once_it_is_collected(
     linked = attach(monkeypatch, plant, system.admin, NOW - 20 * DAY)
     collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 19 * DAY)
     detach(monkeypatch, plant, system.admin, NOW - 12 * DAY)
+    from pyracast.metering.models import MeterCollection
+    from pyracast.metering.requirements import schedule_night
+
+    assert schedule_night(MeterCollection.objects.get().pk, NEXT_NIGHT - 6 * DAY)
     attach(monkeypatch, plant, system.admin, NOW - 5 * DAY)
     linked.refresh_from_db()
     missed = EpiasCollectionJob.objects.get(
@@ -2411,12 +2458,16 @@ def test_realtime_replacement_resets_detection_without_inheriting_settlement(
 def test_history_keeps_expected_delivery_through_the_publication_commit(
     monkeypatch: pytest.MonkeyPatch, when: str
 ) -> None:
+    from pyracast.metering.models import MeterRequirement
     from tests.support.concurrency import committed_elsewhere
+    from tests.support.meter_acquisition import bind_projection
 
     system, plant = unconnected(monkeypatch)
     link = attach(monkeypatch, plant, system.admin, NOW - HOUR)
     EpiasCollectionJob.objects.filter(connection=link).delete()
+    MeterRequirement.objects.filter(period__collection__metersubscription__connection=link).delete()
     job = job_for(link, configuration_of_plant(plant), REALTIME, HELD_DAY, NOW, status="running")
+    bind_projection(job, answered=True)
     site = weather_site(plant, NOW.date())
     published_once = False
 
@@ -2453,16 +2504,20 @@ def test_history_keeps_expected_delivery_through_the_publication_commit(
 def test_expected_days_and_measured_hours_follow_distinct_delivery_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.metering.models import MeterRequirement
     from pyracast.plants.measurements import select_plant_meter
+    from tests.support.meter_acquisition import bind_projection
 
     system, plant = unconnected(monkeypatch)
     link = attach(monkeypatch, plant, system.admin, NOW - HOUR, Meter(settlement=17))
     EpiasCollectionJob.objects.filter(connection=link).delete()
+    MeterRequirement.objects.filter(period__collection__metersubscription__connection=link).delete()
     config = configuration_of_plant(plant)
     site = weather_site(plant, NOW.date())
     start, end = local_day_bounds(HELD_DAY, config.timezone)
     for i, status in enumerate(("pending", "running")):
         job = job_for(link, config, REALTIME, HELD_DAY, NOW - (i + 1) * MINUTE, status=status)
+        bind_projection(job, answered=True)
         assert meter_evidence(plant, site, NOW).expected == {HELD_DAY}
         assert select_plant_meter(plant, start, end, NOW) == ([], 0)
         EpiasCollectionJob.objects.filter(pk=job.pk).update(

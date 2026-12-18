@@ -142,6 +142,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     notification_actor, send_notifications = MagicMock(), MagicMock()
     mail_actor = MagicMock()
     monkeypatch.setattr(command, "dispatch_notifications", send_notifications)
+    meter_actor = MagicMock()
     epias_actor, send_epias = MagicMock(), MagicMock()
     monkeypatch.setattr(command, "dispatch_epias", send_epias)
     morning_actor = MagicMock()
@@ -164,6 +165,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         send_forecast_reminder=lambda _: notification_actor,
         send_outbound_mail=lambda _: mail_actor,
         collect_epias=lambda _: epias_actor,
+        acquire_meter_period=lambda _: meter_actor,
         revalidate_provider_account=lambda _: revalidation_actor,
         collect_morning_weather=lambda _: morning_actor,
         issue_method_forecast=lambda _: method_actor,
@@ -182,6 +184,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_notifications.assert_called_once_with(notification_actor, mail_actor, now=moment)
     send_epias.assert_called_once()
     assert send_epias.call_args.args[0]["collect_epias"] is epias_actor
+    assert send_epias.call_args.args[0]["acquire_meter_period"] is meter_actor
     assert send_epias.call_args.kwargs == {"now": moment}
     send_method_issues.assert_called_once_with(morning_actor, method_actor, now=moment)
     reconcile.assert_called_once_with(moment)
@@ -189,7 +192,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         {
             BackgroundKind.PRODUCTION_IMPORT: import_actor,
             BackgroundKind.WEATHER: weather_actor,
-            BackgroundKind.PRODUCTION: epias_actor,
+            BackgroundKind.PRODUCTION: meter_actor,
             BackgroundKind.PAST_DAY: retrospective_actor,
         }
     )
