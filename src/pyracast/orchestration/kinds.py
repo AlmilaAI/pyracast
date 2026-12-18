@@ -135,14 +135,14 @@ QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 
-def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[JobKind, Callable[[int], None]]:
+def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[str, Callable[[int], None]]:
     return {
-        METERING: partial(
+        METERING.actor: partial(
             deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
         ),
-        MARKET_DIRECTORY: partial(deliver_market_directory, extra_live_due=extra_live_due),
-        OFFICIAL_SCHEDULE: partial(deliver_official_schedule, extra_live_due=extra_live_due),
-        OFFICIAL_SCHEDULE_DISCOVERY: partial(
+        MARKET_DIRECTORY.actor: partial(deliver_market_directory, extra_live_due=extra_live_due),
+        OFFICIAL_SCHEDULE.actor: partial(deliver_official_schedule, extra_live_due=extra_live_due),
+        OFFICIAL_SCHEDULE_DISCOVERY.actor: partial(
             deliver_official_schedule_discovery, extra_live_due=extra_live_due
         ),
     }
@@ -154,7 +154,7 @@ def register_actors(
     overrides = _market_deliver(extra_live_due) if extra_live_due is not None else {}
     actors = {}
     for kind in KINDS:
-        if (deliver_job := overrides.get(kind)) is not None:
+        if (deliver_job := overrides.get(kind.actor)) is not None:
             kind = JobKind(kind.actor, kind.queue, deliver_job, kind.priority)
         actors[kind.actor] = kind.make_actor(broker)
     return actors
