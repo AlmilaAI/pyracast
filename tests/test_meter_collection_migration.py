@@ -259,7 +259,9 @@ def _seed_publication(
     at: datetime,
     value: str = "1.5",
     hours_per_day: int = 24,
-) -> tuple[Any, Any, Any]:
+    publish: bool = True,
+    existing_edition: Any | None = None,
+) -> tuple[Any, Any, Any | None]:
     period_start = datetime.combine(start_day, time.min, TIMEZONE).astimezone(UTC)
     period_end = datetime.combine(end_day + DAY, time.min, TIMEZONE).astimezone(UTC)
     endpoint = "injection-quantity" if kind == ST else "realtime-generation"
@@ -277,72 +279,75 @@ def _seed_publication(
         period_end=period_end,
         normalization_contract="hour-start-istanbul-v1",
         eic=eic,
-        directory_matched_at=at,
-        directory_edition_ref="edition:1",
+        directory_matched_at=at if eic else None,
+        directory_edition_ref="edition:1" if eic else "",
         requested_at=at,
     )
-    readings: list[dict[str, object]] = []
-    raw_items: list[dict[str, object]] = []
-    day_completeness: dict[str, dict[str, object]] = {}
-    canonical_val = canonical_decimal(Decimal(value))
-    expected_hours = 0
-    reported_hours = 0
-    cur = start_day
-    while cur <= end_day:
-        day_rows = _day_hours(cur, canonical_val, hours=hours_per_day)
-        readings.extend(day_rows)
-        for row in day_rows:
-            raw_items.append(
-                {
-                    "date": row["period_start"],
-                    "hour": row["hour"],
-                    "total": float(value),
-                    "sun": None,
-                }
-            )
-        expected_hours += 24
-        reported_hours += hours_per_day
-        day_completeness[str(cur)] = {
-            "expected_hours": 24,
-            "reported_hours": hours_per_day,
-            "complete": hours_per_day == 24,
-        }
-        cur += DAY
-    content_sha = _sha(
-        {
-            "provider": "epias",
-            "product": kind,
-            "market_zone": TIMEZONE.key,
-            "provider_identifier": provider_id,
-            "period_start": period_start.astimezone(UTC).isoformat(),
-            "period_end": period_end.astimezone(UTC).isoformat(),
-            "normalization_contract": "hour-start-istanbul-v1",
-            "energy_unit": "MWh",
-            "readings": readings,
-        }
-    )
-    edition = historical_create(
-        apps,
-        MeterEdition,
-        product=kind,
-        market_zone=TIMEZONE.key,
-        provider_identifier=provider_id,
-        wire_start_day=start_day,
-        wire_end_day=end_day,
-        period_start=period_start,
-        period_end=period_end,
-        normalization_contract="hour-start-istanbul-v1",
-        edition_key=f"content:{content_sha}",
-        supplied_revision="",
-        content_sha256=content_sha,
-        readings=readings,
-        raw_items=raw_items,
-        expected_hours=expected_hours,
-        reported_hours=reported_hours,
-        period_complete=reported_hours == expected_hours,
-        day_completeness=day_completeness,
-        first_acquired_at=at,
-    )
+    if existing_edition is not None:
+        edition = existing_edition
+    else:
+        readings: list[dict[str, object]] = []
+        raw_items: list[dict[str, object]] = []
+        day_completeness: dict[str, dict[str, object]] = {}
+        canonical_val = canonical_decimal(Decimal(value))
+        expected_hours = 0
+        reported_hours = 0
+        cur = start_day
+        while cur <= end_day:
+            day_rows = _day_hours(cur, canonical_val, hours=hours_per_day)
+            readings.extend(day_rows)
+            for row in day_rows:
+                raw_items.append(
+                    {
+                        "date": row["period_start"],
+                        "hour": row["hour"],
+                        "total": float(value),
+                        "sun": None,
+                    }
+                )
+            expected_hours += 24
+            reported_hours += hours_per_day
+            day_completeness[str(cur)] = {
+                "expected_hours": 24,
+                "reported_hours": hours_per_day,
+                "complete": hours_per_day == 24,
+            }
+            cur += DAY
+        content_sha = _sha(
+            {
+                "provider": "epias",
+                "product": kind,
+                "market_zone": TIMEZONE.key,
+                "provider_identifier": provider_id,
+                "period_start": period_start.astimezone(UTC).isoformat(),
+                "period_end": period_end.astimezone(UTC).isoformat(),
+                "normalization_contract": "hour-start-istanbul-v1",
+                "energy_unit": "MWh",
+                "readings": readings,
+            }
+        )
+        edition = historical_create(
+            apps,
+            MeterEdition,
+            product=kind,
+            market_zone=TIMEZONE.key,
+            provider_identifier=provider_id,
+            wire_start_day=start_day,
+            wire_end_day=end_day,
+            period_start=period_start,
+            period_end=period_end,
+            normalization_contract="hour-start-istanbul-v1",
+            edition_key=f"content:{content_sha}",
+            supplied_revision="",
+            content_sha256=content_sha,
+            readings=readings,
+            raw_items=raw_items,
+            expected_hours=expected_hours,
+            reported_hours=reported_hours,
+            period_complete=reported_hours == expected_hours,
+            day_completeness=day_completeness,
+            first_acquired_at=at,
+        )
     receipt = historical_create(
         apps,
         MeterReceipt,
@@ -353,13 +358,12 @@ def _seed_publication(
         recorded_at=at,
         http_status=200,
     )
-    publication = historical_create(
-        apps,
-        MeterPublication,
-        edition_id=edition.pk,
-        receipt_id=receipt.pk,
-        available_at=at,
-    )
+    publication = None
+    if publish:
+        publication = historical_rows(apps, MeterPublication).get_or_create(
+            edition_id=edition.pk,
+            defaults={"receipt_id": receipt.pk, "available_at": at},
+        )[0]
     return edition, receipt, publication
 
 
@@ -1296,5 +1300,240 @@ def test_cutover_during_night_window_schedules_yesterday_and_requests_only_non_h
         assert EpiasSnapshot.objects.filter(
             connection_id=live_link.pk, target_date=yesterday, complete=True
         ).exists()
+    finally:
+        forward()
+
+
+def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_avoids_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.metering.requirements import seed_collection
+    from pyracast.metering.subscriptions import reconcile_projections
+
+    cutover_now = datetime(2026, 12, 10, 11, 0, tzinfo=UTC)
+    cutover_day = cutover_now.astimezone(TIMEZONE).date()
+    aba_day = cutover_day - 5 * DAY
+    attested_day = cutover_day - 6 * DAY
+    in_horizon_committed_day = cutover_day - 7 * DAY
+    out_horizon_committed_day = cutover_day - 105 * DAY
+    rt_identity = {"id": 820, "eic": LIVE_EIC, "name": "Plant 820", "short_name": ""}
+
+    monkeypatch.setattr(timezone, "now", lambda: cutover_now)
+    try:
+        old = migrate_schema(*PRE_CUTOVER)
+        system = legacy_system(old)
+        _, plant, config = _create_plant(
+            old,
+            system,
+            name="Committed cutover plant",
+            approved_at=cutover_now - 120 * DAY,
+            production_start=date(2026, 1, 1),
+        )
+        link, _ = _create_connection(
+            old,
+            system,
+            plant.pk,
+            eic=LIVE_EIC,
+            realtime_id=820,
+            settlement_id=None,
+            connected_at=cutover_now - 110 * DAY,
+            revision=1,
+            meter_period_start=1,
+        )
+        # Earliest legacy job freezes the entry floor deep enough to include the 105-day slot.
+        historical_create(
+            old,
+            EpiasCollectionJob,
+            connection_id=link.pk,
+            plant_id=plant.pk,
+            configuration_id=config.pk,
+            connection_revision=1,
+            source_kind=RT,
+            provider_plant=rt_identity,
+            target_date=out_horizon_committed_day,
+            scheduled_for=cutover_now - 105 * DAY,
+            available_at=cutover_now - 105 * DAY,
+            status="succeeded",
+            attempts=1,
+        )
+
+        # Case 1: A -> B -> A without supplied revisions (reused edition A must win).
+        ed_a, _, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=aba_day,
+            end_day=aba_day,
+            at=cutover_now - 4 * DAY,
+            value="1.5",
+        )
+        _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=aba_day,
+            end_day=aba_day,
+            at=cutover_now - 3 * DAY,
+            value="2.5",
+        )
+        _, final_a_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=aba_day,
+            end_day=aba_day,
+            at=cutover_now - 2 * DAY,
+            value="1.5",
+            existing_edition=ed_a,
+        )
+
+        # Case 2: edition's first receipt lacked EIC attestation, later receipt matched.
+        ed_unatt, _, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic="",
+            provider_id=820,
+            start_day=attested_day,
+            end_day=attested_day,
+            at=cutover_now - 3 * DAY,
+            value="3.0",
+        )
+        _, attested_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=attested_day,
+            end_day=attested_day,
+            at=cutover_now - 2 * DAY,
+            value="3.0",
+            existing_edition=ed_unatt,
+        )
+
+        # Case 3: committed legacy receipts whose publication step crashed before cutover
+        # (both inside and outside the 90-day horizon).
+        _, in_horizon_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=in_horizon_committed_day,
+            end_day=in_horizon_committed_day,
+            at=cutover_now - timedelta(minutes=10),
+            value="4.5",
+            publish=False,
+        )
+        _, out_horizon_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=out_horizon_committed_day,
+            end_day=out_horizon_committed_day,
+            at=cutover_now - timedelta(minutes=9),
+            value="5.5",
+            publish=False,
+        )
+        for day, receipt in (
+            (in_horizon_committed_day, in_horizon_receipt),
+            (out_horizon_committed_day, out_horizon_receipt),
+        ):
+            historical_create(
+                old,
+                EpiasCollectionJob,
+                connection_id=link.pk,
+                plant_id=plant.pk,
+                configuration_id=config.pk,
+                connection_revision=1,
+                source_kind=RT,
+                provider_plant=rt_identity,
+                target_date=day,
+                scheduled_for=cutover_now - timedelta(minutes=15),
+                available_at=cutover_now - timedelta(minutes=15),
+                status="running",
+                attempts=1,
+                lease_token=uuid4(),
+                lease_expires_at=cutover_now + timedelta(minutes=5),
+                active_meter_request_id=receipt.request_id,
+            )
+
+        with CaptureQueriesContext(connection) as queries:
+            forward()
+
+        # Item 10: cutover data step never selects JSON blob columns from editions or receipts.
+        json_columns = (
+            '"readings"',
+            '"raw_items"',
+            '"day_completeness"',
+            '"pages"',
+            '"candidate_readings"',
+            '"candidate_raw_items"',
+        )
+        for entry in queries.captured_queries:
+            sql_text = entry["sql"]
+            if sql_text.startswith("SELECT ") and (
+                '"metering_meteredition"' in sql_text or '"metering_meterreceipt"' in sql_text
+            ):
+                assert not any(col in sql_text for col in json_columns), sql_text
+
+        feed = MeterCollection.objects.get(source_kind=RT, eic=LIVE_EIC, provider_plant_id=820)
+        assert MeterPeriod.objects.get(collection=feed, period_start=aba_day).latest_receipt_id == (
+            final_a_receipt.pk
+        )
+        assert (
+            MeterPeriod.objects.get(collection=feed, period_start=attested_day).latest_receipt_id
+            == attested_receipt.pk
+        )
+
+        # Committed legacy receipts were published, hydrated as held, and never queued for fetch.
+        for day, receipt in (
+            (in_horizon_committed_day, in_horizon_receipt),
+            (out_horizon_committed_day, out_horizon_receipt),
+        ):
+            assert MeterPublication.objects.filter(edition_id=receipt.edition_id).exists()
+            period = MeterPeriod.objects.get(collection=feed, period_start=day)
+            assert (period.latest_receipt_id, period.coverage_state) == (receipt.pk, "complete")
+            assert not MeterRequirement.objects.filter(period=period).exists()
+
+        # Post-cutover projection delivers both committed legacy receipts, including outside horizon.
+        project_at = cutover_now + timedelta(minutes=1)
+        reconcile_projections(feed.pk, project_at)
+        for job_id in pending_epias_ids(project_at, limit=100):
+            run_epias_job(job_id, now=project_at)
+        for day, expected_value in (
+            (aba_day, "1.5"),
+            (attested_day, "3"),
+            (in_horizon_committed_day, "4.5"),
+            (out_horizon_committed_day, "5.5"),
+        ):
+            snap = EpiasSnapshot.objects.get(connection_id=link.pk, target_date=day)
+            assert snap.complete
+            assert snap.readings[0]["total_mwh"] == expected_value
+
+        # Pin that migration seeding and requirements._hydrate_held_publications agree identically.
+        expected_held = dict(
+            MeterPeriod.objects.filter(collection=feed, latest_receipt_id__isnull=False).values_list(
+                "period_start", "latest_receipt_id"
+            )
+        )
+        mirror = MeterCollection.objects.create(
+            source_kind=RT,
+            eic=LIVE_EIC,
+            provider_plant_id=820,
+            public_scope_key="agreement-check",
+            opened_at=cutover_now,
+        )
+        seed_collection(mirror, cutover_now)
+        hydrated = dict(
+            MeterPeriod.objects.filter(
+                collection=mirror, latest_receipt_id__isnull=False
+            ).values_list("period_start", "latest_receipt_id")
+        )
+        assert hydrated == expected_held
     finally:
         forward()

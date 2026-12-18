@@ -20,6 +20,7 @@ _CONTRACT = "hour-start-istanbul-v1"
 _HORIZON_DAYS = 90
 _SETTLEMENT_MONTHS = 12
 _HISTORY_DAYS = 366
+_CHUNK = 500
 
 
 def _calendar_month(day: date) -> tuple[date, date]:
@@ -84,6 +85,32 @@ def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchem
     fire_deferred_checks(schema_editor)
 
 
+def _reconcile_legacy_publications(apps: StateApps, now: datetime) -> None:
+    MeterPublication = apps.get_model("metering", "MeterPublication")
+    MeterReceipt = apps.get_model("metering", "MeterReceipt")
+    pending: list[Any] = []
+    for edition_id, receipt_id in (
+        MeterReceipt.objects.filter(
+            outcome="admitted",
+            edition_id__isnull=False,
+            edition__publication__isnull=True,
+            recorded_at__lte=now,
+        )
+        .order_by("edition_id", "pk")
+        .distinct("edition_id")
+        .values_list("edition_id", "pk")
+        .iterator(chunk_size=_CHUNK)
+    ):
+        pending.append(
+            MeterPublication(edition_id=edition_id, receipt_id=receipt_id, available_at=now)
+        )
+        if len(pending) >= _CHUNK:
+            MeterPublication.objects.bulk_create(pending, ignore_conflicts=True)
+            pending.clear()
+    if pending:
+        MeterPublication.objects.bulk_create(pending, ignore_conflicts=True)
+
+
 def _seed_feed(
     apps: StateApps,
     kind: str,
@@ -95,7 +122,7 @@ def _seed_feed(
 ) -> Any:
     MeterCollection = apps.get_model("metering", "MeterCollection")
     MeterPeriod = apps.get_model("metering", "MeterPeriod")
-    MeterPublication = apps.get_model("metering", "MeterPublication")
+    MeterReceipt = apps.get_model("metering", "MeterReceipt")
     MeterRequirement = apps.get_model("metering", "MeterRequirement")
     MeterWithdrawal = apps.get_model("metering", "MeterWithdrawal")
 
@@ -110,49 +137,78 @@ def _seed_feed(
         defaults={"status": "active", "opened_at": now},
     )
     settlement = kind == _SETTLEMENT
-    pub_query = MeterPublication.objects.select_related("edition", "receipt").filter(
-        edition__provider="epias",
-        edition__product=kind,
-        edition__market_zone=_ISTANBUL.key,
-        edition__provider_identifier=provider_id,
-        edition__normalization_contract=_CONTRACT,
-        available_at__lte=now,
-        receipt__outcome="admitted",
-        receipt__edition_id=F("edition_id"),
-        receipt__request__eic=eic,
+    withdrawn = Exists(
+        MeterWithdrawal.objects.filter(
+            edition_id=OuterRef("edition_id"),
+            effective_at__lte=now,
+        )
+    )
+    receipt_query = (
+        MeterReceipt.objects.filter(
+            outcome="admitted",
+            edition_id__isnull=False,
+            edition__provider="epias",
+            edition__product=kind,
+            edition__market_zone=_ISTANBUL.key,
+            edition__provider_identifier=provider_id,
+            edition__normalization_contract=_CONTRACT,
+            edition__publication__available_at__lte=now,
+            recorded_at__lte=now,
+            request__eic=eic,
+        )
+        .annotate(_withdrawn=withdrawn)
+        .order_by(
+            "edition__wire_start_day",
+            "edition__wire_end_day",
+            "-acquired_at",
+            "-recorded_at",
+            "-pk",
+        )
+        .distinct("edition__wire_start_day", "edition__wire_end_day")
     )
     if not settlement:
-        pub_query = pub_query.filter(edition__wire_end_day=F("edition__wire_start_day"))
-    publications = list(pub_query.order_by("available_at", "pk"))
-    withdrawn: set[int] = set()
-    if publications:
-        withdrawn = set(
-            MeterWithdrawal.objects.filter(
-                edition_id__in=[pub.edition_id for pub in publications],
-                effective_at__lte=now,
-            ).values_list("edition_id", flat=True)
+        receipt_query = receipt_query.filter(edition__wire_end_day=F("edition__wire_start_day"))
+    held: dict[tuple[date, date], tuple[int, bool, int, int, datetime]] = {}
+    for (
+        receipt_id,
+        start_day,
+        end_day,
+        complete,
+        expected_hours,
+        reported_hours,
+        recorded_at,
+        published_at,
+        is_withdrawn,
+    ) in receipt_query.values_list(
+        "pk",
+        "edition__wire_start_day",
+        "edition__wire_end_day",
+        "edition__period_complete",
+        "edition__expected_hours",
+        "edition__reported_hours",
+        "recorded_at",
+        "edition__publication__available_at",
+        "_withdrawn",
+    ).iterator(chunk_size=_CHUNK):
+        if is_withdrawn:
+            continue
+        checked_at = max(recorded_at, published_at)
+        held[(start_day, end_day)] = (
+            receipt_id,
+            complete,
+            expected_hours,
+            reported_hours,
+            checked_at,
         )
-    held: dict[tuple[date, date], Any] = {}
-    for pub in publications:
-        edition = pub.edition
-        slot = (edition.wire_start_day, edition.wire_end_day)
-        if edition.pk in withdrawn:
-            held.pop(slot, None)
-        else:
-            held[slot] = pub
 
     slots = _horizon(today, settlement=settlement)
     to_create = []
     for slot in sorted(set(slots) | set(held), reverse=True):
-        pub = held.get(slot)
-        if pub is not None:
-            edition = pub.edition
-            missing = max(0, edition.expected_hours - edition.reported_hours)
-            coverage = (
-                "complete"
-                if edition.period_complete
-                else ("empty" if edition.reported_hours == 0 else "partial")
-            )
+        entry = held.get(slot)
+        if entry is not None:
+            receipt_id, complete, expected_hours, reported_hours, checked_at = entry
+            missing = max(0, expected_hours - reported_hours)
+            coverage = "complete" if complete else ("empty" if reported_hours == 0 else "partial")
             to_create.append(
                 MeterPeriod(
                     collection=feed,
@@ -160,9 +216,9 @@ def _seed_feed(
                     period_end=slot[1],
                     coverage_state=coverage,
                     missing_hours=missing,
-                    latest_receipt_id=pub.receipt_id,
-                    latest_complete_at=pub.available_at if edition.period_complete else None,
-                    latest_checked_at=pub.available_at,
+                    latest_receipt_id=receipt_id,
+                    latest_complete_at=checked_at if complete else None,
+                    latest_checked_at=checked_at,
                 )
             )
         else:
@@ -176,7 +232,7 @@ def _seed_feed(
             )
     by_slot = {
         (period.period_start, period.period_end): period
-        for period in MeterPeriod.objects.bulk_create(to_create)
+        for period in MeterPeriod.objects.bulk_create(to_create, batch_size=_CHUNK)
     }
 
     requirements = []
@@ -197,7 +253,7 @@ def _seed_feed(
                 retry_until=window[1] if urgent and window is not None else None,
             )
         )
-    MeterRequirement.objects.bulk_create(requirements)
+    MeterRequirement.objects.bulk_create(requirements, batch_size=_CHUNK)
     return feed
 
 
@@ -212,6 +268,10 @@ def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSch
     now = timezone.now()
     today = now.astimezone(_ISTANBUL).date()
     window = _nightly_window(now)
+
+    # Publish committed admitted legacy receipts before clearing legacy request pointers
+    # and before seeding feeds so no answered period is stranded or fetched again.
+    _reconcile_legacy_publications(apps, now)
 
     MarketAccount.objects.filter(kind="collect_epias").filter(
         Q(lease_token__isnull=False)
@@ -249,8 +309,11 @@ def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSch
             plant__current_configuration__region_id=F("plant__region_id"),
             plant__current_configuration__region_revision=F("plant__region__approved_revision"),
         )
-        .select_related("plant")
         .order_by("pk")
+        .values_list(
+            "pk", "plant_id", "revision", "eic", "provider_plant_id", "settlement_plant_id"
+        )
+        .iterator(chunk_size=_CHUNK)
     )
     if not candidates:
         fire_deferred_checks(schema_editor)
@@ -258,69 +321,74 @@ def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSch
 
     contradicted_ids = set(
         EpiasMeterEvidence.objects.filter(
-            connection_id__in=[link.pk for link in candidates],
+            connection_id__in=[row[0] for row in candidates],
             outcome="contradicted",
         )
         .filter(~Exists(EpiasMeterEvidence.objects.filter(resolves_id=OuterRef("pk"))))
         .values_list("connection_id", flat=True)
     )
 
-    eligible: list[tuple[Any, Any, dict[str, int]]] = []
-    for link in candidates:
-        current_rev = EpiasConnectionRevision.objects.filter(
-            connection_id=link.pk,
-            revision=link.revision,
-            eic=link.eic,
-            provider_plant_id=link.provider_plant_id,
-        ).first()
+    eligible: list[tuple[tuple[Any, ...], tuple[int, int, datetime], dict[str, int]]] = []
+    for row in candidates:
+        link_id, _plant_id, revision, eic, realtime_id, settlement_id = row
+        current_rev = (
+            EpiasConnectionRevision.objects.filter(
+                connection_id=link_id,
+                revision=revision,
+                eic=eic,
+                provider_plant_id=realtime_id,
+            )
+            .values_list("pk", "meter_period_start", "connected_at")
+            .first()
+        )
         if current_rev is None:
             continue
-        products: dict[str, int] = {_REALTIME: link.provider_plant_id}
-        if (
-            link.settlement_plant_id is not None
-            and link.settlement_plant_id >= 1
-            and link.pk not in contradicted_ids
-        ):
+        products: dict[str, int] = {_REALTIME: realtime_id}
+        if settlement_id is not None and settlement_id >= 1 and link_id not in contradicted_ids:
             latest_ev = (
                 EpiasMeterEvidence.objects.filter(
-                    connection_id=link.pk,
-                    connection_revision_id=current_rev.pk,
+                    connection_id=link_id,
+                    connection_revision_id=current_rev[0],
                 )
                 .order_by("-effective_at", "-known_at", "-pk")
+                .values_list("outcome", "settlement_plant_id")
                 .first()
             )
             if (
                 latest_ev is not None
-                and latest_ev.outcome == "established"
-                and latest_ev.settlement_plant_id == link.settlement_plant_id
+                and latest_ev[0] == "established"
+                and latest_ev[1] == settlement_id
             ):
-                products[_SETTLEMENT] = link.settlement_plant_id
-        eligible.append((link, current_rev, products))
+                products[_SETTLEMENT] = settlement_id
+        eligible.append((row, current_rev, products))
 
     identities = sorted(
         {
-            (kind, link.eic, number)
-            for link, _, products in eligible
+            (kind, row[3], number)
+            for row, _, products in eligible
             for kind, number in products.items()
         }
     )
     feeds = {key: _seed_feed(apps, *key, now, today, window) for key in identities}
 
-    for link, current_rev, products in eligible:
-        period_start = current_rev.meter_period_start
-        first_rev = (
+    for row, current_rev, products in eligible:
+        link_id, plant_id, revision, eic, _realtime_id, _settlement_id = row
+        _rev_pk, period_start, current_connected_at = current_rev
+        first_connected_at = (
             EpiasConnectionRevision.objects.filter(
-                connection_id=link.pk,
+                connection_id=link_id,
                 revision=period_start,
-            ).first()
-            or current_rev
+            )
+            .values_list("connected_at", flat=True)
+            .first()
+            or current_connected_at
         )
 
         def earliest_scheduled(
             conn_id: int,
             start_rev: int,
             end_rev: int,
-            eic: str,
+            code: str,
             kind: str,
             number: int,
             *,
@@ -333,7 +401,7 @@ def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSch
                     connection_revision__lte=end_rev,
                     source_kind=kind,
                     provider_plant__id=number,
-                    provider_plant__eic=eic,
+                    provider_plant__eic=code,
                 )
                 .order_by("scheduled_for")
                 .values_list("scheduled_for", flat=True)
@@ -342,22 +410,22 @@ def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSch
             return found if found is not None else fallback
 
         rt_entered = earliest_scheduled(
-            link.pk,
+            link_id,
             period_start,
-            link.revision,
-            link.eic,
+            revision,
+            eic,
             _REALTIME,
             products[_REALTIME],
-            fallback=first_rev.connected_at,
+            fallback=first_connected_at,
         )
         rt_day = rt_entered.astimezone(_ISTANBUL).date()
         MeterSubscription.objects.get_or_create(
-            connection=link,
+            connection_id=link_id,
             meter_period_start=period_start,
             source_kind=_REALTIME,
             defaults={
-                "collection": feeds[_REALTIME, link.eic, products[_REALTIME]],
-                "plant_id": link.plant_id,
+                "collection": feeds[_REALTIME, eic, products[_REALTIME]],
+                "plant_id": plant_id,
                 "entered_at": rt_entered,
                 "entry_market_day": rt_day,
                 "entry_floor_day": _entry_floor(rt_day, settlement=False),
@@ -368,22 +436,22 @@ def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSch
         if _SETTLEMENT in products:
             st_id = products[_SETTLEMENT]
             st_entered = earliest_scheduled(
-                link.pk,
+                link_id,
                 period_start,
-                link.revision,
-                link.eic,
+                revision,
+                eic,
                 _SETTLEMENT,
                 st_id,
                 fallback=now,
             )
             st_day = st_entered.astimezone(_ISTANBUL).date()
             MeterSubscription.objects.get_or_create(
-                connection=link,
+                connection_id=link_id,
                 meter_period_start=period_start,
                 source_kind=_SETTLEMENT,
                 defaults={
-                    "collection": feeds[_SETTLEMENT, link.eic, st_id],
-                    "plant_id": link.plant_id,
+                    "collection": feeds[_SETTLEMENT, eic, st_id],
+                    "plant_id": plant_id,
                     "entered_at": st_entered,
                     "entry_market_day": st_day,
                     "entry_floor_day": _entry_floor(st_day, settlement=True),

@@ -1206,3 +1206,111 @@ def test_seed_collection_hydrates_promoted_non_withdrawn_publications_as_held(
     )
     seed_collection(st_feed, NOW)
     assert MeterPeriod.objects.filter(collection=st_feed).count() == 12
+
+
+def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.metering.models import (
+        MarketAccount,
+        MeterReceipt,
+        MeterRequest,
+        MeterWithdrawal,
+    )
+    from pyracast.metering.periods import publish_meter_edition, store_answer
+
+    system, _ = unconnected(monkeypatch)
+    MarketAccount.objects.get_or_create(pk=1)
+    eic = "40X000000000088Z"
+    provider_id = 778
+    aba_day = TARGET - DAY
+    attested_later_day = TARGET - 2 * DAY
+    withdrawn_latest_day = TARGET - 3 * DAY
+    plant_id = EpiasPlant(provider_id, eic, "Hydrated", "")
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+
+    def admit(
+        day: date, value: str, at: datetime, *, req_eic: str = eic, publish: bool = True
+    ) -> MeterReceipt:
+        day_start = datetime.combine(day, datetime.min.time(), TIMEZONE)
+        day_end = datetime.combine(day + DAY, datetime.min.time(), TIMEZONE)
+        req = MeterRequest.objects.create(
+            request_uuid=uuid4(),
+            product="realtime_generation",
+            market_zone=TIMEZONE.key,
+            endpoint=endpoint,
+            provider_identifier=provider_id,
+            wire_start_day=day,
+            wire_end_day=day,
+            period_start=day_start.astimezone(UTC),
+            period_end=day_end.astimezone(UTC),
+            normalization_contract="hour-start-istanbul-v1",
+            eic=req_eic,
+            directory_matched_at=at if req_eic else None,
+            directory_edition_ref="edition:1" if req_eic else "",
+            requested_at=at,
+        )
+        readings = tuple(
+            EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal(value), None)
+            for h in range(24)
+        )
+        answer = EpiasDay(
+            plant_id, day, readings, at, '{"items": []}', endpoint, "realtime_generation"
+        )
+        receipt = store_answer(req.pk, uuid4(), at, answer)
+        assert receipt.edition_id is not None
+        if publish:
+            publish_meter_edition(receipt.edition_id, receipt.pk, at)
+        return receipt
+
+    # A -> B -> A without supplied revisions: final A reuses edition A and must win over B.
+    first_a = admit(aba_day, "1.5", NOW - 3 * DAY)
+    admit(aba_day, "2.5", NOW - 2 * DAY)
+    final_a = admit(aba_day, "1.5", NOW - DAY)
+    assert final_a.edition_id == first_a.edition_id
+
+    # Edition's first receipt lacked EIC attestation; a later matching receipt must count.
+    unattested = admit(attested_later_day, "3.0", NOW - 2 * DAY, req_eic="")
+    attested = admit(attested_later_day, "3.0", NOW - DAY, req_eic=eic)
+    assert attested.edition_id == unattested.edition_id
+
+    # Withdrawing the latest edition leaves the slot unheld rather than reverting to obsolete A.
+    admit(withdrawn_latest_day, "4.0", NOW - 3 * DAY)
+    latest_b = admit(withdrawn_latest_day, "5.0", NOW - 2 * DAY)
+    assert latest_b.edition is not None
+    MeterWithdrawal.objects.create(
+        edition=latest_b.edition,
+        starts_at=latest_b.edition.period_start,
+        ends_at=latest_b.edition.period_end,
+        notice_reference="latest-withdrawn",
+        notice_sha256="8" * 64,
+        reason="Cancelled",
+        effective_at=NOW - timedelta(hours=1),
+        recorded_by=system.admin,
+    )
+
+    feed = MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic=eic,
+        provider_plant_id=provider_id,
+        opened_at=NOW,
+    )
+    seed_collection(feed, NOW)
+
+    assert MeterPeriod.objects.get(collection=feed, period_start=aba_day).latest_receipt_id == (
+        final_a.pk
+    )
+    assert (
+        MeterPeriod.objects.get(collection=feed, period_start=attested_later_day).latest_receipt_id
+        == attested.pk
+    )
+    withdrawn_period = MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day)
+    assert (withdrawn_period.latest_receipt_id, withdrawn_period.coverage_state) == (None, "unknown")
+    assert MeterRequirement.objects.filter(period=withdrawn_period, reason="initial").exists()
