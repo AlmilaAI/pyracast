@@ -58,6 +58,8 @@ def refusal_constraints(
             name="%(class)s_last_call_pair_chk",
         ),
     )
+
+
 class EpiasJobStatus(models.TextChoices):
     PENDING = "pending", gettext_lazy("Pending")
     RUNNING = "running", gettext_lazy("Running")

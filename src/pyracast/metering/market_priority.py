@@ -154,6 +154,8 @@ def due_directory_refreshes(now: datetime) -> QuerySet[DirectoryRefresh]:
         Q(status=DirectoryRefreshStatus.PENDING) | claimable(DirectoryRefreshStatus.RUNNING, now),
         available_at__lte=now,
     )
+
+
 def leading(
     now: datetime,
     *,

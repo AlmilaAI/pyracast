@@ -176,7 +176,9 @@ def test_existing_single_unit_history_stays_private_during_enrollment(
     assert list(ScheduleState.objects.order_by("pk").values()) == before_states
     assert list(MethodIssue.objects.order_by("pk").values()) == before_issues
     assert list(NotificationDelivery.objects.order_by("pk").values()) == before_deliveries
-    assert official_schedule_hours(plant, *kgup_day_bounds(TODAY - DAY), known_by=NOW) == before_hours
+    assert (
+        official_schedule_hours(plant, *kgup_day_bounds(TODAY - DAY), known_by=NOW) == before_hours
+    )
     assert official_schedule_hours(plant, *kgup_day_bounds(withheld_day), known_by=NOW) == []
     assert OfficialScheduleHour.objects.count() == 9024
     assert OfficialResource.objects.get().uevcb_eic == UNIT.uevcb_eic

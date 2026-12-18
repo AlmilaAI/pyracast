@@ -370,7 +370,8 @@ def test_attestation_must_name_this_product_date_and_every_page(
     digests = tuple(
         publication_digest(kgup_items(hours)) for hours in (day.hours[:12], day.hours[12:])
     )
-    complete = replace(day, page_count=2, page_digests=digests, provider_revision_token="edition")
+    edition = "edition"
+    complete = replace(day, page_count=2, page_digests=digests, provider_revision_token=edition)
 
     def validate(*days: OfficialKgupDay) -> PlanPublication:
         return validated_plan_publication(
@@ -379,7 +380,9 @@ def test_attestation_must_name_this_product_date_and_every_page(
 
     assert isinstance(validate(complete), CoherentPlan)
     for invalid in (None, "", " ", "x" * 129):
-        assert isinstance(validate(replace(complete, provider_revision_token=invalid)), WithheldPlan)
+        assert isinstance(
+            validate(replace(complete, provider_revision_token=invalid)), WithheldPlan
+        )
     for malformed in (
         replace(complete, page_count=0, page_digests=()),
         replace(complete, page_count=2, page_digests=(digests[0],)),

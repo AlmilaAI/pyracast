@@ -637,7 +637,9 @@ def test_two_unit_transfer_in_both_orders_is_withheld_without_common_proof(
             "withheld",
             "unproven",
         )
-        assert all("hours" not in item and item["page_count"] == 1 for item in receipt.unit_evidence)
+        assert all(
+            "hours" not in item and item["page_count"] == 1 for item in receipt.unit_evidence
+        )
         assert [
             Decimal(link.edition.payload[0][1])
             for link in receipt.inputs.select_related("edition").order_by("uevcb_eic")
@@ -772,7 +774,9 @@ def test_a_superseded_edition_cannot_displace_a_later_complete_publication(
     assert fresh.inputs.get().edition.edition_number == 2
     assert official_schedule_hours(plant, START, END) == []
     first.knowledge.refresh_from_db()
-    assert official_schedule_hours(plant, START, END, known_by=first.knowledge.available_at) == before
+    assert (
+        official_schedule_hours(plant, START, END, known_by=first.knowledge.available_at) == before
+    )
 
 
 def test_second_collect_without_refresh_reuses_shared_editions_without_upstream_calls(

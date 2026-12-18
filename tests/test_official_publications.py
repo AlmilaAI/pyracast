@@ -100,6 +100,7 @@ class Publications(JobProvider):
         *,
         call: EpiasCall,
         pms: bool = False,
+        evidence: list[Any] | None = None,
     ) -> dict[str, object]:
         assert body
         assert call == EpiasCall.PLAN
@@ -988,11 +989,12 @@ def test_newer_publication_retries_the_current_mapping_without_another_send(
 ) -> None:
     from pyracast.metering import official_schedules
     from pyracast.metering.official_publications import OfficialPublications
+    from pyracast.metering.official_schedule_publication import ScheduleRead
 
     _, _, provider, job = _job(monkeypatch, 0)
     original = official_schedules.read_official_schedule
 
-    def corrected(*args: Any) -> official_schedules.ScheduleRead:
+    def corrected(*args: Any) -> ScheduleRead:
         read = original(*args)
         publications = args[2]
         assert isinstance(publications, OfficialPublications)

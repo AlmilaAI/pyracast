@@ -672,7 +672,8 @@ def test_unrelated_advanced_post_does_not_render_range_progress(
         (
             "withheld",
             "1 saved day has no usable total because a single publication could not be verified.",
-            "1 kayıtlı günün kullanılabilir toplamı yok çünkü tek bir yayına ait olduğu doğrulanamadı.",
+            "1 kay\u0131tl\u0131 g\u00fcn\u00fcn kullan\u0131labilir toplam\u0131 yok "
+            "\u00e7\u00fcnk\u00fc tek bir yay\u0131na ait oldu\u011fu do\u011frulanamad\u0131.",
         ),
     ],
 )

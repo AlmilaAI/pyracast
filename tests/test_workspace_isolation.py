@@ -48,7 +48,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
-from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,

@@ -524,7 +524,7 @@ def test_multi_page_single_unit_response_retains_page_evidence_and_is_withheld_w
         assert day.provider_revision_token is None
         assert len(day.page_digests) == 2
         assert all(len(digest) == 64 for digest in day.page_digests)
-        assert (day.hours[0].planned_mwh, day.hours[12].planned_mwh) == (1, 3)
+        assert (day.hours[0].planned_mwh, day.hours[12].planned_mwh) == (Decimal(1), Decimal(3))
         mapping = configure_official_schedule(
             plant.pk,
             actor=system.admin,
@@ -620,7 +620,9 @@ def test_live_adapter_multi_unit_day_yields_no_token_and_withholds_with_input_li
         assert official_schedule_hours(plant, *epias.kgup_day_bounds(DAY)) == []
         assert all("hours" not in item for item in receipt.unit_evidence)
         assert {item["uevcb_eic"] for item in receipt.unit_evidence} == {EIC, second_eic}
-        assert set(OfficialInput.objects.filter(receipt=receipt).values_list("uevcb_eic", flat=True)) == {
+        assert set(
+            OfficialInput.objects.filter(receipt=receipt).values_list("uevcb_eic", flat=True)
+        ) == {
             EIC,
             second_eic,
         }
