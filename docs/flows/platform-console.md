@@ -24,9 +24,10 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   occurrences from distinct series. Detail pages compare both stored versions; for a fixed lead, the
   first hour starts the window and model run time is unknown. Plant links show current matches at
   the rounded point, not past use.
-- Occurrences stay open until an administrator records a reason for that exact pair; disposition,
-  actor and time are permanent. Deactivated reviewers stay visible; erased accounts display as
-  “Support”. Support visits block all of that operator's sessions from reading or writing these pages.
+- Occurrences stay open until a platform administrator records a reason for that exact pair;
+  disposition, actor and time are permanent. Deactivating a reviewer keeps their username visible;
+  erased accounts display as “Support”. Support visits block all of that operator's sessions from
+  reading or writing these pages.
 - Run `pyracast inspect_weather_grid_changes --json` to inspect retained transitions without making
   requests. Date filters apply to the later initialisation in UTC. Current neighbours can differ from
   recorded pairs after a late insert. The archive cannot establish upstream reconstruction.
@@ -39,9 +40,9 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - A form carries the value it was built from; the save is refused when someone changed it meanwhile.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
   reload if the signed estimate no longer covers the work. Preparation separates earlier days.
-  Settings shows shared stops and lets administrators retry [earlier history](weather-extensions.md)
+  Settings shows shared stops and lets platform administrators retry [earlier history](weather-extensions.md)
   independently.
-- Workspace, account, incident and point actions write admin history. In Settings, administrators
+- Workspace, account, incident and point actions write admin history. In Settings, platform administrators
   review spending and remaining weight, record verified terms, opening balances or exposure
   estimates, and resolve specific incidents with dated evidence; stale forms never clear new
   refusals, and point retries need restored access. Plant pages show local coverage and weight
@@ -51,7 +52,7 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
   handles that confirmation, lookup retries, disconnects and held-code removal for any plant;
   resolving review reasons, picking ambiguous candidates, rechecking held codes (retiring open
   proposals for other codes) and rechecking enabled codes (blocked by open non-platform proposals
-  for another code; platform proposals retire) require an approved configuration. Ordinary code
+  for another code; platform proposals retire) require a current approved configuration. Ordinary code
   changes and withdrawing another code's proposal on an approved plant use an editing support visit
   ([support-visit](support-visit.md)).
 - Approval forms identify connected meters or qualifying proposals by code, registered name,
@@ -60,12 +61,12 @@ platform settings and read records; it lives in `src/pyracast/platform_admin`.
 - Production data shows paused settlement reads and contradiction IDs/times. Outside a support
   visit, verify pairs against both directories; mismatches refresh choices and keep the hold. The
   console shows active checks and errors. Restoring a plant reserves its code while automatic
-  reconnection awaits verification of both IDs: confirmation resumes the meter, replacement starts a
+  reconnection awaits operator verification of both IDs: confirmation resumes the meter, replacement starts a
   new period. After workspace code removal, verification closes the hold without reconnecting; a new
   workspace request for that code stays and its verified activation closes the hold.
 - Production data links to a read-only holder check for local proposals or current codes (including
   held and binned plants); approval summaries never identify another plant. Support visits remove
   that check and console connection actions across all operator sessions.
 - Plant review displays Licence and sales rows, regulatory warnings, derived 10-year unlicensed
-  phase, consumption sites and workspace market participant details; administrators record
+  phase, consumption sites and workspace market participant details; platform administrators record
   documentary regime evidence and correct unlicensed grid levels there.

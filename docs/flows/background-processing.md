@@ -18,7 +18,7 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   superseded checks in batches.
 - Market dispatch schedules live work before applying directory evidence in bounded batches across
   workspaces. Local checks continue during provider cooldowns and queue saturation.
-  `refresh_market_directory` downloads one list per source for the platform behind live work; its
+  `refresh_market_directory` downloads one complete list per source for the platform behind live work; its
   lease survives requester departure.
 - Dispatch publishes pending weather first, then expires bounded batches of claims even without
   plants. Unarmed calls refund the original month; armed calls keep the charge. Point feeds consume
@@ -46,9 +46,9 @@ order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   development a missing broker URL is an error.
 - Equal morning deadlines rotate by workspace, then plant; only committed claims advance turns.
   Window checks precede catch-up; internal work waits for ordinary work in its lane. Workers give
-  morning and market actors equal priority. The market permit protects deadlines within 30 minutes
-  before rotating same-tier peers; claims recheck priority, and reservations or duplicates earn no
-  turn.
+  morning and market actors equal priority among prefetched messages. The market permit protects
+  deadlines within 30 minutes before rotating same-tier peers; claims recheck priority, and
+  reservations or duplicates earn no turn.
 - Background admission probes up to five candidates per group and skips locked rows.
   Shared weather uses point service time independent of subscriber count. Ordinary imports,
   preparation and past estimates precede internal tasks. Reading and writing an import each

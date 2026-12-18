@@ -44,11 +44,12 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Subject and body, including fallback, name plant and workspace. They add the plant number only
   for duplicate shortened subject names within the workspace, ignoring case and binned plants.
   Attachment filenames and workbooks retain both numbers to distinguish identically named workspaces.
-- Each day notes the pre-outage state and the issue's recorded capacity, limit, meter point and
-  history. Spreadsheets combine identical notes but separate distinct history dates. Each open
-  partial loss type gets one return reminder, even without a forecast; external recipients see no
-  record details, and the Outages link needs ordinary access. Damaged evidence logs a fault and
-  omits affected text. Context freezes in `prepared_message["report_context"]`.
+- Each day describes the assumed state before full outages and the issue's recorded capacity,
+  limit, meter point and history. Spreadsheets combine identical notes but separate different
+  history dates. Each open partial loss type known at composition gets one return reminder,
+  even without a forecast. External recipients see no record details. One Outages link requires
+  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Context freezes
+  in `prepared_message["report_context"]`.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
