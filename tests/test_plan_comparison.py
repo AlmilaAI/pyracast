@@ -136,8 +136,6 @@ class _SolarScheduleProvider(EpiasClient):
                 OfficialKgupHour(midnight + index * HOUR, Decimal(12 if index == 12 else 0))
                 for index in range(24)
             ),
-            1,
-            ("a" * 64,),
         )
 
 
@@ -1097,7 +1095,9 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
     assert current is not None
     assert current.pk != earlier.pk
     assert current.starts_on == earlier.ends_before
-    snapshot = collect_official_schedule(current.pk, local_day(-1), client=provider)
+    receipt = collect_official_schedule(current.pk, local_day(-1), client=provider)
+    assert receipt is not None
+    snapshot = receipt.snapshot
     assert snapshot is not None
     start = plan_day_start(read, -1)
     hours = official_schedule_hours(read.plant, start, start + 24 * HOUR, known_by=NOW)
@@ -1137,9 +1137,9 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
     assert load_workbook(BytesIO(workbook.content))["First KGÜP"]["B14"].value == 12
     assert (
         sha256(api.content).hexdigest()
-        == "7b4c688dd5e7041905c94fa60c474e501e13279d1633d30eb619f667a0e59f4d"
+        == "d63c8b0dcf35f3423fac94d26a05e244deff3f3e14c29abed81f8dc3eb90f30c"
     )
     assert (
         sha256(workbook.content).hexdigest()
-        == "093db5694fdb98b815419974e5816b78cae271c16da494872d6c6f75de46c697"
+        == "56eeca671feb2b38b9f7c1be157675a463e1d02a926c2c5f67f4600fbfac5aae"
     )
